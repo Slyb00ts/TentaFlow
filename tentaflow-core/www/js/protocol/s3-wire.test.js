@@ -97,6 +97,8 @@ const REQUESTS = {
   s3BucketFieldsSetRequest: { ...inBucket, revision: 'r1', fields: [{ name: 'platform', label: null, holds: 'list', options: ['NovaSeq X'] }] },
   s3BucketTransferSetRequest: { ...inBucket, revision: 'r1', transfer: { checksumRequired: true, refuseSameContent: false } },
   s3BucketNamingSetRequest: { ...inBucket, revision: 'r1', naming: { enabled: true, parts: [{ label: 'Projekt', values: [] }, { label: 'Badanie', values: ['TK'] }] } },
+  s3BucketKeepingGetRequest: { ...inBucket, count: true },
+  s3BucketKeepingSetRequest: { ...inBucket, understood: true, revision: 'r1', keeping: { days: 90, kinds: [{ kind: 'dicom', days: 0 }], archive: 'archiwum' } },
   s3TransferListRequest: { ...inBucket, text: 'próba', refused: true, before: 7, limit: 50 },
   s3BucketSumsRequest: { ...inBucket, run: true },
   s3BucketAccessGetRequest: inBucket,

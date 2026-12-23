@@ -901,6 +901,8 @@ async fn detail(
         }),
         _ => None,
     };
+    let keeping = person.kept(bucket, key, &s.version_id).await;
+    let keeping = keeping.map_err(engine_err)?;
     let entry = entry(&mut names, line, s, seen)?;
     Ok(S3ObjectDetail {
         entry: S3ObjectEntry { kind, ..entry },
@@ -920,6 +922,7 @@ async fn detail(
         expires_at_ms,
         expiry_rule,
         catalogue,
+        keeping: keeping.as_ref().map(super::keeping::file_to_wire),
     })
 }
 

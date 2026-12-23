@@ -4,7 +4,7 @@
 // (S3-7-KOMUNIKATY.md §7), never from the server's English message. That one
 // is shown only under "Szczegóły techniczne", beside an unknown code.
 
-import { T, fmtDay, fmtSize } from '/js/modules/s3/format.js';
+import { T, fmtDay, fmtNumber, fmtSize } from '/js/modules/s3/format.js';
 
 /** Every code of §7. `i18n-parity.test.js` keeps the list and the texts together. */
 export const REASONS = [
@@ -21,6 +21,8 @@ export const REASONS = [
   'certificate_unreadable', 'keys_pending', 'start_failed',
   'search_stale', 'index_unavailable', 'index_file_failed', 'index_db_failed', 'index_db_missing', 'index_db_unusable',
   'field_unknown', 'field_value', 'description_too_long', 'fields_changed', 'transfer_changed', 'naming_changed', 'name_refused',
+  'keeping_changed', 'keeping_removes', 'archive_silent', 'archive_gone', 'archive_denied', 'archive_full', 'archive_unversioned', 'archive_nobody',
+  'file_locked', 'file_sealed', 'file_damaged', 'copy_differs', 'copy_name_too_long', 'file_came_back', 'copy_refused',
 ];
 
 /** What the browser itself meets on the way: no answer, or the storage's own refusal of a transfer. */
@@ -28,7 +30,7 @@ export const LOCAL_REASONS = ['offline', 'storage_unreachable', 'storage_refused
 
 const PERMISSIONS = ['read', 'write', 'admin', 'keys'];
 /** The fields a form names; the server's other spellings of them are in `FIELD_OF`. */
-const FIELDS = ['name', 'buckets', 'prefixes', 'source_ips', 'tags', 'origins', 'methods', 'rules', 'days', 'subject', 'grant', 'date', 'project', 'owner', 'fields', 'naming'];
+const FIELDS = ['name', 'buckets', 'prefixes', 'source_ips', 'tags', 'origins', 'methods', 'rules', 'days', 'subject', 'grant', 'date', 'project', 'owner', 'fields', 'naming', 'kinds', 'archive'];
 const FIELD_OF = {
   expire_days: 'days', noncurrent_days: 'days', abort_uploads_days: 'days', max_age_secs: 'days', default_retention: 'days', mode: 'days',
   rule: 'rules', id: 'rules', grants: 'buckets', actions: 'buckets', until_ms: 'date', project_id: 'project', owner_access_key_id: 'owner',
@@ -79,6 +81,7 @@ function wordsOf(code, p) {
     case 'link_too_long': return T('error.link_too_long', { days: Math.floor(Number(p.max_secs || 604800) / 86400) });
     case 'too_many': return T('error.too_many', { limit: p.limit || '' });
     case 'node_unreachable': return admin ? `${T('error.node_unreachable', { name: p.name || p.node || '' })} ${nodeAdvice()}` : T('error.part_silent');
+    case 'keeping_removes': return T('error.keeping_removes', { n: Number(p.count || 0), count: fmtNumber(Number(p.count || 0)) });
     case 'already_stored': return p.name ? T('error.already_stored_as', { name: p.name }) : T('error.already_stored');
     case 'name_refused': return [T('error.name_refused', { example: p.example || '' }), p.values ? T('error.name_part', { part: p.part || '', values: p.values }) : ''].filter(Boolean).join(' ');
     case 'invalid': {

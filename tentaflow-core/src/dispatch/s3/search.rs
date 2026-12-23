@@ -224,11 +224,11 @@ pub(super) fn field_from_wire(f: &S3Field) -> Option<Field> {
     })
 }
 
-/// The bucket's fields, for the person who describes a file of it.
+/// What a person sets about a file of the bucket.
 async fn fields_of(person: &Person, bucket: &str) -> Result<Vec<Field>, ProtocolError> {
     let settings = person.settings(bucket).await.map_err(engine_err)?;
     let (_, settings) = settings.ok_or_else(|| refuse("no_such_bucket", []))?;
-    Ok(settings.fields())
+    Ok(settings.settable())
 }
 
 pub(super) fn describe(

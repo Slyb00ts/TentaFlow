@@ -68,10 +68,22 @@ export function createStore({ admin = true, directory = true, users = [], groups
       deleted: v.marker ? { byName: v.by, lastVersionId: last?.versionId || null, restorableUntilMs: null } : null,
     };
   };
-  const revised = (b) => ({ ...structuredClone(b.config), cleanupRevision: sum(b.config.cleanup), tagsRevision: sum(b.config.tags), corsRevision: sum(b.config.cors), fieldsRevision: sum(b.config.fields), transferRevision: sum(b.config.transfer), namingRevision: sum(b.config.naming) });
+  const revised = (b) => ({ ...structuredClone(b.config), cleanupRevision: sum(b.config.cleanup), tagsRevision: sum(b.config.tags), corsRevision: sum(b.config.cors), fieldsRevision: sum(b.config.fields), transferRevision: sum(b.config.transfer), namingRevision: sum(b.config.naming), keepingRevision: sum(b.config.keeping) });
   const accessOf = (b) => ({ ...structuredClone(b.access), revision: sum([b.access.grants, b.access.policy]) });
   const infoOf = (b) => ({ name: b.name, homeNode: b.node, bytes: 10, quota: { bytes: 1000, objects: null }, projectId: '', ownerName: 'Anna', template: b.template, versioning: b.config.versioning, objectLock: b.config.objectLock, used: { bytes: 10 * [...b.files.values()].flat().length, objects: [...b.files.values()].flat().length }, objects: [...b.files.values()].filter(([top]) => !top.marker).length, unreadable: b.broken, damaged: b.sent.filter((t) => t.outcome === 'mismatch').length });
   const mustBe = (asked, is, code) => { if (asked != null && asked !== is) throw refuse(code); };
+
+  // ---- how long files stay ----
+  const ownDays = (v) => (v.meta?.['keep-days'] == null ? null : Number(v.meta['keep-days']) || 0);
+  const termOf = (keeping, kind, own) => own ?? keeping.kinds.find((k) => k.kind === kind)?.days ?? keeping.days;
+  const alikeIn = (b) => [...b.files.values()].map(([top]) => top).filter((v) => !v.marker).map((v) => ({ kind: v.kind?.kind || null, days: ownDays(v), locked: v.hold === true || v.until > Date.now(), sealed: v.sealed === true, files: v.many || 1, bytes: v.size, oldestMs: v.at }));
+  function keptOf({ config: { keeping } }, v) {
+    if (!keeping || v.marker) return null;
+    const own = ownDays(v);
+    const kind = v.kind?.kind;
+    const days = termOf(keeping, kind, own);
+    return { ownDays: own, usualDays: termOf(keeping, kind, null), days, dueMs: days ? Math.max(v.at + days * 86_400_000, keeping.startsMs) : null, startsMs: keeping.startsMs, archive: Boolean(keeping.archive), locked: v.hold === true, copied: false, problem: null, ...v.kept };
+  }
 
   function purge(b, { key, versionIds, bypassGovernance, dryRun, confirm, plan }) {
     const all = versionsOf(b, key);
@@ -198,6 +210,20 @@ export function createStore({ admin = true, directory = true, users = [], groups
       b.config.naming = structuredClone(naming);
       return { bucket, config: revised(b) };
     },
+    s3BucketKeepingGetRequest({ bucket, count }) {
+      const b = bucketOf(bucket);
+      return { bucket, files: count ? alikeIn(b) : [], startsMs: store.startsMs(), progress: b.progress };
+    },
+    s3BucketKeepingSetRequest({ bucket, keeping, understood, revision }) {
+      const b = bucketOf(bucket);
+      const to = keeping.archive && buckets.get(keeping.archive);
+      if (keeping.archive && to?.config.versioning !== 'enabled') throw refuse(to ? 'archive_unversioned' : 'archive_gone');
+      const removed = keeping.archive ? 0 : alikeIn(b).filter((f) => termOf(keeping, f.kind, f.days)).reduce((n, f) => n + f.files, 0);
+      if (removed && !understood) throw refuse('keeping_removes', { count: String(removed) });
+      mustBe(revision, revised(b).keepingRevision, 'keeping_changed');
+      b.config.keeping = { ...structuredClone(keeping), startsMs: store.startsMs() };
+      return { bucket, config: revised(b) };
+    },
     s3TransferListRequest({ bucket, text, refused, before, limit }) {
       const { sent, checking } = bucketOf(bucket);
       const found = sent.filter((t) => (!refused || ['mismatch', 'missing'].includes(t.outcome)) && (!text || `${t.key} ${t.sourceId || ''}`.toLowerCase().includes(text.toLowerCase())) && (before == null || t.id < before)).sort((a, b) => b.id - a.id);
@@ -235,7 +261,7 @@ export function createStore({ admin = true, directory = true, users = [], groups
       if (b.currentOnly && v !== all[0]) throw refuse('access_denied');
       // Of a deleted file only its versions are left, for whoever may list them.
       if (v.marker && b.versionsHidden) throw refuse('object_deleted');
-      return { object: { entry: entryOf(b, key, v), contentType: 'text/plain', tags: structuredClone(v.tags), metadata: Object.entries(v.meta || {}).map(([name, value]) => ({ name, value })), fields: structuredClone(b.config.fields), sha256: v.sha256 || null, checksumHex: '', encryption: null, expiresAtMs: null,
+      return { object: { entry: entryOf(b, key, v), contentType: 'text/plain', tags: structuredClone(v.tags), metadata: Object.entries(v.meta || {}).map(([name, value]) => ({ name, value })), fields: structuredClone(b.config.fields), sha256: v.sha256 || null, checksumHex: '', encryption: null, expiresAtMs: v.expires || null, keeping: v === all[0] ? keptOf(b, v) : null,
         catalogue: v.marker ? null : { bucketId: `id-${bucket}`, nativeId: `${v.object}/${key}`, sourceVersion: v.write } } };
     },
     s3ObjectOpenableRequest({ bucketId, key, sourceVersions }) {
@@ -369,6 +395,8 @@ export function createStore({ admin = true, directory = true, users = [], groups
     log, links, keys, hosts, put, mark, slowPurge: false,
     /** A further node starts by itself only after the list was read so many times. */
     slowStart: 0,
+    /** When the first file may go, of a time set now. */
+    startsMs: () => Math.ceil((Date.now() + 86_400_000) / 3_600_000) * 3_600_000,
     /** What a node finds wrong with settings, `{ code, params }`; nothing unless a test says so. */
     wrongWith: () => null,
     /** One write through the S3 address, under its conditions; the code of a refusal, or nothing. */
@@ -391,7 +419,9 @@ export function createStore({ admin = true, directory = true, users = [], groups
         name, broken, node, template: 'other', files: new Map(),
         /** The journal of files sent here, those being put together, and older files without a checksum. */
         sent: [], checking: [], sums: { files: 0, bytes: 0, running: false },
-        config: { versioning, objectLock: false, defaultRetention: null, cleanup, tags: [], systemTags: [], cors: [], complianceArchive: false, fields: structuredClone(fields), transfer: { checksumRequired: false, refuseSameContent: false }, naming: { enabled: false, parts: [] } },
+        config: { versioning, objectLock: false, defaultRetention: null, cleanup, tags: [], systemTags: [], cors: [], complianceArchive: false, fields: structuredClone(fields), transfer: { checksumRequired: false, refuseSameContent: false }, naming: { enabled: false, parts: [] }, keeping: null },
+        /** What `carry` said of the last files that went to the archive. */
+        progress: null,
         access: { owner: 'user:u0', ownerName: 'Anna', names, grants, policy: null },
         rights: { ...Object.fromEntries(RIGHTS.map((r) => [r, right(true)])), ...rights },
       };

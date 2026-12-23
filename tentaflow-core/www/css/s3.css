@@ -164,7 +164,10 @@ a.s3p-item:focus-visible { outline: 2px solid var(--tf-accent-2); outline-offset
 .s3-window .s3p-folder { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: end; }
 .s3p-pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; gap: 8px; align-items: end; }
 .s3p-pair.is-names { grid-template-columns: minmax(0, 2fr) minmax(0, 4fr) auto; }
+.s3p-pair .tf-tag-input { min-height: 36px; font-size: 13px; }
 .s3p-units { max-width: 820px; }
+.s3p-units .stack { display: flex; flex-direction: column; gap: 16px; }
+.s3p-units .stack > [data-role]:empty { display: none; }
 .s3-window [data-role="script"] .s3-tech { margin-top: 6px; }
 .s3-window [data-role="script"] code { max-height: 180px; overflow: auto; }
 .s3-window .s3p-wait { display: flex; align-items: center; gap: 11px; padding: 12px 14px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius-sm); font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }

@@ -8,6 +8,7 @@ pub mod feed;
 pub mod fields;
 pub mod inventory;
 pub mod io;
+pub mod keeping;
 pub mod kind;
 pub mod lifecycle;
 pub mod list;

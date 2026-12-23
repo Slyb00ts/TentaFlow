@@ -133,6 +133,8 @@ export function createApi(instanceId) {
     sent: (bucket, fields) => ask('TransferList', { bucket, ...fields }, SLOW),
     /** The files of a bucket whose SHA-256 is not known, `{ files, bytes, running }`. */
     unsummed: (bucket) => ask('BucketSums', { bucket, run: null }),
+    /** How the last files of a bucket went to its archive, and with `count` what it holds: `{ files, startsMs, progress }`. */
+    keeping: (bucket, count = false) => ask('BucketKeepingGet', { bucket, count }, SLOW),
     keys: async () => (await ask('KeyList')).keys,
     presign: async (bucket, key, fields) => ask('ObjectPresign', {
       bucket, key, operation: 'download', versionId: null, uploadId: null, partNumbers: [], contentType: null, downloadName: null, ttlSecs: 60, origin: null, ...fields,

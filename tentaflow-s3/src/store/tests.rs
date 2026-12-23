@@ -2101,6 +2101,10 @@ async fn etag_of(e: &Engine, key: &str) -> String {
 
 /// Takes back what the schema got after v9.
 const BACK_TO_V9: &str = "
+    DROP TABLE keeping_run;
+    DROP TABLE moving;
+    ALTER TABLE versions DROP COLUMN keep_days;
+    ALTER TABLE bucket_config DROP COLUMN keeping;
     ALTER TABLE bucket_config DROP COLUMN naming;
     DROP TABLE summing;
     DROP TABLE transfers;
@@ -3647,6 +3651,7 @@ async fn an_adoption_registers_only_what_the_database_kept() {
             "fields TEXT",
             "transfer TEXT",
             "naming TEXT",
+            "keeping TEXT",
         ]
         .map(|d| match ignored {
             Some(c) if d.split(' ').next() == Some(c) => format!("{d} NOT NULL ON CONFLICT IGNORE"),

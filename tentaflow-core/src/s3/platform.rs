@@ -1312,6 +1312,25 @@ impl Platform for CorePlatform {
         Ok(found.map(|(entry, _, _)| entry))
     }
 
+    /// Requests of the engine for a person are signed with the key of their
+    /// console session.
+    async fn key_of(
+        &self,
+        owner_id: &str,
+    ) -> tentaflow_s3::Result<Option<(String, zeroize::Zeroizing<String>)>> {
+        let (Some(user), Some(cipher)) = (owner_id.strip_prefix("user:"), &self.cipher) else {
+            return Ok(None);
+        };
+        let key = blocking(|| -> anyhow::Result<_> {
+            let org = repo::s3_instance_org(&self.db, &self.instance_id)?;
+            let (Some(org), true) = (org, self.user_active(user)?) else {
+                return Ok(None);
+            };
+            super::console::signing_key(&self.db, cipher, &self.instance_id, &org, user).map(Some)
+        });
+        key.map_err(internal)
+    }
+
     async fn authorize(&self, req: &AuthzRequest<'_>) -> tentaflow_s3::Result<()> {
         match self.authorize_grant(req).await? {
             Grant::Allowed => Ok(()),

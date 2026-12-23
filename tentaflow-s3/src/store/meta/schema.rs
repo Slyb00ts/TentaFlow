@@ -257,6 +257,29 @@ pub const MIGRATIONS: &[&str] = &[
     r#"
     ALTER TABLE bucket_config ADD COLUMN naming TEXT;
     "#,
+    // v16: how long the files stay (`keeping::Keeping` as JSON) and a file's
+    // own time in days (from `x-amz-meta-keep-days`, 0 = forever); what came
+    // of taking files to the archive, and of the last time it was tried
+    // (`keeping::Progress` as JSON).
+    r#"
+    ALTER TABLE bucket_config ADD COLUMN keeping TEXT;
+    ALTER TABLE versions ADD COLUMN keep_days INTEGER;
+    CREATE TABLE moving (
+      key          TEXT NOT NULL COLLATE BINARY,
+      seq          INTEGER NOT NULL,
+      time_ms      INTEGER NOT NULL,
+      bucket       TEXT,
+      copy_key     TEXT,
+      copy_version TEXT,
+      told         TEXT,
+      problem      TEXT,
+      PRIMARY KEY (key, seq)
+    ) WITHOUT ROWID;
+    CREATE TABLE keeping_run (
+      id     INTEGER PRIMARY KEY CHECK (id = 1),
+      report TEXT NOT NULL
+    );
+    "#,
 ];
 
 pub fn head() -> i64 {

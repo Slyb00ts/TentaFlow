@@ -170,6 +170,9 @@ pub fn validate(fields: &[Field]) -> Result<()> {
                 "a field name has 1 to {MAX_NAME} characters a-z, 0-9, - and _: {name:?}"
             ));
         }
+        if *name == super::keeping::KEEP_DAYS {
+            return refuse(format!("{name} says how long a file stays"));
+        }
         if fields[..i].iter().any(|g| g.name == *name) {
             return refuse(format!("the field {name} is there twice"));
         }

@@ -22,6 +22,7 @@ use tokio::sync::oneshot;
 use super::cors::CorsConfig;
 use super::events::{EventsConfig, ObjectEvent, Origin};
 use super::fields::{Described, Field};
+use super::keeping::{Keeping, Moving, Progress};
 use super::kind::{Class, Doubt, Kind, Packing, UNRECOGNISED};
 use super::lifecycle::LifecycleConfig;
 use super::lock::{
@@ -960,6 +961,16 @@ impl MetaDb {
             .map(|_| ())
     }
 
+    pub(crate) async fn moved(&self, key: String, seq: i64, moving: Moving) -> Result<()> {
+        self.submit(Op::Moved { key, seq, moving })
+            .await
+            .map(|_| ())
+    }
+
+    pub(crate) async fn keeping_ran(&self, progress: Progress) -> Result<()> {
+        self.submit(Op::KeepingRan(progress)).await.map(|_| ())
+    }
+
     pub async fn follow(&self, token: String) -> Result<()> {
         self.submit(Op::Follow(token)).await.map(|_| ())
     }
@@ -1358,14 +1369,15 @@ pub(crate) fn load_config(c: &Connection) -> Result<BucketConfig> {
         Option<String>,
         Option<String>,
         Option<String>,
+        Option<String>,
     );
     let (
         (v, lock, default, tags, lifecycle, cors, events),
-        (encryption, policy, pab, principals, fields, transfer, naming),
+        (encryption, policy, pab, principals, fields, transfer, naming, keeping),
     ): (Row, Rest) = c.query_row(
         "SELECT versioning, object_lock, default_retention, tags, lifecycle, cors, events, \
          encryption, policy, public_access_block, policy_principals, fields, \
-         transfer, naming FROM bucket_config WHERE id = 1",
+         transfer, naming, keeping FROM bucket_config WHERE id = 1",
         [],
         |r| {
             Ok((
@@ -1386,6 +1398,7 @@ pub(crate) fn load_config(c: &Connection) -> Result<BucketConfig> {
                     r.get(11)?,
                     r.get(12)?,
                     r.get(13)?,
+                    r.get(14)?,
                 ),
             ))
         },
@@ -1436,6 +1449,9 @@ pub(crate) fn load_config(c: &Connection) -> Result<BucketConfig> {
     let naming = naming
         .map(|j| serde_json::from_str::<NameRules>(&j).map_err(|_| unreadable("naming")))
         .transpose()?;
+    let keeping = keeping
+        .map(|j| serde_json::from_str::<Keeping>(&j).map_err(|_| unreadable("keeping")))
+        .transpose()?;
     Ok(BucketConfig {
         versioning,
         object_lock,
@@ -1450,6 +1466,7 @@ pub(crate) fn load_config(c: &Connection) -> Result<BucketConfig> {
         fields,
         transfer,
         naming,
+        keeping,
     })
 }
 

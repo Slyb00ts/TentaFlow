@@ -262,8 +262,8 @@ pub struct S3LifecycleReport {
 /// gets. Names and descriptions are translated by the console from `id`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct S3SpaceTemplate {
-    /// `dicom`, `omics`, `histopathology`, `his-fhir`, `bronze`, `silver`,
-    /// `gold`, `projects`, `export`.
+    /// `dicom`, `omics`, `histopathology`, `descriptions`, `his-fhir`,
+    /// `bronze`, `silver`, `gold`, `projects`, `export`.
     pub id: String,
     pub versioning: bool,
     /// Suggested quota; the request may change it.
@@ -791,6 +791,9 @@ pub struct S3ObjectDetail {
     /// know nothing about a previous one.
     #[serde(default)]
     pub catalogue: Option<S3CatalogueKey>,
+    /// `None` = the cleanup rules of the bucket decide.
+    #[serde(default)]
+    pub keeping: Option<S3FileKeeping>,
 }
 
 /// What the data catalogue of the organization knows a file by.
@@ -1029,6 +1032,92 @@ pub struct S3BucketConfig {
     pub naming: S3NameRules,
     #[serde(default)]
     pub naming_revision: String,
+    /// How long the files stay; `None` = as the cleanup rules say.
+    #[serde(default)]
+    pub keeping: Option<S3Keeping>,
+    #[serde(default)]
+    pub keeping_revision: String,
+}
+
+/// How long the current files of a bucket stay in it and what comes then. A
+/// file may have a time of its own (`keep-days` in its metadata: `30`, `60`,
+/// `90` or `forever`), which goes before those here.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct S3Keeping {
+    /// 30, 60 or 90; 0 = forever.
+    pub days: u32,
+    pub kinds: Vec<S3KindTerm>,
+    /// The bucket the files go to; `None` = they are deleted.
+    pub archive: Option<String>,
+    /// No file goes sooner, whatever its age. Of a setting that is saved
+    /// already; not read in a request.
+    pub starts_ms: i64,
+}
+
+/// Another time for one kind of files.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct S3KindTerm {
+    pub kind: String,
+    pub days: u32,
+}
+
+/// So many current files of a bucket are alike in what their time depends on.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct S3FilesAlike {
+    /// `None` = not recognised yet; `unrecognised` = it was no known kind.
+    pub kind: Option<String>,
+    /// Their own time.
+    pub days: Option<u32>,
+    /// They are kept from deletion now.
+    pub locked: bool,
+    /// Encrypted with the key of whoever sent them: no archive can take them.
+    pub sealed: bool,
+    pub files: u64,
+    pub bytes: u64,
+    pub oldest_ms: i64,
+}
+
+/// How the files of a bucket went to its archive the last time.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct S3KeepingProgress {
+    pub ran_ms: i64,
+    /// Why none of them goes.
+    pub problem: Option<ErrorReason>,
+    /// Files whose time is over: with a proven copy in the archive, those
+    /// that go next, and those that stay for a reason of their own.
+    pub copied: u64,
+    pub waiting: u64,
+    pub staying: u64,
+    /// The first of the last.
+    pub stay: Vec<S3FileStays>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct S3FileStays {
+    pub key: String,
+    pub why: ErrorReason,
+}
+
+/// How long one file stays.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct S3FileKeeping {
+    /// The time of its own, when it has one, the one it would have without
+    /// it, and the one that holds; 0 = forever.
+    pub own_days: Option<u32>,
+    pub usual_days: u32,
+    pub days: u32,
+    /// When it goes; `None` = never.
+    pub due_ms: Option<i64>,
+    /// `S3Keeping::starts_ms`: whatever its time, it does not go sooner.
+    pub starts_ms: i64,
+    /// To the archive; otherwise it is deleted.
+    pub archive: bool,
+    pub locked: bool,
+    /// A proven copy is in the archive.
+    pub copied: bool,
+    /// Why there is none although it was tried.
+    pub problem: Option<ErrorReason>,
 }
 
 /// How the files of a bucket are named: folders one after another, the
@@ -2395,6 +2484,42 @@ pub enum S3Payload {
         revision: Option<String>,
     },
     BucketNamingSetResponse {
+        instance_id: String,
+        bucket: String,
+        config: S3BucketConfig,
+    },
+    /// What the bucket holds, for whoever says how long it stays, and how
+    /// the last files went to the archive.
+    BucketKeepingGetRequest {
+        instance_id: String,
+        bucket: String,
+        /// Count the files too; it reads the whole list of them.
+        count: bool,
+    },
+    BucketKeepingGetResponse {
+        instance_id: String,
+        bucket: String,
+        /// Empty when they were not asked for.
+        files: Vec<S3FilesAlike>,
+        /// `S3Keeping::starts_ms` of a setting saved now.
+        starts_ms: i64,
+        progress: Option<S3KeepingProgress>,
+    },
+    /// How long the files of the bucket stay; `None` leaves it to the
+    /// cleanup rules.
+    BucketKeepingSetRequest {
+        instance_id: String,
+        bucket: String,
+        keeping: Option<S3Keeping>,
+        /// The person was told that files which are there will be deleted;
+        /// without it `keeping_removes`.
+        #[serde(default)]
+        understood: bool,
+        /// `keeping_revision`, as in the cleanup: `keeping_changed`.
+        #[serde(default)]
+        revision: Option<String>,
+    },
+    BucketKeepingSetResponse {
         instance_id: String,
         bucket: String,
         config: S3BucketConfig,

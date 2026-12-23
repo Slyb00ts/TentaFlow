@@ -109,6 +109,8 @@ fn to_wire(cfg: &BucketConfig, compliance_archive: bool) -> S3BucketConfig {
         transfer_revision: meta::revision(&cfg.transfer),
         naming: cfg.naming.as_ref().map(naming_to_wire).unwrap_or_default(),
         naming_revision: meta::revision(&cfg.naming),
+        keeping: cfg.keeping.as_ref().map(super::keeping::to_wire),
+        keeping_revision: meta::revision(&cfg.keeping),
     }
 }
 

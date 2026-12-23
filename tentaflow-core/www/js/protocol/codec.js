@@ -11844,6 +11844,14 @@ export const encode = {
   s3BucketNamingSetRequest(correlationId, payload = {}, sequence = 1) {
     return s3Frame(requests.encodeS3BucketNamingSetRequest, payload, correlationId, sequence);
   },
+  // wire: S3Body::BucketKeepingGetRequest
+  s3BucketKeepingGetRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeS3BucketKeepingGetRequest, payload, correlationId, sequence);
+  },
+  // wire: S3Body::BucketKeepingSetRequest
+  s3BucketKeepingSetRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeS3BucketKeepingSetRequest, payload, correlationId, sequence);
+  },
   // wire: S3Body::TransferListRequest
   s3TransferListRequest(correlationId, payload = {}, sequence = 1) {
     return s3Frame(requests.encodeS3TransferListRequest, payload, correlationId, sequence);

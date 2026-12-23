@@ -17,6 +17,7 @@ use crate::policy::StoredPolicy;
 use crate::store::cors::CorsConfig;
 use crate::store::events::{EventsConfig, Origin, Via};
 use crate::store::fields::{self, Field};
+use crate::store::keeping::{self, Keeping, Moving, Progress};
 use crate::store::lifecycle::{started_by, LifecycleConfig, LifecycleRule};
 use crate::store::lock::{
     lock_from_columns, BucketConfig, DefaultRetention, LockMode, LockRequest, Retention, Tags,
@@ -70,6 +71,8 @@ pub enum ConfigChange {
     Transfer(Option<TransferRules>),
     /// How the files are named (validated by the caller).
     Naming(Option<NameRules>),
+    /// How long the files stay (validated by the caller).
+    Keeping(Option<Keeping>),
 }
 
 /// What a settings change is for. The writer checks it in the transaction
@@ -206,6 +209,12 @@ pub(super) enum Op {
         seq: i64,
         sha256: String,
     },
+    Moved {
+        key: String,
+        seq: i64,
+        moving: Moving,
+    },
+    KeepingRan(Progress),
     /// Begins to write down what changes, for the one who holds the token.
     /// Changes written down before are dropped.
     Follow(String),
@@ -653,6 +662,7 @@ fn apply(tx: &Transaction<'_>, op: Op, seq: &mut i64) -> Result<OpResult> {
                 "UPDATE versions SET tags = ?3 WHERE key = ?1 AND seq = ?2",
                 params![key, s, blob],
             )?;
+            keeping::described_anew(tx, &key, s)?;
             touch(&key, s);
             Ok(OpResult::Version(vid))
         }
@@ -667,14 +677,23 @@ fn apply(tx: &Transaction<'_>, op: Op, seq: &mut i64) -> Result<OpResult> {
             if let Some(e) = &expects {
                 check_version(tx, &key, Some(s), e)?;
             }
-            let fields = load_config(tx)?.fields();
+            let fields = load_config(tx)?.settable();
             let old = user_meta(tx, &key, s)?;
             let new = fields::describe(&fields, &old, &set)?;
             tx.execute(
-                "UPDATE versions SET user_meta = ?3 WHERE key = ?1 AND seq = ?2",
-                params![key, s, (!new.is_empty()).then(|| cbor_ser(&new))],
+                "UPDATE versions SET user_meta = ?3, keep_days = ?4 WHERE key = ?1 AND seq = ?2",
+                params![
+                    key,
+                    s,
+                    (!new.is_empty()).then(|| cbor_ser(&new)),
+                    keeping::own_term(&new).map(u32::from)
+                ],
             )?;
             let changed = fields::changed(&fields, &old, &new);
+            // How long the original stays is not part of its copy.
+            if changed.iter().any(|(name, ..)| name != keeping::KEEP_DAYS) {
+                keeping::described_anew(tx, &key, s)?;
+            }
             write_described(tx, &key, &vid, None, actor.as_deref(), changed, now)?;
             touch(&key, s);
             Ok(OpResult::Version(vid))
@@ -735,6 +754,14 @@ fn apply(tx: &Transaction<'_>, op: Op, seq: &mut i64) -> Result<OpResult> {
             if said > 0 {
                 touch(&key, seq);
             }
+            Ok(OpResult::Done)
+        }
+        Op::Moved { key, seq, moving } => {
+            keeping::write_moving(tx, &key, seq, &moving, now)?;
+            Ok(OpResult::Done)
+        }
+        Op::KeepingRan(progress) => {
+            keeping::write_progress(tx, &progress)?;
             Ok(OpResult::Done)
         }
         Op::Follow(token) => {
@@ -1008,6 +1035,7 @@ fn check_config(tx: &Transaction<'_>, change: &ConfigChange, cond: &ConfigCond) 
                     ConfigChange::Fields(_) => super::revision(&cfg.fields),
                     ConfigChange::Transfer(_) => super::revision(&cfg.transfer),
                     ConfigChange::Naming(_) => super::revision(&cfg.naming),
+                    ConfigChange::Keeping(_) => super::revision(&cfg.keeping),
                     _ => return Err(Error::Internal("a revision of a part that has none".into())),
                 }
         }
@@ -1387,9 +1415,9 @@ fn insert_version(
          data_id, segments, content_type, content_encoding, content_disposition, content_language, cache_control, \
          expires, user_meta, storage_class, checksum_alg, checksum_type, checksum_value, part_checksums, \
          lock_mode, lock_until_ms, legal_hold, tags, sse_mode, sse_wrapped_dek, sse_kek_id, sse_c_key_hmac, \
-         sse_parts, written_by, object_id, kind, packing, doubt, sha256, source_id) \
+         sse_parts, written_by, object_id, kind, packing, doubt, sha256, source_id, keep_days) \
          VALUES (?1, ?2, ?3, 0, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, \
-         ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35, ?36, ?37)",
+         ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35, ?36, ?37, ?38)",
     )?
     .execute(params![
         rec.key,
@@ -1429,6 +1457,7 @@ fn insert_version(
         doubt,
         rec.sha256,
         transfer::source_id(&rec.meta),
+        keeping::own_term(&m.user_meta).map(u32::from),
     ])?;
     tx.prepare_cached(
         "UPDATE stats SET versions = versions + 1, version_bytes = version_bytes + ?1 WHERE id = 1",
@@ -1449,6 +1478,7 @@ fn remove_version(tx: &Transaction<'_>, key: &str, seq: i64) -> Result<(Option<D
         "DELETE FROM versions WHERE key = ?1 AND seq = ?2",
         params![key, seq],
     )?;
+    keeping::forget_moving(tx, key, seq)?;
     touch(key, seq);
     tx.prepare_cached(
         "UPDATE stats SET versions = versions - 1, version_bytes = version_bytes - ?1 WHERE id = 1",
@@ -1652,7 +1682,7 @@ fn put(
     let before = current_meta(tx, &rec.key)?;
     let described = before
         .as_ref()
-        .map(|(_, old)| fields::changed(&cfg.fields(), old, &rec.meta.user_meta));
+        .map(|(_, old)| fields::changed(&cfg.settable(), old, &rec.meta.user_meta));
     let replaced = match cfg.versioning {
         Versioning::Enabled => None,
         Versioning::Off | Versioning::Suspended => remove_null(tx, &rec.key, false, now)?.data,
@@ -1898,7 +1928,8 @@ fn lifecycle(
                 return Ok(None);
             };
             let size = size.max(0) as u64;
-            let due = rule.current_due(lm).is_some_and(|d| d <= at);
+            let due =
+                rule.current_due(lm).is_some_and(|d| d <= at) && load_config(tx)?.keeping.is_none();
             if !latest || marker || !due || !rule.matches(&key, &tags_of(tags), size) {
                 return Ok(None);
             }
@@ -2014,6 +2045,12 @@ fn store_config(tx: &Transaction<'_>, cfg: &BucketConfig) -> Result<()> {
         .map(serde_json::to_string)
         .transpose()
         .map_err(ser)?;
+    let keeping = cfg
+        .keeping
+        .as_ref()
+        .map(serde_json::to_string)
+        .transpose()
+        .map_err(ser)?;
     let principals = cfg
         .policy
         .as_ref()
@@ -2023,7 +2060,8 @@ fn store_config(tx: &Transaction<'_>, cfg: &BucketConfig) -> Result<()> {
     tx.execute(
         "UPDATE bucket_config SET versioning = ?1, object_lock = ?2, default_retention = ?3, tags = ?4, \
          lifecycle = ?5, cors = ?6, events = ?7, encryption = ?8, policy = ?9, public_access_block = ?10, \
-         policy_principals = ?11, fields = ?12, transfer = ?13, naming = ?14 WHERE id = 1",
+         policy_principals = ?11, fields = ?12, transfer = ?13, naming = ?14, keeping = ?15 \
+         WHERE id = 1",
         params![
             cfg.versioning.as_str(),
             cfg.object_lock as i64,
@@ -2038,7 +2076,8 @@ fn store_config(tx: &Transaction<'_>, cfg: &BucketConfig) -> Result<()> {
             principals,
             fields,
             transfer,
-            naming
+            naming,
+            keeping
         ],
     )?;
     Ok(())
@@ -2103,6 +2142,7 @@ fn set_config(tx: &Transaction<'_>, change: ConfigChange) -> Result<BucketConfig
         ConfigChange::PublicAccessBlock(p) => cfg.public_access_block = p,
         ConfigChange::Fields(f) => cfg.fields = f,
         ConfigChange::Naming(n) => cfg.naming = n,
+        ConfigChange::Keeping(k) => cfg.keeping = k,
         ConfigChange::Transfer(t) => {
             cfg.transfer = t;
             // Only this rule looks a file up by its content.

@@ -49,7 +49,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   których obowiązkowych danych w nich brakuje. W nowej regule celu i przy zadaniu
   można wskazać tylko aktywną i uzupełnioną czynność; dotychczasowe odwołania
   zostają.
-- Baza każdego bucketu S3 przechodzi do schematu v14, gdy uruchomiona instancja
+- Baza każdego bucketu S3 przechodzi do schematu v16, gdy uruchomiona instancja
   pierwszy raz otworzy wolumen. Starsza wersja TentaFlow już jej nie otworzy,
   więc przed aktualizacją zrób migawkę wolumenu. Rodzaj plików, które już są
   w bucketach, ustala się potem w tle. Do końca tej pracy szukanie może je
@@ -238,6 +238,16 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   dostają ją po naciśnięciu „Policz” w ustawieniach bucketu.
 - Pliki wysyłane z konsoli mają sumę SHA-256 przy każdej części, więc magazyn
   odrzuca to, co zmieniło się po drodze, a konsola wysyła ten kawałek jeszcze raz.
+- „Buckety dla jednostek” zakładają jednym przyciskiem osobne buckety na obrazy
+  i opisy każdej jednostki oraz dwa wspólne: na dane projektów i dane do przekazania
+  dalej. Grupa jednostki widzi tylko swoje (`docs/S3_JEDNOSTKI_I_NAZWY.md`).
+- W ustawieniach bucketu S3 można ustalić, z czego składa się nazwa pliku, na
+  przykład projekt, rodzaj badania i okolica ciała. Plik nazwany inaczej jest
+  odrzucany z przykładem dobrej nazwy, a konsola pozwala wybrać części z list.
+- „Czas przechowywania” w ustawieniach bucketu S3: 30, 60, 90 dni albo bez terminu,
+  z innym czasem dla wybranych rodzajów plików i dla pojedynczego pliku. Po tym czasie
+  plik trafia do archiwum, także na innym serwerze. Liczy się dopiero kopia
+  przeczytana z powrotem i zgodna z oryginałem (`docs/S3_CZAS_PRZECHOWYWANIA.md`).
 - Wartości `x-amz-meta-*` z polskimi literami konsola pokazuje normalnie. Wcześniej
   pokazywała je w postaci zakodowanej (`=?UTF-8?...`).
 - Pliki o tej samej nazwie można odróżnić w Katalogu danych, na karcie zasobu,

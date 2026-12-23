@@ -6,7 +6,7 @@ import { btn, cancelBtn, check, common, esc, hint, input, mark, meetingBox, note
 
 const PARTS_MAX = 8;
 const rowHtml = (part, i) => `<div class="s3p-pair is-names" data-part="${i}">${input('label', i ? '' : T('names.part'), part.label, { aria: T('names.part'), maxlength: 60 })}
-  <div class="field">${i ? '' : `<label>${esc(T('names.values'))}</label>`}<tf-tag-input data-role="values" dedupe aria-label="${esc(T('names.values'))}" placeholder="${esc(T('names.anything'))}"></tf-tag-input></div>
+  <div class="field">${i ? '' : `<label>${esc(T('names.values'))}</label>`}<tf-tag-input data-role="values" dedupe aria-label="${esc(T('names.values'))}"></tf-tag-input></div>
   ${btn('', { act: 'drop', icon: 'trash', variant: 'ghost', aria: T('names.drop_what', { name: part.label }), title: T('names.drop') })}</div>`;
 
 /**
@@ -23,6 +23,8 @@ export function openNames({ subtitle, naming, kind, everywhere, save }) {
   const asked = (w) => ({ enabled: w.role('on').checked, parts });
 
   function showGood(w) {
+    // Beside the values that are allowed "anything" would say the opposite.
+    parts.forEach((p, i) => at(w, i, 'values').setAttribute('placeholder', p.values.length ? '' : T('names.anything')));
     w.role('good').innerHTML = parts.length ? note(`${esc(T('names.good'))} <b class="s3p-long">${esc(goodName(parts))}</b><br>${esc(T('names.refused'))} ${esc(T('names.stay'))}`) : '';
   }
   function draw(w) {

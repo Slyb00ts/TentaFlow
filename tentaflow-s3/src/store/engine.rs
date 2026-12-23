@@ -1778,6 +1778,9 @@ impl Engine {
         last_modified_ms: i64,
     ) -> Option<(i64, String)> {
         let cfg = h.settings().await.ok()?;
+        if cfg.keeping.is_some() {
+            return None;
+        }
         let lc = cfg.lifecycle.as_ref()?;
         lc.expiration_of(key, tags, size, last_modified_ms)
             .map(|(d, id)| (d, id.to_string()))
@@ -1792,9 +1795,19 @@ impl Engine {
     pub async fn apply_lifecycle(&self, bucket: &str, now: i64) -> Result<LifecycleReport> {
         let h = self.bucket(bucket).await?;
         let mut report = LifecycleReport::default();
-        let Some(lc) = h.settings().await?.lifecycle.clone() else {
+        let settings = h.settings().await?;
+        let Some(mut lc) = settings.lifecycle.clone() else {
             return Ok(report);
         };
+        if settings.keeping.is_some() {
+            // How long the current files stay is set apart from the rules.
+            for rule in &mut lc.rules {
+                rule.expiration = rule
+                    .expiration
+                    .take()
+                    .filter(|e| e.expired_object_delete_marker.is_some());
+            }
+        }
         let res = self.lifecycle_pass(&h, &lc, now, &mut report).await;
         if !report.is_empty() {
             let ev = AuditEvent {
@@ -2294,6 +2307,7 @@ impl Engine {
         let bucket = h.record.name.as_str();
         let settings = h.settings().await?;
         settings.check_name(key)?;
+        settings.check_meta(&p.meta)?;
         let rules = settings.transfer();
         let source = rules.source(&p.meta)?;
         let claimed = source.sha256.is_some() || p.content_md5.is_some() || p.checksum.is_claimed();
@@ -2561,7 +2575,7 @@ impl Engine {
             after = seq;
             // A stopped engine gives the volume away.
             let _work = self.work()?;
-            match self.sum_in_background(&h, &key, seq).await {
+            match self.sum_in_background(&h, &key, seq, false).await {
                 Ok(Some(sum)) => h.db.summed(key, seq, sum).await?,
                 Ok(None) => {}
                 Err(Error::Stopped) => return Err(Error::Stopped),
@@ -2574,12 +2588,44 @@ impl Engine {
         Ok(())
     }
 
+    /// Steps back for the requests after a read of its own that began then: one
+    /// block is always on the way already, so this never waits for them, it only
+    /// leaves them most of the disk. `own`: so many of the counted bodies belong
+    /// to the reader itself.
+    pub(crate) async fn give_way(&self, began: std::time::Instant, own: usize) -> Result<()> {
+        if self.works.closed() {
+            return Err(Error::Stopped);
+        }
+        if Arc::strong_count(&self.bodies) > 1 + own {
+            tokio::time::sleep(began.elapsed() * 4).await;
+        }
+        Ok(())
+    }
+
+    /// The SHA-256 of a version, computed now when it is not known.
+    pub(crate) async fn sum_of(
+        &self,
+        h: &Arc<BucketHandle>,
+        rec: &ObjectRecord,
+    ) -> Result<Option<String>> {
+        if rec.sha256.is_some() {
+            return Ok(rec.sha256.clone());
+        }
+        let sum = self.sum_in_background(h, &rec.key, rec.seq, true).await?;
+        if let Some(sum) = &sum {
+            h.db.summed(rec.key.clone(), rec.seq, sum.clone()).await?;
+        }
+        Ok(sum)
+    }
+
     /// `None`: the version is gone, or nobody wants its checksum any more.
+    /// `anyway`: somebody does.
     async fn sum_in_background(
         &self,
         h: &Arc<BucketHandle>,
         key: &str,
         seq: i64,
+        anyway: bool,
     ) -> Result<Option<String>> {
         /// So many blocks between two looks whether it is still wanted.
         const LOOKS_EVERY: u64 = 256;
@@ -2601,18 +2647,11 @@ impl Engine {
                 return Ok(Some(hex::encode(sha2::Digest::finalize(sum))));
             };
             sha2::Digest::update(&mut sum, &block?);
-            if self.works.closed() {
-                return Err(Error::Stopped);
-            }
             blocks += 1;
-            if blocks % LOOKS_EVERY == 0 && h.db.read(transfer::sums_from).await? > seq {
+            if !anyway && blocks % LOOKS_EVERY == 0 && h.db.read(transfer::sums_from).await? > seq {
                 return Ok(None);
             }
-            // One block is always on the way already, so this never waits for
-            // the requests, it only leaves them most of the disk.
-            if Arc::strong_count(&self.bodies) > 1 {
-                tokio::time::sleep(began.elapsed() * 4).await;
-            }
+            self.give_way(began, 0).await?;
         }
     }
 
@@ -2759,7 +2798,7 @@ impl Engine {
     }
 
     /// The key to read a version with; `None` for one stored in plain.
-    pub(super) async fn read_key(
+    pub(crate) async fn read_key(
         &self,
         bucket_id: &str,
         rec: &ObjectRecord,
@@ -2945,7 +2984,7 @@ impl Engine {
 
     /// Read stream over `start..end` of a version; its data is not unlinked
     /// by a concurrent overwrite or delete until the stream is dropped.
-    pub(super) fn read_stream(
+    pub(crate) fn read_stream(
         &self,
         bucket_id: &str,
         rec: &ObjectRecord,
@@ -3289,6 +3328,7 @@ impl Engine {
             ConfigChange::Cors(Some(c)) => c.validate()?,
             ConfigChange::Fields(Some(f)) => super::fields::validate(f)?,
             ConfigChange::Naming(Some(n)) => n.validate()?,
+            ConfigChange::Keeping(Some(k)) => k.validate(bucket)?,
             _ => {}
         }
         let h = self.bucket(bucket).await?;
@@ -3591,6 +3631,7 @@ impl Engine {
         let h = self.bucket(bucket).await?;
         let settings = h.settings().await?;
         settings.check_name(key)?;
+        settings.check_meta(&meta)?;
         let rules = settings.transfer();
         let source = rules.source(&meta)?;
         let sent = Sent::new(key, None, Some(&meta), actor);
@@ -4193,6 +4234,7 @@ impl Engine {
             )
             .await?;
         let meta = p.replace_meta.unwrap_or_else(|| src.meta.clone());
+        dh.settings().await?.check_meta(&meta)?;
         sent.size = Some(src.size);
         sent.source_id = transfer::source_id(&meta).map(str::to_string);
         let mut source = Source::default();

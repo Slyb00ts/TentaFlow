@@ -91,6 +91,7 @@ use crate::s3::{self as app, keys, PACKAGE_ID};
 mod hosts;
 #[cfg(test)]
 mod hosts_tests;
+mod keeping;
 #[cfg(test)]
 mod keys_tests;
 #[cfg(test)]
@@ -2850,6 +2851,16 @@ fn home_request(payload: &S3Payload) -> Option<(&str, &str)> {
             bucket,
             ..
         }
+        | P::BucketKeepingGetRequest {
+            instance_id,
+            bucket,
+            ..
+        }
+        | P::BucketKeepingSetRequest {
+            instance_id,
+            bucket,
+            ..
+        }
         | P::TransferListRequest {
             instance_id,
             bucket,
@@ -2936,6 +2947,8 @@ fn require_home_request(ctx: &HandlerContext, payload: &S3Payload) -> Result<(),
         | P::BucketFieldsSetRequest { .. }
         | P::BucketTransferSetRequest { .. }
         | P::BucketNamingSetRequest { .. }
+        | P::BucketKeepingGetRequest { .. }
+        | P::BucketKeepingSetRequest { .. }
         | P::TransferListRequest { .. }
         | P::BucketSumsRequest { .. }
         | P::BucketAccessGetRequest { .. }
@@ -3253,6 +3266,8 @@ fn request_scope(payload: &S3Payload) -> RequestScope<'_> {
         | P::BucketFieldsSetRequest { instance_id, .. }
         | P::BucketTransferSetRequest { instance_id, .. }
         | P::BucketNamingSetRequest { instance_id, .. }
+        | P::BucketKeepingGetRequest { instance_id, .. }
+        | P::BucketKeepingSetRequest { instance_id, .. }
         | P::TransferListRequest { instance_id, .. }
         | P::BucketSumsRequest { instance_id, .. }
         | P::BucketRightsRequest { instance_id, .. }
@@ -3341,6 +3356,8 @@ fn request_scope(payload: &S3Payload) -> RequestScope<'_> {
         | P::BucketFieldsSetResponse { .. }
         | P::BucketTransferSetResponse { .. }
         | P::BucketNamingSetResponse { .. }
+        | P::BucketKeepingGetResponse { .. }
+        | P::BucketKeepingSetResponse { .. }
         | P::TransferListResponse { .. }
         | P::BucketSumsResponse { .. }
         | P::BucketRightsResponse { .. }
@@ -3847,6 +3864,28 @@ fn serve(ctx: &HandlerContext, payload: &S3Payload) -> Result<MessageBody, Proto
             naming,
             revision,
         } => settings::naming_set(ctx, instance_id, bucket, naming, revision.as_deref())?,
+        P::BucketKeepingGetRequest {
+            instance_id,
+            bucket,
+            count,
+        } => keeping::get(ctx, instance_id, bucket, *count)?,
+        P::BucketKeepingSetRequest {
+            instance_id,
+            bucket,
+            keeping,
+            understood,
+            revision,
+        } => {
+            let seen = revision.as_deref();
+            keeping::set(
+                ctx,
+                instance_id,
+                bucket,
+                keeping.as_ref(),
+                *understood,
+                seen,
+            )?
+        }
         P::TransferListRequest {
             instance_id,
             bucket,
@@ -4014,6 +4053,8 @@ fn serve(ctx: &HandlerContext, payload: &S3Payload) -> Result<MessageBody, Proto
         | P::BucketFieldsSetResponse { .. }
         | P::BucketTransferSetResponse { .. }
         | P::BucketNamingSetResponse { .. }
+        | P::BucketKeepingGetResponse { .. }
+        | P::BucketKeepingSetResponse { .. }
         | P::TransferListResponse { .. }
         | P::BucketSumsResponse { .. }
         | P::BucketRightsResponse { .. }
@@ -4261,6 +4302,14 @@ s3_handler_entry!(
 s3_handler_entry!(
     "S3BucketNamingSetRequest",
     "tentaflow_ws_handler_s3_bucket_naming_set"
+);
+s3_handler_entry!(
+    "S3BucketKeepingGetRequest",
+    "tentaflow_ws_handler_s3_bucket_keeping_get"
+);
+s3_handler_entry!(
+    "S3BucketKeepingSetRequest",
+    "tentaflow_ws_handler_s3_bucket_keeping_set"
 );
 s3_handler_entry!(
     "S3TransferListRequest",
