@@ -29,8 +29,10 @@ const sum = (value) => [...JSON.stringify(value)].reduce((a, c) => (a * 31 + c.c
 
 export const person = (id, name, login) => ({ userId: id, displayName: name, username: login, isActive: true });
 
+/** The fields a bucket begins with. */
+const USUAL = ['analysis-type', 'material-source', 'platform', 'operator'].map((name) => ({ name, label: null, holds: 'text', options: [] }));
 /** What a node proposes to keep files with. */
-const PROPOSED = { volumePath: '/srv/tentaflow-s3', bind: '0.0.0.0:9000', plainBind: null, region: 'us-east-1', tlsCertPath: null, tlsKeyPath: null, publicUrl: null, enabled: true };
+const PROPOSED = { volumePath: '/srv/tentaflow-s3', bind: '0.0.0.0:9000', plainBind: null, region: 'us-east-1', tlsCertPath: null, tlsKeyPath: null, publicUrl: null, enabled: true, indexDb: null };
 
 /**
  * `admin`: an administrator of the store; `directory`: also of the platform, who may read people and groups;
@@ -47,6 +49,7 @@ export function createStore({ admin = true, directory = true, users = [], groups
   const links = [];
   /** Nodes that wait for the keys of the store, and for how many readings of the list yet. */
   let starting = [];
+  const described = [];
   /** Deletions that go on after their first answer. */
   const works = new Map();
   let clock = Date.now() - 3_600_000;
@@ -59,12 +62,12 @@ export function createStore({ admin = true, directory = true, users = [], groups
     const all = versionsOf(b, key);
     const last = all.find((x) => !x.marker);
     return {
-      key, versionId: v.versionId, etag: v.etag || '', size: v.size || last?.size || 0, modifiedAtMs: v.at, latest: all[0] === v, byName: v.by, removedAtMs: null,
+      kind: v.kind || null, key, versionId: v.versionId, etag: v.etag || '', size: v.size || last?.size || 0, modifiedAtMs: v.at, latest: all[0] === v, byName: v.by, removedAtMs: null,
       protection: { known: true, untilMs: v.until ?? null, mode: v.until ? 'GOVERNANCE' : null, legalHold: v.hold === true },
       deleted: v.marker ? { byName: v.by, lastVersionId: last?.versionId || null, restorableUntilMs: null } : null,
     };
   };
-  const revised = (b) => ({ ...structuredClone(b.config), cleanupRevision: sum(b.config.cleanup), tagsRevision: sum(b.config.tags), corsRevision: sum(b.config.cors) });
+  const revised = (b) => ({ ...structuredClone(b.config), cleanupRevision: sum(b.config.cleanup), tagsRevision: sum(b.config.tags), corsRevision: sum(b.config.cors), fieldsRevision: sum(b.config.fields) });
   const accessOf = (b) => ({ ...structuredClone(b.access), revision: sum([b.access.grants, b.access.policy]) });
   const infoOf = (b) => ({ name: b.name, homeNode: b.node, bytes: 10, quota: { bytes: 1000, objects: null }, projectId: '', ownerName: 'Anna', template: 'other', versioning: b.config.versioning, objectLock: b.config.objectLock, used: { bytes: 10 * [...b.files.values()].flat().length, objects: [...b.files.values()].flat().length }, objects: [...b.files.values()].filter(([top]) => !top.marker).length, unreadable: b.broken });
   const mustBe = (asked, is, code) => { if (asked != null && asked !== is) throw refuse(code); };
@@ -97,7 +100,7 @@ export function createStore({ admin = true, directory = true, users = [], groups
     s3HostListRequest: () => { if (!admin) throw refuse('not_administrator'); starting = starting.filter((s) => { if (s.left > 0) { s.left -= 1; return true; } Object.assign(s.host, { running: true, problem: null }); return false; }); return { hosts: hosts.map(listed), candidates, manage: directory }; },
     s3NodeCheckRequest({ settings }, { targetNodeId }) {
       const checked = settings || hosts.find((h) => h.nodeId === targetNodeId)?.settings || PROPOSED;
-      return { nodeId: targetNodeId, settings: checked, folderExists: false, freeBytes: 6 * 1024 ** 4, totalBytes: 7 * 1024 ** 4, problem: store.wrongWith(checked, targetNodeId) };
+      return { nodeId: targetNodeId, settings: checked, indexDbs: store.indexDbs, folderExists: false, freeBytes: 6 * 1024 ** 4, totalBytes: 7 * 1024 ** 4, problem: store.wrongWith(checked, targetNodeId) };
     },
     s3NodeSettingsSetRequest({ settings }, { targetNodeId }) {
       const wrong = store.wrongWith(settings, targetNodeId);
@@ -161,6 +164,12 @@ export function createStore({ admin = true, directory = true, users = [], groups
       b.config.cors = structuredClone(rules);
       return { bucket, config: revised(b) };
     },
+    s3BucketFieldsSetRequest({ bucket, fields, revision }) {
+      const b = bucketOf(bucket);
+      mustBe(revision, revised(b).fieldsRevision, 'fields_changed');
+      b.config.fields = structuredClone(fields);
+      return { bucket, config: revised(b) };
+    },
     s3SubjectFindRequest: ({ text }) => {
       if (text.length < 2) throw refuse('invalid', { field: 'name' });
       const all = [...users.map((u) => ({ subjectType: 'user', subjectId: u.userId, name: u.displayName, login: u.username, members: null, arn: `arn:aws:iam::${ORG}:user/${u.username}` })),
@@ -188,7 +197,7 @@ export function createStore({ admin = true, directory = true, users = [], groups
       if (b.currentOnly && v !== all[0]) throw refuse('access_denied');
       // Of a deleted file only its versions are left, for whoever may list them.
       if (v.marker && b.versionsHidden) throw refuse('object_deleted');
-      return { object: { entry: entryOf(b, key, v), contentType: 'text/plain', tags: structuredClone(v.tags), metadata: [], checksumHex: '', encryption: null, expiresAtMs: null,
+      return { object: { entry: entryOf(b, key, v), contentType: 'text/plain', tags: structuredClone(v.tags), metadata: Object.entries(v.meta || {}).map(([name, value]) => ({ name, value })), fields: structuredClone(b.config.fields), sha256: v.sha256 || null, checksumHex: '', encryption: null, expiresAtMs: null,
         catalogue: v.marker ? null : { bucketId: `id-${bucket}`, nativeId: `${v.object}/${key}`, sourceVersion: v.write } } };
     },
     s3ObjectOpenableRequest({ bucketId, key, sourceVersions }) {
@@ -242,6 +251,27 @@ export function createStore({ admin = true, directory = true, users = [], groups
       v.tags = structuredClone(tags);
       return {};
     },
+    s3ObjectDescribeRequest({ bucket, key, versionId, expectedEtag, set }) {
+      const v = versionsOf(bucketOf(bucket), key).find((x) => x.versionId === versionId);
+      if (!v) throw refuse('no_such_version');
+      mustBe(expectedEtag, v.etag, 'object_changed');
+      describe(v, key, set, 'Anna');
+      return { bucket, key, versionId };
+    },
+    s3ObjectDescribedRequest: ({ key }) => ({ changes: described.filter((c) => c.key === key).reverse() }),
+    /** Every condition the screen can ask for, the newest first, `limit` at a time; `after` is where the answer before ended. */
+    s3ObjectSearchRequest({ query, limit, after }) {
+      const within = (value, wanted) => (wanted.endsWith('*') ? value.toLowerCase().startsWith(wanted.slice(0, -1).toLowerCase()) : value.toLowerCase() === wanted.toLowerCase());
+      const may = [...buckets.values()].filter((b) => (!query.bucket || b.name === query.bucket) && b.rights.read.allowed);
+      const found = may.flatMap((b) => [...b.files].flatMap(([key, all]) => all.filter((v, i) => !v.marker && (query.versions || !i)
+        && (!query.name || key.toLowerCase().includes(query.name.toLowerCase())) && (!query.kind || v.kind?.kind === query.kind)
+        && (query.fromMs == null || v.at >= query.fromMs) && (query.toMs == null || v.at < query.toMs) && (query.minSize == null || v.size >= query.minSize) && (query.maxSize == null || v.size <= query.maxSize)
+        && query.fields.every((f) => within(v.meta?.[f.name] || '', f.value)))
+        .map((v) => ({ bucket: b.name, key, versionId: v.versionId, latest: all[0] === v, size: v.size, modifiedAtMs: v.at, kind: v.kind || null, metadata: Object.entries(v.meta || {}).map(([name, value]) => ({ name, value })) })))).sort((a, b) => b.modifiedAtMs - a.modifiedAtMs);
+      const from = Number(after || 0);
+      const fields = [...new Map(may.flatMap((b) => b.config.fields).map((f) => [f.name, f])).values()];
+      return { files: found.slice(from, from + limit), next: found.length > from + limit ? String(from + limit) : null, fields: structuredClone(fields), indexing: false, away: [], incomplete: false, ...store.searchSays };
+    },
     s3KeyListRequest: () => ({ keys: structuredClone(keys) }),
     s3KeyRightsRequest: ({ accessKeyIds }) => ({ keys: accessKeyIds.map((id) => ({ accessKeyId: id, buckets: keys.find((k) => k.accessKeyId === id)?.can || [], lastUsedAtMs: null })), away: [], incomplete: false }),
     s3KeyCreateRequest: ({ spec }) => ({ key: { accessKeyId: 'TFNEWKEY0001', name: spec.name, kind: spec.kind, status: 'active', lastUsedAtMs: null }, secret: 'top-secret' }),
@@ -280,7 +310,19 @@ export function createStore({ admin = true, directory = true, users = [], groups
     version += 1;
     b.files.set(key, [{ versionId: `v${version}`, marker: true, at: tick(), by }, ...versionsOf(b, key)]);
   }
+  /** A change of the description of a version, as a program or the console makes it. */
+  function describe(v, key, set, by) {
+    v.meta ||= {};
+    for (const { name, value } of set) {
+      const old = v.meta[name] ?? null;
+      if (value == null) delete v.meta[name]; else v.meta[name] = value;
+      if (old !== value) described.push({ key, atMs: clock, by: 'user:u0', byName: by, versionId: v.versionId, name, old, new: value });
+    }
+    tick();
+  }
   const store = {
+    /** The databases a node offers for its list of files, and what a search says beside the files. */
+    indexDbs: [], searchSays: {}, describe,
     log, links, keys, hosts, put, mark, slowPurge: false,
     /** A further node starts by itself only after the list was read so many times. */
     slowStart: 0,
@@ -301,10 +343,10 @@ export function createStore({ admin = true, directory = true, users = [], groups
       sending.wait = new Promise((resolve) => { release = resolve; });
       return async () => { release(); await quiet(); };
     },
-    bucket(name, { versioning = 'off', cleanup = [], rights = {}, grants = [], names = [], broken = false, node = NODE } = {}) {
+    bucket(name, { versioning = 'off', cleanup = [], rights = {}, grants = [], names = [], broken = false, node = NODE, fields = USUAL } = {}) {
       const b = {
         name, broken, node, files: new Map(),
-        config: { versioning, objectLock: false, defaultRetention: null, cleanup, tags: [], systemTags: [], cors: [], complianceArchive: false },
+        config: { versioning, objectLock: false, defaultRetention: null, cleanup, tags: [], systemTags: [], cors: [], complianceArchive: false, fields: structuredClone(fields) },
         access: { owner: 'user:u0', ownerName: 'Anna', names, grants, policy: null },
         rights: { ...Object.fromEntries(RIGHTS.map((r) => [r, right(true)])), ...rights },
       };

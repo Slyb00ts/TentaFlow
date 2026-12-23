@@ -125,6 +125,10 @@ export function createApi(instanceId) {
     versions: (bucket, key, cursor = null) => ask('ObjectVersionList', { bucket, key, cursor, limit: 100 }),
     /** One version, or the current one; `sourceVersion` names it as the data catalogue does. */
     head: async (bucket, key, versionId = null, sourceVersion = null) => (await ask('ObjectHead', { bucket, key, versionId, sourceVersion })).object,
+    /** The files that meet `query` in every bucket this person may read, the newest first; `after` is the `next` of the answer before. */
+    find: (query, limit, after = null) => ask('ObjectSearch', { query, limit, after }, SLOW),
+    /** How the description of a file changed, the newest first. */
+    described: async (bucket, key) => (await ask('ObjectDescribed', { bucket, key })).changes,
     keys: async () => (await ask('KeyList')).keys,
     presign: async (bucket, key, fields) => ask('ObjectPresign', {
       bucket, key, operation: 'download', versionId: null, uploadId: null, partNumbers: [], contentType: null, downloadName: null, ttlSecs: 60, origin: null, ...fields,

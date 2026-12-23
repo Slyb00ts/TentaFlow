@@ -120,6 +120,12 @@ a.s3p-item:focus-visible { outline: 2px solid var(--tf-accent-2); outline-offset
 .s3p tf-radio-group, .s3-window tf-radio-group { display: flex; flex-direction: column; gap: 10px; }
 .s3p .tf-radio__hint, .s3-window .tf-radio__hint { font-size: 12px; }
 
+/* What is looked for. The fields a bucket is described with join the same columns. */
+.s3p-find { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 12px 14px; align-items: start; }
+.s3p-find > [data-role="fields"] { display: contents; }
+.s3p-find .tf-field, .s3p-find .tf-input-wrap { margin: 0; }
+.s3p-find + .s3p-bar { margin-top: 14px; }
+
 /* One file. */
 .s3p-lockline { display: inline-flex; align-items: center; gap: 7px; color: var(--tf-text); }
 .s3p-lockline .icon { width: 14px; height: 14px; color: var(--tf-warning); }
@@ -156,6 +162,10 @@ a.s3p-item:focus-visible { outline: 2px solid var(--tf-accent-2); outline-offset
 .s3-window .s3p-limit + .s3p-limit { padding-top: 14px; border-top: 1px solid var(--tf-border); }
 .s3-window .s3p-folder { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: end; }
 .s3-window .s3p-pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; gap: 8px; align-items: end; }
+.s3-window .s3p-field { display: flex; flex-direction: column; gap: 10px; }
+.s3-window .s3p-field + .s3p-field { padding-top: 14px; border-top: 1px solid var(--tf-border); }
+.s3-window [data-role="script"] .s3-tech { margin-top: 6px; }
+.s3-window [data-role="script"] code { max-height: 180px; overflow: auto; }
 .s3-window .s3p-wait { display: flex; align-items: center; gap: 11px; padding: 12px 14px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius-sm); font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
 .s3-window .s3p-wait .icon { width: 18px; height: 18px; flex-shrink: 0; color: var(--tf-text-3); }
 .s3-window .s3p-wait.is-ok { border-color: color-mix(in srgb, var(--tf-success) 50%, transparent); }

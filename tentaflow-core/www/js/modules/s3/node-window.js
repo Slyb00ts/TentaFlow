@@ -3,8 +3,8 @@
 import { T, fmtSize } from '/js/modules/s3/format.js';
 import { isJournal } from '/js/modules/s3/api.js';
 import { localError } from '/js/modules/s3/errors.js';
-import { fieldOf, isPort, problemText, splitBind, withFields } from '/js/modules/s3/node-model.js';
-import { btn, cancelBtn, disclosure, esc, hint, input, mark, openWindow, select, text } from '/js/modules/s3/ui.js';
+import { fieldOf, indexOf, indexValue, isPort, problemText, splitBind, withFields } from '/js/modules/s3/node-model.js';
+import { btn, cancelBtn, common, copyText, disclosure, esc, hint, input, mark, openWindow, select, text } from '/js/modules/s3/ui.js';
 
 const EVERYWHERE = '0.0.0.0';
 const HERE = '127.0.0.1';
@@ -14,7 +14,7 @@ const TYPING_MS = 600;
 const ASK_MS = 1000;
 const ASKS = 10;
 /** The fields a node looks at. */
-const FIELDS = ['folder', 'port', 'reach', 'address', 'cert', 'cert-key'];
+const FIELDS = ['folder', 'port', 'reach', 'address', 'cert', 'cert-key', 'index'];
 /** Most buckets the question before turning off names one by one. */
 const NAMED = 12;
 export const bucketsOf = (host) => (host.buckets || []).filter((name) => !isJournal(name)).sort((a, b) => a.localeCompare(b));
@@ -41,6 +41,8 @@ export function openNodeWindow(ctx, { nodes, host = null, first = false, onDone 
   let settings = null;
   let problem = null;
   let checking = true;
+  /** The databases the node may keep its list of files in. */
+  let databases = [];
   let asked = 0;
   let timer = null;
   /** What the fields held at the last look: leaving one unchanged asks nothing, or the button would go off under the click. */
@@ -50,8 +52,16 @@ export function openNodeWindow(ctx, { nodes, host = null, first = false, onDone 
 
   const typed = (w) => withFields(settings, {
     folder: w.role('folder').value, port: w.role('port').value, ip: w.role('reach').value,
-    address: w.role('address').value, cert: w.role('cert').value, key: w.role('cert-key').value,
+    address: w.role('address').value, cert: w.role('cert').value, key: w.role('cert-key').value, index: indexOf(w.role('index').value),
   });
+
+  /** A database whose tables its own administrator makes: the script waits here for them. */
+  function showIndex(w) {
+    const chosen = databases.find((d) => indexValue(d.db) === w.role('index').value);
+    const box = w.role('script');
+    box.hidden = !chosen?.script;
+    box.querySelector('code').textContent = chosen?.script || '';
+  }
 
   function fill(w) {
     const { ip, port } = splitBind(settings.bind);
@@ -62,6 +72,10 @@ export function openNodeWindow(ctx, { nodes, host = null, first = false, onDone 
     w.role('address').value = settings.publicUrl || '';
     w.role('cert').value = settings.tlsCertPath || '';
     w.role('cert-key').value = settings.tlsKeyPath || '';
+    const now = indexValue(settings.indexDb);
+    const missing = now && !databases.some((d) => indexValue(d.db) === now) ? [{ value: now, label: T('node.index_gone') }] : [];
+    w.role('index').setOptions([{ value: '', label: T('node.index_file') }, ...databases.map((d) => ({ value: indexValue(d.db), label: T('node.index_pg', { name: d.name, address: `${d.address}/${d.database}` }) })), ...missing], now);
+    showIndex(w);
   }
 
   /** The fields wait for the node to say what is in them. */
@@ -70,7 +84,7 @@ export function openNodeWindow(ctx, { nodes, host = null, first = false, onDone 
   /** What the node says of the folder, under its field; what is wrong elsewhere, at that field. */
   function show(w, answer) {
     const at = problem ? fieldOf(problem.code) : '';
-    for (const field of ['folder', 'port', 'reach', 'address', 'cert']) mark(w.role(field), problem && at === field ? problemText(problem) : '');
+    for (const field of ['folder', 'port', 'reach', 'address', 'cert', 'index']) mark(w.role(field), problem && at === field ? problemText(problem) : '');
     if (at && at !== 'folder') w.role('more').setAttribute('open', '');
     w.error(problem && !at ? problemText(problem) : null);
     w.role('again').hidden = !problem;
@@ -94,6 +108,7 @@ export function openNodeWindow(ctx, { nodes, host = null, first = false, onDone 
     if (answer) {
       settings = answer.settings;
       problem = answer.problem;
+      databases = answer.indexDbs || [];
       if (!wanted) { fill(w); looked = held(w); }
     }
     known(w);
@@ -125,7 +140,9 @@ export function openNodeWindow(ctx, { nodes, host = null, first = false, onDone 
       <div data-role="settings" hidden>${disclosure(T('common.more_settings'), `<div class="form-grid-2">${input('port', T('node.port'), '', { hint: T('node.port_hint') })}
           ${select('reach', T('node.reach'), [[EVERYWHERE, T('node.reach_all')], [HERE, T('node.reach_here')]], EVERYWHERE)}</div>
           ${input('address', T('node.address'), '', { placeholder: 'https://', hint: T('node.address_hint') })}
-          <div class="form-grid-2">${input('cert', T('node.cert'), '', { mono: true })}${input('cert-key', T('node.cert_key'), '', { mono: true })}</div>${hint(T('node.cert_hint'))}`, { role: 'more' })}</div>
+          <div class="form-grid-2">${input('cert', T('node.cert'), '', { mono: true })}${input('cert-key', T('node.cert_key'), '', { mono: true })}</div>${hint(T('node.cert_hint'))}
+          ${select('index', T('node.index'), [['', T('node.index_file')]], '', { hint: T('node.index_hint') })}
+          <div data-role="script" hidden>${hint(T('node.index_script'))}<div class="s3-tech"><code></code>${btn(common('copy'), { size: 'sm', variant: 'ghost', icon: 'copy', act: 'copy-script' })}</div></div>`, { role: 'more' })}</div>
       <div data-role="again" hidden>${btn(T('node.look_again'), { size: 'sm', icon: 'refresh', act: 'again' })}</div>`,
     footer: cancelBtn() + btn(T(host ? 'node.save' : 'node.turn_on'), { variant: 'primary', act: 'turn-on', main: true }),
     ready: () => Boolean(settings) && !checking && !problem,
@@ -141,10 +158,11 @@ export function openNodeWindow(ctx, { nodes, host = null, first = false, onDone 
           show(win, null);
           timer = setTimeout(() => lookAtTyped(win), TYPING_MS);
         });
-        fields.addEventListener('change', () => { if (settings && held(win) !== looked) lookAtTyped(win); });
+        fields.addEventListener('change', () => { showIndex(win); if (settings && held(win) !== looked) lookAtTyped(win); });
       }
     },
     on: {
+      'copy-script': (win) => copyText(win.role('script').querySelector('code').textContent),
       again(win) { if (settings) lookAtTyped(win); else look(win, null); },
       async 'turn-on'(win) {
         const answer = await ctx.api.nodeSet(nodeId, typed(win));

@@ -10,6 +10,7 @@ const { LOCAL_REASONS, REASONS, errorText, explain, localError, viewerIsAdmin, v
 const { GROUNDS } = await import('./rights.js');
 const { KINDS } = await import('./bucket-model.js');
 const { SECTIONS, TABS } = await import('./routes.js');
+const { DOUBTS, STANDARD } = await import('./describe-model.js');
 
 const LOCALES = ['pl', 'en', 'de', 'es', 'fr'];
 const bundles = Object.fromEntries(LOCALES.map((l) => [l, JSON.parse(readFileSync(join(WWW_ROOT, 'i18n', `${l}.json`), 'utf8')).s3]));
@@ -41,7 +42,8 @@ test('every text the screens ask for is there, and none is left that they do not
     level: ['read', 'write', 'full', 'deny', 'listing', 'rule'], action: ['read', 'write', 'admin'],
     key: ['folder_rw', 'folder_r'], rotate: ['after_day', 'after_week', 'after_now'], unsaved: ['rotated_day', 'rotated_week', 'rotated_now'],
     ground: [...GROUNDS, 'acl_group', 'acl_deny_group'], error: [...REASONS, ...LOCAL_REASONS, 'role_read', 'role_write', 'role_admin', 'role_keys'],
-    field: ['name', 'buckets', 'prefixes', 'source_ips', 'tags', 'origins', 'methods', 'rules', 'days', 'subject', 'grant', 'date', 'project', 'owner'],
+    field: ['name', 'buckets', 'prefixes', 'source_ips', 'tags', 'origins', 'methods', 'rules', 'days', 'subject', 'grant', 'date', 'project', 'owner', 'fields'],
+    what: DOUBTS, usual: STANDARD.map((n) => n.replace('-', '_')), describe: ['not_list', 'not_number', 'not_date'], fields: ['text', 'list', 'number', 'date'],
   };
   for (const [ns, names] of Object.entries(built)) {
     for (const n of names) {
@@ -56,7 +58,7 @@ test('every text the screens ask for is there, and none is left that they do not
 
 test('every refusal the server can give has its own words in every language', async () => {
   const rust = join(WWW_ROOT, '..', 'src');
-  const files = ['dispatch/s3.rs', 's3/console.rs', 's3/mod.rs', 's3/setup.rs', ...readdirSync(join(rust, 'dispatch/s3')).map((f) => `dispatch/s3/${f}`)].filter((f) => f.endsWith('.rs'));
+  const files = ['dispatch/s3.rs', 's3/console.rs', 's3/mod.rs', 's3/setup.rs', 's3/index/mod.rs', ...readdirSync(join(rust, 'dispatch/s3')).map((f) => `dispatch/s3/${f}`)].filter((f) => f.endsWith('.rs'));
   const codes = new Set(files.flatMap((f) => [...readFileSync(join(rust, f), 'utf8').matchAll(/\b(?:refuse|reason|refusal)\(\s*"([a-z_]+)"/g)].map((m) => m[1])));
   assert.ok(codes.size > 20, `found ${codes.size} codes in the server`);
   assert.deepEqual([...codes].filter((c) => !REASONS.includes(c) && !GROUNDS.includes(c)), []);

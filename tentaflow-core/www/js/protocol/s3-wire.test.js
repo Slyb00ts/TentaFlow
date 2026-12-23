@@ -35,7 +35,7 @@ const scope = { buckets: ['a'], prefixes: ['a/his/'], actions: ['read', 'write']
 
 const nodeSettings = {
   volumePath: '/srv/tentaflow-s3', bind: '0.0.0.0:9000', plainBind: null, region: 'us-east-1', tlsCertPath: null, tlsKeyPath: null, publicUrl: 'https://s3.example.org',
-  durability: 'strict', accessLogRetentionDays: 30, accessLogArchiveDays: 365, enabled: true,
+  durability: 'strict', accessLogRetentionDays: 30, accessLogArchiveDays: 365, enabled: true, indexDb: { instanceId: 'tentabus-00000001', orgId: 'org-1', bridgeId: 'b-1' },
 };
 
 const REQUESTS = {
@@ -76,6 +76,12 @@ const REQUESTS = {
   s3ObjectRetentionSetRequest: { ...file, versionId: null, mode: 'GOVERNANCE', untilMs: 1830000000000, confirm: null },
   s3ObjectLegalHoldSetRequest: { ...file, versionId: null, on: true, confirm: null },
   s3ObjectTagsSetRequest: { ...file, versionId: null, expectedEtag: 'e1', tags: [{ name: 'Modality', value: 'MR' }] },
+  s3ObjectSearchRequest: {
+    instanceId, limit: 50, after: 'AbC-_',
+    query: { name: 'próba', bucket: null, kind: 'vcf', fromMs: 1766444400000, toMs: null, minSize: 8 * 1024 ** 4, maxSize: null, fields: [{ name: 'platform', value: 'nova*' }], tags: [], versions: false },
+  },
+  s3ObjectDescribeRequest: { ...file, versionId: 'v1', expectedEtag: 'e1', set: [{ name: 'platform', value: 'NovaSeq X' }, { name: 'operator', value: null }] },
+  s3ObjectDescribedRequest: file,
   s3BucketRightsRequest: { ...inBucket, subjectType: 'me', subjectId: '' },
   s3SharedBucketListRequest: { instanceId },
   s3BucketConfigGetRequest: inBucket,
@@ -88,6 +94,7 @@ const REQUESTS = {
   },
   s3BucketCorsSetRequest: { ...inBucket, revision: 'r1', rules: [{ id: null, origins: ['https://ohif'], methods: ['GET'], allowedHeaders: ['*'], exposeHeaders: [], maxAgeSecs: null }] },
   s3BucketTagsSetRequest: { ...inBucket, revision: 'r1', tags: [{ name: 'system', value: 'pacs' }] },
+  s3BucketFieldsSetRequest: { ...inBucket, revision: 'r1', fields: [{ name: 'platform', label: null, holds: 'list', options: ['NovaSeq X'] }] },
   s3BucketAccessGetRequest: inBucket,
   s3BucketAccessSetRequest: { ...inBucket, revision: 'r1', grants: [{ subjectType: 'group', subjectId: 'g1', action: 'read', effect: 'allow' }], policy: null },
   s3SubjectFindRequest: { instanceId, text: 'an' },
