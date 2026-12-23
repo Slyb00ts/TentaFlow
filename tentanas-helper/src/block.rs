@@ -1964,14 +1964,15 @@ pub fn plan_iscsi(
             target: dev,
         });
         let group = group_of(&spec.port_groups, lun.group_id)?;
-        // NOT diffed, unlike every other attribute here: this one TAKES
-        // `tg_pt_gp_name=<name>` and SHOWS a multi-line description of the
-        // group, so the value written and the value read are not the same
-        // string and nothing can be compared. Rewriting it is harmless - LIO's
-        // store method re-points the LUN at a group it may already be in.
+        // NOT diffed, unlike every other attribute here: this one TAKES the
+        // bare name of a group of this backstore (anything else is ENODEV)
+        // and SHOWS a multi-line description of the group, so the value
+        // written and the value read are not the same string and nothing can
+        // be compared. Rewriting it is harmless - LIO's store method
+        // re-points the LUN at a group it may already be in.
         steps.push(ConfigfsStep::write(
             format!("{lun_dir}/alua_tg_pt_gp"),
-            format!("tg_pt_gp_name={}", group.lio_name()),
+            group.lio_name(),
         ));
     }
 
@@ -5075,6 +5076,9 @@ Address 127.0.0.1 TCP  StatSN: 0x3cded8e9\n";
         emulate_configfs();
         let out = execute_iscsi_apply(&node.0, &spec).expect("the first target of a node");
         assert_eq!(std::fs::read_to_string(tpg.join("enable")).expect("enable"), "1", "{out}");
+        // LIO looks the group up by exactly what is written here: anything but
+        // the bare name of a group the backstore has is ENODEV.
+        assert_eq!(std::fs::read_to_string(tpg.join("lun/lun_0/alua_tg_pt_gp")).expect("group"), "tentanas_gp1");
         remove_iscsi(&node.0, &spec.iqn).expect("removed");
         assert_eq!(child_dir_names(&node.0), ["core"], "the fabric directory goes with its last target");
         assert!(child_dir_names(&node.0.join("core")).is_empty(), "so does the backstore HBA");
