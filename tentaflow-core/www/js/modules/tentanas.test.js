@@ -295,6 +295,20 @@ test('the header, the Overview and the disk list say the same about a disk that 
   assert.deepEqual(tile(), [null, '0', 'ostrzeżeń', 'wszystkie dyski OK']);
 });
 
+test('"Problemy" counts and shows the disks the header counts, not those whose state cannot be read', async (t) => {
+  t.after(() => Screen.unmount());
+  const disks = [disk({ health: 'unknown' }), disk({ diskId: 'sn-2', name: 'sdb', serial: 'S-2', health: 'critical', healthReasons: [R('disk_missing')] })];
+  stubTransport({ ...fixtures, tentaNasDisksListRequest: { ...fixtures.tentaNasDisksListRequest, disks } });
+  const root = await mountScreen({ node: LOCAL });
+  // What the tile of the Overview does.
+  Screen.diskFilter = 'problems';
+  Screen.switchTab('disks');
+  await flush();
+  assert.equal(root.querySelector('#nas-head-disks').getAttribute('label'), 'Awaria: 1 dysk');
+  assert.equal(root.querySelector('#nas-disk-filters').filters.find((f) => f.id === 'problems').label, 'Problemy 1');
+  assert.deepEqual(root.querySelector('#nas-disk-table').rows.map((r) => r._disk.diskId), ['sn-2']);
+});
+
 // -----------------------------------------------------------------------------
 // The forced setup step (n16)
 //

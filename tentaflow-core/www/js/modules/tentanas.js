@@ -80,6 +80,9 @@ import { drawElasticDetail, elasticState, elasticProtection, elasticCapacity, ca
 const SMART_FEATURE_ID = 'smartmontools';
 const FEATURE_ABSENT = new Set(['missing_package', 'missing', 'missing_module']);
 
+/** The disks the header and the Overview count as failing or failed. */
+const faulty = (disks) => Object.values(diskFaults(disks)).flat();
+
 function sparklineSvg(points, cls = '', w = 90, h = 22) {
   const pts = (points || []).map(Number).filter((v) => Number.isFinite(v));
   if (pts.length < 2) return '<svg viewBox="0 0 90 22"></svg>';
@@ -2559,7 +2562,7 @@ const TentaNasScreen = {
       all: all.length,
       hdd: all.filter((d) => d.kind === 'hdd').length,
       flash: all.filter((d) => d.kind === 'ssd' || d.kind === 'nvme').length,
-      problems: all.filter((d) => d.health !== 'ok').length,
+      problems: faulty(all).length,
       free: all.filter((d) => d.role === 'free').length,
     };
     const chips = this.root.querySelector('#nas-disk-filters');
@@ -2587,10 +2590,11 @@ const TentaNasScreen = {
     this.paintDiskFilters();
     const q = this.diskQuery;
     const f = this.diskFilter;
+    const problems = faulty(this.disks || []);
     const list = (this.disks || []).filter((d) => {
       if (f === 'hdd' && d.kind !== 'hdd') return false;
       if (f === 'flash' && d.kind !== 'ssd' && d.kind !== 'nvme') return false;
-      if (f === 'problems' && d.health === 'ok') return false;
+      if (f === 'problems' && !problems.includes(d)) return false;
       if (f === 'free' && d.role !== 'free') return false;
       if (this.diskPool && this.diskPool !== 'all' && d.memberOf !== this.diskPool) return false;
       if (q && ![d.name, d.path, d.model, d.serial, d.wwn].some((s) => (s || '').toLowerCase().includes(q))) return false;
