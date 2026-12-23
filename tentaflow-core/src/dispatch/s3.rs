@@ -1142,10 +1142,16 @@ fn in_organization(
         "user" => crate::services::org::repo::get_user_role_in_org(db, subject_id, org_id)
             .map_err(|e| db_err(anyhow::anyhow!("{e}")))?
             .is_some(),
-        "group" => repository::list_org_groups(db, org_id)
-            .map_err(db_err)?
-            .iter()
-            .any(|g| g.id == subject_id),
+        "group" => {
+            let theirs = repository::list_org_groups(db, org_id).map_err(db_err)?;
+            // A group nobody is in yet is of no organization: it was made to be
+            // given rights first and filled later.
+            let empty = || -> anyhow::Result<bool> {
+                Ok(repository::get_group_by_id(db, subject_id)?.is_some()
+                    && repository::list_group_members(db, subject_id)?.is_empty())
+            };
+            theirs.iter().any(|g| g.id == subject_id) || empty().map_err(db_err)?
+        }
         _ => true,
     })
 }
@@ -2839,6 +2845,11 @@ fn home_request(payload: &S3Payload) -> Option<(&str, &str)> {
             bucket,
             ..
         }
+        | P::BucketNamingSetRequest {
+            instance_id,
+            bucket,
+            ..
+        }
         | P::TransferListRequest {
             instance_id,
             bucket,
@@ -2924,6 +2935,7 @@ fn require_home_request(ctx: &HandlerContext, payload: &S3Payload) -> Result<(),
         | P::BucketTagsSetRequest { .. }
         | P::BucketFieldsSetRequest { .. }
         | P::BucketTransferSetRequest { .. }
+        | P::BucketNamingSetRequest { .. }
         | P::TransferListRequest { .. }
         | P::BucketSumsRequest { .. }
         | P::BucketAccessGetRequest { .. }
@@ -3240,6 +3252,7 @@ fn request_scope(payload: &S3Payload) -> RequestScope<'_> {
         | P::ObjectDescribedRequest { instance_id, .. }
         | P::BucketFieldsSetRequest { instance_id, .. }
         | P::BucketTransferSetRequest { instance_id, .. }
+        | P::BucketNamingSetRequest { instance_id, .. }
         | P::TransferListRequest { instance_id, .. }
         | P::BucketSumsRequest { instance_id, .. }
         | P::BucketRightsRequest { instance_id, .. }
@@ -3327,6 +3340,7 @@ fn request_scope(payload: &S3Payload) -> RequestScope<'_> {
         | P::ObjectDescribedResponse { .. }
         | P::BucketFieldsSetResponse { .. }
         | P::BucketTransferSetResponse { .. }
+        | P::BucketNamingSetResponse { .. }
         | P::TransferListResponse { .. }
         | P::BucketSumsResponse { .. }
         | P::BucketRightsResponse { .. }
@@ -3827,6 +3841,12 @@ fn serve(ctx: &HandlerContext, payload: &S3Payload) -> Result<MessageBody, Proto
             transfer,
             revision,
         } => transfers::rules_set(ctx, instance_id, bucket, *transfer, revision.as_deref())?,
+        P::BucketNamingSetRequest {
+            instance_id,
+            bucket,
+            naming,
+            revision,
+        } => settings::naming_set(ctx, instance_id, bucket, naming, revision.as_deref())?,
         P::TransferListRequest {
             instance_id,
             bucket,
@@ -3993,6 +4013,7 @@ fn serve(ctx: &HandlerContext, payload: &S3Payload) -> Result<MessageBody, Proto
         | P::ObjectDescribedResponse { .. }
         | P::BucketFieldsSetResponse { .. }
         | P::BucketTransferSetResponse { .. }
+        | P::BucketNamingSetResponse { .. }
         | P::TransferListResponse { .. }
         | P::BucketSumsResponse { .. }
         | P::BucketRightsResponse { .. }
@@ -4236,6 +4257,10 @@ s3_handler_entry!(
 s3_handler_entry!(
     "S3BucketTransferSetRequest",
     "tentaflow_ws_handler_s3_bucket_transfer_set"
+);
+s3_handler_entry!(
+    "S3BucketNamingSetRequest",
+    "tentaflow_ws_handler_s3_bucket_naming_set"
 );
 s3_handler_entry!(
     "S3TransferListRequest",

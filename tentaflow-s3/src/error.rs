@@ -36,6 +36,9 @@ pub enum Error {
     /// The bucket has this file already (409).
     #[error("the file is stored already")]
     AlreadyStored(Box<crate::store::transfer::Stored>),
+    /// The bucket's files are named differently (400).
+    #[error("{:?} is not how files are named in this bucket", .0.name)]
+    NameRefused(Box<crate::store::naming::BadName>),
     #[error("invalid digest: {0}")]
     InvalidDigest(String),
     #[error("invalid argument: {0}")]

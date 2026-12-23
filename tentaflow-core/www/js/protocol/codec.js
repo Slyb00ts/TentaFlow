@@ -11840,6 +11840,10 @@ export const encode = {
   s3BucketTransferSetRequest(correlationId, payload = {}, sequence = 1) {
     return s3Frame(requests.encodeS3BucketTransferSetRequest, payload, correlationId, sequence);
   },
+  // wire: S3Body::BucketNamingSetRequest
+  s3BucketNamingSetRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeS3BucketNamingSetRequest, payload, correlationId, sequence);
+  },
   // wire: S3Body::TransferListRequest
   s3TransferListRequest(correlationId, payload = {}, sequence = 1) {
     return s3Frame(requests.encodeS3TransferListRequest, payload, correlationId, sequence);

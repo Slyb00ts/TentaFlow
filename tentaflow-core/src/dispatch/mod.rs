@@ -3523,6 +3523,8 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
                 S::TransferListResponse { .. } => "S3TransferListResponse",
                 S::BucketSumsRequest { .. } => "S3BucketSumsRequest",
                 S::BucketSumsResponse { .. } => "S3BucketSumsResponse",
+                S::BucketNamingSetRequest { .. } => "S3BucketNamingSetRequest",
+                S::BucketNamingSetResponse { .. } => "S3BucketNamingSetResponse",
             }
         }
     }

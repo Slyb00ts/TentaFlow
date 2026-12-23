@@ -13,6 +13,7 @@ pub mod lifecycle;
 pub mod list;
 pub mod lock;
 pub mod meta;
+pub mod naming;
 pub mod quota;
 pub mod security;
 pub mod sse;

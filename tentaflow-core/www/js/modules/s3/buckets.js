@@ -67,6 +67,9 @@ export function bucketsPage(ctx) {
 
   const turnOn = () => openNodeWindow(ctx, { nodes: data.store.candidates, first: true, onDone: () => load().catch(() => {}) });
 
+  /** The two ways to make buckets: the second gives groups their rights, which is for an administrator of the platform. */
+  const makers = () => (data.admin ? `${data.store.platform ? btn(T('units.title'), { act: 'units' }) : ''}${btn(T('bucket.new'), { variant: 'primary', icon: 'plus', act: 'new-bucket' })}` : '');
+
   function draw() {
     const { buckets, admin, store } = data;
     ctx.mainFrame('buckets');
@@ -83,10 +86,10 @@ export function bucketsPage(ctx) {
     if (!buckets.length) {
       // A silent node may hold a bucket somebody shared: "nobody gave you anything" would be a guess.
       const unsure = !admin && (data.incomplete || data.away.length > 0);
-      ctx.draw(`empty:${admin}:${warnings()}`, () => `${intro}${warnings()}${emptyState('database', T(unsure ? 'buckets.unsure_title' : 'buckets.none_title'), T(admin ? 'buckets.none_admin' : unsure ? 'buckets.unsure' : 'buckets.none_reader'), admin ? btn(T('bucket.new'), { variant: 'primary', icon: 'plus', act: 'new-bucket' }) : '')}`);
+      ctx.draw(`empty:${admin}:${warnings()}`, () => `${intro}${warnings()}${emptyState('database', T(unsure ? 'buckets.unsure_title' : 'buckets.none_title'), T(admin ? 'buckets.none_admin' : unsure ? 'buckets.unsure' : 'buckets.none_reader'), makers())}`);
       return;
     }
-    if (ctx.draw(`list:${admin}`, () => `${intro}<div class="s3p-bar"><tf-searchbox data-role="search" placeholder="${esc(T('buckets.search'))}"></tf-searchbox><span class="s3p-space"></span>${admin ? btn(T('bucket.new'), { variant: 'primary', icon: 'plus', act: 'new-bucket' }) : ''}</div>
+    if (ctx.draw(`list:${admin}`, () => `${intro}<div class="s3p-bar"><tf-searchbox data-role="search" placeholder="${esc(T('buckets.search'))}"></tf-searchbox><span class="s3p-space"></span>${makers()}</div>
         <div data-role="warnings"></div>
         ${admin
     ? table('list', [['name', T('buckets.col_name'), { width: '46%' }], ['room', T('buckets.col_room'), { width: '28%' }], ['state', T('buckets.col_state')], GO], { empty: T('common.nothing_found') })
@@ -106,6 +109,7 @@ export function bucketsPage(ctx) {
     if (act === 'new-bucket') openNewBucket(ctx, { onMade: () => load().catch(() => {}) });
     if (act === 'add-node') turnOn();
     if (act === 'nodes') ctx.go({ tab: 'nodes' });
+    if (act === 'units') ctx.go({ make: 'units' });
   };
 
   return {

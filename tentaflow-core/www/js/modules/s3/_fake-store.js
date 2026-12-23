@@ -19,6 +19,7 @@ globalThis.setTimeout = (run, ms, ...args) => later(run, Math.min(ms || 0, 5), .
 const { ApiBinary } = await import('../../protocol/api-binary-shim.js');
 const { default: S3Screen } = await import('../s3.js');
 const { allowedAt } = await import('./rights.js');
+const { goodName, partsLeft } = await import('./names-model.js');
 
 export const refuse = (code, params = {}) => Object.assign(new Error(`raw ${code}`), { reason: { code, params } });
 const NODE = 'n1';
@@ -67,9 +68,9 @@ export function createStore({ admin = true, directory = true, users = [], groups
       deleted: v.marker ? { byName: v.by, lastVersionId: last?.versionId || null, restorableUntilMs: null } : null,
     };
   };
-  const revised = (b) => ({ ...structuredClone(b.config), cleanupRevision: sum(b.config.cleanup), tagsRevision: sum(b.config.tags), corsRevision: sum(b.config.cors), fieldsRevision: sum(b.config.fields), transferRevision: sum(b.config.transfer) });
+  const revised = (b) => ({ ...structuredClone(b.config), cleanupRevision: sum(b.config.cleanup), tagsRevision: sum(b.config.tags), corsRevision: sum(b.config.cors), fieldsRevision: sum(b.config.fields), transferRevision: sum(b.config.transfer), namingRevision: sum(b.config.naming) });
   const accessOf = (b) => ({ ...structuredClone(b.access), revision: sum([b.access.grants, b.access.policy]) });
-  const infoOf = (b) => ({ name: b.name, homeNode: b.node, bytes: 10, quota: { bytes: 1000, objects: null }, projectId: '', ownerName: 'Anna', template: 'other', versioning: b.config.versioning, objectLock: b.config.objectLock, used: { bytes: 10 * [...b.files.values()].flat().length, objects: [...b.files.values()].flat().length }, objects: [...b.files.values()].filter(([top]) => !top.marker).length, unreadable: b.broken, damaged: b.sent.filter((t) => t.outcome === 'mismatch').length });
+  const infoOf = (b) => ({ name: b.name, homeNode: b.node, bytes: 10, quota: { bytes: 1000, objects: null }, projectId: '', ownerName: 'Anna', template: b.template, versioning: b.config.versioning, objectLock: b.config.objectLock, used: { bytes: 10 * [...b.files.values()].flat().length, objects: [...b.files.values()].flat().length }, objects: [...b.files.values()].filter(([top]) => !top.marker).length, unreadable: b.broken, damaged: b.sent.filter((t) => t.outcome === 'mismatch').length });
   const mustBe = (asked, is, code) => { if (asked != null && asked !== is) throw refuse(code); };
 
   function purge(b, { key, versionIds, bypassGovernance, dryRun, confirm, plan }) {
@@ -121,13 +122,28 @@ export function createStore({ admin = true, directory = true, users = [], groups
     s3InstanceOverviewRequest: () => ({ addresses: hosts.map((h, i) => ({ nodeId: h.nodeId, name: h.name, url: i ? `https://${h.name}.example:9000` : 'https://s3.example:9000', running: serves(h), region: 'us-east-1' })), pathStyle: true }),
     s3NodeStatusRequest: () => ({ unreadableSettings: [...buckets.values()].filter((b) => b.broken).map((b) => ({ bucket: b.name })) }),
     s3SpaceTemplateListRequest: () => ({ templates: templates || [{ id: 'other', quotaBytes: null }] }),
-    s3SpaceCreateRequest({ spec }) { const b = store.bucket(spec.name); return { bucket: infoOf(b) }; },
+    s3SpaceCreateRequest({ spec }) {
+      if (buckets.has(spec.name)) throw refuse('bucket_exists', { bucket: spec.name });
+      const grants = spec.groupId ? ['read', 'write'].map((action) => ({ subjectType: 'group', subjectId: spec.groupId, action, effect: 'allow' })) : [];
+      const b = Object.assign(store.bucket(spec.name, { grants }), { template: spec.template });
+      b.access.owner = 'user:00000000-0000-0000-0000-000000000000';
+      return { bucket: infoOf(b) };
+    },
+    iamCreateGroupRequest({ name }) {
+      if (groups.some((g) => g.name === name)) throw refuse('group_exists');
+      groups.push({ id: `g-${name}`, name, memberCount: 0 });
+      return { groupId: `g-${name}` };
+    },
+    addonPermissionMatrixRequest: () => ({ rows: structuredClone(store.appRights), defaults: [] }),
+    addonPermissionSetRequest({ addonId, ...row }) { store.appRights.push(row); return {}; },
+    addonVisibilityListRequest: () => ({ rows: groups.map((g) => ({ groupId: g.id, groupName: g.name, visible: store.seenBy.has(g.id) })) }),
+    addonVisibilitySetRequest({ groupId, visible }) { if (visible) store.seenBy.add(groupId); else store.seenBy.delete(groupId); return {}; },
     s3BucketListRequest: () => ({ buckets: admin ? [...buckets.values()].map(infoOf) : [], away: [] }),
     s3SharedBucketListRequest: () => ({ buckets: [...buckets.values()].map((b) => {
       const { quota, used, projectId, bytes, objects, ...shown } = infoOf(b);
       return { ...shown, read: b.rights.read, write: b.rights.write, admin: b.rights.settings.allowed ? { quota, used, projectId } : null };
     }), away: [], incomplete: false }),
-    s3BucketRightsRequest: ({ bucket }) => { const b = readable(bucketOf(bucket)); return { usable: true, rights: Object.entries(b.rights).map(([action, r]) => ({ action, ...r })) }; },
+    s3BucketRightsRequest: ({ bucket }) => { const b = readable(bucketOf(bucket)); return { usable: true, rights: Object.entries(b.rights).map(([action, r]) => ({ action, ...r })), naming: b.config.naming.enabled ? structuredClone(b.config.naming) : null }; },
     s3BucketConfigGetRequest: ({ bucket }) => ({ config: revised(bucketOf(bucket)) }),
     s3BucketSecurityGetRequest: () => ({ security: { encryption: 'none', policyIsPublic: false, effectivePublicAccessBlock: {} } }),
     s3BucketEventsGetRequest: () => ({ events: null }),
@@ -174,6 +190,12 @@ export function createStore({ admin = true, directory = true, users = [], groups
       const b = bucketOf(bucket);
       mustBe(revision, revised(b).transferRevision, 'transfer_changed');
       b.config.transfer = structuredClone(transfer);
+      return { bucket, config: revised(b) };
+    },
+    s3BucketNamingSetRequest({ bucket, naming, revision }) {
+      const b = bucketOf(bucket);
+      mustBe(revision, revised(b).namingRevision, 'naming_changed');
+      b.config.naming = structuredClone(naming);
       return { bucket, config: revised(b) };
     },
     s3TransferListRequest({ bucket, text, refused, before, limit }) {
@@ -233,6 +255,9 @@ export function createStore({ admin = true, directory = true, users = [], groups
       return { versions: all.slice(from, from + limit).map((v) => entryOf(b, key, v)), nextCursor: all.length > from + limit ? String(from + limit) : null };
     },
     s3ObjectPresignRequest({ bucket, key, operation, versionId, ttlSecs, onlyNew, expectedEtag }) {
+      const { naming } = bucketOf(bucket).config;
+      const { left } = partsLeft(naming, key.slice(0, key.lastIndexOf('/') + 1));
+      if (operation === 'upload' && left.length) throw refuse('name_refused', { name: key, part: left[0].label, values: left[0].values.join(', '), example: goodName(naming.parts) });
       const url = `https://s3.example:9000/${bucket}/${key}?op=${operation}${versionId ? `&versionId=${versionId}` : ''}`;
       links.push(url);
       return { links: [{ url, method: operation === 'upload' ? 'PUT' : 'GET', headers: [...(onlyNew ? [{ name: 'If-None-Match', value: '*' }] : []), ...(expectedEtag ? [{ name: 'If-Match', value: expectedEtag }] : [])], partNumber: 0 }], expiresAtMs: Date.now() + ttlSecs * 1000 };
@@ -339,6 +364,8 @@ export function createStore({ admin = true, directory = true, users = [], groups
   const store = {
     /** The databases a node offers for its list of files, and what a search says beside the files. */
     indexDbs: [], searchSays: {}, describe,
+    /** What groups may do in the application, and those chosen to see it (nobody: everybody does). */
+    appRights: [], seenBy: new Set(),
     log, links, keys, hosts, put, mark, slowPurge: false,
     /** A further node starts by itself only after the list was read so many times. */
     slowStart: 0,
@@ -361,10 +388,10 @@ export function createStore({ admin = true, directory = true, users = [], groups
     },
     bucket(name, { versioning = 'off', cleanup = [], rights = {}, grants = [], names = [], broken = false, node = NODE, fields = USUAL } = {}) {
       const b = {
-        name, broken, node, files: new Map(),
+        name, broken, node, template: 'other', files: new Map(),
         /** The journal of files sent here, those being put together, and older files without a checksum. */
         sent: [], checking: [], sums: { files: 0, bytes: 0, running: false },
-        config: { versioning, objectLock: false, defaultRetention: null, cleanup, tags: [], systemTags: [], cors: [], complianceArchive: false, fields: structuredClone(fields), transfer: { checksumRequired: false, refuseSameContent: false } },
+        config: { versioning, objectLock: false, defaultRetention: null, cleanup, tags: [], systemTags: [], cors: [], complianceArchive: false, fields: structuredClone(fields), transfer: { checksumRequired: false, refuseSameContent: false }, naming: { enabled: false, parts: [] } },
         access: { owner: 'user:u0', ownerName: 'Anna', names, grants, policy: null },
         rights: { ...Object.fromEntries(RIGHTS.map((r) => [r, right(true)])), ...rights },
       };

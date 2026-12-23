@@ -27,6 +27,7 @@ use super::lifecycle::LifecycleConfig;
 use super::lock::{
     lock_from_columns, BucketConfig, DefaultRetention, LockRequest, Retention, Tags, Versioning,
 };
+use super::naming::NameRules;
 use super::quota::Usage;
 use super::security::{BucketEncryption, PublicAccessBlock};
 use super::sse::{SseMode, SseRecord};
@@ -1356,14 +1357,15 @@ pub(crate) fn load_config(c: &Connection) -> Result<BucketConfig> {
         Option<String>,
         Option<String>,
         Option<String>,
+        Option<String>,
     );
     let (
         (v, lock, default, tags, lifecycle, cors, events),
-        (encryption, policy, pab, principals, fields, transfer),
+        (encryption, policy, pab, principals, fields, transfer, naming),
     ): (Row, Rest) = c.query_row(
         "SELECT versioning, object_lock, default_retention, tags, lifecycle, cors, events, \
          encryption, policy, public_access_block, policy_principals, fields, \
-         transfer FROM bucket_config WHERE id = 1",
+         transfer, naming FROM bucket_config WHERE id = 1",
         [],
         |r| {
             Ok((
@@ -1383,6 +1385,7 @@ pub(crate) fn load_config(c: &Connection) -> Result<BucketConfig> {
                     r.get(10)?,
                     r.get(11)?,
                     r.get(12)?,
+                    r.get(13)?,
                 ),
             ))
         },
@@ -1430,6 +1433,9 @@ pub(crate) fn load_config(c: &Connection) -> Result<BucketConfig> {
     let transfer = transfer
         .map(|j| serde_json::from_str::<TransferRules>(&j).map_err(|_| unreadable("transfer")))
         .transpose()?;
+    let naming = naming
+        .map(|j| serde_json::from_str::<NameRules>(&j).map_err(|_| unreadable("naming")))
+        .transpose()?;
     Ok(BucketConfig {
         versioning,
         object_lock,
@@ -1443,6 +1449,7 @@ pub(crate) fn load_config(c: &Connection) -> Result<BucketConfig> {
         public_access_block,
         fields,
         transfer,
+        naming,
     })
 }
 

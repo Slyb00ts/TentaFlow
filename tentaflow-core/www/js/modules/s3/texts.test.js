@@ -42,7 +42,7 @@ test('every text the screens ask for is there, and none is left that they do not
     level: ['read', 'write', 'full', 'deny', 'listing', 'rule'], action: ['read', 'write', 'admin'],
     key: ['folder_rw', 'folder_r'], rotate: ['after_day', 'after_week', 'after_now'], unsaved: ['rotated_day', 'rotated_week', 'rotated_now'],
     ground: [...GROUNDS, 'acl_group', 'acl_deny_group'], error: [...REASONS, ...LOCAL_REASONS, 'role_read', 'role_write', 'role_admin', 'role_keys'],
-    field: ['name', 'buckets', 'prefixes', 'source_ips', 'tags', 'origins', 'methods', 'rules', 'days', 'subject', 'grant', 'date', 'project', 'owner', 'fields'],
+    field: ['name', 'buckets', 'prefixes', 'source_ips', 'tags', 'origins', 'methods', 'rules', 'days', 'subject', 'grant', 'date', 'project', 'owner', 'fields', 'naming'],
     what: DOUBTS, usual: STANDARD.map((n) => n.replace('-', '_')), describe: ['not_list', 'not_number', 'not_date'],
     sent: [...['file', 'result', 'why', 'time', 'size', 'sender', 'source', 'algorithm', 'claimed', 'computed', 'part'].map((c) => `r_${c}`), 'damaged_title', 'damaged_text', 'damaged_open'],
     fields: ['text', 'list', 'number', 'date'],

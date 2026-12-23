@@ -166,7 +166,7 @@ export function createApi(instanceId) {
 }
 
 /**
- * The names of people and groups, `{ users: [{ id, name }], groups: [{ id,
+ * The names of people and groups, `{ users: [{ id, name, admin }], groups: [{ id,
  * name, members }] }`, for the answers that carry only their ids: keys, and
  * the access list of a bucket whose rules do not read. The directory answers
  * an administrator of the platform; for anybody else the lists are empty.
@@ -177,7 +177,7 @@ export async function readDirectory() {
   return {
     // Without the right to read the list of people their names are not known; they are not gone.
     known: Boolean(users && groups),
-    users: (users?.users || []).map((u) => ({ type: 'user', id: u.id, name: u.displayName?.trim() || u.username })),
+    users: (users?.users || []).map((u) => ({ type: 'user', id: u.id, name: u.displayName?.trim() || u.username, admin: u.isAdmin === true || u.role === 'admin' })),
     groups: (groups?.groups || []).map((g) => ({ type: 'group', id: g.id, name: g.name, members: Number(g.memberCount) })),
   };
 }

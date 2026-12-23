@@ -654,6 +654,7 @@ fn link_cors(origin: String) -> CorsConfig {
                 "x-amz-version-id",
                 "x-amz-request-id",
                 "x-tentaflow-stored-key",
+                "x-tentaflow-name-example",
             ]
             .map(String::from)
             .to_vec(),
@@ -1597,6 +1598,35 @@ mod tests {
             let (_, text) = read(answer).await;
             assert!(text.contains(end), "{text}");
         }
+        engine.close();
+    }
+
+    /// ST-O 8: a program reads from the refusal how the file should be named.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_refused_name_is_answered_with_a_good_one() {
+        let vol = Volume::new().await;
+        let engine = vol.open().unwrap();
+        let part = |label: &str, values: &[&str]| crate::store::naming::NamePart {
+            label: label.into(),
+            values: values.iter().map(|v| v.to_string()).collect(),
+        };
+        let rules = crate::store::naming::NameRules {
+            enabled: true,
+            parts: vec![part("Projekt", &[]), part("Okolica", &["głowa", "klatka"])],
+        };
+        let change = ConfigChange::Naming(Some(rules));
+        let set = engine.change_config("box", change, None, None).await;
+        set.unwrap();
+        let answer = front(&engine).serve(signed("PUT", "/box/onko/noga/a%20b.dcm", "x"));
+        let answer = answer.await.ok().unwrap();
+        let example = answer.headers()["x-tentaflow-name-example"].clone();
+        assert_eq!(example, "onko/g%C5%82owa/a%20b.dcm");
+        let (status, text) = read(answer).await;
+        assert_eq!(status, 400);
+        assert!(text.contains("<Code>InvalidObjectName</Code>"), "{text}");
+        assert!(text.contains("głowa, klatka"), "{text}");
+        let good = format!("/box/{}", example.to_str().unwrap());
+        assert_eq!(ask(&engine, "PUT", &good, "x").await.0, 200);
         engine.close();
     }
 }

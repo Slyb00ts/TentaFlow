@@ -1,8 +1,8 @@
 // =============================================================================
 // File: dispatch/s3/settings.rs - the settings of a bucket in the console
 //       (S3-7): versions, the deletion lock, the automatic cleanup, web pages
-//       (CORS), tags, what files are described with, and who may use the
-//       bucket.
+//       (CORS), tags, what files are described with, how they are named, and
+//       who may use the bucket.
 //
 //       The bucket's home node runs them, for whoever administers the bucket
 //       (`require_bucket_admin`). Each part is saved by itself with the same
@@ -20,8 +20,8 @@
 use std::sync::Arc;
 
 use tentaflow_protocol::s3::{
-    S3BucketAccess, S3BucketConfig, S3CleanupRule, S3CorsRule, S3DefaultRetention, S3Field, S3Pair,
-    S3SubjectName, S3TransferRules,
+    S3BucketAccess, S3BucketConfig, S3CleanupRule, S3CorsRule, S3DefaultRetention, S3Field,
+    S3NamePart, S3NameRules, S3Pair, S3SubjectName, S3TransferRules,
 };
 use tentaflow_s3::store::cors::{CorsConfig, CorsRule};
 use tentaflow_s3::store::fields;
@@ -30,6 +30,7 @@ use tentaflow_s3::store::lifecycle::{
 };
 use tentaflow_s3::store::lock::{BucketConfig, DefaultRetention, LockMode, Versioning};
 use tentaflow_s3::store::meta::{self, ConfigChange};
+use tentaflow_s3::store::naming::{NamePart, NameRules};
 use tentaflow_s3::store::Engine;
 
 use super::objects::{refuse, subject_name};
@@ -106,6 +107,19 @@ fn to_wire(cfg: &BucketConfig, compliance_archive: bool) -> S3BucketConfig {
             refuse_same_content: cfg.transfer().refuse_same_content,
         },
         transfer_revision: meta::revision(&cfg.transfer),
+        naming: cfg.naming.as_ref().map(naming_to_wire).unwrap_or_default(),
+        naming_revision: meta::revision(&cfg.naming),
+    }
+}
+
+pub(super) fn naming_to_wire(n: &NameRules) -> S3NameRules {
+    let part = |p: &NamePart| S3NamePart {
+        label: p.label.clone(),
+        values: p.values.clone(),
+    };
+    S3NameRules {
+        enabled: n.enabled,
+        parts: n.parts.iter().map(part).collect(),
     }
 }
 
@@ -495,6 +509,34 @@ pub(super) fn fields_set(
     let change = ConfigChange::Fields(Some(fields));
     let config = save_seen(ctx, instance_id, &row, change, seen, "fields_changed")?;
     Ok(S3Payload::BucketFieldsSetResponse {
+        instance_id: instance_id.to_string(),
+        bucket: bucket.to_string(),
+        config,
+    })
+}
+
+pub(super) fn naming_set(
+    ctx: &HandlerContext,
+    instance_id: &str,
+    bucket: &str,
+    naming: &S3NameRules,
+    seen: Option<&str>,
+) -> Result<S3Payload, ProtocolError> {
+    let row = require_bucket_admin(ctx, instance_id, bucket)?;
+    let part = |p: &S3NamePart| NamePart {
+        label: p.label.clone(),
+        values: p.values.clone(),
+    };
+    let rules = NameRules {
+        enabled: naming.enabled,
+        parts: naming.parts.iter().map(part).collect(),
+    };
+    rules
+        .validate()
+        .map_err(|e| invalid_by_engine("naming", e))?;
+    let change = ConfigChange::Naming(Some(rules));
+    let config = save_seen(ctx, instance_id, &row, change, seen, "naming_changed")?;
+    Ok(S3Payload::BucketNamingSetResponse {
         instance_id: instance_id.to_string(),
         bucket: bucket.to_string(),
         config,

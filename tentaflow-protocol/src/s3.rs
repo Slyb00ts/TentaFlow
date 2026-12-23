@@ -1025,6 +1025,29 @@ pub struct S3BucketConfig {
     pub transfer: S3TransferRules,
     #[serde(default)]
     pub transfer_revision: String,
+    #[serde(default)]
+    pub naming: S3NameRules,
+    #[serde(default)]
+    pub naming_revision: String,
+}
+
+/// How the files of a bucket are named: folders one after another, the
+/// file's own name at the end. A file named differently is refused; what is
+/// in the bucket already stays.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct S3NameRules {
+    pub enabled: bool,
+    pub parts: Vec<S3NamePart>,
+}
+
+/// One folder of a name.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct S3NamePart {
+    /// "Project", "Kind of examination".
+    pub label: String,
+    /// What it may be; empty = anything.
+    pub values: Vec<String>,
 }
 
 /// What a bucket asks of those who send files to it.
@@ -2010,6 +2033,9 @@ pub enum S3Payload {
         /// those it has when it does.
         usable: bool,
         rights: Vec<S3Right>,
+        /// How the files are named, for who may send some; `None` = in any way.
+        #[serde(default)]
+        naming: Option<S3NameRules>,
     },
     /// The buckets the caller may use: their own and those shared with them
     /// by the access list, a group or a policy.
@@ -2358,6 +2384,20 @@ pub enum S3Payload {
         files: u64,
         bytes: u64,
         running: bool,
+    },
+    /// How the files of the bucket are named.
+    BucketNamingSetRequest {
+        instance_id: String,
+        bucket: String,
+        naming: S3NameRules,
+        /// `naming_revision`, as in the cleanup: `naming_changed`.
+        #[serde(default)]
+        revision: Option<String>,
+    },
+    BucketNamingSetResponse {
+        instance_id: String,
+        bucket: String,
+        config: S3BucketConfig,
     },
 }
 

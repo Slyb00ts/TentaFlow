@@ -2292,7 +2292,9 @@ impl Engine {
         p: PutParams,
     ) -> Result<PutOutcome> {
         let bucket = h.record.name.as_str();
-        let rules = h.settings().await?.transfer();
+        let settings = h.settings().await?;
+        settings.check_name(key)?;
+        let rules = settings.transfer();
         let source = rules.source(&p.meta)?;
         let claimed = source.sha256.is_some() || p.content_md5.is_some() || p.checksum.is_claimed();
         if rules.checksum_required && !claimed {
@@ -3286,6 +3288,7 @@ impl Engine {
             ConfigChange::Lifecycle(Some(c)) => c.validate()?,
             ConfigChange::Cors(Some(c)) => c.validate()?,
             ConfigChange::Fields(Some(f)) => super::fields::validate(f)?,
+            ConfigChange::Naming(Some(n)) => n.validate()?,
             _ => {}
         }
         let h = self.bucket(bucket).await?;
@@ -3586,7 +3589,9 @@ impl Engine {
     ) -> Result<(String, Option<SseMode>)> {
         validate_key(key)?;
         let h = self.bucket(bucket).await?;
-        let rules = h.settings().await?.transfer();
+        let settings = h.settings().await?;
+        settings.check_name(key)?;
+        let rules = settings.transfer();
         let source = rules.source(&meta)?;
         let sent = Sent::new(key, None, Some(&meta), actor);
         let known = self
@@ -3901,7 +3906,11 @@ impl Engine {
         let upload = h.db.get_upload(upload_id.to_string()).await?;
         let meta = upload.as_ref().map(|(up, _)| &up.meta);
         let sent = Sent::new(key, None, meta, checks.actor.as_deref());
-        let rules = h.settings().await?.transfer();
+        let settings = h.settings().await?;
+        if upload.is_some() {
+            settings.check_name(key)?;
+        }
+        let rules = settings.transfer();
         // The parts' bytes are counted already; the object is one version
         // more. A retry of a Complete that already succeeded (no upload any
         // more) adds nothing, so it is not refused at the limit.
@@ -4165,6 +4174,10 @@ impl Engine {
                  the object's metadata, storage class, website redirect location or encryption attributes."
                     .into(),
             ));
+        }
+        // A file that is here already keeps its name.
+        if !in_place {
+            dh.settings().await?.check_name(dst_key)?;
         }
         if p.lock.wants_compliance() {
             self.require_compliance_archive(dh).await?;

@@ -1,5 +1,5 @@
-//! Files compared with what their sender says of them, the journal of it,
-//! and files sent twice.
+//! What a bucket asks of files that come: compared with what their sender
+//! says of them, the journal of it, files sent twice, and names.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -12,6 +12,7 @@ use super::engine::{
     PutParams, TRANSFER_REFUSED,
 };
 use super::meta::{ConfigChange, ObjectMeta, WriteCond};
+use super::naming::{NamePart, NameRules};
 use super::security::BucketEncryption;
 use super::tests::{body, files_under, open, owner, put, raw_db};
 use super::transfer::{Lines, Outcome, Transfer, TransferRules, SOURCE_ID, SOURCE_SHA256};
@@ -450,5 +451,72 @@ async fn missing_checksums_are_computed_afterwards() {
     b.e.sum_bucket("b").await.unwrap();
     assert_eq!(b.sha_of("old").await, Some(sha(&data)));
     assert_eq!(b.e.unsummed("b").await.unwrap(), Default::default());
+    b.e.close();
+}
+
+/// ST-O 8: once the files of a bucket have agreed names, no way of bringing a
+/// file in takes another one; what was there before stays as it is and can
+/// still be described and copied out under a good name.
+#[tokio::test]
+async fn a_bucket_with_agreed_names_takes_no_other() {
+    let b = Box_::new(TransferRules::default()).await;
+    let data = noise(PART + 100, 3);
+    b.send("stary.dcm", &data, ObjectMeta::default())
+        .await
+        .unwrap();
+    let begun = b.create("a.dcm", ObjectMeta::default()).await.unwrap();
+    let part = b.part("a.dcm", &begun, 1, &data, false).await.unwrap();
+    let naming = |enabled| {
+        ConfigChange::Naming(Some(NameRules {
+            enabled,
+            parts: vec![NamePart {
+                label: "Rodzaj badania".into(),
+                values: vec!["TK".into(), "MR".into()],
+            }],
+        }))
+    };
+    let set = |change| b.e.change_config("b", change, None, None);
+    set(naming(true)).await.unwrap();
+
+    let refused = |r: Result<PutOutcome>| {
+        let Err(Error::NameRefused(why)) = r else {
+            panic!("{r:?}");
+        };
+        why.example
+    };
+    let meta = ObjectMeta::default;
+    assert_eq!(
+        refused(b.send("a.dcm", &data, meta()).await),
+        "TK/a.dcm".to_string()
+    );
+    assert_eq!(
+        refused(b.in_parts("mr/a.dcm", &data, meta(), false).await),
+        "MR/a.dcm".to_string()
+    );
+    refused(b.copy("stary.dcm", "nowy.dcm", None).await);
+    let complete = || {
+        let parts = vec![CompletePart {
+            part_number: 1,
+            etag: part.etag.clone(),
+            checksum: None,
+        }];
+        let (cond, checks) = (WriteCond::None, CompleteChecks::default());
+        b.e.complete_multipart("b", "a.dcm", &begun, parts, None, cond, checks)
+    };
+    refused(complete().await);
+
+    b.send("TK/a.dcm", &data, meta()).await.unwrap();
+    b.copy("stary.dcm", "MR/stary.dcm", None).await.unwrap();
+    // A copy onto itself is how programs change what a file says of itself.
+    let described = ObjectMeta {
+        content_type: Some("application/dicom".into()),
+        ..Default::default()
+    };
+    b.copy("stary.dcm", "stary.dcm", Some(described))
+        .await
+        .unwrap();
+    // The upload begun before waits, and goes in once the names are free.
+    set(naming(false)).await.unwrap();
+    complete().await.unwrap();
     b.e.close();
 }

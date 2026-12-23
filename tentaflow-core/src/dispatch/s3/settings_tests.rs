@@ -2,7 +2,9 @@
 
 use std::collections::BTreeSet;
 
-use tentaflow_protocol::s3::{S3BucketAccess, S3BucketConfig, S3CleanupRule, S3CorsRule, S3Pair};
+use tentaflow_protocol::s3::{
+    S3BucketAccess, S3BucketConfig, S3CleanupRule, S3CorsRule, S3NamePart, S3NameRules, S3Pair,
+};
 use tentaflow_s3::sign::Unsigned;
 
 use super::live::{why, Live};
@@ -39,7 +41,8 @@ impl Live {
             | S3Payload::BucketLockSetResponse { config, .. }
             | S3Payload::BucketCleanupSetResponse { config, .. }
             | S3Payload::BucketCorsSetResponse { config, .. }
-            | S3Payload::BucketTagsSetResponse { config, .. } => Ok(config),
+            | S3Payload::BucketTagsSetResponse { config, .. }
+            | S3Payload::BucketNamingSetResponse { config, .. } => Ok(config),
             other => panic!("{other:?}"),
         }
     }
@@ -895,6 +898,9 @@ async fn of_another_organization_nothing_is_told_or_granted() {
     }
     acl("user", &member).unwrap();
     acl("group", &ours).unwrap();
+    // One nobody is in yet is not theirs either: it is given rights first.
+    let new = repository::create_group(db, "nowi", "").unwrap();
+    acl("group", &new).unwrap();
 
     for (kind, id) in [("user", outsider.as_str()), ("group", theirs.as_str())] {
         let mut access = l.access(&admin);
@@ -969,5 +975,88 @@ async fn the_hosts_say_whether_their_disks_are_encrypted() {
     };
     let here = crate::s3::volume_crypt::detect(l.run().engine.volume().root());
     assert_eq!(disk(true).as_deref(), Some(here.state.as_str()));
-    assert_eq!(disk(false), None, "a host that does not answer says nothing");
+    assert_eq!(
+        disk(false),
+        None,
+        "a host that does not answer says nothing"
+    );
+}
+
+/// ST-O 8, PCS 3: whoever runs the bucket says how its files are named. Who
+/// sends one learns the rules with their rights, and a wrong name before
+/// anything is sent; nobody else learns them.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn files_are_named_as_the_bucket_wants() {
+    let l = Live::start("names");
+    let rights = ["s3.read", "s3.write", "s3.keys"];
+    let (owner, sender) = (l.user("owner", &rights), l.user("sender", &rights));
+    let reader = l.user("reader", &["s3.read"]);
+    l.bucket(B, &owner, false).await;
+    l.acl(B, ("user", &sender), "write", "allow");
+    l.acl(B, ("user", &reader), "read", "allow");
+
+    let part = |label: &str, values: &[&str]| S3NamePart {
+        label: label.into(),
+        values: values.iter().map(|v| v.to_string()).collect(),
+    };
+    let rules = S3NameRules {
+        enabled: true,
+        parts: vec![part("Projekt", &[]), part("Badanie", &["TK", "MR"])],
+    };
+    let set = |user: &str, naming: &S3NameRules, revision: Option<&str>| {
+        let (naming, revision) = (naming.clone(), revision.map(str::to_string));
+        l.save(user, B, |instance_id, bucket| {
+            S3Payload::BucketNamingSetRequest {
+                instance_id,
+                bucket,
+                naming,
+                revision,
+            }
+        })
+    };
+    let before = l.config(&owner, B).unwrap();
+    assert_eq!(before.naming, S3NameRules::default());
+    assert_eq!(why(set(&sender, &rules, None)), "not_administrator");
+    let empty = S3NameRules {
+        enabled: true,
+        parts: vec![],
+    };
+    assert_eq!(why(set(&owner, &empty, None)), "invalid");
+    let after = set(&owner, &rules, Some(&before.naming_revision)).unwrap();
+    assert_eq!(after.naming, rules);
+    let late = set(
+        &owner,
+        &S3NameRules::default(),
+        Some(&before.naming_revision),
+    );
+    assert_eq!(why(late), "naming_changed");
+
+    let told = |user: &str| {
+        let asked = S3Payload::BucketRightsRequest {
+            instance_id: l.inst.clone(),
+            bucket: B.into(),
+            subject_type: "me".into(),
+            subject_id: String::new(),
+        };
+        match l.ask(user, asked).unwrap() {
+            S3Payload::BucketRightsResponse { naming, .. } => naming,
+            other => panic!("{other:?}"),
+        }
+    };
+    assert_eq!(told(&sender), Some(rules.clone()));
+    assert_eq!(told(&reader), None);
+
+    for operation in ["upload", "upload_start"] {
+        let e = l.link(&sender, "onko/mr/a.dcm", operation, |_| {});
+        let reason = e.unwrap_err().reason.unwrap();
+        assert_eq!(reason.code, "name_refused");
+        assert_eq!(reason.params["example"], "onko/MR/a.dcm");
+        assert_eq!(reason.params["values"], "TK, MR");
+    }
+    let link = l.link(&sender, "onko/MR/a.dcm", "upload", |_| {}).unwrap();
+    assert!(l.follow(&link[0], b"skan").await.ok());
+
+    set(&owner, &S3NameRules::default(), None).unwrap();
+    assert_eq!(told(&sender), None);
+    l.link(&sender, "a.dcm", "upload", |_| {}).unwrap();
 }

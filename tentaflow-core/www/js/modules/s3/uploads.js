@@ -45,7 +45,7 @@ export function sendBytes({ url, method, headers, body, onProgress, signal }) {
     xhr.open(method, url);
     for (const h of headers || []) xhr.setRequestHeader(h.name, h.value);
     if (onProgress) xhr.upload.onprogress = (e) => onProgress(e.loaded);
-    xhr.onload = () => { done(); resolve({ status: xhr.status, text: xhr.responseText, etag: xhr.getResponseHeader('ETag'), stored: xhr.getResponseHeader('x-tentaflow-stored-key') }); };
+    xhr.onload = () => { done(); resolve({ status: xhr.status, text: xhr.responseText, etag: xhr.getResponseHeader('ETag'), stored: xhr.getResponseHeader('x-tentaflow-stored-key'), example: xhr.getResponseHeader('x-tentaflow-name-example') }); };
     xhr.onerror = () => { done(); reject(localError('storage_unreachable')); };
     xhr.onabort = () => { done(); reject(cancelled()); };
     signal?.addEventListener('abort', stop);
@@ -54,8 +54,8 @@ export function sendBytes({ url, method, headers, body, onProgress, signal }) {
   });
 }
 
-/** The name of the file that is there already, as the storage writes it in a header. */
-function storedName(value) {
+/** A file's name as the storage writes it in a header. */
+function nameIn(value) {
   try { return decodeURIComponent(value || ''); } catch { return ''; }
 }
 
@@ -73,7 +73,7 @@ function sumOf(body) {
 }
 
 /** What the storage's own refusal means in the words of the console's. */
-function refusalOf({ status, text, stored }) {
+function refusalOf({ status, text, stored, example }) {
   const e = storageError(text);
   const code = e?.code || '';
   const message = `${status} ${code} ${e?.message || ''}`.trim();
@@ -82,7 +82,8 @@ function refusalOf({ status, text, stored }) {
   if (code === 'SlowDown' || code === 'ServiceUnavailable' || status === 503) return localError('busy', {}, message);
   if (code === 'NoSuchBucket') return localError('no_such_bucket', {}, message);
   if (code === 'BadDigest') return localError('file_damaged', {}, message);
-  if (code === 'ObjectAlreadyStored') return localError('already_stored', { name: storedName(stored) }, message);
+  if (code === 'ObjectAlreadyStored') return localError('already_stored', { name: nameIn(stored) }, message);
+  if (code === 'InvalidObjectName') return localError('name_refused', { example: nameIn(example) }, message);
   if (code === 'InvalidRequest' && !canSum()) return localError('checksum_missing', {}, message);
   return Object.assign(localError('storage_refused', {}, message), { status, storageCode: code });
 }

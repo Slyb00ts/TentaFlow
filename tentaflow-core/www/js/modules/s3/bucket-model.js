@@ -3,7 +3,7 @@
 import { T, fmtSize, fmtUsed } from '/js/modules/s3/format.js';
 
 /** The kinds of data a new bucket is made for, in the order of the window; the server's templates have the same ids. */
-export const KINDS = ['dicom', 'histopathology', 'omics', 'his-fhir', 'bronze', 'silver', 'gold', 'projects', 'export', 'other'];
+export const KINDS = ['dicom', 'descriptions', 'histopathology', 'omics', 'his-fhir', 'bronze', 'silver', 'gold', 'projects', 'export', 'other'];
 
 /** From this part of its limit a bucket is said to be running out of room. */
 const FULL_FROM = 0.9;
@@ -47,7 +47,7 @@ export function nodeOf(nodeId, store) {
 export const overFree = (limit, used, free) => Boolean(limit) && free != null && limit > (used || 0) + free;
 
 /** Kinds of data that hold patients' data: they belong on a node whose disk is encrypted. */
-export const PATIENT_KINDS = ['dicom', 'histopathology', 'omics', 'his-fhir', 'bronze', 'silver'];
+export const PATIENT_KINDS = ['dicom', 'descriptions', 'histopathology', 'omics', 'his-fhir', 'bronze', 'silver'];
 
 /**
  * Where a new bucket goes: `{ nodeId, say, warn }`. `chosen` is the node the

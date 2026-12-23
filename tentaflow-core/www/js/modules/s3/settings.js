@@ -11,6 +11,8 @@ import { openTags } from '/js/modules/s3/tags-window.js';
 import { fieldLabel } from '/js/modules/s3/describe-model.js';
 import { openFields } from '/js/modules/s3/fields-window.js';
 import { checksText, openChecks, openSums } from '/js/modules/s3/checks-window.js';
+import { IMAGE_KINDS, namesText } from '/js/modules/s3/names-model.js';
+import { openNames } from '/js/modules/s3/names-window.js';
 import { bar, btn, cancelBtn, choicesIn, common, copyText, dangerZone, disclosure, dzRow, esc, field, input, mark, meetingBox, mono, openWindow, resultHtml, retype, retyped, select, tag, text, vrow, vrows, warning } from '/js/modules/s3/ui.js';
 import '/js/components/tf-tag-input.js';
 
@@ -65,6 +67,7 @@ export function settingsSection(ctx, view, first, page) {
       vrow(T('cleanup.title'), esc(cleanupText(config.cleanup)), { hint: cleanupOf(config.cleanup).expireDays == null ? T('cleanup.files_stay') : '', action: change('cleanup', T('cleanup.title')) }),
       vrow(T('tags.title'), config.tags.length ? config.tags.map((t) => tag(`${t.name}: ${t.value}`)).join('') : none, { action: change('tags', T('tags.title')) }),
       vrow(T('fields.title'), config.fields.length ? config.fields.map((f) => tag(fieldLabel(f))).join('') : none, { hint: T('fields.what'), action: change('fields', T('fields.title')) }),
+      vrow(T('names.title'), esc(namesText(config.naming)), { hint: T('names.hint'), action: change('names', T('names.title')) }),
       vrow(T('checks.title'), esc(checksText(config.transfer)), { hint: T('checks.hint'), action: change('checks', T('checks.title')) }),
       // Which machine holds it matters to the one who runs the store, and says nothing to anybody else.
       bucket.store.admin ? vrow(T('bucket.node'), esc(nodeOf(info.homeNode, bucket.store).name || T('common.unknown'))) : '',
@@ -346,20 +349,19 @@ export function settingsSection(ctx, view, first, page) {
     });
   }
 
-  /** Puts the same fields into the other buckets; what the files are described with already stays with them. */
-  async function spreadFields(fields) {
-    const others = (await ctx.api.bucketList()).buckets.map((b) => b.name).filter((other) => other !== name);
+  /** Makes the same change in the other buckets that `fits` lets through, and says where it could not be made. */
+  async function spread(request, fieldsOf, done, fits = () => true) {
+    const others = (await ctx.api.bucketList()).buckets.filter((b) => b.name !== name && fits(b)).map((b) => b.name);
     const left = [];
     for (const other of others) {
       try {
-        const { fieldsRevision } = await ctx.api.config(other);
-        await ctx.api.slow('BucketFieldsSet', { bucket: other, fields, revision: fieldsRevision });
+        await ctx.api.slow(request, { bucket: other, ...fieldsOf(await ctx.api.config(other)) });
       } catch {
         left.push(other);
       }
     }
     if (left.length) ctx.notice(warning(T('fields.not_everywhere', { list: fmtList(left), n: left.length })));
-    else ctx.said(T('fields.everywhere_done'));
+    else ctx.said(done);
   }
 
   function openFieldList() {
@@ -370,10 +372,24 @@ export function settingsSection(ctx, view, first, page) {
         const same = JSON.stringify(fields) === JSON.stringify(seen.fields.map(({ name: header, label, holds, options }) => ({ name: header, label, holds, options })));
         const done = same || await save(null, 'BucketFieldsSet', { fields, revision: seen.fieldsRevision }, 'fields_changed', (now) => { seen = now; });
         if (!done) return seen.fields;
-        if (everywhere) await spreadFields(fields);
+        if (everywhere) await spread('BucketFieldsSet', (there) => ({ fields, revision: there.fieldsRevision }), T('fields.everywhere_done'));
         return null;
       },
       kept: () => saved(T('met.kept_theirs')),
+    });
+  }
+
+  function openNaming() {
+    let seen = snapshot(config);
+    const isImages = (info) => IMAGE_KINDS.includes(info.template);
+    openNames({
+      subtitle: name, naming: seen.naming, kind: bucket.info.template, everywhere: bucket.admin && isImages(bucket.info),
+      async save(naming, everywhere) {
+        const done = await save(null, 'BucketNamingSet', { naming, revision: seen.namingRevision }, 'naming_changed', (now) => { seen = now; });
+        if (!done) return seen.naming;
+        if (everywhere) await spread('BucketNamingSet', (there) => ({ naming, revision: there.namingRevision }), T('names.everywhere_done'), isImages);
+        return null;
+      },
     });
   }
 
@@ -392,6 +408,7 @@ export function settingsSection(ctx, view, first, page) {
       });
     },
     fields: openFieldList,
+    names: openNaming,
     checks: () => openChecks(ctx, name, snapshot(config), { saved: () => page.changed() }),
     sums: () => openSums(ctx, name, extra.sums, fmtSize, () => ctx.reread(load)),
     'sums-stop': () => ctx.reread(async () => { await ctx.api.slow('BucketSums', { bucket: name, run: false }); await load(); }),

@@ -159,6 +159,8 @@ pub struct BucketConfig {
     pub fields: Option<Vec<super::fields::Field>>,
     /// What it asks of those who send files; `None` = nothing.
     pub transfer: Option<super::transfer::TransferRules>,
+    /// How the files are named; `None` = in any way.
+    pub naming: Option<super::naming::NameRules>,
 }
 
 impl BucketConfig {
@@ -168,6 +170,11 @@ impl BucketConfig {
 
     pub fn transfer(&self) -> super::transfer::TransferRules {
         self.transfer.unwrap_or_default()
+    }
+
+    /// Whether a file that comes may be called `key`.
+    pub fn check_name(&self, key: &str) -> crate::error::Result<()> {
+        self.naming.as_ref().map_or(Ok(()), |n| n.check(key))
     }
 }
 

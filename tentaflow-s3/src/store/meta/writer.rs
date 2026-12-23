@@ -22,6 +22,7 @@ use crate::store::lock::{
     lock_from_columns, BucketConfig, DefaultRetention, LockMode, LockRequest, Retention, Tags,
     Versioning,
 };
+use crate::store::naming::NameRules;
 use crate::store::quota::Usage;
 use crate::store::security::{BucketEncryption, PublicAccessBlock};
 use crate::store::sse::SseRecord;
@@ -67,6 +68,8 @@ pub enum ConfigChange {
     Fields(Option<Vec<Field>>),
     /// What the bucket asks of those who send files.
     Transfer(Option<TransferRules>),
+    /// How the files are named (validated by the caller).
+    Naming(Option<NameRules>),
 }
 
 /// What a settings change is for. The writer checks it in the transaction
@@ -1004,6 +1007,7 @@ fn check_config(tx: &Transaction<'_>, change: &ConfigChange, cond: &ConfigCond) 
                     ConfigChange::Cors(_) => super::revision(&cfg.cors),
                     ConfigChange::Fields(_) => super::revision(&cfg.fields),
                     ConfigChange::Transfer(_) => super::revision(&cfg.transfer),
+                    ConfigChange::Naming(_) => super::revision(&cfg.naming),
                     _ => return Err(Error::Internal("a revision of a part that has none".into())),
                 }
         }
@@ -2004,6 +2008,12 @@ fn store_config(tx: &Transaction<'_>, cfg: &BucketConfig) -> Result<()> {
         .map(serde_json::to_string)
         .transpose()
         .map_err(ser)?;
+    let naming = cfg
+        .naming
+        .as_ref()
+        .map(serde_json::to_string)
+        .transpose()
+        .map_err(ser)?;
     let principals = cfg
         .policy
         .as_ref()
@@ -2013,7 +2023,7 @@ fn store_config(tx: &Transaction<'_>, cfg: &BucketConfig) -> Result<()> {
     tx.execute(
         "UPDATE bucket_config SET versioning = ?1, object_lock = ?2, default_retention = ?3, tags = ?4, \
          lifecycle = ?5, cors = ?6, events = ?7, encryption = ?8, policy = ?9, public_access_block = ?10, \
-         policy_principals = ?11, fields = ?12, transfer = ?13 WHERE id = 1",
+         policy_principals = ?11, fields = ?12, transfer = ?13, naming = ?14 WHERE id = 1",
         params![
             cfg.versioning.as_str(),
             cfg.object_lock as i64,
@@ -2027,7 +2037,8 @@ fn store_config(tx: &Transaction<'_>, cfg: &BucketConfig) -> Result<()> {
             pab,
             principals,
             fields,
-            transfer
+            transfer,
+            naming
         ],
     )?;
     Ok(())
@@ -2091,6 +2102,7 @@ fn set_config(tx: &Transaction<'_>, change: ConfigChange) -> Result<BucketConfig
         ConfigChange::Policy(_) => unreachable!("handled above"),
         ConfigChange::PublicAccessBlock(p) => cfg.public_access_block = p,
         ConfigChange::Fields(f) => cfg.fields = f,
+        ConfigChange::Naming(n) => cfg.naming = n,
         ConfigChange::Transfer(t) => {
             cfg.transfer = t;
             // Only this rule looks a file up by its content.

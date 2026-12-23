@@ -20,7 +20,7 @@ export const REASONS = [
   'folder_without_store', 'folder_full', 'port_taken', 'port_forbidden', 'address_wrong', 'public_address', 'certificate_pair',
   'certificate_unreadable', 'keys_pending', 'start_failed',
   'search_stale', 'index_unavailable', 'index_file_failed', 'index_db_failed', 'index_db_missing', 'index_db_unusable',
-  'field_unknown', 'field_value', 'description_too_long', 'fields_changed', 'transfer_changed',
+  'field_unknown', 'field_value', 'description_too_long', 'fields_changed', 'transfer_changed', 'naming_changed', 'name_refused',
 ];
 
 /** What the browser itself meets on the way: no answer, or the storage's own refusal of a transfer. */
@@ -28,7 +28,7 @@ export const LOCAL_REASONS = ['offline', 'storage_unreachable', 'storage_refused
 
 const PERMISSIONS = ['read', 'write', 'admin', 'keys'];
 /** The fields a form names; the server's other spellings of them are in `FIELD_OF`. */
-const FIELDS = ['name', 'buckets', 'prefixes', 'source_ips', 'tags', 'origins', 'methods', 'rules', 'days', 'subject', 'grant', 'date', 'project', 'owner', 'fields'];
+const FIELDS = ['name', 'buckets', 'prefixes', 'source_ips', 'tags', 'origins', 'methods', 'rules', 'days', 'subject', 'grant', 'date', 'project', 'owner', 'fields', 'naming'];
 const FIELD_OF = {
   expire_days: 'days', noncurrent_days: 'days', abort_uploads_days: 'days', max_age_secs: 'days', default_retention: 'days', mode: 'days',
   rule: 'rules', id: 'rules', grants: 'buckets', actions: 'buckets', until_ms: 'date', project_id: 'project', owner_access_key_id: 'owner',
@@ -80,6 +80,7 @@ function wordsOf(code, p) {
     case 'too_many': return T('error.too_many', { limit: p.limit || '' });
     case 'node_unreachable': return admin ? `${T('error.node_unreachable', { name: p.name || p.node || '' })} ${nodeAdvice()}` : T('error.part_silent');
     case 'already_stored': return p.name ? T('error.already_stored_as', { name: p.name }) : T('error.already_stored');
+    case 'name_refused': return [T('error.name_refused', { example: p.example || '' }), p.values ? T('error.name_part', { part: p.part || '', values: p.values }) : ''].filter(Boolean).join(' ');
     case 'invalid': {
       const field = FIELD_OF[p.field] || p.field;
       if (!FIELDS.includes(field)) return T('error.invalid');

@@ -253,6 +253,10 @@ pub const MIGRATIONS: &[&str] = &[
     );
     INSERT INTO summing (id, from_seq) SELECT 1, last_seq + 1 FROM stats;
     "#,
+    // v15: how the files are named (`naming::NameRules` as JSON).
+    r#"
+    ALTER TABLE bucket_config ADD COLUMN naming TEXT;
+    "#,
 ];
 
 pub fn head() -> i64 {
