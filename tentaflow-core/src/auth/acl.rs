@@ -152,8 +152,9 @@ pub fn may_use_model(conn: &Connection, user_id: &str, name: &str) -> anyhow::Re
 }
 
 /// Whether a person may run the flow. `asked` is the model whose request the
-/// flow was chosen for, when the person named a model: a flow nobody wrote an
-/// entry for is then a part of that model and goes by its entries.
+/// flow was chosen for, when the person named a model: the flow is then a part
+/// of that model, so the right to the model decides and an entry of the flow
+/// can only forbid it.
 pub fn may_use_flow(
     conn: &Connection,
     user_id: &str,
@@ -170,13 +171,10 @@ pub fn may_use_flow(
         .query_row([flow_id], |row| row.get(0))
         .optional()?
         .flatten();
-    match (
-        flow_rule(conn, flow_id, published.as_deref(), user_id)?,
-        asked,
-    ) {
-        (Some(said), _) => Ok(said),
-        (None, Some(model)) => name_allowed(conn, model, user_id, false),
-        (None, None) => Ok(false),
+    let said = flow_rule(conn, flow_id, published.as_deref(), user_id)?;
+    match asked {
+        Some(model) => Ok(said != Some(false) && name_allowed(conn, model, user_id, false)?),
+        None => Ok(said == Some(true)),
     }
 }
 
@@ -370,6 +368,13 @@ mod tests {
         assert!(flow("f2", Some("bielik")) && !flow("f2", None));
         entry(&db, "flow", "f2", ("user", &ada), "deny");
         assert!(!flow("f2", Some("bielik")));
+
+        // The right to every flow opens no model that is forbidden.
+        entries::clear(&db, "flow", "f2", "user", &ada).unwrap();
+        entry(&db, "flow", "*", ("user", &ada), "allow");
+        assert!(flow("f2", Some("bielik")) && flow("f2", None));
+        entry(&db, "model", "bielik", ("user", &ada), "deny");
+        assert!(!flow("f2", Some("bielik")) && !flow("f2", Some("inny")));
     }
 
     /// Who makes a flow may run it, and nobody else until somebody says so.
