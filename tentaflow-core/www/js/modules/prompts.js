@@ -9,7 +9,6 @@ import { Router } from '/js/router.js';
 import { byId, escapeAttr, escapeHtml, toast } from '/js/utils.js';
 import { confirmDialog } from '/js/lib/confirm-dialog.js';
 import { fieldNames } from '/js/lib/prompt-fields.js';
-import { lockForReaders, readsOnly } from '/js/lib/read-only.js';
 import { DRAFT, T, followsNewest, icon, placeNames, placesHtml, problem, promptName, showProblem, versionName, when, who, written } from './prompts/common.js';
 import { drawHistory, firstPair } from './prompts/history.js';
 import { drawTry, newTry, stopTry } from './prompts/try-out.js';
@@ -122,7 +121,7 @@ async function openList() {
         <h1>${icon('prompt')}${escapeHtml(T('title'))}</h1>
         <div class="sub">${escapeHtml(T('subtitle'))}</div>
       </div>
-      <div class="actions"><tf-button variant="primary" icon="plus" id="prm-new" data-write>${escapeHtml(T('new'))}</tf-button></div>
+      <div class="actions"><tf-button variant="primary" icon="plus" id="prm-new">${escapeHtml(T('new'))}</tf-button></div>
     </div>
     <div class="tf-toolbar prm-toolbar"><tf-searchbox id="prm-search" placeholder="${escapeAttr(T('search'))}" value="${escapeAttr(state.query)}"></tf-searchbox></div>
     <div id="prm-list"></div>`;
@@ -212,8 +211,7 @@ async function openCopy(id) {
 async function openPrompt(id, tab = 'text') {
   const kept = state.page?.id === id && edited(state.page) ? state.page : null;
   const page = kept ?? newPage();
-  // Trying a prompt out calls a model, which is not reading.
-  page.tab = TABS.includes(tab) && !(tab === 'try' && readsOnly()) ? tab : 'text';
+  page.tab = TABS.includes(tab) ? tab : 'text';
   state.page = page;
   try {
     const answer = await ApiBinary.one('promptsGetRequest', { id });
@@ -238,7 +236,7 @@ function drawPage() {
         <h1>${icon('prompt')}${escapeHtml(prompt ? promptName(prompt) : T('new'))}</h1>
         <div class="sub">${escapeHtml(prompt ? `${versionName(prompt)}, ${when(prompt.updatedAtEpoch)}, ${who(prompt.author)}` : T('new_sub'))}</div>
       </div>
-      ${prompt ? `<div class="actions" data-write>
+      ${prompt ? `<div class="actions">
         <tf-button variant="secondary" icon="copy" id="prm-copy">${escapeHtml(T('copy'))}</tf-button>
         <tf-button variant="danger" icon="trash" id="prm-delete">${escapeHtml(T('delete'))}</tf-button>
       </div>` : ''}
@@ -246,7 +244,7 @@ function drawPage() {
     ${prompt ? `<tf-tabs variant="underline" value="${page.tab}" id="prm-tabs" class="prm-tabs">
       <tf-tab id="text" icon="edit">${escapeHtml(T('tab_text'))}</tf-tab>
       <tf-tab id="history" icon="history" count="${page.versions.length}">${escapeHtml(T('tab_history'))}</tf-tab>
-      ${readsOnly() ? '' : `<tf-tab id="try" icon="play">${escapeHtml(T('tab_try'))}</tf-tab>`}
+      <tf-tab id="try" icon="play">${escapeHtml(T('tab_try'))}</tf-tab>
     </tf-tabs>` : ''}
     ${page.kept ? `<tf-alert tone="warning" live class="prm-in-use" message="${escapeAttr(page.kept)}"></tf-alert>` : ''}
     <div id="prm-body"></div>`;
@@ -309,9 +307,9 @@ function drawText(host) {
         <tf-input data-draft="description" maxlength="${MAX.description}" label="${escapeAttr(T('description'))}" value="${escapeAttr(draft.description)}"></tf-input>
         <tf-textarea data-draft="content" class="prm-content" rows="12" autogrow maxlength="${MAX.content}" label="${escapeAttr(T('content'))}" value="${escapeAttr(draft.content)}"></tf-textarea>
         <div id="prm-fields" aria-live="polite"></div>
-        ${page.id ? `<tf-input data-write data-draft="note" maxlength="${MAX.note}" label="${escapeAttr(T('note'))}" placeholder="${escapeAttr(T('note_placeholder'))}" value="${escapeAttr(draft.note)}"></tf-input>` : ''}
-        ${affected.length ? `<tf-alert data-write tone="warning" message="${escapeAttr(T('changes_now', { places: placeNames(affected) }))}"></tf-alert>` : ''}
-        <div class="prm-save" data-write><tf-button variant="primary" icon="save" id="prm-save">${escapeHtml(T(page.id ? 'save' : 'create'))}</tf-button></div>
+        ${page.id ? `<tf-input data-draft="note" maxlength="${MAX.note}" label="${escapeAttr(T('note'))}" placeholder="${escapeAttr(T('note_placeholder'))}" value="${escapeAttr(draft.note)}"></tf-input>` : ''}
+        ${affected.length ? `<tf-alert tone="warning" message="${escapeAttr(T('changes_now', { places: placeNames(affected) }))}"></tf-alert>` : ''}
+        <div class="prm-save"><tf-button variant="primary" icon="save" id="prm-save">${escapeHtml(T(page.id ? 'save' : 'create'))}</tf-button></div>
       </section>
       ${page.id ? `<aside class="card prm-card">
         <h2 class="prm-heading">${escapeHtml(T('used_title'))}</h2>
@@ -338,7 +336,6 @@ function drawText(host) {
   byId('prm-save-anyway')?.addEventListener('click', () => save(page.outdated.id));
   drawFields();
   sync();
-  lockForReaders(host);
 }
 
 /** Reads what somebody else saved meanwhile and shows it beside the text typed here. */

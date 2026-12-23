@@ -143,7 +143,7 @@ const ADMIN_NAV = [
     icon: 'flow',
     items: [
       { id: 'flows', labelKey: 'nav.flows', icon: 'workflow', userVisible: true },
-      { id: 'prompts', labelKey: 'nav.prompts', icon: 'prompt', userVisible: true, requiresPowerUser: true, reads: 'system.read' },
+      { id: 'prompts', labelKey: 'nav.prompts', icon: 'prompt', userVisible: true, requiresPowerUser: true },
       { id: 'scheduler', labelKey: 'nav.scheduler', icon: 'clock' },
       { id: 'rules', labelKey: 'nav.rules', icon: 'rules' },
       { id: 'documents', labelKey: 'nav.documents', icon: 'file-text' },
@@ -433,7 +433,7 @@ async function renderApp() {
       : [...(isAuditor ? [] : [APPS_NAV]), ...userVisibleAdminSections(me), ...USER_NAV.slice(1)])
       .map((section) => ({
         ...section,
-        items: section.items.filter((it) => !it.requiresPowerUser || isPowerUser || (it.reads && holds(me, it.reads))),
+        items: section.items.filter((it) => !it.requiresPowerUser || isPowerUser),
       }));
     const userClass = isAdmin ? 'admin' : isPowerUser ? 'power' : 'user';
     const roleLabel = sessionRole(me);
