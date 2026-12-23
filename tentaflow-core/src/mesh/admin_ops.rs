@@ -548,6 +548,9 @@ fn local_contact_hints(
     }
 }
 
+/// Where the server to pair with is: what the administrator gave, and what the
+/// mesh found out by itself for the parts that are missing. An invitation may
+/// carry a name and no address.
 fn remote_contact_hints(
     remote_node_id: &str,
     remote_public_key: &str,
@@ -557,46 +560,27 @@ fn remote_contact_hints(
     peer_store: &MeshPeerStore,
     local_relay_url: &str,
 ) -> PairingContactHints {
-    if !remote_addresses.is_empty() || !remote_relay_url.is_empty() || !remote_hostname.is_empty() {
-        return PairingContactHints {
-            node_id: remote_node_id.to_string(),
-            public_key_hex: remote_public_key.to_string(),
-            hostname: remote_hostname.to_string(),
-            addresses: remote_addresses.to_vec(),
-            relay_url: if remote_relay_url.is_empty() {
-                local_relay_url.to_string()
-            } else {
-                remote_relay_url.to_string()
-            },
-        };
-    }
-
-    if let Some(peer) = peer_store.get(remote_node_id) {
-        return PairingContactHints {
-            node_id: remote_node_id.to_string(),
-            public_key_hex: remote_public_key.to_string(),
-            hostname: peer.hostname,
-            addresses: if peer.port > 0 {
-                peer.addresses
-                    .iter()
-                    .map(|ip| format!("{}:{}", ip, peer.port))
-                    .collect()
-            } else {
-                Vec::new()
-            },
-            relay_url: if remote_relay_url.is_empty() {
-                local_relay_url.to_string()
-            } else {
-                remote_relay_url.to_string()
-            },
-        };
-    }
-
+    let (found_hostname, found_addresses) = match peer_store.contact_snapshot(remote_node_id) {
+        Some((hostname, ips, port)) if port > 0 => {
+            let addresses = ips.iter().map(|ip| SocketAddr::new(*ip, port).to_string());
+            (hostname, addresses.collect())
+        }
+        Some((hostname, ..)) => (hostname, Vec::new()),
+        None => (String::new(), Vec::new()),
+    };
     PairingContactHints {
         node_id: remote_node_id.to_string(),
         public_key_hex: remote_public_key.to_string(),
-        hostname: remote_hostname.to_string(),
-        addresses: remote_addresses.to_vec(),
+        hostname: if remote_hostname.is_empty() {
+            found_hostname
+        } else {
+            remote_hostname.to_string()
+        },
+        addresses: if remote_addresses.is_empty() {
+            found_addresses
+        } else {
+            remote_addresses.to_vec()
+        },
         relay_url: if remote_relay_url.is_empty() {
             local_relay_url.to_string()
         } else {
