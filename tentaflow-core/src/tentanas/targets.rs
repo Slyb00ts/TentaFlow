@@ -1767,6 +1767,20 @@ fn object_in_kernel(target: &TargetRow) -> bool {
     Path::new(&path).is_dir()
 }
 
+/// Whether clients can log in to what the kernel holds of this target. An
+/// apply that stopped half way leaves the object behind with nothing behind
+/// it: an iSCSI group never enabled, an NVMe-oF subsystem on no port. What
+/// cannot be read is not held against the target.
+fn served_in(target: &TargetRow, iscsi_root: &Path, nvmet_root: &Path) -> bool {
+    if target.protocol == "nvmet" {
+        nvmet_root.join("subsystems").join(&target.wwn).is_dir()
+            && target.portals.iter().all(|p| nvmet_linked(target, p, nvmet_root) != Ok(false))
+    } else {
+        let object = iscsi_root.join("iscsi").join(&target.wwn);
+        object.is_dir() && !matches!(read_attr(&object.join("tpgt_1/enable")), Ok(v) if v.as_deref() != Some("1"))
+    }
+}
+
 /// The enabled targets this node judges FROZEN (portal drift): still in the
 /// kernel and serving, left exactly as they are by the drift policy. The
 /// sharing stop refuses while one exists (critic wave 10, M3): it would have
@@ -1861,7 +1875,13 @@ fn evaluate_rows(
         let (state, detail, verdict) = super::sharing::target_state_while(
             stopped,
             target,
-            target_state(target, volume_exists, installed, &addresses, object_in_kernel(target)),
+            target_state(
+                target,
+                volume_exists,
+                installed,
+                &addresses,
+                served_in(target, Path::new(block::TARGET_CONFIGFS), Path::new(block::NVMET_CONFIGFS)),
+            ),
         );
         let (state, mut detail) = judge_listeners(db, target, state, detail, lost, log);
         // The drift alert (§5.5, owner decision 2026-09-04). The admin who
@@ -6141,6 +6161,34 @@ mod tests {
             allowlist_mode: false,
             open_confirmed: false,
         }
+    }
+
+    /// Regression: the first apply on a node stopped half way and left the
+    /// iSCSI object behind, and the target read "active" with nobody able to
+    /// log in to it.
+    #[test]
+    fn a_target_that_takes_no_login_is_not_served() {
+        let tree = TempTree::new("served");
+        let served = |row: &TargetRow| served_in(row, &tree.0, &tree.0);
+        let iscsi = target("iscsi");
+        assert!(!served(&iscsi));
+        let tpg = tree.dir(&format!("iscsi/{}/tpgt_1", iscsi.wwn));
+        std::fs::write(tpg.join("enable"), "0\n").expect("enable");
+        assert!(!served(&iscsi));
+        std::fs::write(tpg.join("enable"), "1\n").expect("enable");
+        assert!(served(&iscsi));
+
+        let nvmet = target("nvmet");
+        tree.dir(&format!("subsystems/{}", nvmet.wwn));
+        assert!(!served(&nvmet));
+        let port = tree.dir("ports/1");
+        for (name, value) in [("addr_trtype", "tcp"), ("addr_traddr", "10.10.0.5"), ("addr_trsvcid", "4420")] {
+            std::fs::write(port.join(name), value).expect("port");
+        }
+        tree.dir("ports/1/subsystems");
+        assert!(!served(&nvmet));
+        tree.dir(&format!("ports/1/subsystems/{}", nvmet.wwn));
+        assert!(served(&nvmet));
     }
 
     fn chap(mut row: TargetRow) -> TargetRow {
