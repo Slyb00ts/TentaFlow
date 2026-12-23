@@ -1260,6 +1260,7 @@ pub async fn handle_ws_connection<S>(
     crate::collab::global().drop_connection(connection_id);
     // Chunks of its unfinished uploads can no longer arrive.
     crate::addon::files::store::release_connection(connection_id);
+    dispatch::documents::release_connection(connection_id);
 
     debug!("binary-WS: polaczenie zamkniete");
 }

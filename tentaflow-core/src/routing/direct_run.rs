@@ -425,9 +425,27 @@ impl Drop for DirectRun {
 }
 
 /// The whole request as the backend was asked: messages, tools, parameters.
-/// A raw audio payload is reduced to its size; its bytes are not text.
+/// Pictures and a raw audio payload are reduced to their size: the bytes are not
+/// text, and nobody may find a picture in the log.
 fn request_json(request: &ChatCompletionRequest) -> String {
     let mut value = serde_json::to_value(request).unwrap_or_default();
+    let messages = value.get_mut("messages").and_then(|m| m.as_array_mut());
+    let pictures = messages
+        .into_iter()
+        .flatten()
+        .filter_map(|message| message.get_mut("content")?.as_array_mut())
+        .flatten()
+        .filter_map(|part| part.get_mut("image_url"));
+    for picture in pictures {
+        let sent = picture.get("url").and_then(|url| url.as_str());
+        let Some((form, data)) = sent.and_then(|url| url.strip_prefix("data:")?.split_once(',')) else {
+            continue;
+        };
+        *picture = serde_json::json!({
+            "type": form.split(';').next(),
+            "bytes": data.trim_end_matches('=').len() * 3 / 4,
+        });
+    }
     if let (Some(object), Some(audio)) = (value.as_object_mut(), request.audio_input.as_ref()) {
         object.insert(
             "audio_input".into(),
@@ -535,5 +553,32 @@ impl Stream for RecordedStream {
             Poll::Pending => {}
         }
         polled
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_picture_leaves_its_kind_and_size_in_the_log_and_nothing_else() {
+        let request: ChatCompletionRequest = serde_json::from_value(serde_json::json!({
+            "model": "m",
+            "messages": [{"role": "user", "content": [
+                {"type": "text", "text": "what is this?"},
+                {"type": "image_url", "image_url": {"url": "data:image/png;base64,cGljdHVyZQ=="}},
+            ]}],
+        }))
+        .unwrap();
+        let logged = request_json(&request);
+        assert!(!logged.contains("cGljdHVyZQ"), "{logged}");
+        let logged: serde_json::Value = serde_json::from_str(&logged).unwrap();
+        assert_eq!(
+            logged["messages"][0]["content"],
+            serde_json::json!([
+                {"type": "text", "text": "what is this?"},
+                {"type": "image_url", "image_url": {"type": "image/png", "bytes": "picture".len()}},
+            ])
+        );
     }
 }

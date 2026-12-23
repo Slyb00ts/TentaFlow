@@ -18,6 +18,7 @@ use tentaflow_protocol::{
 use tokio_util::sync::CancellationToken;
 
 use super::flow_trial;
+use super::picture;
 use super::recorder;
 use super::resume_token::{self, ResumeError};
 use super::subscription::{
@@ -190,6 +191,20 @@ fn chat_stream_handler(req: MessageBody, ctx: HandlerContext, sub: Arc<Subscript
     // Only one question of its author can be executed again; Core adds the rest
     // of the conversation itself.
     let question = matches!(stream_req.messages.as_slice(), [message] if message.role == "user");
+    // Taken over before anything can refuse the request, so its bytes never stay
+    // behind in the uploads.
+    let picture = match stream_req.picture.take() {
+        Some(upload) => picture::take(&ctx, &upload, question).map(Some),
+        None => Ok(None),
+    };
+    let picture = match picture {
+        Ok(picture) => picture,
+        Err(refusal) => {
+            let _ = push_chunk(&sub, chat_delta(format!("[routing error] {refusal}")));
+            let _ = push_end(&sub, Some(no_answer()));
+            return;
+        }
+    };
     let claimed = claim_turn(
         &ctx,
         &sub,
@@ -220,12 +235,29 @@ fn chat_stream_handler(req: MessageBody, ctx: HandlerContext, sub: Arc<Subscript
             model_id = %stream_req.model_id,
             flow_id = ?stream_req.flow_id,
             attachments = stream_req.attachments.len(),
+            picture = picture.is_some(),
             "chat stream request received"
         );
-        let wording = stream_req
-            .messages
-            .first()
-            .map(|message| Wording::new(&message.content, &stream_req.attachments));
+        if picture.is_some() {
+            let read = picture::require_reader(
+                &ctx,
+                stream_req.flow_id.as_deref(),
+                &stream_req.model_id,
+            )
+            .await;
+            if let Err(refusal) = read {
+                let _ = push_chunk(&sub, chat_delta(format!("[routing error] {refusal}")));
+                let _ = push_end(&sub, Some(no_answer()));
+                return;
+            }
+        }
+        let wording = stream_req.messages.first().map(|message| {
+            let wording = Wording::new(&message.content, &stream_req.attachments);
+            match &picture {
+                Some(picture) => wording.with_picture(picture.bytes()),
+                None => wording,
+            }
+        });
         let attachments = match attach(&mut stream_req) {
             Ok(files) => files,
             Err(refusal) => {
@@ -243,7 +275,7 @@ fn chat_stream_handler(req: MessageBody, ctx: HandlerContext, sub: Arc<Subscript
                 return;
             }
         }
-        let messages: Vec<Message> = stream_req
+        let mut messages: Vec<Message> = stream_req
             .messages
             .iter()
             .map(|m| Message {
@@ -252,6 +284,9 @@ fn chat_stream_handler(req: MessageBody, ctx: HandlerContext, sub: Arc<Subscript
                 ..Default::default()
             })
             .collect();
+        if let (Some(picture), [message]) = (picture, messages.as_mut_slice()) {
+            message.content = Some(picture.asked_about(&stream_req.messages[0].content));
+        }
 
         // Przekazujemy request 1:1 z GUI - bez forced system prompt i bez
         // override sampling defaults. Backend (LocalInference / vLLM) zna
@@ -5717,6 +5752,7 @@ mod tests {
                 name: "a.txt".into(),
                 content: b"plik".to_vec(),
             }],
+            picture: None,
             turn_id: None,
             repeat_of: None,
         };

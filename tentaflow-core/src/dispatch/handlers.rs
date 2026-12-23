@@ -93,7 +93,7 @@ fn db_err(e: impl std::fmt::Display) -> ProtocolError {
 /// `published_model_name` index means two requests raced through the
 /// publish guard. Surface that as BadRequest so the client sees a useful
 /// message instead of the generic "database error" wrapper.
-fn flow_write_err(e: anyhow::Error) -> ProtocolError {
+pub(super) fn flow_write_err(e: anyhow::Error) -> ProtocolError {
     let text = e.to_string();
     if text.contains("UNIQUE constraint failed: flows.published_model_name")
         || text.contains("idx_flows_published_model_name")
@@ -161,7 +161,10 @@ pub(super) fn audit(
 /// (create/update i dwa pozostale) przechodzi przez `validate_flow_json_str`,
 /// wiec sprawdzenie instancji TentaBus dziala identycznie na wszystkich
 /// czterech, bez duplikowania zapytania do DB w kazdym z nich.
-fn validate_flow_json_str(ctx: &HandlerContext, flow_json: &str) -> Result<(), ProtocolError> {
+pub(super) fn validate_flow_json_str(
+    ctx: &HandlerContext,
+    flow_json: &str,
+) -> Result<(), ProtocolError> {
     let Some(dispatcher) = ctx.state.router.flow_dispatcher() else {
         return Ok(());
     };
@@ -11835,6 +11838,7 @@ pub fn addon_ui_dispatch(
                     layout: app.layout.as_str().to_string(),
                 });
             }
+            apps.extend(super::image_apps::tiles(ctx, &user_id)?);
             apps.sort_by(|a, b| {
                 a.sort_order
                     .cmp(&b.sort_order)

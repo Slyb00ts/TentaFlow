@@ -217,6 +217,11 @@ pub enum DocumentsPayload {
         received_bytes: u64,
         complete: bool,
     },
+    /// Forgets an upload that will not be finished or used.
+    UploadDiscardRequest {
+        upload_id: String,
+    },
+    UploadDiscardResponse,
     /// Stores a completed upload as a new template version of the purpose.
     TemplateCommitRequest {
         upload_id: String,

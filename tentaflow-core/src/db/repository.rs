@@ -4706,6 +4706,19 @@ pub fn list_published_active_flows(pool: &DbPool) -> Result<Vec<DbFlow>> {
     Ok(rows)
 }
 
+/// Active flows made for one purpose (`flows.service_type`).
+pub fn list_active_flows_of(pool: &DbPool, service_type: &str) -> Result<Vec<DbFlow>> {
+    let conn = acquire_read(pool)?;
+    let mut stmt = conn.prepare_cached(&format!(
+        "SELECT {} FROM flows WHERE status = 'active' AND service_type = ?1 ORDER BY name",
+        FLOW_COLS
+    ))?;
+    let rows = stmt
+        .query_map([service_type], row_to_flow)?
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    Ok(rows)
+}
+
 /// Active flows in `(name, id)` order, strictly after `after`. Keyset paging:
 /// names are not unique and flows change between pages, so an OFFSET could skip
 /// or repeat a row, while the `(name, id)` cursor cannot.

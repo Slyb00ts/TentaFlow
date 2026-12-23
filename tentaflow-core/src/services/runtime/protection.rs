@@ -542,6 +542,44 @@ pub(crate) fn admits_media(db: &DbPool, org: &str) -> bool {
         .is_some_and(|(mode, _)| mode != "strict")
 }
 
+/// Why no picture goes to a model.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PictureStop {
+    /// No model of that name runs here and reads pictures.
+    Unread,
+    /// The version of the model is not known, so nobody could say what read the picture.
+    Version,
+    /// The policy lets no model read what Core cannot check.
+    Policy,
+}
+
+/// Whether a picture for this target passes the rules of `Order::open`, to say so before a person
+/// asks. It allows nothing: the call is checked for itself.
+pub(crate) async fn admits_picture(
+    db: &DbPool,
+    node: &str,
+    org: Option<&str>,
+    user: &str,
+    target: &ResolvedExecutionTarget,
+) -> std::result::Result<(), PictureStop> {
+    let mut destination = Binding::resolve(target, node).ok_or(PictureStop::Unread)?;
+    destination.loaded = loaded_model(target, "chat").await;
+    let known = db.read().map_err(|_| Error::Unavailable).and_then(|conn| {
+        let org = resolve_org(&conn, org, Some(user))?;
+        let (mode, _) = policy::current(&conn, &org)?;
+        Ok((mode, destination.proof(&conn, &org)?))
+    });
+    // What cannot be read now stops the call as well.
+    let (mode, proof) = known.map_err(|_| PictureStop::Policy)?;
+    if !destination.local {
+        return Err(PictureStop::Unread);
+    }
+    if mode == "strict" {
+        return Err(PictureStop::Policy);
+    }
+    proof.map(|_| ()).ok_or(PictureStop::Version)
+}
+
 /// A picture or a sound for a model whose files Core itself chose on this node.
 pub(crate) fn native_media(
     db: &DbPool,

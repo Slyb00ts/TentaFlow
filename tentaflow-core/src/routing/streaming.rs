@@ -10,12 +10,15 @@ use crate::api::openai::types::{
 };
 use crate::compliance::ai_gateway::{AiEventHandle, AiGateway, AiGatewayContext};
 use crate::error::Result;
+use crate::flow_engine::blob_store::{BlobRef, BlobStore};
+use crate::flow_engine::envelope::{FlowEnvelope, FlowValue};
 use crate::routing::router::Router;
 
 use std::pin::Pin;
+use std::sync::Arc;
 use std::task::{Context, Poll};
 
-use futures::Stream;
+use futures::{FutureExt, Stream, StreamExt};
 
 /// Wybór flow dla streamowanego chatu (`route_chat_completion_stream`).
 #[derive(Debug, Clone)]
@@ -64,7 +67,6 @@ fn envelope_stream_to_chunk_stream(
     >,
 > {
     use crate::flow_engine::envelope::EnvelopeDelta;
-    use futures::StreamExt;
 
     let crate::flow_engine::executor::StreamingExecution {
         stream, outcome, ..
@@ -525,7 +527,6 @@ where
         + 'static,
 {
     use crate::api::openai::types::ChatCompletionChunk;
-    use futures::StreamExt;
 
     let inner = Box::pin(inner)
         as std::pin::Pin<
@@ -646,6 +647,34 @@ enum UsageSplitState {
         include_usage: bool,
     },
     Done,
+}
+
+/// A picture in the memory of this server. It goes away with whoever holds this:
+/// when the answer ends, fails, or nobody reads it any more.
+struct HeldPicture {
+    blobs: Arc<dyn BlobStore>,
+    picture: BlobRef,
+}
+
+impl HeldPicture {
+    fn of(initial: &FlowEnvelope, blobs: &Arc<dyn BlobStore>) -> Option<Self> {
+        match &initial.payload {
+            FlowValue::Image { blob_ref, .. } if blob_ref.is_temporary() => Some(Self {
+                blobs: blobs.clone(),
+                picture: blob_ref.clone(),
+            }),
+            _ => None,
+        }
+    }
+}
+
+impl Drop for HeldPicture {
+    fn drop(&mut self) {
+        // The memory store never waits, so the first poll is the whole delete.
+        if let Some(Err(error)) = self.blobs.delete(&self.picture).now_or_never() {
+            tracing::error!("a picture sent with a question stays in memory: {error:#}");
+        }
+    }
 }
 
 impl Router {
@@ -877,7 +906,13 @@ impl Router {
 
         // === FLOW ENGINE: proba wykonania przez konfigurowalny flow ===
         if let Some(ref dispatcher) = self.flow_dispatcher {
-            let blobs = dispatcher.blobs();
+            // What a person shows in the console is read once and never kept: the
+            // durable store would leave it on disk and copy it to paired servers.
+            let blobs = if origin == crate::flow_engine::dispatcher::FlowOrigin::Chat {
+                dispatcher.frame_blobs()
+            } else {
+                dispatcher.blobs()
+            };
             // Najpierw streamowa sciezka - tylko gdy flow ma edge from_port="stream".
             let (mut initial_stream, mut meta_stream) =
                 crate::routing::build_initial_envelope_for_user(
@@ -888,6 +923,7 @@ impl Router {
                     &blobs,
                 )
                 .await?;
+            let held = HeldPicture::of(&initial_stream, &blobs);
             // Typed dashboard turns enter through ChatStreamRequest, independently
             // of the audio subscription. Both must identify the same speaker.
             if origin == crate::flow_engine::dispatcher::FlowOrigin::Chat
@@ -1010,7 +1046,10 @@ impl Router {
                         filtered,
                         stream_cancel,
                     ));
-                    let filtered = cancel_wrapped;
+                    let filtered = cancel_wrapped.map(move |chunk| {
+                        let _until_the_stream_ends = &held;
+                        chunk
+                    });
                     let filtered: std::pin::Pin<
                         Box<
                             dyn futures::Stream<
@@ -1020,9 +1059,13 @@ impl Router {
                                 > + Send,
                         >,
                     > = if let Some(event) = compliance_event {
-                        Box::pin(ComplianceAuditStream::new(filtered, event, include_usage))
+                        Box::pin(ComplianceAuditStream::new(
+                            Box::pin(filtered),
+                            event,
+                            include_usage,
+                        ))
                     } else {
-                        filtered
+                        Box::pin(filtered)
                     };
                     let metadata = crate::routing::RouteMetadata {
                         served_by_node: stream_node_name.clone(),

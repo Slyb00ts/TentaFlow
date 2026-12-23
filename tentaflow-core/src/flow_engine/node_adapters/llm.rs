@@ -570,9 +570,8 @@ impl LlmNodeAdapter {
         //
         // Tool messages are stepped over: they sit between the model's request
         // and its continuation, so the last thing SAID is the assistant message
-        // in front of them. Comparison only when that message is plain Text -
-        // a multimodal turn has no `text()` and always counts as different, so
-        // `payload.Text` is appended as another user message.
+        // in front of them. A question asked with a picture is said by its text:
+        // the payload repeats that text alone (`picture_turn`).
         let already_said = Self::live_tail(envelope, prior)
             .iter()
             .rev()
@@ -586,7 +585,7 @@ impl LlmNodeAdapter {
                 }
                 _ => false,
             })
-            .is_some_and(|m| m.text() == Some(t.as_str()));
+            .is_some_and(|m| m.text_or_default() == *t);
         if already_said {
             None
         } else {

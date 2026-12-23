@@ -27,6 +27,17 @@ pub struct BlobRef {
     pub sha256: String,
 }
 
+/// How the id of a blob starts that lives in memory for one run only.
+const TEMPORARY: &str = "temporary-";
+
+impl BlobRef {
+    /// Whether the bytes are gone after the run. The reference says so itself,
+    /// because it can outlive them and no store would know it any more.
+    pub(crate) fn is_temporary(&self) -> bool {
+        self.id.starts_with(TEMPORARY)
+    }
+}
+
 #[async_trait]
 pub trait BlobStore: Send + Sync {
     async fn put(&self, bytes: Vec<u8>, mime: &str) -> Result<BlobRef>;
@@ -357,8 +368,9 @@ impl BlobStore for InMemoryBlobStore {
     }
 }
 
-/// In-memory store keyed by `BlobRef.id` (a fresh uuid per `put`), NOT by
-/// content sha. Used for the camera cold path's transient frames: keying by the
+/// In-memory store keyed by `BlobRef.id` (a fresh id per `put`), NOT by
+/// content sha. Used for what one run reads and nothing keeps: frames of the
+/// camera cold path, dictation, a picture sent with a question. Keying by the
 /// unique id means two concurrent flow runs whose frames happen to be byte
 /// identical get distinct entries, so one run's post-dispatch `delete` can never
 /// remove a frame another run is still reading (the sha-keyed dedup race the
@@ -387,7 +399,7 @@ impl BlobStore for EphemeralBlobStore {
         let mut hasher = Sha256::new();
         hasher.update(&bytes);
         let sha256 = hex::encode(hasher.finalize());
-        let id = uuid::Uuid::new_v4().to_string();
+        let id = format!("{TEMPORARY}{}", uuid::Uuid::new_v4());
         let size_bytes = bytes.len() as u64;
         self.inner
             .write()

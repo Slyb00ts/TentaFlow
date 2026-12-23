@@ -372,6 +372,8 @@ const STAGING_TTL: Duration = Duration::from_secs(15 * 60);
 
 struct Staged {
     user_id: String,
+    /// The connection the chunks come over. Without it nobody can finish or use the upload.
+    connection: u64,
     total_chunks: u32,
     chunks: BTreeMap<u32, Vec<u8>>,
     bytes: usize,
@@ -387,6 +389,34 @@ impl Staged {
 fn staging() -> &'static Mutex<HashMap<String, Staged>> {
     static STAGING: OnceLock<Mutex<HashMap<String, Staged>>> = OnceLock::new();
     STAGING.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn forget(which: impl Fn(&String, &Staged) -> bool) {
+    if let Ok(mut map) = staging().lock() {
+        map.retain(|id, staged| !which(id, staged));
+    }
+}
+
+/// Forgets what a closed connection was uploading.
+pub(crate) fn release_connection(connection: u64) {
+    forget(|_, staged| staged.connection == connection);
+}
+
+/// Forgets an upload nobody goes on with, also when no other one ever follows.
+fn expire(upload_id: String) {
+    let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+        return;
+    };
+    runtime.spawn(async move {
+        loop {
+            tokio::time::sleep(STAGING_TTL).await;
+            forget(|_, staged| staged.touched.elapsed() >= STAGING_TTL);
+            let held = staging().lock().is_ok_and(|map| map.contains_key(&upload_id));
+            if !held {
+                return;
+            }
+        }
+    });
 }
 
 /// Removes and assembles a completed upload of `user_id`.
@@ -585,12 +615,14 @@ pub fn upload_chunk(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBo
             upload_id.clone(),
             Staged {
                 user_id: uid.clone(),
+                connection: ctx.connection_id,
                 total_chunks: *total_chunks,
                 chunks: BTreeMap::new(),
                 bytes: 0,
                 touched: Instant::now(),
             },
         );
+        expire(upload_id.clone());
     }
     let held: usize = map.values().filter(|s| s.user_id == uid).map(|s| s.bytes).sum();
     if held + bytes.len() > MAX_STAGED_BYTES_PER_USER {
@@ -618,6 +650,22 @@ pub fn upload_chunk(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBo
         received_bytes: staged.bytes as u64,
         complete: staged.complete(),
     })
+}
+
+#[handler(variant = "DocumentsUploadDiscardRequest", since = (1, 0))]
+#[policy(UserSession)]
+#[observed]
+pub fn upload_discard(
+    req: &MessageBody,
+    ctx: &HandlerContext,
+) -> Result<MessageBody, ProtocolError> {
+    let DocumentsPayload::UploadDiscardRequest { upload_id } = payload(req)? else {
+        return Err(ProtocolError::bad_request("expected UploadDiscardRequest"));
+    };
+    let uid =
+        user_id(ctx).ok_or_else(|| ProtocolError::bad_request("a user session is required"))?;
+    forget(|id, staged| id == upload_id && staged.user_id == uid);
+    reply(DocumentsPayload::UploadDiscardResponse)
 }
 
 #[handler(variant = "DocumentsTemplateCommitRequest", since = (1, 0))]

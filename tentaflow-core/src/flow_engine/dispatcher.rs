@@ -2387,6 +2387,7 @@ impl FlowDispatcher {
         mut meta: FlowRequestMeta,
         descriptor: RunDescriptor,
     ) -> std::result::Result<StreamingExecution, DispatchError> {
+        crate::flow_engine::picture_turn::join(&compiled.definition, &mut initial);
         crate::flow_engine::node_adapters::vector::note_flow_without_tentagraf(
             &compiled.definition.nodes,
             meta.knowledge.as_deref(),
@@ -2642,6 +2643,7 @@ impl FlowDispatcher {
                 .with_binding(compiled.stats_binding.clone()),
         );
         let flow_id = compiled.flow_id.clone();
+        crate::flow_engine::picture_turn::join(&compiled.definition, &mut initial);
         crate::flow_engine::node_adapters::vector::note_flow_without_tentagraf(
             &compiled.definition.nodes,
             meta.knowledge.as_deref(),

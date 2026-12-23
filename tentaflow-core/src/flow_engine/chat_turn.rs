@@ -121,6 +121,7 @@ pub(crate) struct Stopped;
 pub(crate) struct Wording {
     text: String,
     files: Vec<(String, [u8; 32])>,
+    picture: Option<[u8; 32]>,
 }
 
 impl Wording {
@@ -131,7 +132,13 @@ impl Wording {
                 .iter()
                 .map(|file| (file.name.clone(), Sha256::digest(&file.content).into()))
                 .collect(),
+            picture: None,
         }
+    }
+
+    pub(crate) fn with_picture(mut self, picture: &[u8]) -> Self {
+        self.picture = Some(Sha256::digest(picture).into());
+        self
     }
 
     /// Salted with the question, so equal questions leave different digests and a
@@ -142,9 +149,12 @@ impl Wording {
             .files
             .iter()
             .flat_map(|(name, content)| [name.as_bytes(), content.as_slice()]);
+        // A question without a picture keeps the digest it was stored with before
+        // pictures were taken. Files come in pairs, so an odd part is the picture.
         for part in [question_id.as_bytes(), self.text.as_bytes()]
             .into_iter()
             .chain(files)
+            .chain(self.picture.as_ref().map(|digest| digest.as_slice()))
         {
             hasher.update((part.len() as u64).to_le_bytes());
             hasher.update(part);
