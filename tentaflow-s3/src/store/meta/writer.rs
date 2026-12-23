@@ -283,6 +283,9 @@ fn checkpoint(conn: &Connection) -> Result<()> {
 thread_local! {
     /// The audit key of the database this writer thread serves.
     static AUDIT_KEY: std::cell::Cell<[u8; 32]> = const { std::cell::Cell::new([0; 32]) };
+    /// The versions the open transaction changed, some of them more than once.
+    static TOUCHED: std::cell::RefCell<Vec<(String, i64)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
 }
 
 pub(super) fn mac(key: &[u8; 32], data: &[u8]) -> [u8; 32] {
@@ -406,8 +409,11 @@ fn apply_batch(
 ) -> Result<BatchOutcome> {
     let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let mut results = Vec::with_capacity(batch.len());
+    // A batch that failed leaves its own behind.
+    TOUCHED.take();
     for job in batch.iter_mut() {
         tx.execute_batch("SAVEPOINT op")?;
+        let touched = TOUCHED.with_borrow(Vec::len);
         let op = std::mem::replace(
             &mut job.op,
             Op::CancelComplete {
@@ -454,9 +460,11 @@ fn apply_batch(
             *last_seq = seq;
         } else {
             tx.execute_batch("ROLLBACK TO op; RELEASE op")?;
+            TOUCHED.with_borrow_mut(|t| t.truncate(touched));
         }
         results.push(r);
     }
+    note_touched(&tx, TOUCHED.take())?;
     tx.execute("UPDATE stats SET last_seq = ?1 WHERE id = 1", [*last_seq])?;
     let usage = read_usage(&tx)?;
     tx.commit()?;
@@ -629,7 +637,7 @@ fn apply(tx: &Transaction<'_>, op: Op, seq: &mut i64) -> Result<OpResult> {
                 "UPDATE versions SET tags = ?3 WHERE key = ?1 AND seq = ?2",
                 params![key, s, blob],
             )?;
-            touch(tx, &key, s)?;
+            touch(&key, s);
             Ok(OpResult::Version(vid))
         }
         Op::Describe {
@@ -651,8 +659,8 @@ fn apply(tx: &Transaction<'_>, op: Op, seq: &mut i64) -> Result<OpResult> {
                 params![key, s, (!new.is_empty()).then(|| cbor_ser(&new))],
             )?;
             let changed = fields::changed(&fields, &old, &new);
-            write_described(tx, &key, &vid, actor.as_deref(), changed, now)?;
-            touch(tx, &key, s)?;
+            write_described(tx, &key, &vid, None, actor.as_deref(), changed, now)?;
+            touch(&key, s);
             Ok(OpResult::Version(vid))
         }
         Op::CloseIfEmpty | Op::Reopen => unreachable!("handled by apply_batch"),
@@ -666,7 +674,7 @@ fn apply(tx: &Transaction<'_>, op: Op, seq: &mut i64) -> Result<OpResult> {
                     )?
                     .execute(params![f.key, f.seq, kind, packing, doubt])?;
                 if said > 0 {
-                    touch(tx, &f.key, f.seq)?;
+                    touch(&f.key, f.seq);
                 }
             }
             Ok(OpResult::Done)
@@ -1137,15 +1145,27 @@ fn set_retention(
 
 // ------------------------------------------------------------- changes
 
-/// Writes down that a version changed, came or went, in the transaction that
-/// did it, when somebody follows the changes (`feed.rs`).
-fn touch(tx: &Transaction<'_>, key: &str, seq: i64) -> Result<()> {
+/// A version changed, came or went: whoever follows the bucket (`feed.rs`) is
+/// told with [`note_touched`], in the transaction that did it.
+fn touch(key: &str, seq: i64) {
+    TOUCHED.with_borrow_mut(|t| t.push((key.to_string(), seq)));
+}
+
+/// Writes the versions of a batch down, each once and all with one step of the
+/// counter: one file written touches its version two or three times.
+fn note_touched(tx: &Transaction<'_>, mut touched: Vec<(String, i64)>) -> Result<()> {
+    touched.sort_unstable();
+    touched.dedup();
+    if touched.is_empty() {
+        return Ok(());
+    }
+    let count = touched.len() as i64;
     let followed: Option<(i64, i64)> = tx
         .prepare_cached(
-            "UPDATE follower SET mark = mark + 1 WHERE id = 1 AND token IS NOT NULL \
+            "UPDATE follower SET mark = mark + ?1 WHERE id = 1 AND token IS NOT NULL \
              RETURNING mark, taken",
         )?
-        .query_row([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .query_row([count], |r| Ok((r.get(0)?, r.get(1)?)))
         .optional()?;
     let Some((mark, taken)) = followed else {
         return Ok(());
@@ -1156,11 +1176,13 @@ fn touch(tx: &Transaction<'_>, key: &str, seq: i64) -> Result<()> {
         tx.execute("DELETE FROM changed", [])?;
         return Ok(());
     }
-    tx.prepare_cached(
+    let mut note = tx.prepare_cached(
         "INSERT INTO changed (key, seq, mark) VALUES (?1, ?2, ?3) \
          ON CONFLICT(key, seq) DO UPDATE SET mark = excluded.mark",
-    )?
-    .execute(params![key, seq, mark])?;
+    )?;
+    for (mark, (key, seq)) in (mark - count + 1..).zip(touched) {
+        note.execute(params![key, seq, mark])?;
+    }
     Ok(())
 }
 
@@ -1175,20 +1197,25 @@ fn user_meta(tx: &Transaction<'_>, key: &str, seq: i64) -> Result<UserMeta> {
     Ok(stored.and_then(|b| cbor_de(&b)).unwrap_or_default())
 }
 
-/// The description of the current version, when there is one.
-fn current_meta(tx: &Transaction<'_>, key: &str) -> Result<Option<UserMeta>> {
-    let seq: Option<i64> = tx
-        .prepare_cached("SELECT seq FROM current WHERE key = ?1")?
-        .query_row([key], |r| r.get(0))
+/// The id and the description of the current version, when there is one.
+fn current_meta(tx: &Transaction<'_>, key: &str) -> Result<Option<(String, UserMeta)>> {
+    let current: Option<(String, Option<Vec<u8>>)> = tx
+        .prepare_cached(
+            "SELECT v.version_id, v.user_meta FROM current c \
+             JOIN versions v ON v.key = c.key AND v.seq = c.seq WHERE c.key = ?1",
+        )?
+        .query_row([key], |r| Ok((r.get(0)?, r.get(1)?)))
         .optional()?;
-    seq.map(|s| user_meta(tx, key, s)).transpose()
+    Ok(current.map(|(id, meta)| (id, meta.and_then(|b| cbor_de(&b)).unwrap_or_default())))
 }
 
-/// Notes how a description changed, in the transaction of the change.
+/// Notes how a description changed, in the transaction of the change. The old
+/// values are those of `old_version`, when that is another one.
 fn write_described(
     tx: &Transaction<'_>,
     key: &str,
     version_id: &str,
+    old_version: Option<&str>,
     actor: Option<&str>,
     changed: Vec<(String, Option<String>, Option<String>)>,
     now: i64,
@@ -1198,10 +1225,19 @@ fn write_described(
     }
     for (name, old, new) in changed {
         tx.prepare_cached(
-            "INSERT INTO described (key, version_id, time_ms, actor, name, old, new) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            "INSERT INTO described (key, version_id, time_ms, actor, name, old, new, old_version) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
         )?
-        .execute(params![key, version_id, now, actor, name, old, new])?;
+        .execute(params![
+            key,
+            version_id,
+            now,
+            actor,
+            name,
+            old,
+            new,
+            old_version
+        ])?;
     }
     tx.prepare_cached(
         "DELETE FROM described WHERE key = ?1 AND id <= \
@@ -1352,7 +1388,7 @@ fn remove_version(tx: &Transaction<'_>, key: &str, seq: i64) -> Result<(Option<D
         "DELETE FROM versions WHERE key = ?1 AND seq = ?2",
         params![key, seq],
     )?;
-    touch(tx, key, seq)?;
+    touch(key, seq);
     tx.prepare_cached(
         "UPDATE stats SET versions = versions - 1, version_bytes = version_bytes - ?1 WHERE id = 1",
     )?
@@ -1475,7 +1511,7 @@ fn refresh_latest(tx: &Transaction<'_>, key: &str, now: i64) -> Result<()> {
         .query_map(params![key, now, top_seq], |r| r.get(0))?
         .collect::<rusqlite::Result<Vec<i64>>>()?;
     for seq in outdated {
-        touch(tx, key, seq)?;
+        touch(key, seq);
     }
     if top.is_some() {
         let new = tx
@@ -1485,7 +1521,7 @@ fn refresh_latest(tx: &Transaction<'_>, key: &str, now: i64) -> Result<()> {
             )?
             .execute(params![key, top_seq])?;
         if new > 0 {
-            touch(tx, key, top_seq)?;
+            touch(key, top_seq);
         }
     }
     if top.is_none() {
@@ -1539,8 +1575,10 @@ fn put(
     check_cond(tx, &rec.key, cond)?;
     let (retention, hold) = resolve_lock(&cfg, lock, now)?;
     let object = object_id(tx, &rec.key)?.or_else(|| rec.data_id.clone());
-    let described = current_meta(tx, &rec.key)?
-        .map(|old| fields::changed(&cfg.fields(), &old, &rec.meta.user_meta));
+    let before = current_meta(tx, &rec.key)?;
+    let described = before
+        .as_ref()
+        .map(|(_, old)| fields::changed(&cfg.fields(), old, &rec.meta.user_meta));
     let replaced = match cfg.versioning {
         Versioning::Enabled => None,
         Versioning::Off | Versioning::Suspended => remove_null(tx, &rec.key, false, now)?.data,
@@ -1565,6 +1603,10 @@ fn put(
         tx,
         &rec.key,
         &rec.version_id,
+        before
+            .as_ref()
+            .map(|(id, _)| id.as_str())
+            .filter(|id| *id != rec.version_id),
         origin.actor.as_deref(),
         described.unwrap_or_default(),
         now,

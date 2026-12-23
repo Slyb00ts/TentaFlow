@@ -71,6 +71,8 @@ pub struct Described {
     pub version_id: Option<String>,
     pub name: String,
     pub old: Option<String>,
+    /// The version `old` was in; `None`: the one the change was made in.
+    pub old_version: Option<String>,
     pub new: Option<String>,
 }
 

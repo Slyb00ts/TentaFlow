@@ -212,6 +212,11 @@ pub const MIGRATIONS: &[&str] = &[
     );
     CREATE INDEX described_key ON described(key, id);
     "#,
+    // v13: the version an old value was read from, when a new version was
+    // written over it. NULL: `version_id` itself.
+    r#"
+    ALTER TABLE described ADD COLUMN old_version TEXT;
+    "#,
 ];
 
 pub fn head() -> i64 {

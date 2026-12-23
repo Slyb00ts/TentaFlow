@@ -900,7 +900,7 @@ impl MetaDb {
     pub async fn described(self: &Arc<Self>, key: String, limit: usize) -> Result<Vec<Described>> {
         self.read(move |c| {
             let mut st = c.prepare_cached(
-                "SELECT time_ms, actor, version_id, name, old, new FROM described \
+                "SELECT time_ms, actor, version_id, name, old, old_version, new FROM described \
                  WHERE key = ?1 ORDER BY id DESC LIMIT ?2",
             )?;
             let rows = st.query_map(rusqlite::params![key, limit as i64], |r| {
@@ -910,7 +910,8 @@ impl MetaDb {
                     version_id: r.get(2)?,
                     name: r.get(3)?,
                     old: r.get(4)?,
-                    new: r.get(5)?,
+                    old_version: r.get(5)?,
+                    new: r.get(6)?,
                 })
             })?;
             Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)

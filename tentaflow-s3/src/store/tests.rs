@@ -5070,6 +5070,27 @@ async fn whoever_follows_a_bucket_ends_up_with_what_it_holds() {
     assert_eq!(latest(&index), ["a", "before", "gone"]);
     assert_eq!(follow_up(&e, &id, &mut token, &mut index).await, 0);
 
+    // Many at once share a transaction, some of them refused in it. Each file
+    // is told of once, although writing it touches its version twice.
+    let many = (0..60).map(|n| {
+        let e = e.clone();
+        let mut p = put(b"m");
+        p.cond = WriteCond::IfNoneMatchAny;
+        let key = if n % 3 == 0 {
+            "a".into()
+        } else {
+            format!("m{n}")
+        };
+        tokio::spawn(async move { e.put_object("b", &key, body(b"m"), p).await.is_ok() })
+    });
+    let done = futures::future::join_all(many).await;
+    assert_eq!(
+        done.into_iter().filter(|r| *r.as_ref().unwrap()).count(),
+        40
+    );
+    assert_eq!(follow_up(&e, &id, &mut token, &mut index).await, 40);
+    assert_eq!(index, all_listed(&e, &id).await);
+
     // A change made after the reading is not dropped with what was read.
     e.put_object("b", "p", body(b"1"), put(b"1")).await.unwrap();
     let read = e.changes("b", &id, 10).await.unwrap();
