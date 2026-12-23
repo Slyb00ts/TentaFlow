@@ -617,6 +617,7 @@ pub fn start_unified_server_with_permissions(
                                     .unwrap();
                                 crate::api::mtls::apply_universal_security_headers(
                                     resp.headers_mut(),
+                                    &crate::api::tls_store::node(),
                                 );
                                 return Ok::<_, hyper::Error>(resp);
                             }
@@ -719,6 +720,7 @@ pub fn start_unified_server_with_permissions(
                                         // same unconditional security headers (HSTS etc.).
                                         crate::api::mtls::apply_universal_security_headers(
                                             resp.headers_mut(),
+                                            &crate::api::tls_store::node(),
                                         );
                                         return Ok(resp);
                                     }
@@ -750,6 +752,7 @@ pub fn start_unified_server_with_permissions(
                                             // tional) that every other response gets.
                                             crate::api::mtls::apply_universal_security_headers(
                                                 resp.headers_mut(),
+                                                &crate::api::tls_store::node(),
                                             );
                                             return Ok(resp);
                                         }
@@ -791,6 +794,7 @@ pub fn start_unified_server_with_permissions(
                                 });
                                 crate::api::mtls::apply_universal_security_headers(
                                     resp.headers_mut(),
+                                    &crate::api::tls_store::node(),
                                 );
                                 Ok::<_, hyper::Error>(resp)
                             } else {
@@ -808,6 +812,7 @@ pub fn start_unified_server_with_permissions(
                                 });
                                 crate::api::mtls::apply_universal_security_headers(
                                     resp.headers_mut(),
+                                    &crate::api::tls_store::node(),
                                 );
                                 Ok::<_, hyper::Error>(resp)
                             }

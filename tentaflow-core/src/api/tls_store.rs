@@ -14,6 +14,7 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
+use std::time::Duration;
 
 use anyhow::{anyhow, Context, Result};
 use parking_lot::{Mutex, RwLock};
@@ -41,8 +42,29 @@ struct Active {
     key: Arc<CertifiedKey>,
     /// Made by this program, not by an administrator.
     automatic: bool,
+    /// When the first certificate of the chain runs out, in seconds since 1970.
+    ends_at: i64,
     /// Why the certificate in the folder is not the one in use.
     stored: Option<Problem>,
+}
+
+impl Active {
+    fn of_administrator(key: CertifiedKey) -> Self {
+        Self {
+            ends_at: end_of(&key.cert),
+            key: Arc::new(key),
+            automatic: false,
+            stored: None,
+        }
+    }
+
+    fn made_here(key: CertifiedKey, stored: Option<Problem>) -> Self {
+        Self {
+            automatic: true,
+            stored,
+            ..Self::of_administrator(key)
+        }
+    }
 }
 
 pub struct TlsStore {
@@ -127,6 +149,17 @@ impl TlsStore {
         self.active.read().key.cert.clone()
     }
 
+    /// How long from now browsers can trust the certificate in use. No time at
+    /// all for one the program made: they do not know who issued it.
+    pub fn trusted_for(&self) -> Duration {
+        let active = self.active.read();
+        if active.automatic {
+            return Duration::ZERO;
+        }
+        let left = active.ends_at - chrono::Utc::now().timestamp();
+        Duration::from_secs(left.max(0) as u64)
+    }
+
     pub fn set_console_address(&self, address: &str) {
         let _ = self.console.set(address.to_string());
     }
@@ -148,11 +181,7 @@ impl TlsStore {
         let _one = self.change.lock();
         put_pair(&self.dir, &chain_pem(&pair.cert), &key_to_pem(&key)).map_err(Refused::Storage)?;
         info!(names = %names_of(&pair.cert), "TLS: an administrator installed a certificate");
-        *self.active.write() = Active {
-            key: Arc::new(pair),
-            automatic: false,
-            stored: None,
-        };
+        *self.active.write() = Active::of_administrator(pair);
         Ok(())
     }
 
@@ -164,11 +193,7 @@ impl TlsStore {
         }
         let desired = tls_identity::desired_sans(&self.hostname, &self.extra_sans);
         let key = make_automatic(&self.dir, &self.hostname, &desired)?;
-        *self.active.write() = Active {
-            key: Arc::new(key),
-            automatic: true,
-            stored: None,
-        };
+        *self.active.write() = Active::made_here(key, None);
         Ok(())
     }
 
@@ -221,11 +246,7 @@ fn load(dir: &Path, hostname: &str, extra_sans: &[String]) -> Active {
         Ok(None) => None,
         Ok(Some(key)) if !made_here(dir, &key.cert) => {
             info!(names = %names_of(&key.cert), "TLS: using the certificate of an administrator");
-            return Active {
-                key: Arc::new(key),
-                automatic: false,
-                stored: None,
-            };
+            return Active::of_administrator(key);
         }
         Ok(Some(key)) if still_good(&key.cert, &desired) => {
             info!("TLS: using the stored certificate");
@@ -234,11 +255,7 @@ fn load(dir: &Path, hostname: &str, extra_sans: &[String]) -> Active {
                     warn!("TLS: cannot record the certificate as our own: {e}");
                 }
             }
-            return Active {
-                key: Arc::new(key),
-                automatic: true,
-                stored: None,
-            };
+            return Active::made_here(key, None);
         }
         Ok(Some(_)) => {
             info!("TLS: the addresses of the server changed, making a new certificate");
@@ -257,13 +274,7 @@ fn load(dir: &Path, hostname: &str, extra_sans: &[String]) -> Active {
             problem
         }
         None => match make_automatic(dir, hostname, &desired) {
-            Ok(key) => {
-                return Active {
-                    key: Arc::new(key),
-                    automatic: true,
-                    stored: None,
-                }
-            }
+            Ok(key) => return Active::made_here(key, None),
             Err(e) => {
                 warn!("TLS: cannot store a certificate, serving a temporary one: {e:#}");
                 Problem::new("not_stored")
@@ -275,11 +286,16 @@ fn load(dir: &Path, hostname: &str, extra_sans: &[String]) -> Active {
     let (cert, key) =
         tls_identity::generate(hostname, &desired).expect("a self-signed certificate");
     let pair = tls_check::pair(cert.as_bytes(), key.as_bytes()).expect("a pair just made");
-    Active {
-        key: Arc::new(pair),
-        automatic: true,
-        stored: Some(stored),
-    }
+    Active::made_here(pair, Some(stored))
+}
+
+/// A certificate that cannot be read has ended long ago.
+fn end_of(chain: &[CertificateDer<'_>]) -> i64 {
+    chain
+        .iter()
+        .map(|der| tls_check::parse(der).map_or(0, |cert| cert.validity().not_after.timestamp()))
+        .min()
+        .unwrap_or(0)
 }
 
 /// The pair in the folder. `None`: there is no certificate, so there is nothing
@@ -662,6 +678,74 @@ mod tests {
         };
         assert_eq!(kept(CERT_FILE), Some(installed.0));
         assert_eq!(kept(KEY_FILE), Some(installed.1));
+    }
+
+    /// Browsers are told to insist on a trusted certificate (HSTS) only while the
+    /// server has one: whoever was told so and then meets another certificate is
+    /// shown no way in.
+    #[test]
+    fn browsers_insist_on_a_certificate_only_while_it_is_valid() {
+        const DAY: u64 = 24 * 3600;
+        let dir = tempfile::tempdir().unwrap();
+        let store = open(dir.path(), &[]);
+        let Hospital { root, issuer, sign } = hospital();
+        let told = |store: &TlsStore| {
+            let mut headers = hyper::HeaderMap::new();
+            // A forwarded answer of an application may come with its own header.
+            headers.insert(
+                "Strict-Transport-Security",
+                "max-age=99999999".parse().unwrap(),
+            );
+            crate::api::mtls::apply_universal_security_headers(&mut headers, store);
+            let values: Vec<_> = headers
+                .get_all("Strict-Transport-Security")
+                .iter()
+                .collect();
+            assert_eq!(values.len(), 1);
+            let seconds = values[0]
+                .to_str()
+                .unwrap()
+                .strip_prefix("max-age=")
+                .and_then(|rest| rest.strip_suffix("; includeSubDomains"))
+                .and_then(|seconds| seconds.parse::<u64>().ok());
+            seconds.expect("the header of the server")
+        };
+        let from_now =
+            |secs: u64| (std::time::SystemTime::now() + Duration::from_secs(secs)).into();
+        assert_eq!(told(&store), 0, "an automatic certificate");
+
+        // The value follows the certificate at once.
+        let mut short = params("srv01.szpital.example", -1..5);
+        short.not_after = from_now(10 * DAY);
+        let (cert, key) = sign(short);
+        store
+            .install(&format!("{cert}{issuer}{root}"), &key)
+            .unwrap();
+        let ten_days = told(&store);
+        assert!((10 * DAY - 60..=10 * DAY).contains(&ten_days), "{ten_days}");
+        let (cert, key) = sign(params("srv01.szpital.example", -1..5));
+        store
+            .install(&format!("{cert}{issuer}{root}"), &key)
+            .unwrap();
+        assert_eq!(told(&store), 365 * DAY, "never more than a year");
+        store.use_automatic().unwrap();
+        assert_eq!(told(&store), 0, "back to an automatic one");
+
+        // One that ran out while it was in use, and a temporary one served in
+        // place of files that cannot be used.
+        let (old, old_key) = sign(params("srv01.szpital.example", -3..-1));
+        std::fs::write(dir.path().join(CERT_FILE), format!("{old}{issuer}{root}")).unwrap();
+        std::fs::write(dir.path().join(KEY_FILE), &old_key).unwrap();
+        let expired = open(dir.path(), &[]);
+        assert!(!expired.describe().unwrap().automatic);
+        assert_eq!(told(&expired), 0);
+        std::fs::write(dir.path().join(KEY_FILE), &key).unwrap();
+        let temporary = open(dir.path(), &[]);
+        assert_eq!(
+            temporary.describe().unwrap().problem.unwrap().code,
+            "key_mismatch"
+        );
+        assert_eq!(told(&temporary), 0);
     }
 
     /// The program's own certificate is made anew when the server gets a name or
