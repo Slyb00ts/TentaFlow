@@ -54,6 +54,22 @@ test('every file sent says how it came, and the list is searched and gone throug
   assert.equal(button('more'), null);
 });
 
+test('a search that has not come to the end of a long list says so and goes on', async () => {
+  const store = createStore();
+  store.linesAtOnce = 40;
+  const b = store.bucket('obrazy');
+  strict(b);
+  b.sent = Array.from({ length: 60 }, (_, i) => line(i + 1));
+  await openScreen({ bucket: 'obrazy', section: 'transfers' });
+  role('name').dispatchEvent(new CustomEvent('search', { bubbles: true, detail: { value: 'seria-7.dcm' } }));
+  await quiet();
+  assert.match(page(), /Na razie nic nie znaleziono/);
+  assert.equal(button('more').textContent.trim(), 'Szukaj dalej');
+  await click('more');
+  assert.match(rows().join(), /seria-7\.dcm/);
+  assert.equal(button('more'), null);
+});
+
 test('a bucket that takes files without a checksum says what the list leaves out, and leads to the change', async () => {
   const store = createStore();
   const b = store.bucket('obrazy');

@@ -70,10 +70,11 @@ export function sentSection(ctx, view, first) {
     const whole = every() && !asked.refused;
     patchHtml(at('list'), rows.length
       ? table('files', [['name', T('sent.col_file')], ['result', T('sent.col_result'), { width: '180px' }], ['time', T('sent.col_time'), { width: '200px' }]])
-      : asked.text ? emptyState('search', T('common.nothing_found'), '')
+      : asked.text ? emptyState('search', got.next ? T('find.not_yet') : T('common.nothing_found'), '')
         : emptyState('check', T(whole ? 'sent.none' : 'sent.none_refused'), whole ? T('sent.none_text') : ''));
     if (rows.length) setRowsIfChanged(at('files'), rows.map(row));
-    patchHtml(at('rest'), got.next ? btn(T('find.next'), { act: 'more', size: 'sm' }) : '');
+    // The server reads a long list in parts, so a page may have nothing and still not be the last one.
+    patchHtml(at('rest'), got.next ? btn(T(rows.length ? 'find.next' : 'find.go_on'), { act: 'more', size: 'sm' }) : '');
   }
 
   const show = (work) => readings.read(work, (next) => { got = next; ctx.notice(''); draw(); });

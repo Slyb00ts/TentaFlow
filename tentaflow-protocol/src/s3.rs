@@ -2522,6 +2522,7 @@ pub enum S3Payload {
         transfers: Vec<S3Transfer>,
         /// With the first answer for the whole list only.
         checking: Vec<S3TransferChecking>,
+        /// There may be more, also when fewer came than were asked for.
         next: Option<i64>,
     },
     /// The files of the bucket whose SHA-256 is not known. `run`: begin to

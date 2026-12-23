@@ -370,11 +370,16 @@ pub struct Checking {
 #[derive(Debug, Clone, Default)]
 pub struct Page {
     pub lines: Vec<Transfer>,
-    /// Go on with this as `before`; `None` = this is all.
+    /// Go on with this as `before`, also when there are fewer lines than
+    /// asked for; `None` = this is all.
     pub next: Option<i64>,
     /// On the first page only.
     pub checking: Vec<Checking>,
 }
+
+/// So many lines are read for one page: a word that is in few names would go
+/// through the lines of five years at once otherwise.
+pub(super) const READ_AT_ONCE: usize = 200_000;
 
 pub(super) fn page(c: &Connection, q: &Lines) -> Result<Page> {
     let text = q.text.as_deref().map(crate::search::folded);
@@ -395,16 +400,18 @@ pub(super) fn page(c: &Connection, q: &Lines) -> Result<Page> {
          ORDER BY id DESC"
     ))?;
     let mut page = Page::default();
-    for line in st.query_map([q.before.unwrap_or(i64::MAX)], from_row)? {
+    let mut last = None;
+    let lines = st.query_map([q.before.unwrap_or(i64::MAX)], from_row)?;
+    for (read, line) in lines.enumerate() {
         let line = line?;
-        if !fits(&line) {
-            continue;
-        }
-        if page.lines.len() == q.limit {
-            page.next = page.lines.last().map(|l| l.id);
+        if read == READ_AT_ONCE || page.lines.len() == q.limit {
+            page.next = last;
             break;
         }
-        page.lines.push(line);
+        last = Some(line.id);
+        if fits(&line) {
+            page.lines.push(line);
+        }
     }
     if q.before.is_none() && !q.refused {
         let mut st = c.prepare_cached(

@@ -226,8 +226,11 @@ export function createStore({ admin = true, directory = true, users = [], groups
     },
     s3TransferListRequest({ bucket, text, refused, before, limit }) {
       const { sent, checking } = bucketOf(bucket);
-      const found = sent.filter((t) => (!refused || ['mismatch', 'missing'].includes(t.outcome)) && (!text || `${t.key} ${t.sourceId || ''}`.toLowerCase().includes(text.toLowerCase())) && (before == null || t.id < before)).sort((a, b) => b.id - a.id);
-      return { transfers: found.slice(0, limit), next: found.length > limit ? found[limit - 1].id : null, checking: before == null && !refused && !text ? checking : [] };
+      const lines = sent.filter((t) => (!refused || ['mismatch', 'missing'].includes(t.outcome)) && (before == null || t.id < before)).sort((a, b) => b.id - a.id);
+      const read = lines.slice(0, store.linesAtOnce);
+      const found = read.filter((t) => !text || `${t.key} ${t.sourceId || ''}`.toLowerCase().includes(text.toLowerCase()));
+      const next = found.length > limit ? found[limit - 1].id : lines.length > read.length ? read.at(-1).id : null;
+      return { transfers: found.slice(0, limit), next, checking: before == null && !refused && !text ? checking : [] };
     },
     s3BucketSumsRequest({ bucket, run }) {
       const { sums } = bucketOf(bucket);
@@ -395,6 +398,8 @@ export function createStore({ admin = true, directory = true, users = [], groups
     log, links, keys, hosts, put, mark, slowPurge: false,
     /** A further node starts by itself only after the list was read so many times. */
     slowStart: 0,
+    /** So many lines of the files sent are read for one question. */
+    linesAtOnce: 200_000,
     /** When the first file may go, of a time set now. */
     startsMs: () => Math.ceil((Date.now() + 86_400_000) / 3_600_000) * 3_600_000,
     /** What a node finds wrong with settings, `{ code, params }`; nothing unless a test says so. */

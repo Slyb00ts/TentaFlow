@@ -15,7 +15,9 @@ use super::meta::{ConfigChange, ObjectMeta, WriteCond};
 use super::naming::{NamePart, NameRules};
 use super::security::BucketEncryption;
 use super::tests::{body, files_under, open, owner, put, raw_db};
-use super::transfer::{Lines, Outcome, Transfer, TransferRules, SOURCE_ID, SOURCE_SHA256};
+use super::transfer::{
+    Lines, Outcome, Transfer, TransferRules, READ_AT_ONCE, SOURCE_ID, SOURCE_SHA256,
+};
 use crate::error::{Error, Result};
 
 const PART: usize = 64 * 1024;
@@ -244,6 +246,43 @@ async fn a_file_cut_off_at_its_source_is_refused_and_written_down() {
     };
     let page = b.e.transfers("b", refused).await.unwrap();
     assert_eq!((page.lines.len(), page.next), (2, None));
+    b.e.close();
+}
+
+/// One question reads no more than a part of a long list. What was looked for
+/// is found by going on, however far down it is.
+#[tokio::test]
+async fn a_search_goes_on_where_it_stopped() {
+    let b = Box_::new(TransferRules::default()).await;
+    let id = b.e.head_bucket("b").await.unwrap().bucket_id;
+    raw_db(&b.e, &id)
+        .execute(
+            "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?1) \
+             INSERT INTO transfers (time_ms, key, outcome) \
+             SELECT i, iif(i = 2, 'Szukany.vcf', 'plik-' || i), \
+             iif(i % 2 = 0, 'mismatch', 'match') FROM n",
+            [READ_AT_ONCE as i64 + 5],
+        )
+        .unwrap();
+    let ask = |text: &str, refused, before| {
+        let lines = Lines {
+            text: Some(text.into()),
+            refused,
+            before,
+            limit: 10,
+        };
+        b.e.transfers("b", lines)
+    };
+    let page = ask("szukany", false, None).await.unwrap();
+    assert_eq!((page.lines.len(), page.next), (0, Some(6)));
+    let page = ask("szukany", false, page.next).await.unwrap();
+    assert_eq!((page.lines[0].id, page.next), (2, None));
+    // The refused ones are fewer, so one question is enough.
+    let page = ask("szukany", true, None).await.unwrap();
+    assert_eq!((page.lines[0].id, page.next), (2, None));
+    // A full page goes on after its last line.
+    let page = ask("plik", false, None).await.unwrap();
+    assert_eq!((page.lines.len(), page.next), (10, Some(page.lines[9].id)));
     b.e.close();
 }
 
