@@ -117,6 +117,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
 - Certyfikat zapisany wcześniej w „Ustawieniach” na karcie „TLS” nigdy nie był
   używany, a jego klucz leżał w bazie jawnym tekstem. Aktualizacja usuwa oba.
   Certyfikat trzeba wgrać ponownie, a klucz najlepiej wymienić na nowy.
+- Dodatek zainstalowany w wersji 0.6.0-beta nie uruchomi się po aktualizacji,
+  dopóki nie klikniesz „Aktualizuj” na jego karcie w „Addons”. Własny dodatek
+  z pliku ZIP zbuduj najpierw jeszcze raz z SDK tej wersji.
 
 ### Sieć i certyfikat
 
@@ -128,6 +131,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
 - Serwer nie nadpisuje certyfikatu, którego sam nie utworzył, także
   podłożonego w plikach. S3 nie podaje już starego certyfikatu po zmianie
   adresu serwera.
+- Przeglądarka pamięta, że serwer ma zaufany certyfikat, najwyżej do końca jego
+  ważności (nagłówek `Strict-Transport-Security`, wcześniej zawsze dwa lata).
+  Po wygaśnięciu certyfikatu ostrzega, ale daje wejść po nazwie. Przed powrotem
+  do automatycznego okno mówi, do kiedy nazwa nie zadziała i pod jakim adresem
+  IP wchodzić. „Przeładuj” na pasku utraconego połączenia pobiera stronę
+  z serwera, więc widać ostrzeżenie o certyfikacie zamiast pustej strony.
 - `[mesh] static_peers` działa: sparowane serwery odnajdują się pod stałymi
   adresami bez mDNS, DHT i przekaźnika, także po ponownym uruchomieniu. Stały
   adres nie zastępuje parowania.
@@ -136,6 +145,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   uruchomienie, a bez mDNS i przekaźnika mógł go nie znaleźć.
 - Karta „Mesh i Sieć” pokazuje, czy przekaźnik jest używany i jaki, i pozwala go
   wyłączyć. Bez przekaźnika serwer nie używa też DHT ani mapowania portów.
+- Dziennik audytu mówi, co zmieniono w ustawieniach sieci: przekaźnik i każde
+  inne ustawienie ze starą i nową wartością. Wcześniej wpis nie mówił, co się
+  zmieniło.
 - Serwer nie pobiera już przy starcie pliku z github.com, z którego nic nie
   korzystało. Bot spotkań dostaje swój model wykrywania mowy przy wdrożeniu.
 
@@ -195,6 +207,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   program sam proponuje miejsce i sprawdza folder, port i certyfikat, zanim
   cokolwiek zapisze. Tak samo dodaje się kolejne sparowane węzły, z konsoli
   dowolnego z nich.
+  Gdy w folderze pracuje już inny działający magazyn, na przykład drugi węzeł
+  na tym samym dysku sieciowym, okno mówi to wprost. Dotyczy to też folderu,
+  który jeden z tych węzłów sam udostępnia przez NFS: wcześniej oba magazyny
+  ruszały wtedy na tych samych plikach.
 - Zakładka „Węzły”: które węzły trzymają pliki, czy działają, ile mają miejsca
   i ile jest go razem. Węzeł można wyłączyć i włączyć; przed wyłączeniem okno
   wymienia buckety, które przestaną być dostępne. Tak samo pyta przełącznik
@@ -264,6 +280,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
 - Zmiana ustawień celu iSCSI albo NVMe-oF nie odpina już dysku klientom,
   którzy z niego korzystają. Cel ma stan „aktywny” dopiero wtedy, gdy da się
   do niego zalogować. Okno nowego celu proponuje pulę, która jest na węźle.
+- Lista celów mówi prawdę zaraz po założeniu, zmianie i wznowieniu celu.
+  Wcześniej nowy cel, który już działał, miał jeszcze do 20 sekund „czeka na
+  zastosowanie”.
 
 ### TentaBus
 
@@ -303,6 +322,18 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
 - Środowisko noda zmienia tylko zakładka „Środowisko”. Zakładka „Ogólne”
   pozwalała nadpisać samą zapisaną wartość, bez potwierdzenia i bez przełączenia
   synchronizacji oraz TentaBus; ogólny zapis ustawień odrzuca teraz ten klucz.
+
+### Dodatki i przepływy
+
+- Bloki dodatku łączą się w edytorze przepływów także wtedy, gdy paczka podaje
+  typ portu słowem z JSON Schema, np. `object`. Taki port przyjmuje każde dane.
+  Paczka z typem, którego TentaFlow nie zna, jest odrzucana przy instalacji,
+  z nazwą bloku, portu i listą dozwolonych typów.
+- Bloki dodatków „Company Lookup PL”, „Contacts”, „Deep Research”, „Microsoft
+  Teams” i „SDK Showcase” działają w przepływie. Wcześniej każdy kończył się
+  błędem. Pierwsze cztery oddają dane JSON. „Contacts”, „Deep Research”
+  i „Microsoft Teams” także na wejściu potrzebują danych JSON z nazwanymi
+  polami, np. z bloku „Przekształcenie magistrali”.
 
 ### Bezpieczeństwo
 

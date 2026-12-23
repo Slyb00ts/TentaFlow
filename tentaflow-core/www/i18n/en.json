@@ -3382,13 +3382,17 @@
       "key_pick": "Choose the key file",
       "key_hint": "A PEM file (.pem, .key) without a password.",
       "save": "Use this certificate",
-      "save_success": "The new certificate works now. Refresh the page for the browser to use it.",
+      "save_success": "The new certificate works now. Close the browser and open it again for it to use the certificate.",
       "save_error": "The server did not store the certificate. The previous one still works. Try again; if it does not help, check the disk space and the program log.",
       "refused": "The certificate was not accepted, the previous one still works",
       "reset": "Go back to automatic",
       "reset_title": "Go back to the automatic certificate?",
       "reset_lead": "The program will make a certificate of its own and use it at once. Browsers will show a warning on the first visit. A copy of the uploaded files stays on the server in the \"tls\" folder.",
-      "reset_success": "The automatic certificate works now. Refresh the page for the browser to use it.",
+      "reset_by_name": "Whoever opened the console by the name of the server cannot use that name until {date}. The browser will not let them skip the warning.",
+      "reset_by_address": "Use the IP address of the server instead: {address}",
+      "reset_by_ip": "Use the IP address of the server instead of its name.",
+      "reset_success": "The automatic certificate works now. Close the browser and open it again.",
+      "reset_success_by_ip": "The automatic certificate works now. Close the browser, open it again and use the IP address of the server.",
       "load_failed_title": "The certificate could not be loaded",
       "load_failed": "The server did not answer. Check the connection and try again.",
       "problem": {
@@ -7190,7 +7194,8 @@
     "missing": "This add-on does not state its data format version, and this server needs version {expected}. Build it again with the SDK of the same TentaFlow version, or ask the author for a newer package.",
     "duplicate": "This add-on states its data format version twice. The SDK writes it on its own: remove your own “tentaflow.wire_rev” entry from the add-on code and build the package again.",
     "mismatch": "This add-on was built for another TentaFlow version: it uses data format {found}, and this server needs {expected}. Build it again with the SDK of this server's version, or ask the author for a matching package.",
-    "client_code": "This package contains code that runs in the browser. Only add-ons without it can be installed from a ZIP file. Remove the [client] section and the #[client] and #[server] functions, then build the package again."
+    "client_code": "This package contains code that runs in the browser. Only add-ons without it can be installed from a ZIP file. Remove the [client] section and the #[client] and #[server] functions, then build the package again.",
+    "port_type": "Block “{block}” has a port “{port}” of type “{type}”, which TentaFlow does not know. Put one of these types in blocks.json: {known}. Then build the package again."
   },
   "addon_uninstall": {
     "confirm_title": "Uninstall add-on",
@@ -25272,6 +25277,7 @@
       "folder_unreadable": "The folder {folder} cannot be checked. Choose another one or ask the administrator of this node to check the disk.",
       "folder_reserved": "The program itself uses this folder ({folder}). Choose a folder outside it.",
       "folder_in_use": "Another storage on this node already uses the folder {folder}. Choose another one.",
+      "folder_held": "Another running storage already uses the folder {folder}, for example on another node with the same network disk. Turn that storage off or choose another folder.",
       "folder_other_store": "The folder {folder} holds the files of another storage. Choose another one.",
       "folder_without_store": "The folder {folder} does not hold the files of this storage, although it should. Check that the disk is connected and unlocked.",
       "folder_full": "Only {size} is free there, and at least {need} is needed. Choose another disk.",

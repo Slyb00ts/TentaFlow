@@ -30,6 +30,10 @@ for (const lang of ['pl', 'en', 'de', 'es', 'fr']) {
     );
     assert.equal(packageRefusalText('addon_wire_rev_refused:duplicate:3: addon names it twice'), words.duplicate);
     assert.equal(packageRefusalText('client_code_bundled_only: client.wasm'), words.client_code);
+    assert.equal(
+      packageRefusalText('internal: addon_port_type_refused:["Ocena [EKG]","in","objekt","any, json"]'),
+      words.port_type.replace('{block}', 'Ocena [EKG]').replace('{port}', 'in').replace('{type}', 'objekt').replace('{known}', 'any, json'),
+    );
     assert.equal(packageRefusalText('disk full'), null);
   });
 }

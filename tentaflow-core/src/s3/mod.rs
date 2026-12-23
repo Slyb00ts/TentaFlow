@@ -684,6 +684,10 @@ struct Fault {
 
 static LAST_ERROR: LazyLock<Mutex<HashMap<String, Fault>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
+/// The engine of an instance that was stopped while work on its volume went
+/// on: the volume is not free until that work ends.
+static FINISHING: LazyLock<Mutex<HashMap<String, Arc<Engine>>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
 /// Serializes starts and stops (the enable hook can run from a reconcile and
 /// a dashboard toggle at once).
 static LIFECYCLE: Mutex<()> = Mutex::new(());
@@ -697,6 +701,21 @@ pub fn running(instance_id: &str) -> Option<Arc<Running>> {
 /// it did not prevent (review S3-8-1 R-8).
 pub fn guest(instance_id: &str) -> Option<cluster::Guest> {
     RUNNING.lock().get(instance_id).map(cluster::Guest::enter)
+}
+
+/// Whether the instance serves the volume at `root` here, now.
+fn runs_in(instance_id: &str, root: &Path) -> bool {
+    running(instance_id).is_some_and(|run| run.engine.volume().root() == root)
+}
+
+/// Whether work of the instance that was stopped here still holds the volume
+/// at `root`.
+fn finishing(instance_id: &str, root: &Path) -> bool {
+    let mut finishing = FINISHING.lock();
+    finishing.retain(|_, engine| !engine.wait_idle(Duration::ZERO));
+    finishing
+        .get(instance_id)
+        .is_some_and(|engine| engine.volume().root() == root)
 }
 
 pub fn all_running() -> Vec<(String, Arc<Running>)> {
@@ -968,8 +987,10 @@ fn start_locked(
     // its volume's identity file; without it the path is not the volume (not
     // mounted, not unlocked, changed) and nothing is written there.
     cfg.expect_initialized = setup::keeps_buckets(db, instance_id, node_id)?;
-    let engine = Engine::open(cfg, platform.clone())
-        .with_context(|| format!("volume {}", settings.volume_path))?;
+    let engine = Engine::open(cfg, platform.clone()).map_err(|e| match e {
+        tentaflow_s3::Error::VolumeInUse(_) => setup::folder_held(instance_id, &root),
+        e => anyhow!(e).context(format!("volume {}", settings.volume_path)),
+    })?;
     let own_certificate = own_certificate(&settings)?.map(Arc::new);
     let shown: Arc<dyn ResolvesServerCert> = match &own_certificate {
         Some(own) => Arc::new(SingleCertAndKey::from(own.clone())),
@@ -1133,6 +1154,9 @@ fn stop_locked(instance_id: &str) {
             "s3 instance {instance_id}: work on the volume still runs; the volume is free \
              once it ends"
         );
+        FINISHING
+            .lock()
+            .insert(instance_id.to_string(), run.engine.clone());
     }
     run.log.close();
     tracing::info!("s3 instance {instance_id}: stopped");
@@ -1216,6 +1240,27 @@ mod tests {
             "nothing written to the path"
         );
         assert!(running(instance).is_none());
+    }
+
+    /// The volume of a store that was stopped here while its work went on is
+    /// not another store's: a moment later it is free.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn the_work_a_stopped_store_ends_is_not_another_store() {
+        let dir = tempfile::tempdir().unwrap();
+        let platform = tentaflow_s3::StaticPlatform::new([], None).unwrap();
+        let engine = Engine::open(EngineConfig::new(dir.path()), Arc::new(platform)).unwrap();
+        let work = engine.work().unwrap();
+        engine.close();
+        let instance = "s3-0000dddd";
+        FINISHING.lock().insert(instance.into(), engine);
+        let said = |root: &Path| setup::reason_of(&setup::folder_held(instance, root)).unwrap().code;
+        assert_eq!(said(dir.path()), "busy");
+        assert_eq!(said(Path::new("/mnt/elsewhere")), "folder_held");
+        drop(work);
+        assert_eq!(said(dir.path()), "folder_held");
+        assert!(FINISHING.lock().get(instance).is_none());
+        assert!(!tentaflow_s3::store::volume::in_use(dir.path()));
     }
 
     /// B2: an S3 port shows the certificate of the server, also one installed

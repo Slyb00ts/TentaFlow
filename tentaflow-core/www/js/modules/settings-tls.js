@@ -22,6 +22,10 @@ import '/js/components/tf-key-value.js';
 
 // Far above any chain with its key; a wrong file of gigabytes is not read.
 const MAX_FILE_BYTES = 1024 * 1024;
+// The longest the server tells browsers to insist on a trusted certificate.
+const LONGEST_INSIST_MS = 365 * 24 * 3600 * 1000;
+// Long enough to read what has to be done next.
+const NEXT_STEP_TOAST_MS = 10_000;
 
 const t = (key, vars) => I18n.t(`settings.tls.${key}`, vars);
 
@@ -50,6 +54,35 @@ export function problemText(problem) {
 }
 
 const day = (ms) => formatDate(Math.floor(Number(ms) / 1000)).slice(0, 10);
+
+const isIp = (host) => /^[\d.]+$/.test(host) || host.includes(':');
+
+/**
+ * Until when browsers that were here by the name of the server refuse to open it
+ * without a trusted certificate (HSTS), or null when they do not. Only names are
+ * remembered that way, never addresses.
+ */
+function namesRefusedUntil() {
+  const until = Math.min(Number(status.notAfterMs), Date.now() + LONGEST_INSIST_MS);
+  const remembered = !status.automatic && until > Date.now() && status.names.some((name) => !isIp(name));
+  return remembered ? until : null;
+}
+
+/** Where the console opens by address, as text; empty when it is not known. */
+async function addressesByIp() {
+  const { hostname, port } = window.location;
+  const link = (ip) => `https://${ip}${port ? `:${port}` : ''}`;
+  if (isIp(hostname) && !/^(127\.|\[::1\])/.test(hostname)) return link(hostname);
+  const listens = (status.ports.find((one) => one.kind === 'console')?.address ?? '').replace(/:\d+$/, '');
+  if (isIp(listens) && listens !== '0.0.0.0' && listens !== '[::]') return link(listens);
+  const answer = await ApiBinary.one('networkInterfacesListRequest').catch(() => null);
+  return (answer?.interfaces ?? [])
+    .filter((card) => card.isUp && (card.kind === 'ethernet' || card.kind === 'wifi'))
+    .flatMap((card) => card.ipv4Addrs)
+    .filter((ip) => !ip.startsWith('169.254.'))
+    .map(link)
+    .join(', ');
+}
 
 function portText(port) {
   const what = port.kind === 'console' ? t('port_console') : t('port_s3', { name: port.name });
@@ -182,7 +215,7 @@ export function bindTlsTab(host) {
       }
       status = answer.status;
       files = { cert: null, key: null };
-      toast(t('save_success'), 'success');
+      toast(t('save_success'), 'success', NEXT_STEP_TOAST_MS);
       rerender();
     } catch (err) {
       console.error('[settings] certificate:', err);
@@ -193,9 +226,15 @@ export function bindTlsTab(host) {
   });
 
   host.querySelector('#tls-reset')?.addEventListener('click', async () => {
+    const until = namesRefusedUntil();
+    const address = until ? await addressesByIp() : '';
     const sure = await confirmDialog({
       title: t('reset_title'),
       lead: t('reset_lead'),
+      consequences: until ? [
+        t('reset_by_name', { date: day(until) }),
+        address ? t('reset_by_address', { address }) : t('reset_by_ip'),
+      ] : [],
       confirmLabel: t('reset'),
       variant: 'primary',
     });
@@ -203,7 +242,7 @@ export function bindTlsTab(host) {
     try {
       status = (await ApiBinary.one('tlsCertificateResetRequest')).status;
       refused = null;
-      toast(t('reset_success'), 'success');
+      toast(t(until ? 'reset_success_by_ip' : 'reset_success'), 'success', NEXT_STEP_TOAST_MS);
       rerender();
     } catch (err) {
       console.error('[settings] certificate:', err);

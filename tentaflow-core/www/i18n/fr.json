@@ -3349,13 +3349,17 @@
       "key_pick": "Choisir le fichier de la clé",
       "key_hint": "Un fichier PEM (.pem, .key) sans mot de passe.",
       "save": "Utiliser ce certificat",
-      "save_success": "Le nouveau certificat fonctionne. Actualisez la page pour que le navigateur l’utilise.",
+      "save_success": "Le nouveau certificat fonctionne. Fermez le navigateur et rouvrez-le pour qu’il l’utilise.",
       "save_error": "Le serveur n’a pas enregistré le certificat. Le précédent fonctionne toujours. Réessayez ; si cela n’aide pas, vérifiez l’espace disque et le journal du programme.",
       "refused": "Le certificat n’a pas été accepté, le précédent fonctionne toujours",
       "reset": "Revenir à l’automatique",
       "reset_title": "Revenir au certificat automatique ?",
       "reset_lead": "Le programme créera son propre certificat et l’utilisera tout de suite. Les navigateurs afficheront un avertissement à la première visite. Une copie des fichiers envoyés reste sur le serveur dans le dossier « tls ».",
-      "reset_success": "Le certificat automatique fonctionne. Actualisez la page pour que le navigateur l’utilise.",
+      "reset_by_name": "Les personnes qui ouvraient la console par le nom du serveur ne pourront plus utiliser ce nom jusqu’au {date}. Le navigateur ne permettra pas d’ignorer l’avertissement.",
+      "reset_by_address": "Utilisez alors l’adresse IP du serveur : {address}",
+      "reset_by_ip": "Utilisez alors l’adresse IP du serveur, pas son nom.",
+      "reset_success": "Le certificat automatique fonctionne. Fermez le navigateur et rouvrez-le.",
+      "reset_success_by_ip": "Le certificat automatique fonctionne. Fermez le navigateur, rouvrez-le et utilisez l’adresse IP du serveur.",
       "load_failed_title": "Impossible de charger le certificat",
       "load_failed": "Le serveur n’a pas répondu. Vérifiez la connexion et réessayez.",
       "problem": {
@@ -5082,7 +5086,8 @@
     "missing": "Ce module n'indique pas la version de son format de données et ce serveur exige la version {expected}. Recompilez-le avec le SDK de la même version de TentaFlow ou demandez à l'auteur un paquet plus récent.",
     "duplicate": "Ce module indique deux fois la version de son format de données. Le SDK l'écrit lui-même : retirez du code du module votre propre entrée « tentaflow.wire_rev », puis recompilez le paquet.",
     "mismatch": "Ce module a été compilé pour une autre version de TentaFlow : il utilise le format de données {found} et ce serveur exige {expected}. Recompilez-le avec le SDK de la version de ce serveur ou demandez à l'auteur un paquet adapté.",
-    "client_code": "Ce paquet contient du code exécuté dans le navigateur. Seuls les modules sans ce code s'installent depuis un fichier ZIP. Retirez la section [client] et les fonctions #[client] et #[server], puis recompilez le paquet."
+    "client_code": "Ce paquet contient du code exécuté dans le navigateur. Seuls les modules sans ce code s'installent depuis un fichier ZIP. Retirez la section [client] et les fonctions #[client] et #[server], puis recompilez le paquet.",
+    "port_type": "Le bloc « {block} » a un port « {port} » de type « {type} », que TentaFlow ne connaît pas. Indiquez dans blocks.json l'un de ces types : {known}. Recompilez ensuite le paquet."
   },
   "addon_uninstall": {
     "confirm_title": "Désinstaller l'extension",
@@ -25272,6 +25277,7 @@
       "folder_unreadable": "Impossible de vérifier le dossier {folder}. Choisissez-en un autre ou demandez à l’administrateur de ce nœud de vérifier le disque.",
       "folder_reserved": "Le programme lui-même utilise ce dossier ({folder}). Choisissez un dossier en dehors.",
       "folder_in_use": "Un autre stockage de ce nœud utilise déjà le dossier {folder}. Choisissez-en un autre.",
+      "folder_held": "Un autre stockage en marche utilise déjà le dossier {folder}, par exemple sur un autre nœud avec le même disque réseau. Désactivez ce stockage ou choisissez un autre dossier.",
       "folder_other_store": "Le dossier {folder} contient les fichiers d’un autre stockage. Choisissez-en un autre.",
       "folder_without_store": "Le dossier {folder} ne contient pas les fichiers de ce stockage, alors qu’ils devraient y être. Vérifiez que le disque est connecté et déverrouillé.",
       "folder_full": "Il n’y a que {size} de libre à cet endroit et il faut au moins {need}. Choisissez un autre disque.",

@@ -732,7 +732,7 @@ function openInstallInstanceModal(pkg) {
         displayName: name,
         config,
       });
-      if (!res.ok) { toast(res.error || I18n.t('addons.install_failed'), 'error'); return false; }
+      if (!res.ok) { toast(packageRefusalText(res.error) ?? (res.error || I18n.t('addons.install_failed')), 'error'); return false; }
       toast(I18n.t('addons.install_done', { name }), 'success');
       // A failed refresh must not swallow the step below. The install already
       // succeeded and the list can catch up late, but an unguarded await here

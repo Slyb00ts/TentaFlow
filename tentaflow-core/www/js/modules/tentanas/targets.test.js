@@ -121,6 +121,30 @@ test('an allowlist save is refused when the response carried no auth', async () 
   screen2.dispose();
 });
 
+test('the page of a target says what a change made of it as soon as the job ends', async (t) => {
+  let now = iscsiTarget({ enabled: false, state: 'disabled' });
+  const screen = fakeScreen({
+    tentaNasTargetGetRequest: () => ({ target: now, sessions: [], configPreview: '' }),
+    tentaNasTargetUpdateRequest: () => ({ job: { jobId: 'j1', kind: 'target_update', subject: 'vm-store' } }),
+  });
+  t.after(() => screen.dispose());
+  let listRead = 0;
+  const win = openTargetDetail(screen, 't1', { body: document.body, capabilities, siblings: [], onChange: () => { listRead += 1; } });
+  await flush();
+  await flush();
+  const pause = win.querySelector('[data-act="pause"]');
+  assert.equal(pause.getAttribute('label'), 'Wznów target');
+  click(pause);
+  await flush();
+  await flush();
+  now = iscsiTarget();
+  const [job] = screen.jobLogs;
+  job.onFinish({ status: 'succeeded' });
+  await flush();
+  assert.equal(pause.getAttribute('label'), 'Zatrzymaj target');
+  assert.equal(listRead, 1);
+});
+
 // ---------------------------------------------------------------------------
 // Wave 12 (MAJOR 27, n19): Opis, Ostatnie połączenie, Nasłuch, sessions, Rozłącz
 // ---------------------------------------------------------------------------

@@ -3062,10 +3062,10 @@ pub fn flow_node_templates_list(
         for b in blocks.list_all_blocks() {
             let input_ports: Vec<String> = b.inputs.iter().map(|p| p.name.clone()).collect();
             let output_ports: Vec<String> = b.outputs.iter().map(|p| p.name.clone()).collect();
-            let input_port_types: Vec<String> =
-                b.inputs.iter().map(|p| p.port_type.clone()).collect();
-            let output_port_types: Vec<String> =
-                b.outputs.iter().map(|p| p.port_type.clone()).collect();
+            let type_name =
+                |p: &crate::addon::flow_blocks::BlockPort| p.port_type.as_wire_str().to_string();
+            let input_port_types: Vec<String> = b.inputs.iter().map(type_name).collect();
+            let output_port_types: Vec<String> = b.outputs.iter().map(type_name).collect();
             let params_schema = if b.config_schema.is_null() {
                 String::new()
             } else {
@@ -11817,6 +11817,65 @@ fn load_network_config(
     })
 }
 
+/// What a save of the network settings changed, for the audit log: the name of
+/// each setting, its old and its new value.
+fn network_config_changes(
+    old: &tentaflow_protocol::NetworkConfig,
+    new: &tentaflow_protocol::NetworkConfig,
+) -> Vec<String> {
+    let excluded = |config: &tentaflow_protocol::NetworkConfig| {
+        let mut names = config.excluded_interfaces.clone();
+        names.sort();
+        names.join(", ")
+    };
+    let switch = |on: bool| on.to_string();
+    let shown = |value: &str| match value {
+        "" => "none".to_string(),
+        value => value.to_string(),
+    };
+    let (old_relay, new_relay) = (&old.iroh_relay_url, &new.iroh_relay_url);
+    let relay = (old_relay != new_relay).then(|| {
+        let [from, to] = [old_relay, new_relay].map(|url| shown(&without_secrets(url)));
+        format!("relay: {from} -> {to}")
+    });
+    let others = [
+        ("bind_mode", old.bind_mode.clone(), new.bind_mode.clone()),
+        ("bind_ipv4", old.bind_ipv4.clone(), new.bind_ipv4.clone()),
+        ("hide_docker", switch(old.hide_docker), switch(new.hide_docker)),
+        ("hide_link_local", switch(old.hide_link_local), switch(new.hide_link_local)),
+        ("hide_loopback", switch(old.hide_loopback), switch(new.hide_loopback)),
+        ("hide_cgnat", switch(old.hide_cgnat), switch(new.hide_cgnat)),
+        ("prefer_same_subnet", switch(old.prefer_same_subnet), switch(new.prefer_same_subnet)),
+        ("excluded_interfaces", excluded(old), excluded(new)),
+    ];
+    relay
+        .into_iter()
+        .chain(
+            others
+                .into_iter()
+                .filter(|(_, from, to)| from != to)
+                .map(|(name, from, to)| format!("{name}: {} -> {}", shown(&from), shown(&to))),
+        )
+        .collect()
+}
+
+/// The address with `***` in place of the parts that can carry a password or a
+/// token.
+fn without_secrets(address: &str) -> String {
+    let Ok(mut url) = url::Url::parse(address) else {
+        return address.to_string();
+    };
+    if !url.username().is_empty() || url.password().is_some() {
+        let _ = url.set_password(None);
+        let _ = url.set_username("***");
+    }
+    if url.query().is_some() {
+        url.set_query(Some("***"));
+    }
+    url.set_fragment(None);
+    url.as_str().trim_end_matches('/').to_string()
+}
+
 /// Jeden handler dispatchuje wszystkie warianty `NetworkPayload`. Macro
 /// `#[handler(variant = "NetworkBody")]` rejestruje go pod "NetworkBody",
 /// a `register_network_variant!` ponizej re-rejestruje pod nazwami inner
@@ -11852,7 +11911,7 @@ pub fn network_dispatch(
             tracing::info!(
                 bind_mode = %new_cfg.bind_mode,
                 bind_ipv4 = %new_cfg.bind_ipv4,
-                relay = %new_cfg.iroh_relay_url,
+                relay = %without_secrets(&new_cfg.iroh_relay_url),
                 hide_docker = new_cfg.hide_docker,
                 hide_link_local = new_cfg.hide_link_local,
                 hide_loopback = new_cfg.hide_loopback,
@@ -11946,17 +12005,21 @@ pub fn network_dispatch(
             )
             .map_err(db_err)?;
 
-            let user_id = require_user_id(ctx).ok().map(|b| user_id_to_uuid(&b));
-            audit(
-                ctx,
-                user_id.as_deref(),
-                "mesh.network_config.update",
-                Some("mesh.network_config"),
-                Some(&format!(
-                    "bind_mode={} restart_required={}",
-                    new_cfg.bind_mode, restart_required
-                )),
-            );
+            let saved = tentaflow_protocol::NetworkConfig {
+                iroh_relay_url: relay,
+                ..new_cfg.clone()
+            };
+            let changes = network_config_changes(&previous, &saved);
+            if !changes.is_empty() {
+                let user_id = require_user_id(ctx).ok().map(|b| user_id_to_uuid(&b));
+                audit(
+                    ctx,
+                    user_id.as_deref(),
+                    "mesh.network_config.update",
+                    Some("mesh.network_config"),
+                    Some(&changes.join("; ")),
+                );
+            }
 
             P::ResConfigUpdate { restart_required }
         }
@@ -14472,5 +14535,43 @@ mod network_config_handler_tests {
 
         assert!(save(&ctx, with(" https://inny.szpital.example/ ")).unwrap());
         assert_eq!(shown(&ctx).iroh_relay_url, "https://inny.szpital.example");
+    }
+
+    #[test]
+    fn the_audit_log_tells_who_changed_what_and_from_what() {
+        let ctx = admin_with_relay_from_file();
+        let entries = || {
+            let filters = crate::db::models::AuditLogFilters {
+                action: Some("mesh.network_config.update".into()),
+                ..Default::default()
+            };
+            let mut rows = repository::list_audit_logs(&ctx.state.db, &filters, 0, 10).unwrap();
+            rows.sort_by_key(|row| row.id);
+            rows
+        };
+        let with = |url: &str| NetworkConfig { iroh_relay_url: url.into(), ..shown(&ctx) };
+
+        save(&ctx, shown(&ctx)).unwrap();
+        assert!(entries().is_empty(), "nothing changed");
+        save(&ctx, with("")).unwrap();
+        save(&ctx, with("https://relay:tajne@inny.szpital.example/?token=tajne")).unwrap();
+        save(&ctx, with("nonsense")).unwrap_err();
+        let mut config = shown(&ctx);
+        config.hide_docker = false;
+        config.excluded_interfaces = vec!["eth3".into(), "eth1".into()];
+        save(&ctx, config).unwrap();
+
+        let entries = entries();
+        let told: Vec<_> = entries.iter().map(|row| row.details.as_deref().unwrap()).collect();
+        assert_eq!(
+            told,
+            [
+                "relay: https://relay.szpital.example -> none",
+                "relay: none -> https://***@inny.szpital.example/?***",
+                "hide_docker: true -> false; excluded_interfaces: none -> eth1, eth3",
+            ]
+        );
+        let admin = user_id_to_uuid(&[0u8; 16]);
+        assert!(entries.iter().all(|row| row.user_id.as_deref() == Some(admin.as_str())));
     }
 }

@@ -5,12 +5,12 @@
     "category": "Contacts",
     "description": "Wyszukuje firmy i osoby w bazie Contacts.",
     "inputs": [
-      { "name": "query", "type": "string", "required": false },
-      { "name": "kind", "type": "string", "required": false },
-      { "name": "limit", "type": "number", "required": false }
+      { "name": "query", "type": "json", "required": false },
+      { "name": "kind", "type": "json", "required": false },
+      { "name": "limit", "type": "json", "required": false }
     ],
     "outputs": [
-      { "name": "items", "type": "array" }
+      { "name": "items", "type": "json" }
     ]
   },
   {
@@ -19,13 +19,13 @@
     "category": "Contacts",
     "description": "Znajduje firmę po NIP/REGON/nazwie albo tworzy ją, opcjonalnie z lookup online.",
     "inputs": [
-      { "name": "name", "type": "string", "required": false },
-      { "name": "nip", "type": "string", "required": false },
-      { "name": "regon", "type": "string", "required": false },
-      { "name": "online_lookup", "type": "boolean", "required": false }
+      { "name": "name", "type": "json", "required": false },
+      { "name": "nip", "type": "json", "required": false },
+      { "name": "regon", "type": "json", "required": false },
+      { "name": "online_lookup", "type": "json", "required": false }
     ],
     "outputs": [
-      { "name": "company", "type": "object" }
+      { "name": "company", "type": "json" }
     ]
   },
   {
@@ -34,13 +34,13 @@
     "category": "Contacts",
     "description": "Znajduje osobę po emailu/nazwie albo tworzy nowy rekord i opcjonalnie przypina do firmy.",
     "inputs": [
-      { "name": "full_name", "type": "string", "required": false },
-      { "name": "email", "type": "string", "required": false },
-      { "name": "company_id", "type": "string", "required": false },
-      { "name": "position_title", "type": "string", "required": false }
+      { "name": "full_name", "type": "json", "required": false },
+      { "name": "email", "type": "json", "required": false },
+      { "name": "company_id", "type": "json", "required": false },
+      { "name": "position_title", "type": "json", "required": false }
     ],
     "outputs": [
-      { "name": "person", "type": "object" }
+      { "name": "person", "type": "json" }
     ]
   },
   {
@@ -49,11 +49,11 @@
     "category": "Contacts",
     "description": "Pobiera aktualne dane firmy z Wykazu VAT MF bez cache.",
     "inputs": [
-      { "name": "nip", "type": "string", "required": false },
-      { "name": "regon", "type": "string", "required": false }
+      { "name": "nip", "type": "json", "required": false },
+      { "name": "regon", "type": "json", "required": false }
     ],
     "outputs": [
-      { "name": "company", "type": "object" }
+      { "name": "company", "type": "json" }
     ]
   }
 ]

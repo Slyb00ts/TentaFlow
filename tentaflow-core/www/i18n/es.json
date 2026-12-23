@@ -3349,13 +3349,17 @@
       "key_pick": "Elegir el archivo de la clave",
       "key_hint": "Un archivo PEM (.pem, .key) sin contraseña.",
       "save": "Usar este certificado",
-      "save_success": "El nuevo certificado ya funciona. Actualice la página para que el navegador lo use.",
+      "save_success": "El nuevo certificado ya funciona. Cierre el navegador y vuelva a abrirlo para que lo use.",
       "save_error": "El servidor no guardó el certificado. Sigue funcionando el anterior. Inténtelo de nuevo; si no ayuda, compruebe el espacio en disco y el registro del programa.",
       "refused": "El certificado no se aceptó, sigue funcionando el anterior",
       "reset": "Volver al automático",
       "reset_title": "¿Volver al certificado automático?",
       "reset_lead": "El programa creará su propio certificado y lo usará al instante. Los navegadores avisarán en la primera visita. Una copia de los archivos subidos queda en el servidor, en la carpeta «tls».",
-      "reset_success": "El certificado automático ya funciona. Actualice la página para que el navegador lo use.",
+      "reset_by_name": "Quien haya abierto la consola con el nombre del servidor no podrá entrar con ese nombre hasta el {date}. El navegador no permitirá omitir el aviso.",
+      "reset_by_address": "Entre entonces con la dirección IP del servidor: {address}",
+      "reset_by_ip": "Entre entonces con la dirección IP del servidor, no con su nombre.",
+      "reset_success": "El certificado automático ya funciona. Cierre el navegador y vuelva a abrirlo.",
+      "reset_success_by_ip": "El certificado automático ya funciona. Cierre el navegador, vuelva a abrirlo y entre con la dirección IP del servidor.",
       "load_failed_title": "No se pudo cargar el certificado",
       "load_failed": "El servidor no respondió. Compruebe la conexión e inténtelo de nuevo.",
       "problem": {
@@ -5082,7 +5086,8 @@
     "missing": "Este complemento no indica la versión de su formato de datos y este servidor necesita la versión {expected}. Compílelo de nuevo con el SDK de la misma versión de TentaFlow o pida al autor un paquete más reciente.",
     "duplicate": "Este complemento indica dos veces la versión de su formato de datos. El SDK ya la escribe: quite del código del complemento su propia entrada «tentaflow.wire_rev» y compile el paquete de nuevo.",
     "mismatch": "Este complemento se compiló para otra versión de TentaFlow: usa el formato de datos {found} y este servidor necesita {expected}. Compílelo de nuevo con el SDK de la versión de este servidor o pida al autor un paquete adecuado.",
-    "client_code": "Este paquete contiene código que se ejecuta en el navegador. Desde un archivo ZIP solo se instalan complementos sin él. Quite la sección [client] y las funciones #[client] y #[server] y compile el paquete de nuevo."
+    "client_code": "Este paquete contiene código que se ejecuta en el navegador. Desde un archivo ZIP solo se instalan complementos sin él. Quite la sección [client] y las funciones #[client] y #[server] y compile el paquete de nuevo.",
+    "port_type": "El bloque «{block}» tiene un puerto «{port}» de tipo «{type}», que TentaFlow no conoce. Ponga en blocks.json uno de estos tipos: {known}. Después compile el paquete de nuevo."
   },
   "addon_uninstall": {
     "confirm_title": "Desinstalar complemento",
@@ -25272,6 +25277,7 @@
       "folder_unreadable": "No se puede comprobar la carpeta {folder}. Elige otra o pide al administrador de este nodo que revise el disco.",
       "folder_reserved": "Esta carpeta la usa el propio programa ({folder}). Elige una carpeta fuera de ella.",
       "folder_in_use": "Otro almacén de este nodo ya usa la carpeta {folder}. Elige otra.",
+      "folder_held": "Otro almacén en funcionamiento ya usa la carpeta {folder}, por ejemplo en otro nodo con el mismo disco de red. Desactiva ese almacén o elige otra carpeta.",
       "folder_other_store": "La carpeta {folder} contiene archivos de otro almacén. Elige otra.",
       "folder_without_store": "En la carpeta {folder} no están los archivos de este almacén, aunque deberían estar. Comprueba que el disco está conectado y desbloqueado.",
       "folder_full": "Ahí solo hay {size} libres y se necesitan al menos {need}. Elige otro disco.",

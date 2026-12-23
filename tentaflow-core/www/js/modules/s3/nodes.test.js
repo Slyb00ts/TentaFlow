@@ -88,6 +88,16 @@ test('a further node is added from the console of the first, and the room of bot
   assert.match(page(), /serwer-2 działa/);
 });
 
+test('a further node is told that the folder on a network disk already works for another one', async () => {
+  const store = createStore({ nodes: [host('n1', 'serwer-1')], candidates: [NODES[1]] });
+  store.wrongWith = ({ volumePath }) => (volumePath === '/mnt/siec' ? { code: 'folder_held', params: { folder: '/mnt/siec' } } : null);
+  await openScreen({ tab: 'nodes' });
+  await click('add-node');
+  await typed('folder', '/mnt/siec');
+  assert.match(role('folder').getAttribute('error'), /\/mnt\/siec zajmuje już inny działający magazyn/);
+  assert.equal(off('turn-on'), true);
+});
+
 test('a further node that takes a moment to start is waited for, and is there when the window goes', async () => {
   const store = createStore({ nodes: [host('n1', 'serwer-1')], candidates: [NODES[1]] });
   store.slowStart = 2;

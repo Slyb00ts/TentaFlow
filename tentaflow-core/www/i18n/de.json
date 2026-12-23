@@ -3349,13 +3349,17 @@
       "key_pick": "Schlüsseldatei auswählen",
       "key_hint": "Eine PEM-Datei (.pem, .key) ohne Passwort.",
       "save": "Dieses Zertifikat verwenden",
-      "save_success": "Das neue Zertifikat gilt jetzt. Laden Sie die Seite neu, damit der Browser es verwendet.",
+      "save_success": "Das neue Zertifikat gilt jetzt. Schließen Sie den Browser und öffnen Sie ihn wieder, damit er es verwendet.",
       "save_error": "Der Server hat das Zertifikat nicht gespeichert. Das bisherige gilt weiter. Versuchen Sie es erneut; hilft das nicht, prüfen Sie den Speicherplatz und das Programmprotokoll.",
       "refused": "Das Zertifikat wurde nicht angenommen, das bisherige gilt weiter",
       "reset": "Zurück zum automatischen",
       "reset_title": "Zum automatischen Zertifikat zurückkehren?",
       "reset_lead": "Das Programm erstellt ein eigenes Zertifikat und verwendet es sofort. Browser warnen dann beim ersten Besuch. Eine Kopie der hochgeladenen Dateien bleibt auf dem Server im Ordner „tls“.",
-      "reset_success": "Das automatische Zertifikat gilt jetzt. Laden Sie die Seite neu, damit der Browser es verwendet.",
+      "reset_by_name": "Wer die Konsole über den Namen des Servers geöffnet hat, kommt über diesen Namen bis {date} nicht mehr hinein. Der Browser lässt die Warnung nicht überspringen.",
+      "reset_by_address": "Verwenden Sie dann die IP-Adresse des Servers: {address}",
+      "reset_by_ip": "Verwenden Sie dann die IP-Adresse des Servers statt des Namens.",
+      "reset_success": "Das automatische Zertifikat gilt jetzt. Schließen Sie den Browser und öffnen Sie ihn wieder.",
+      "reset_success_by_ip": "Das automatische Zertifikat gilt jetzt. Schließen Sie den Browser, öffnen Sie ihn wieder und verwenden Sie die IP-Adresse des Servers.",
       "load_failed_title": "Das Zertifikat konnte nicht geladen werden",
       "load_failed": "Der Server hat nicht geantwortet. Prüfen Sie die Verbindung und versuchen Sie es erneut.",
       "problem": {
@@ -5082,7 +5086,8 @@
     "missing": "Dieses Add-on nennt seine Datenformat-Version nicht, dieser Server verlangt Version {expected}. Bauen Sie es mit dem SDK derselben TentaFlow-Version neu oder bitten Sie den Autor um ein neueres Paket.",
     "duplicate": "Dieses Add-on nennt seine Datenformat-Version zweimal. Das SDK schreibt sie selbst: Entfernen Sie den eigenen Eintrag „tentaflow.wire_rev“ aus dem Code des Add-ons und bauen Sie das Paket neu.",
     "mismatch": "Dieses Add-on wurde für eine andere TentaFlow-Version gebaut: Es verwendet das Datenformat {found}, dieser Server verlangt {expected}. Bauen Sie es mit dem SDK der Version dieses Servers neu oder bitten Sie den Autor um ein passendes Paket.",
-    "client_code": "Dieses Paket enthält Code, der im Browser läuft. Aus einer ZIP-Datei lassen sich nur Add-ons ohne solchen Code installieren. Entfernen Sie den Abschnitt [client] und die Funktionen #[client] und #[server] und bauen Sie das Paket neu."
+    "client_code": "Dieses Paket enthält Code, der im Browser läuft. Aus einer ZIP-Datei lassen sich nur Add-ons ohne solchen Code installieren. Entfernen Sie den Abschnitt [client] und die Funktionen #[client] und #[server] und bauen Sie das Paket neu.",
+    "port_type": "Der Block „{block}“ hat einen Port „{port}“ vom Typ „{type}“, den TentaFlow nicht kennt. Tragen Sie in blocks.json einen dieser Typen ein: {known}. Bauen Sie das Paket danach neu."
   },
   "addon_uninstall": {
     "confirm_title": "Addon deinstallieren",
@@ -25272,6 +25277,7 @@
       "folder_unreadable": "Der Ordner {folder} lässt sich nicht prüfen. Wählen Sie einen anderen oder bitten Sie den Administrator dieses Knotens, die Festplatte zu prüfen.",
       "folder_reserved": "Diesen Ordner nutzt das Programm selbst ({folder}). Wählen Sie einen Ordner außerhalb.",
       "folder_in_use": "Den Ordner {folder} nutzt schon ein anderer Speicher auf diesem Knoten. Wählen Sie einen anderen.",
+      "folder_held": "Den Ordner {folder} nutzt schon ein anderer laufender Speicher, zum Beispiel auf einem anderen Knoten mit demselben Netzlaufwerk. Schalten Sie jenen Speicher aus oder wählen Sie einen anderen Ordner.",
       "folder_other_store": "Im Ordner {folder} liegen Dateien eines anderen Speichers. Wählen Sie einen anderen.",
       "folder_without_store": "Im Ordner {folder} fehlen die Dateien dieses Speichers, obwohl sie dort sein sollten. Prüfen Sie, ob die Festplatte angeschlossen und entsperrt ist.",
       "folder_full": "Dort sind nur {size} frei, mindestens {need} werden gebraucht. Wählen Sie eine andere Festplatte.",

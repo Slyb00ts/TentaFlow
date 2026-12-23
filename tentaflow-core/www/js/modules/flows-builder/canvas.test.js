@@ -6,6 +6,7 @@
 import '../tentabus/_test-setup.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 
 const { window } = globalThis;
 globalThis.CSS = window.CSS;
@@ -116,4 +117,40 @@ test('a text counts at a pause in the typing, is one step to undo, and a cable p
   assert.equal(canvas.nodes[0].config.purpose, undefined);
   canvas.redo();
   assert.equal(canvas.nodes[0].config.purpose, 'Odpowiedź na wniosek klienta');
+});
+
+const pull = (canvas, from, to) => {
+  for (const [name, node, side] of [['pointerdown', from, 'out'], ['pointerup', to, 'in']]) {
+    const target = canvas.nodesLayer.querySelector(`[data-node-id="${node}"] .fb-port-${side}`);
+    document.elementFromPoint = () => target;
+    target.dispatchEvent(Object.assign(new window.Event(name, { bubbles: true, cancelable: true }), { pointerId: 1, button: 0, clientX: 0, clientY: 0 }));
+  }
+};
+
+test('a block of an addon is joined to a block with JSON on either side, and a sound with JSON is refused', () => {
+  const refused = [];
+  const { canvas } = place({ onInvalidConnection: (text) => refused.push(text) });
+  const template = (nodeType, input, output) => ({ nodeType, inputPorts: ['in'], outputPorts: ['full'], inputPortTypes: [input], outputPortTypes: [output] });
+  // `any` is what the server makes of `object` in an older package.
+  canvas.setTemplates([template('bus', 'json', 'json'), template('addon.ocena.ekg', 'any', 'any'), template('addon.firmy.nip', 'any', 'json'), template('speech', 'text', 'audio')]);
+  canvas.setData(['bus', 'addon.ocena.ekg', 'addon.firmy.nip', 'speech'].map((type, i) => ({ id: `n${i}`, type, x: i * 370, y: 0, config: {} })), []);
+  for (const [from, to] of [['n0', 'n1'], ['n1', 'n0'], ['n1', 'n2'], ['n2', 'n0']]) pull(canvas, from, to);
+  assert.deepEqual(canvas.edges.map((edge) => `${edge.from_node}>${edge.to_node}`), ['n0>n1', 'n1>n0', 'n1>n2', 'n2>n0']);
+  assert.deepEqual(refused, []);
+  pull(canvas, 'n3', 'n0');
+  assert.equal(canvas.edges.length, 4);
+  assert.equal(refused.length, 1);
+});
+
+test('the console has a colour and a name in every language for each port type of the server', () => {
+  const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8');
+  const body = read('../../../../src/flow_engine/types.rs').match(/pub fn as_wire_str[\s\S]*?\n    }/)[0];
+  const types = [...body.matchAll(/=> "(\w+)"/g)].map((match) => match[1]);
+  assert.ok(types.includes('json') && types.length >= 8, String(types));
+  const css = read('../../../css/flows-builder.css');
+  for (const type of types.filter((name) => name !== 'any')) assert.match(css, new RegExp(`\\.fb-port-type-${type}\\s*{`));
+  for (const lang of ['pl', 'en', 'de', 'es', 'fr']) {
+    const names = JSON.parse(read(`../../../i18n/${lang}.json`)).flows_builder.ports;
+    for (const type of types) assert.ok(names[type], `${lang}: ${type}`);
+  }
 });

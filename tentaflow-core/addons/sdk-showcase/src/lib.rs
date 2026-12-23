@@ -928,12 +928,11 @@ fn run_frame_url_basic(params: &Value) -> Value {
 fn handle_flow_block(block_type: &str, params: &Value) -> Value {
     match block_type {
         "uppercase" => {
-            let text = params
-                .get("payload")
-                .and_then(|p| p.get("Text"))
-                .and_then(|t| t.as_str())
-                .unwrap_or("");
-            json!({"payload": {"Text": text.to_uppercase()}})
+            let mut envelope = params.clone();
+            let text = envelope.pointer("/payload/data").and_then(Value::as_str);
+            let upper = text.unwrap_or("").to_uppercase();
+            envelope["payload"] = json!({"kind": "text", "data": upper});
+            envelope
         }
         _ => json!({"ok": false, "error": format!("unknown flow block: {}", block_type)}),
     }
