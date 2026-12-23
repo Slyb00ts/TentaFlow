@@ -8490,6 +8490,9 @@
       "other": "Dort gespeichertes Secret eingeben ({name})"
     },
     "need": {
+      "typed": "Den Wert des Feldes {name} eingeben, er ist nicht im Paket enthalten",
+      "typed_command": "Die Argumente des Befehls eingeben, sie sind nicht im Paket enthalten",
+      "typed_part": "Passwort oder Schlüssel eingeben, der nicht im Paket enthalten ist",
       "publish_process": "Den Prozess öffnen, prüfen und veröffentlichen",
       "publish_process_owner": "Die neue Version wartet als Entwurf. Der Eigentümer des Prozesses veröffentlicht sie: {name}",
       "form_binding": "Diesen Prozess beim Formular auswählen, das er steuern soll",

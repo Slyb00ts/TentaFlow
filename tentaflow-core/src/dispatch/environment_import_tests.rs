@@ -13,6 +13,7 @@ use tentaflow_protocol::environment::{
     EnvironmentImportPreviewDiffRequest, EnvironmentImportPreviewDiffResponse,
     EnvironmentPromotionPayload as P,
 };
+use tentaflow_protocol::processes::{ProcessModel, ProcessNodeKind, ServiceImplementation};
 use tentaflow_protocol::{
     BusBridgeSecretValue, BusEnvelope, BusPayload, BusTopicOptionsWire, ExternalServiceForm,
     ExternalServiceLogin, MessageBody,
@@ -24,6 +25,7 @@ use crate::dispatch::bus::tests::{bridge_session, bridge_wire, bus_fixture, fixt
 use crate::dispatch::{dispatch, seed_session_account, HandlerContext};
 use crate::external_services::ExternalServices;
 use crate::processes::repository as processes;
+use crate::processes::runtime::test_support::service_model;
 use crate::prompts::store as prompts;
 use crate::scheduler::store as schedules;
 use crate::scheduler::{Scheduler, UpsertJobRequest};
@@ -606,4 +608,128 @@ async fn a_changed_flow_goes_to_history_and_a_later_change_is_not_written_over()
             .any(|kept| kept.name == "Zmieniony po podglądzie"),
         "{versions:?}"
     );
+}
+
+/// A service step with `implementation` and one value it is given.
+fn step(name: &str, implementation: ServiceImplementation, given: (&str, &str)) -> ProcessModel {
+    let mut model = service_model("", Default::default());
+    model.nodes[1].name = name.into();
+    if let ProcessNodeKind::ServiceTask {
+        input_mapping,
+        implementation: here,
+        ..
+    } = &mut model.nodes[1].kind
+    {
+        input_mapping.insert(given.0.into(), given.1.into());
+        *here = implementation;
+    }
+    model
+}
+
+/// A person can type a password into a header of a call or into a value a tool is
+/// given, and no server hands it over or loses its own.
+#[tokio::test]
+async fn a_password_typed_into_a_block_or_a_step_stays_on_its_server() {
+    let (_guard, db) = bus_fixture();
+    let mut server = Server::new(db.clone()).await;
+    let set_flow = |server: &Server, header: &str| {
+        let mut graph: Value = serde_json::from_str(&server.graph("opis")).unwrap();
+        graph["nodes"][2]["config"]["headers"] = json!({ "X-Oddzial": header });
+        let graph = graph.to_string();
+        let params = server.flow_params("Wynik do rejestru", &graph);
+        let here = repository::get_flow(&db, &server.flow).unwrap().unwrap();
+        repository::update_flow(&db, &server.flow, here.version, &params).unwrap();
+    };
+    let block = |header: &str| ServiceImplementation::Block {
+        node_type: "external_service".into(),
+        config: json!({ "service_id": "s", "path": "/wyniki", "headers": { "Authorization": header } }),
+    };
+    let tool = ServiceImplementation::AddonTool {
+        addon_id: "kalendarz".into(),
+        tool_name: "dodaj".into(),
+    };
+    let mut model = step(
+        "Wyślij wynik",
+        block("'Bearer token-kroku-9932'"),
+        ("payload", "vars.wynik"),
+    );
+    let mut second = step("Dodaj termin", tool, ("opis", "'haslo-narzedzia-5543'"))
+        .nodes
+        .remove(1);
+    second.id = "Tool".into();
+    model.nodes.push(second);
+    let save = |server: &Server, id: Option<&str>, revision: u64, model: &ProcessModel| {
+        let stamp = processes::CommandStamp {
+            command_id: uuid::Uuid::new_v4().to_string(),
+            request_hash: processes::request_hash(&"typed").unwrap(),
+        };
+        processes::save_definition(
+            &db,
+            &server.actor(),
+            &stamp,
+            id,
+            revision,
+            "Termin",
+            "",
+            model,
+        )
+        .unwrap()
+    };
+    set_flow(&server, "'klucz-naglowka-8821'");
+    server.process = save(&server, None, 0, &model).definition_id;
+
+    let archive = server.export().await;
+    let text = String::from_utf8(archive.clone()).unwrap();
+    let typed = [
+        "klucz-naglowka-8821",
+        "token-kroku-9932",
+        "haslo-narzedzia-5543",
+    ];
+    for secret in typed {
+        assert!(!text.contains(secret), "{secret} left the server");
+    }
+    let pull = server.upload(archive.clone()).await;
+    let same = server.preview(&pull).await;
+    assert!(server.own(&same.changed).is_empty(), "{:?}", same.changed);
+
+    // A server where nobody has typed them yet waits for them, block by block.
+    server.remove_everything_but_the_pattern().await;
+    let new = server.preview(&pull).await;
+    let done = server.import(&pull, &server.own(&new.added)).await;
+    assert_eq!(done.failed, [], "nothing is refused");
+    assert!(needs(&done.imported, "flows").contains(&own_need(
+        "typed",
+        "X-Oddzial",
+        "Zapisz w rejestrze"
+    )));
+    let waiting = needs(&done.imported, "process");
+    for need in [
+        own_need("typed", "Authorization", "Wyślij wynik"),
+        own_need("typed", "opis", "Dodaj termin"),
+    ] {
+        assert!(waiting.contains(&need), "{waiting:?}");
+    }
+
+    // What this server has in the same places is neither shown nor written over.
+    set_flow(&server, "'klucz-tutejszy-1177'");
+    let (draft, _) = processes::get_definition(&db, &server.actor(), &server.process).unwrap();
+    let mut here = model.clone();
+    here.nodes[1].name = "Wyślij opis".into();
+    if let ProcessNodeKind::ServiceTask { implementation, .. } = &mut here.nodes[1].kind {
+        *implementation = block("'Bearer token-tutejszy-2288'");
+    }
+    save(&server, Some(&server.process), draft.draft_revision, &here);
+    let pull = server.upload(archive).await;
+    let preview = server.preview(&pull).await;
+    let changed = server.own(&preview.changed);
+    assert_eq!(kinds(&changed), ["process"]);
+    assert!(!format!("{preview:?}").contains("tutejszy"));
+    let done = server.import(&pull, &changed).await;
+    assert_eq!(done.failed, [], "nothing is refused");
+    let (draft, _) = processes::get_definition(&db, &server.actor(), &server.process).unwrap();
+    let model = serde_json::to_string(&draft.model).unwrap();
+    assert!(model.contains("Wyślij wynik") && model.contains("token-tutejszy-2288"));
+    assert!(needs(&done.imported, "process")
+        .iter()
+        .all(|need| need.0 != "typed"));
 }

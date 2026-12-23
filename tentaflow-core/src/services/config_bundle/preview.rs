@@ -12,7 +12,7 @@ use tentaflow_protocol::environment::NodeEnvironment;
 use super::compare::{self, Change};
 use super::items::{self, Item, MayRead, Need, Side};
 use super::references::{self, Known, Reference, Settings, MODELS};
-use super::{process, prompt, ConfigBundle, SETTINGS_ALLOWLIST};
+use super::{process, prompt, secrets, ConfigBundle, SETTINGS_ALLOWLIST};
 use crate::db::models::{DbFlow, DbFlowModelBinding, DbModelAlias};
 use crate::db::{repository, DbPool};
 use crate::processes::transfer;
@@ -75,6 +75,9 @@ pub struct Here<'a> {
     pool: &'a DbPool,
     org_id: &'a str,
     bundle: ConfigBundle,
+    /// What a person typed a secret into, with it, by selection key. It is given back
+    /// on writing and never shown.
+    own: HashMap<String, Value>,
     buses: Vec<String>,
     models: HashSet<String>,
     system_flows: HashSet<String>,
@@ -92,10 +95,12 @@ impl<'a> Here<'a> {
         models: HashSet<String>,
     ) -> Result<Self> {
         let flows = repository::list_flows(pool, 0, i64::MAX)?;
+        let (bundle, own) = super::read_bundle(pool, node_id, org_id, may_read, Side::Target)?;
         Ok(Self {
             pool,
             org_id,
-            bundle: super::read_bundle(pool, node_id, org_id, may_read, Side::Target)?,
+            bundle,
+            own,
             buses: items::buses(may_read),
             models,
             system_flows: flows
@@ -110,6 +115,41 @@ impl<'a> Here<'a> {
 
     pub fn item(&self, item: &Item) -> Option<&Item> {
         self.bundle.items.iter().find(|here| here.is(item))
+    }
+
+    /// The same thing as it is on this server, with the secrets typed into it.
+    pub fn held(&self, item: &Item) -> Option<Item> {
+        let mut here = self.item(item)?.clone();
+        if let Some(own) = self
+            .own
+            .get(&selection_key(&item.kind, &item.resource_id()))
+        {
+            here.data = own.clone();
+        }
+        Some(here)
+    }
+
+    /// An item as it is written here: a secret typed into the same place stays.
+    pub fn filled_item(&self, item: &Item) -> Item {
+        let mut item = item.clone();
+        if let Some(own) = self
+            .own
+            .get(&selection_key(&item.kind, &item.resource_id()))
+        {
+            secrets::put_back(&mut item.data, own);
+        }
+        item
+    }
+
+    /// The same for a flow.
+    pub fn filled_flow(&self, flow: &DbFlow) -> DbFlow {
+        let mut flow = flow.clone();
+        let own = self.own.get(&selection_key(FLOWS, &flow.id));
+        if let (Some(own), Ok(mut graph)) = (own, serde_json::from_str(&flow.flow_json)) {
+            secrets::put_back(&mut graph, own);
+            flow.flow_json = graph.to_string();
+        }
+        flow
     }
 
     /// The bundle with its bus parts, and the blocks that use them, on the
@@ -188,6 +228,7 @@ impl<'a> Here<'a> {
     fn flow_needs(&self, flow: &DbFlow, known: &Known, donor: &ConfigBundle) -> Vec<Need> {
         let references = self.settings.of_flow(&flow.flow_json);
         let mut needs = references::missing(references, known, &donor.names);
+        needs.extend(secrets::missing_in_flow(&self.filled_flow(flow).flow_json));
         let here = self.bundle.flows.iter().find(|here| here.id == flow.id);
         let offered = here.and_then(|here| here.published_model_name.as_deref());
         if let Some(name) = flow
@@ -202,8 +243,11 @@ impl<'a> Here<'a> {
 
     /// What the steps of a process still lack.
     fn process_needs(&self, item: &Item, known: &Known, donor: &ConfigBundle) -> Result<Vec<Need>> {
-        let references = process::references(&process::model(item)?, &self.settings);
-        Ok(references::missing(references, known, &donor.names))
+        let model = process::model(&self.filled_item(item))?;
+        let references = process::references(&model, &self.settings);
+        let mut needs = references::missing(references, known, &donor.names);
+        needs.extend(process::missing_secrets(&model));
+        Ok(needs)
     }
 
     /// A block holds the id of what it points at; the reader gets its name.
@@ -349,12 +393,18 @@ impl<'a> Here<'a> {
                         here.map(|here| process::changes(here, item, &self.settings, &name))
                             .transpose()?
                     }
+                    (items::SCHEDULE, None) => {
+                        needs.extend(secrets::missing_in(&item.data["input"], "", ""));
+                        None
+                    }
                     (_, None) => None,
                     (items::PROMPT, Some(here)) => Some(prompt::changes(here, item)?),
                     (kind, Some(here)) => {
                         let mut changes = compare::values(&here.data, &item.data);
                         if kind == items::SCHEDULE {
                             name_flows(&mut changes, &known);
+                            let input = &self.filled_item(item).data["input"];
+                            needs.extend(secrets::missing_in(input, "", ""));
                         }
                         Some(changes)
                     }
