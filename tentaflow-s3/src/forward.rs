@@ -303,7 +303,7 @@ pub(crate) mod tests {
     /// says it is on `n3`, which does not keep it either. With `answer`,
     /// `n2` keeps it and answers so; `unavailable` names a bucket whose
     /// node cannot be asked.
-    struct Entry {
+    pub(crate) struct Entry {
         inner: StaticPlatform,
         asked: parking_lot::Mutex<Vec<String>>,
         answer: Option<Answer>,
@@ -313,6 +313,10 @@ pub(crate) mod tests {
         /// The id `b` has for this node.
         knows: &'static str,
         log: parking_lot::Mutex<Vec<AccessRecord>>,
+        /// A bucket kept by this service on `n2`; every other one is here.
+        home: Option<(&'static str, GuardedService)>,
+        /// `n2` does not answer now.
+        pub(crate) silent: std::sync::atomic::AtomicBool,
     }
 
     impl Entry {
@@ -329,6 +333,19 @@ pub(crate) mod tests {
                 scope: None,
                 knows: "b1",
                 log: Default::default(),
+                home: None,
+                silent: Default::default(),
+            }
+        }
+
+        pub(crate) fn beside(
+            dir: &std::path::Path,
+            bucket: &'static str,
+            home: GuardedService,
+        ) -> Self {
+            Self {
+                home: Some((bucket, home)),
+                ..Self::new(dir, None)
             }
         }
     }
@@ -337,6 +354,12 @@ pub(crate) mod tests {
     impl Platform for Entry {
         async fn lookup_key(&self, access_key: &str) -> Result<Option<KeyEntry>> {
             self.inner.lookup_key(access_key).await
+        }
+        async fn key_of(
+            &self,
+            owner_id: &str,
+        ) -> Result<Option<(String, zeroize::Zeroizing<String>)>> {
+            self.inner.key_of(owner_id).await
         }
         async fn authorize(&self, req: &AuthzRequest<'_>) -> Result<()> {
             match self.scope {
@@ -380,6 +403,9 @@ pub(crate) mod tests {
             0
         }
         async fn placement(&self, bucket: &str) -> Result<Placement> {
+            if self.home.as_ref().is_some_and(|(kept, _)| *kept != bucket) {
+                return Ok(Placement::Here);
+            }
             Ok(if self.unavailable == Some(bucket) {
                 Placement::Unavailable("kept on node n2, which does not answer".into())
             } else if self.unavailable.is_some() {
@@ -392,6 +418,19 @@ pub(crate) mod tests {
             })
         }
         async fn forward(&self, node: &str, request: ForwardRequest) -> Result<Forwarded> {
+            if self.silent.load(std::sync::atomic::Ordering::SeqCst) {
+                return Err(crate::Error::NodeUnavailable(
+                    "node n2 does not answer".into(),
+                ));
+            }
+            if let Some((_, home)) = &self.home {
+                let passed = http::Request::from_parts(request.parts, request.body);
+                let answer = home
+                    .clone()
+                    .serve_forwarded(passed, &request.request_id, "n1".into(), None)
+                    .await;
+                return Ok(Forwarded::Response(answer.ok().unwrap().ok().unwrap()));
+            }
             assert_eq!(request.bucket_id.as_deref(), Some(self.knows));
             self.asked.lock().push(node.to_string());
             if let Some(answer) = &self.answer {

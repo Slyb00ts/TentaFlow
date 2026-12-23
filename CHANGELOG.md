@@ -55,7 +55,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   których obowiązkowych danych w nich brakuje. W nowej regule celu i przy zadaniu
   można wskazać tylko aktywną i uzupełnioną czynność; dotychczasowe odwołania
   zostają.
-- Baza każdego bucketu S3 przechodzi do schematu v12, gdy uruchomiona instancja
+- Baza każdego bucketu S3 przechodzi do schematu v16, gdy uruchomiona instancja
   pierwszy raz otworzy wolumen. Starsza wersja TentaFlow już jej nie otworzy,
   więc przed aktualizacją zrób migawkę wolumenu. Rodzaj plików, które już są
   w bucketach, ustala się potem w tle. Do końca tej pracy szukanie może je
@@ -138,7 +138,6 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   przesunął godzinę, żeby to nadrobić.
 - Paczka konfiguracji ma nowy format. Plik ze starszej wersji TentaFlow da się tu
   wczytać, ale starsza wersja nie przyjmie pliku zapisanego przez tę.
-
 - Model, przepływ i topik TentaBus są dostępne tylko dla tego, kto ma do nich
   prawo. Wcześniej brak wpisu znaczył „wolno”. Migracja v256 (`previous_access`)
   zachowuje to, co działało: zakłada grupę „Dotychczasowy dostęp” z prawem do
@@ -311,6 +310,27 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   adresem magazynu, swoim kluczem S3 (`docs/S3_SZUKANIE_PLIKOW.md`). Każdy widzi
   tylko pliki, które może otworzyć. Spis do wyszukiwania jest osobnym plikiem na
   węźle albo bazą PostgreSQL, do wyboru w zakładce „Węzły”.
+- Bucket może wymagać sumy kontrolnej od nadawcy. Plik bez niej albo zmieniony po
+  drodze nie zostaje zapisany, wynik każdego sprawdzenia widać w zakładce „Przesył”
+  i w raporcie CSV, a o uszkodzonym pliku dowiadują się nadawca, administrator
+  magazynu i właściciel bucketu. Ten sam plik ze źródła zapisuje się tylko raz:
+  odpowiedź mówi, gdzie już jest (`docs/S3_ZGODNOSC_PRZESYLU.md`).
+- SHA-256 mają teraz także pliki S3 wysłane częściami, a pliki sprzed aktualizacji
+  dostają ją po naciśnięciu „Policz” w ustawieniach bucketu.
+- Pliki wysyłane z konsoli mają sumę SHA-256 przy każdej części, więc magazyn
+  odrzuca to, co zmieniło się po drodze, a konsola wysyła ten kawałek jeszcze raz.
+- „Buckety dla jednostek” zakładają jednym przyciskiem osobne buckety na obrazy
+  i opisy każdej jednostki oraz dwa wspólne: na dane projektów i dane do przekazania
+  dalej. Grupa jednostki widzi tylko swoje (`docs/S3_JEDNOSTKI_I_NAZWY.md`).
+- W ustawieniach bucketu S3 można ustalić, z czego składa się nazwa pliku, na
+  przykład projekt, rodzaj badania i okolica ciała. Plik nazwany inaczej jest
+  odrzucany z przykładem dobrej nazwy, a konsola pozwala wybrać części z list.
+- „Czas przechowywania” w ustawieniach bucketu S3: 30, 60, 90 dni albo bez terminu,
+  z innym czasem dla wybranych rodzajów plików i dla pojedynczego pliku. Po tym czasie
+  plik jest usuwany albo przenoszony do archiwum, także na innym serwerze. Oryginał
+  znika dopiero po przeczytaniu kopii i porównaniu sum, a zakaz usuwania zawsze
+  wygrywa. Nic nie dzieje się wcześniej niż dobę po zapisaniu ustawienia
+  (`docs/S3_CZAS_PRZECHOWYWANIA.md`).
 - Wartości `x-amz-meta-*` z polskimi literami konsola pokazuje normalnie. Wcześniej
   pokazywała je w postaci zakodowanej (`=?UTF-8?...`).
 - Pliki o tej samej nazwie można odróżnić w Katalogu danych, na karcie zasobu,
@@ -503,7 +523,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   badacz, operator biobanku albo audytor. Każda ma jedno zdanie opisu
   i najmniejsze potrzebne prawa. Konto bez roli nie może nic i widać to na
   liście osób. Ostatniemu czynnemu administratorowi nie da się odebrać roli.
-- Audytor czyta dziennik, konta, uprawnienia, ustawienia, węzły i usługi.
+- Audytor czyta dziennik, konta, uprawnienia, ustawienia, węzły i usługi, także
+  usługi zewnętrzne (bez haseł) i harmonogramy (bez danych dla uruchomień).
   Niczego nie zmienia i nie wchodzi do modułów. W dzienniku ma nową kartę
   „Operacje na plikach (S3)”: kto, kiedy, skąd, jaka operacja, bucket i wynik.
   Zamiast nazwy pliku widzi stały skrót z kluczem serwera; pełną nazwę widzi

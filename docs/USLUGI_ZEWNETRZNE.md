@@ -3,6 +3,7 @@
 Przepływ albo proces wywołuje cudzy system REST i dostaje jego odpowiedź.
 Administrator dodaje system jeden raz, a autor przepływu tylko wybiera go z listy.
 Adresu ani hasła nie ma w przepływie, w jego podglądzie ani w dzienniku.
+Audytor widzi ustawienia usług bez haseł i niczego w nich nie zmienia.
 
 ## Co robi administrator
 

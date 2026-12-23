@@ -272,6 +272,16 @@ pub trait Platform: Send + Sync + 'static {
     /// Key lookup for signature verification; `None` = unknown key.
     async fn lookup_key(&self, access_key: &str) -> Result<Option<KeyEntry>>;
 
+    /// Access key and secret for requests the engine makes for this caller
+    /// (`Principal::owner_id`) on its own, long after the caller asked for it
+    /// ([`crate::carry`]). `None` = the caller has no rights here any more.
+    async fn key_of(
+        &self,
+        _owner_id: &str,
+    ) -> Result<Option<(String, zeroize::Zeroizing<String>)>> {
+        Ok(None)
+    }
+
     /// `Ok(())` allows, `Err(Error::AccessDenied)` denies.
     async fn authorize(&self, req: &AuthzRequest<'_>) -> Result<()>;
 
@@ -794,6 +804,12 @@ pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
 impl Platform for StaticPlatform {
     async fn lookup_key(&self, access_key: &str) -> Result<Option<KeyEntry>> {
         Ok(self.keys.get(access_key).cloned())
+    }
+
+    async fn key_of(&self, owner_id: &str) -> Result<Option<(String, zeroize::Zeroizing<String>)>> {
+        let mut keys = self.keys.values();
+        let own = keys.find(|k| k.principal.owner_id == owner_id);
+        Ok(own.map(|k| (k.principal.access_key.clone(), k.secret.clone().into())))
     }
 
     async fn authorize(&self, req: &AuthzRequest<'_>) -> Result<()> {

@@ -89,8 +89,11 @@ export function fmtWhenAmong(ms, all) {
 /** The hour alone, with seconds when another of `all` falls in the same minute. */
 export const fmtTimeAmong = (ms, all) => (sharesMinute(ms, all) ? withSeconds(ms) : fmtTime(ms));
 
-/** The same moment inside a sentence: "dziś o 9:40", "18.12.2026 o 9:31". */
-export const fmtWhenIn = (ms, nowMs = Date.now()) => T(dayOf(ms) === dayOf(nowMs) ? 'time.today_in' : 'time.at_in', { day: fmtDay(ms), time: fmtTime(ms) });
+const dayAfter = (ms) => { const d = new Date(ms); d.setDate(d.getDate() + 1); return d.getTime(); };
+/** Today or tomorrow. */
+export const isSoon = (ms, nowMs = Date.now()) => [nowMs, dayAfter(nowMs)].some((d) => dayOf(ms) === dayOf(d));
+/** The same moment inside a sentence: "dziś o 9:40", "jutro o 17:00", "18.12.2026 o 9:31". */
+export const fmtWhenIn = (ms, nowMs = Date.now()) => T(!isSoon(ms, nowMs) ? 'time.at_in' : dayOf(ms) === dayOf(nowMs) ? 'time.today_in' : 'time.tomorrow_in', { day: fmtDay(ms), time: fmtTime(ms) });
 
 /** "dziś" or the day alone. */
 export const fmtDayOrToday = (ms, nowMs = Date.now()) => (dayOf(ms) === dayOf(nowMs) ? T('time.today_day') : fmtDay(ms));

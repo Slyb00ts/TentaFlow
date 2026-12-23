@@ -32,6 +32,7 @@ pub mod index;
 pub mod key_bundle;
 pub mod keys;
 pub mod native;
+pub mod notices;
 pub mod platform;
 pub mod quota;
 pub mod security;
@@ -481,7 +482,7 @@ pub struct Running {
     pub settings: S3NodeSettings,
     pub engine: Arc<Engine>,
     /// Serves the requests other nodes pass on, as the listeners do theirs.
-    service: S3Service,
+    pub(crate) service: S3Service,
     guests: cluster::Guests,
     /// Places for the uploads other nodes pass on to this instance.
     uploads: Arc<tokio::sync::Semaphore>,
@@ -1053,6 +1054,11 @@ fn start_locked(
         tasks.push(engine.spawn_sweeper(SWEEP_INTERVAL, SWEEP_MIN_AGE));
         tasks.push(tokio::spawn(engine.clone().run_lifecycle()));
         tasks.push(tokio::spawn(engine.clone().run_recognition()));
+        tasks.push(tokio::spawn(engine.clone().run_sums()));
+        tasks.push(tokio::spawn(tentaflow_s3::carry::run(
+            engine.clone(),
+            service.clone(),
+        )));
         tasks.push(index.spawn(engine.clone(), instance_id.to_string()));
         tasks.push(events::spawn(
             engine.clone(),

@@ -130,6 +130,12 @@ export function createApi(instanceId) {
     find: (query, limit, after = null) => ask('ObjectSearch', { query, limit, after }, SLOW),
     /** How the description of a file changed, the newest first. */
     described: async (bucket, key) => (await ask('ObjectDescribed', { bucket, key })).changes,
+    /** The files sent to a bucket and what came of them, the newest first, `{ transfers, checking, next }`. */
+    sent: (bucket, fields) => ask('TransferList', { bucket, ...fields }, SLOW),
+    /** The files of a bucket whose SHA-256 is not known, `{ files, bytes, running }`. */
+    unsummed: (bucket) => ask('BucketSums', { bucket, run: null }),
+    /** How the files of a bucket went whose time was over, and with `count` what it holds: `{ files, startsMs, progress }`. */
+    keeping: (bucket, count = false) => ask('BucketKeepingGet', { bucket, count }, SLOW),
     keys: async () => (await ask('KeyList')).keys,
     presign: async (bucket, key, fields) => ask('ObjectPresign', {
       bucket, key, operation: 'download', versionId: null, uploadId: null, partNumbers: [], contentType: null, downloadName: null, ttlSecs: 60, origin: null, ...fields,
@@ -163,7 +169,7 @@ export function createApi(instanceId) {
 }
 
 /**
- * The names of people and groups, `{ users: [{ id, name }], groups: [{ id,
+ * The names of people and groups, `{ users: [{ id, name, admin }], groups: [{ id,
  * name, members }] }`, for the answers that carry only their ids: keys, and
  * the access list of a bucket whose rules do not read. The directory answers
  * an administrator of the `platform`; for anybody else the lists are empty.
@@ -175,7 +181,7 @@ export async function readDirectory(platform) {
   return {
     // Without the right to read the list of people their names are not known; they are not gone.
     known: Boolean(users && groups),
-    users: (users?.users || []).map((u) => ({ type: 'user', id: u.id, name: u.displayName?.trim() || u.username })),
+    users: (users?.users || []).map((u) => ({ type: 'user', id: u.id, name: u.displayName?.trim() || u.username, admin: u.isAdmin === true || u.role === 'admin' })),
     groups: (groups?.groups || []).map((g) => ({ type: 'group', id: g.id, name: groupName(g), members: Number(g.memberCount) })),
   };
 }

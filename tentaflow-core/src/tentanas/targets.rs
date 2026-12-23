@@ -580,6 +580,20 @@ pub fn device_path(zvol: &str) -> String {
     format!("/dev/zvol/{zvol}")
 }
 
+/// Waits until the device of a volume that was just created is there. udev
+/// makes it up to a second after `zfs create` has returned, and a target
+/// applied before that stays out of the kernel. A device that never comes is
+/// left to the apply job, which says so on the target.
+pub async fn volume_ready(zvol: &str) {
+    let device = device_path(zvol);
+    for _ in 0..200 {
+        if tokio::fs::try_exists(&device).await.unwrap_or(false) {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+}
+
 /// Everything the wizard needs to offer exactly what this node can serve.
 pub fn capabilities(
     features: &[FeatureState],

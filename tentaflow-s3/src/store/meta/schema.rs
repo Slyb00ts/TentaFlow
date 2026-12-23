@@ -212,6 +212,76 @@ pub const MIGRATIONS: &[&str] = &[
     );
     CREATE INDEX described_key ON described(key, id);
     "#,
+    // v13: the version an old value was read from, when a new version was
+    // written over it. NULL: `version_id` itself.
+    r#"
+    ALTER TABLE described ADD COLUMN old_version TEXT;
+    "#,
+    // v14: what the bucket asks of those who send files (`TransferRules` as
+    // JSON), the journal of what came of it (`transfer.rs`), the id of the
+    // source file (from `x-amz-meta-source-id`), whether the sender gave a
+    // checksum of a part; and the versions whose SHA-256 is not known. Those
+    // written from here on get it by themselves, the older ones when somebody
+    // asks (`summing.everything`).
+    r#"
+    ALTER TABLE bucket_config ADD COLUMN transfer TEXT;
+    CREATE TABLE transfers (
+      id         INTEGER PRIMARY KEY AUTOINCREMENT,
+      time_ms    INTEGER NOT NULL,
+      key        TEXT NOT NULL,
+      size       INTEGER,
+      outcome    TEXT NOT NULL,
+      algorithm  TEXT,
+      claimed    TEXT,
+      computed   TEXT,
+      source_id  TEXT,
+      actor      TEXT,
+      part       INTEGER,
+      version_id TEXT,
+      stored_as  TEXT
+    );
+    CREATE INDEX transfers_refused ON transfers(id) WHERE outcome IN ('mismatch', 'missing');
+    ALTER TABLE parts ADD COLUMN claimed INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE versions ADD COLUMN source_id TEXT;
+    CREATE INDEX versions_source ON versions(source_id) WHERE source_id IS NOT NULL;
+    CREATE INDEX versions_unsummed ON versions(seq, size)
+      WHERE sha256 IS NULL AND is_delete_marker = 0 AND sse_mode IS NOT 'sse-c';
+    CREATE TABLE summing (
+      id         INTEGER PRIMARY KEY CHECK (id = 1),
+      from_seq   INTEGER NOT NULL,
+      everything INTEGER NOT NULL DEFAULT 0
+    );
+    INSERT INTO summing (id, from_seq) SELECT 1, last_seq + 1 FROM stats;
+    "#,
+    // v15: how the files are named (`naming::NameRules` as JSON).
+    r#"
+    ALTER TABLE bucket_config ADD COLUMN naming TEXT;
+    "#,
+    // v16: how long the files stay (`keeping::Keeping` as JSON), a file's own
+    // time in days (from `x-amz-meta-keep-days`, 0 = forever) and when a
+    // person changed it or brought the file back; what came of taking files to the archive, and of the
+    // last time any were due (`keeping::Progress` as JSON).
+    r#"
+    ALTER TABLE bucket_config ADD COLUMN keeping TEXT;
+    ALTER TABLE versions ADD COLUMN keep_days INTEGER;
+    ALTER TABLE versions ADD COLUMN keep_set_ms INTEGER;
+    CREATE TABLE moving (
+      key          TEXT NOT NULL COLLATE BINARY,
+      seq          INTEGER NOT NULL,
+      time_ms      INTEGER NOT NULL,
+      bucket       TEXT,
+      copy_key     TEXT,
+      copy_version TEXT,
+      told         TEXT,
+      seen         TEXT,
+      problem      TEXT,
+      PRIMARY KEY (key, seq)
+    ) WITHOUT ROWID;
+    CREATE TABLE keeping_run (
+      id     INTEGER PRIMARY KEY CHECK (id = 1),
+      report TEXT NOT NULL
+    );
+    "#,
 ];
 
 pub fn head() -> i64 {

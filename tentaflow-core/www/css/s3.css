@@ -28,6 +28,7 @@
 .s3p-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; }
 .s3p-bar tf-searchbox { flex: 1 1 240px; max-width: 340px; }
 .s3p-bar .s3p-space { flex: 1; }
+.s3p-bar .s3p-pick { width: 190px; }
 .s3-switch { display: inline-flex; align-items: center; gap: 9px; font-size: 13px; color: var(--tf-text-2); }
 .s3p-loading { display: flex; align-items: center; gap: 12px; padding: 28px 4px; font-size: 13px; color: var(--tf-text-2); }
 .s3p-warning { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border: 1px solid color-mix(in srgb, var(--tf-warning) 50%, transparent); border-radius: var(--tf-radius-sm); font-size: 13px; line-height: 1.5; }
@@ -161,9 +162,12 @@ a.s3p-item:focus-visible { outline: 2px solid var(--tf-accent-2); outline-offset
 .s3-window .s3p-limit { display: flex; flex-direction: column; gap: 10px; }
 .s3-window .s3p-limit + .s3p-limit { padding-top: 14px; border-top: 1px solid var(--tf-border); }
 .s3-window .s3p-folder { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: end; }
-.s3-window .s3p-pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; gap: 8px; align-items: end; }
-.s3-window .s3p-field { display: flex; flex-direction: column; gap: 10px; }
-.s3-window .s3p-field + .s3p-field { padding-top: 14px; border-top: 1px solid var(--tf-border); }
+.s3p-pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; gap: 8px; align-items: end; }
+.s3p-pair.is-names { grid-template-columns: minmax(0, 2fr) minmax(0, 4fr) auto; }
+.s3p-pair .tf-tag-input { min-height: 36px; font-size: 13px; }
+.s3p-units { max-width: 820px; }
+.s3p-units .stack { display: flex; flex-direction: column; gap: 16px; }
+.s3p-units .stack > [data-role]:empty { display: none; }
 .s3-window [data-role="script"] .s3-tech { margin-top: 6px; }
 .s3-window [data-role="script"] code { max-height: 180px; overflow: auto; }
 .s3-window .s3p-wait { display: flex; align-items: center; gap: 11px; padding: 12px 14px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius-sm); font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }

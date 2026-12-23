@@ -24,6 +24,7 @@ use tentaflow_s3::authz::{self, Answer, Caller, ConnInfo, Question, Refusal};
 use tentaflow_s3::policy::Facts;
 
 use super::objects::{reason, refuse, require_files, subject_name};
+use super::settings::naming_to_wire;
 use super::*;
 use crate::auth::ready_roles::right;
 use crate::dispatch::read_rights;
@@ -478,9 +479,17 @@ pub(super) fn of_bucket(
     };
     let rights = async {
         let a = Asked::new(ctx, &run, instance_id, &row, &who).await?;
-        Ok(vec![
+        let write = a.write().await?;
+        let mut naming = None;
+        if write.allowed || !write.folders.is_empty() {
+            // Settings that do not read let nobody in; the rights say so.
+            let cfg = run.engine.bucket_config(&row.bucket).await.ok();
+            let rules = cfg.and_then(|c| c.naming).filter(|n| n.enabled);
+            naming = rules.as_ref().map(naming_to_wire);
+        }
+        let rights = vec![
             a.read().await?,
-            a.write().await?,
+            write,
             a.right("delete", &["DeleteObject"]).await?,
             // `DeleteObject` only hides a file where versions are kept.
             a.right("purge", &["DeleteObjectVersion", "ListObjectVersions"])
@@ -496,15 +505,17 @@ pub(super) fn of_bucket(
             plain("delete_compliance", false, reason("compliance_never", [])),
             a.right("remove_legal_hold", &["RemoveObjectLegalHold"])
                 .await?,
-        ])
+        ];
+        Ok((rights, naming))
     };
-    let rights = about(&row, rights)?.ok_or_else(|| refuse("no_such_bucket", []))?;
+    let (rights, naming) = about(&row, rights)?.ok_or_else(|| refuse("no_such_bucket", []))?;
     Ok(S3Payload::BucketRightsResponse {
         instance_id: instance_id.to_string(),
         bucket: bucket.to_string(),
         subject_name: subject_name.unwrap_or_default(),
         usable,
         rights,
+        naming,
     })
 }
 

@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto';
 
 const P = await import('./transfer-plan.js');
 const { canReplace, createUploads } = await import('./uploads.js');
-const { localError } = await import('./errors.js');
+const { errorText, localError } = await import('./errors.js');
 const MIB = 1024 ** 2;
 
 test('a plan covers the file exactly and keeps to what S3 takes', () => {
@@ -78,6 +78,7 @@ function storage({ there = new Map(), fail = () => null, then = () => null, look
       if (other instanceof Error) throw other;
       if (other) return other;
       const bytes = body?.arrayBuffer ? new Uint8Array(await body.arrayBuffer()) : new Uint8Array();
+      if (body?.arrayBuffer) assert.equal(headers.find((h) => h.name === 'x-amz-checksum-sha256')?.value, createHash('sha256').update(bytes).digest('base64'));
       const answer = { status: 200, text: '', etag: `"${md5(bytes)}"` };
       if (op === 'upload_start') {
         nextUpload += 1;
@@ -123,6 +124,17 @@ test('a small file goes in one request, a large one in slices, each sent once', 
   assert.equal(s.seen.get('upload_complete:0'), 1);
   // The whole file is never handed over at once.
   assert.equal(s.reads.max, P.PART_SIZE);
+});
+
+test('what changed on the way is sent again, and a file that is there already is named', async () => {
+  const s = storage({ fail: (op, n, nth) => (op === 'upload_part' && n === 3 && nth === 1 ? refusal(400, 'BadDigest') : op === 'upload' ? { ...refusal(409, 'ObjectAlreadyStored'), stored: 'raporty/pr%C3%B3bka%201.txt' } : null) });
+  s.files.add(place, [fileOf('b.bin', 100 * MIB), fileOf('a.txt', 10)]);
+  const [big, small] = await settled(s.files);
+  assert.equal(big.state, 'done');
+  assert.equal(s.seen.get('upload_part:3'), 2);
+  assert.equal(small.state, 'failed');
+  assert.equal(s.seen.get('upload:0'), 1, 'it is not sent over and over');
+  assert.equal(errorText(small.error), 'Taki sam plik już tu jest pod nazwą raporty/próbka 1.txt.');
 });
 
 test('a part that fails for a moment is sent again; one that keeps failing stops the file, which goes on from there', async () => {

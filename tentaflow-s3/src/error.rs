@@ -26,12 +26,19 @@ pub enum Error {
     NotModified { etag: String, last_modified_ms: i64 },
     #[error("range not satisfiable (object size {size})")]
     InvalidRange { size: u64 },
-    /// `Content-MD5` did not match the received data.
-    #[error("Content-MD5 does not match the received data")]
-    BadDigest,
-    /// An `x-amz-checksum-*` value (header or trailer) did not match.
-    #[error("{0} checksum does not match the received data")]
-    ChecksumMismatch(&'static str),
+    /// A checksum the sender gave (`Content-MD5`, `x-amz-checksum-*`, the
+    /// SHA-256 of the source file) is not the one of the received data.
+    #[error("{} checksum does not match the received data", .0.algorithm)]
+    ChecksumMismatch(Box<crate::store::transfer::Checked>),
+    /// The bucket takes only files whose sender gives a checksum (400).
+    #[error("this bucket takes only files sent with a checksum")]
+    ChecksumMissing,
+    /// The bucket has this file already (409).
+    #[error("the file is stored already")]
+    AlreadyStored(Box<crate::store::transfer::Stored>),
+    /// The bucket's files are named differently (400).
+    #[error("{:?} is not how files are named in this bucket", .0.name)]
+    NameRefused(Box<crate::store::naming::BadName>),
     #[error("invalid digest: {0}")]
     InvalidDigest(String),
     #[error("invalid argument: {0}")]

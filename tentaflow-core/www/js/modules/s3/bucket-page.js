@@ -7,22 +7,24 @@ import { SECTIONS } from '/js/modules/s3/routes.js';
 import { roomText, stateOf } from '/js/modules/s3/bucket-model.js';
 import { bucketNote, stateChip } from '/js/modules/s3/buckets.js';
 import { filesSection } from '/js/modules/s3/files.js';
+import { sentSection } from '/js/modules/s3/sent.js';
 import { accessSection, openRepair } from '/js/modules/s3/access.js';
 import { protectionSection } from '/js/modules/s3/protection.js';
 import { settingsSection } from '/js/modules/s3/settings.js';
 import { createReadings } from '/js/modules/s3/snapshot.js';
 import { btn, errorBox, esc } from '/js/modules/s3/ui.js';
 
-const DRAW = { files: filesSection, access: accessSection, protection: protectionSection, settings: settingsSection };
+const DRAW = { files: filesSection, transfers: sentSection, access: accessSection, protection: protectionSection, settings: settingsSection };
 
-/** `{ rights, manage }`: what this person may do in a bucket now. */
+/** `{ rights, manage, naming }`: what this person may do in a bucket now, and how files they send have to be named. */
 export async function readRights(ctx, name) {
-  const rights = byAction((await ctx.api.rights(name)).rights);
-  return { rights, manage: rights.settings?.allowed === true };
+  const { rights: list, naming } = await ctx.api.rights(name);
+  const rights = byAction(list);
+  return { rights, manage: rights.settings?.allowed === true, naming };
 }
 
 /**
- * `{ name, info, rights, manage, admin, store, projects }` of one bucket, as the server lets this person see it.
+ * `{ name, info, rights, manage, naming, admin, store, projects }` of one bucket, as the server lets this person see it.
  * A section draws from it until `update` gives it a newer one.
  */
 export async function readBucket(ctx, name) {
@@ -134,7 +136,8 @@ export function bucketPage(ctx, view) {
       const read = await ctx.reread(async () => {
         // Rights come and go while the page is open, and the page is drawn by them.
         const known = ctx.buckets.has(view.bucket);
-        const same = known && JSON.stringify((await readRights(ctx, view.bucket)).rights) === JSON.stringify(bucket.rights);
+        const told = ({ rights, naming }) => JSON.stringify([rights, naming]);
+        const same = known && told(await readRights(ctx, view.bucket)) === told(bucket);
         if (!same && readings.open) await renew();
       });
       if (read && readings.open) await section.refresh?.();

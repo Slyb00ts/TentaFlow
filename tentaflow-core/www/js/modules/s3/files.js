@@ -6,6 +6,8 @@ import { errorText } from '/js/modules/s3/errors.js';
 import { kindCell } from '/js/modules/s3/describe-model.js';
 import { allowedAt, guardOf, guardText } from '/js/modules/s3/rights.js';
 import { openNewKey } from '/js/modules/s3/key-new.js';
+import { partsLeft } from '/js/modules/s3/names-model.js';
+import { openPlace } from '/js/modules/s3/names-window.js';
 import { createReadings } from '/js/modules/s3/snapshot.js';
 import { canReplace } from '/js/modules/s3/uploads.js';
 import { bar, btn, emptyState, errorBox, esc, ico, loading, table, text, warning } from '/js/modules/s3/ui.js';
@@ -147,7 +149,16 @@ export function filesSection(ctx, view, first, page) {
   // ---- sending ----
 
   function send(files) {
-    if (files.length) ctx.uploads.add(place, files);
+    if (!files.length) return;
+    const { base, left } = partsLeft(bucket.naming, prefix);
+    if (!left.length) { ctx.uploads.add(place, files); return; }
+    openPlace({
+      bucket: bucket.name, base, left, count: files.length,
+      go(to) {
+        ctx.uploads.add({ ...place, prefix: to }, files);
+        ctx.go({ bucket: bucket.name, prefix: to });
+      },
+    });
   }
 
   const transfers = () => ctx.uploads.list({ instanceId: place.instanceId, bucket: place.bucket, prefix });

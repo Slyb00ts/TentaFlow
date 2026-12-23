@@ -94,6 +94,7 @@ mod hosts_tests;
 mod journal;
 #[cfg(test)]
 mod journal_tests;
+mod keeping;
 #[cfg(test)]
 mod keys_tests;
 #[cfg(test)]
@@ -113,6 +114,9 @@ mod settings;
 mod settings_tests;
 #[cfg(test)]
 mod together_tests;
+mod transfers;
+#[cfg(test)]
+mod transfers_tests;
 
 /// A reason that needs no parameters.
 const NO_PARAMS: [(&str, &str); 0] = [];
@@ -263,7 +267,11 @@ struct Kept {
     used: Option<S3Usage>,
     template: Option<String>,
     unreadable: Option<String>,
+    damaged: u64,
 }
+
+/// Files that came damaged are shown with their bucket for so long.
+const DAMAGED_FOR_MS: i64 = 7 * 86_400_000;
 
 /// Nothing is known of a bucket that goes away meanwhile, or of one of
 /// another node.
@@ -288,6 +296,9 @@ fn kept_here(instance_id: &str, b: &repo::DbS3Bucket) -> Result<Kept, ProtocolEr
             Ok(settings) => {
                 let tags = settings.as_ref().and_then(|(_, c)| c.tags.as_deref());
                 kept.template = tags.and_then(app::templates::of_tags);
+                let since = chrono::Utc::now().timestamp_millis() - DAMAGED_FOR_MS;
+                let damaged = run.engine.damaged_since(&b.bucket, since).await;
+                kept.damaged = damaged.unwrap_or_default();
             }
             Err(E::NoSuchBucket | E::Stopped) => {}
             Err(e) => {
@@ -336,6 +347,7 @@ fn bucket_info(b: &repo::DbS3Bucket, kept: Kept) -> S3BucketInfo {
         home_node: b.home_node.clone(),
         versioning: b.versioning.clone(),
         object_lock: b.object_lock_enabled,
+        damaged: kept.damaged,
     }
 }
 
@@ -1124,7 +1136,8 @@ fn check_grant(grant: &S3AclGrant) -> Result<(), ProtocolError> {
 
 /// Whether a right may name this person or group: a member of the bucket's
 /// organization, or a group with members in it (audit N7). Of anybody else
-/// nothing is told, not even whether the id is somebody's.
+/// nothing is told, not even whether the id is somebody's; only an
+/// administrator of the platform may name a group nobody is in yet.
 fn in_organization(
     ctx: &HandlerContext,
     org_id: &str,
@@ -1136,10 +1149,18 @@ fn in_organization(
         "user" => crate::services::org::repo::get_user_role_in_org(db, subject_id, org_id)
             .map_err(|e| db_err(anyhow::anyhow!("{e}")))?
             .is_some(),
-        "group" => repository::list_org_groups(db, org_id)
-            .map_err(db_err)?
-            .iter()
-            .any(|g| g.id == subject_id),
+        "group" => {
+            let theirs = repository::list_org_groups(db, org_id).map_err(db_err)?;
+            // A group nobody is in yet is of no organization. Whoever makes
+            // groups, an administrator of the platform, gives it rights first
+            // and fills it later.
+            let makes_groups = super::SessionAuthKind::Admin.session_satisfies(&ctx.session);
+            let new = || -> anyhow::Result<bool> {
+                Ok(repository::get_group_by_id(db, subject_id)?.is_some()
+                    && repository::list_group_members(db, subject_id)?.is_empty())
+            };
+            theirs.iter().any(|g| g.id == subject_id) || (makes_groups && new().map_err(db_err)?)
+        }
         _ => true,
     })
 }
@@ -2834,6 +2855,36 @@ fn home_request(payload: &S3Payload) -> Option<(&str, &str)> {
             bucket,
             ..
         }
+        | P::BucketTransferSetRequest {
+            instance_id,
+            bucket,
+            ..
+        }
+        | P::BucketNamingSetRequest {
+            instance_id,
+            bucket,
+            ..
+        }
+        | P::BucketKeepingGetRequest {
+            instance_id,
+            bucket,
+            ..
+        }
+        | P::BucketKeepingSetRequest {
+            instance_id,
+            bucket,
+            ..
+        }
+        | P::TransferListRequest {
+            instance_id,
+            bucket,
+            ..
+        }
+        | P::BucketSumsRequest {
+            instance_id,
+            bucket,
+            ..
+        }
         | P::BucketRightsRequest {
             instance_id,
             bucket,
@@ -2908,6 +2959,12 @@ fn require_home_request(ctx: &HandlerContext, payload: &S3Payload) -> Result<(),
         | P::BucketCorsSetRequest { .. }
         | P::BucketTagsSetRequest { .. }
         | P::BucketFieldsSetRequest { .. }
+        | P::BucketTransferSetRequest { .. }
+        | P::BucketNamingSetRequest { .. }
+        | P::BucketKeepingGetRequest { .. }
+        | P::BucketKeepingSetRequest { .. }
+        | P::TransferListRequest { .. }
+        | P::BucketSumsRequest { .. }
         | P::BucketAccessGetRequest { .. }
         | P::BucketAccessSetRequest { .. } => {
             require_bucket_admin(ctx, instance_id, bucket).map(|_| ())
@@ -3213,6 +3270,12 @@ fn request_scope(payload: &S3Payload) -> RequestScope<'_> {
         | P::ObjectDescribeRequest { instance_id, .. }
         | P::ObjectDescribedRequest { instance_id, .. }
         | P::BucketFieldsSetRequest { instance_id, .. }
+        | P::BucketTransferSetRequest { instance_id, .. }
+        | P::BucketNamingSetRequest { instance_id, .. }
+        | P::BucketKeepingGetRequest { instance_id, .. }
+        | P::BucketKeepingSetRequest { instance_id, .. }
+        | P::TransferListRequest { instance_id, .. }
+        | P::BucketSumsRequest { instance_id, .. }
         | P::BucketRightsRequest { instance_id, .. }
         | P::SharedBucketListRequest { instance_id, .. }
         | P::KeyRightsRequest { instance_id, .. }
@@ -3299,6 +3362,12 @@ fn request_scope(payload: &S3Payload) -> RequestScope<'_> {
         | P::ObjectDescribeResponse { .. }
         | P::ObjectDescribedResponse { .. }
         | P::BucketFieldsSetResponse { .. }
+        | P::BucketTransferSetResponse { .. }
+        | P::BucketNamingSetResponse { .. }
+        | P::BucketKeepingGetResponse { .. }
+        | P::BucketKeepingSetResponse { .. }
+        | P::TransferListResponse { .. }
+        | P::BucketSumsResponse { .. }
         | P::BucketRightsResponse { .. }
         | P::SharedBucketListResponse { .. }
         | P::KeyRightsResponse { .. }
@@ -3796,6 +3865,61 @@ fn serve(ctx: &HandlerContext, payload: &S3Payload) -> Result<MessageBody, Proto
             fields,
             revision,
         } => settings::fields_set(ctx, instance_id, bucket, fields, revision.as_deref())?,
+        P::BucketTransferSetRequest {
+            instance_id,
+            bucket,
+            transfer,
+            revision,
+        } => transfers::rules_set(ctx, instance_id, bucket, *transfer, revision.as_deref())?,
+        P::BucketNamingSetRequest {
+            instance_id,
+            bucket,
+            naming,
+            revision,
+        } => settings::naming_set(ctx, instance_id, bucket, naming, revision.as_deref())?,
+        P::BucketKeepingGetRequest {
+            instance_id,
+            bucket,
+            count,
+        } => keeping::get(ctx, instance_id, bucket, *count)?,
+        P::BucketKeepingSetRequest {
+            instance_id,
+            bucket,
+            keeping,
+            understood,
+            revision,
+        } => {
+            let seen = revision.as_deref();
+            keeping::set(
+                ctx,
+                instance_id,
+                bucket,
+                keeping.as_ref(),
+                *understood,
+                seen,
+            )?
+        }
+        P::TransferListRequest {
+            instance_id,
+            bucket,
+            text,
+            refused,
+            before,
+            limit,
+        } => {
+            let lines = tentaflow_s3::store::transfer::Lines {
+                text: text.clone(),
+                refused: *refused,
+                before: *before,
+                limit: *limit as usize,
+            };
+            transfers::list(ctx, instance_id, bucket, lines)?
+        }
+        P::BucketSumsRequest {
+            instance_id,
+            bucket,
+            run,
+        } => transfers::sums(ctx, instance_id, bucket, *run)?,
         P::BucketRightsRequest {
             instance_id,
             bucket,
@@ -3944,6 +4068,12 @@ fn serve(ctx: &HandlerContext, payload: &S3Payload) -> Result<MessageBody, Proto
         | P::ObjectDescribeResponse { .. }
         | P::ObjectDescribedResponse { .. }
         | P::BucketFieldsSetResponse { .. }
+        | P::BucketTransferSetResponse { .. }
+        | P::BucketNamingSetResponse { .. }
+        | P::BucketKeepingGetResponse { .. }
+        | P::BucketKeepingSetResponse { .. }
+        | P::TransferListResponse { .. }
+        | P::BucketSumsResponse { .. }
         | P::BucketRightsResponse { .. }
         | P::SharedBucketListResponse { .. }
         | P::KeyRightsResponse { .. }
@@ -4183,6 +4313,27 @@ s3_handler_entry!(
     "S3BucketFieldsSetRequest",
     "tentaflow_ws_handler_s3_bucket_fields_set"
 );
+s3_handler_entry!(
+    "S3BucketTransferSetRequest",
+    "tentaflow_ws_handler_s3_bucket_transfer_set"
+);
+s3_handler_entry!(
+    "S3BucketNamingSetRequest",
+    "tentaflow_ws_handler_s3_bucket_naming_set"
+);
+s3_handler_entry!(
+    "S3BucketKeepingGetRequest",
+    "tentaflow_ws_handler_s3_bucket_keeping_get"
+);
+s3_handler_entry!(
+    "S3BucketKeepingSetRequest",
+    "tentaflow_ws_handler_s3_bucket_keeping_set"
+);
+s3_handler_entry!(
+    "S3TransferListRequest",
+    "tentaflow_ws_handler_s3_transfer_list"
+);
+s3_handler_entry!("S3BucketSumsRequest", "tentaflow_ws_handler_s3_bucket_sums");
 s3_handler_entry!(
     "S3BucketRightsRequest",
     "tentaflow_ws_handler_s3_bucket_rights"

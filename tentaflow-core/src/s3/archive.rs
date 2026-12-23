@@ -34,7 +34,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{anyhow, bail, Context, Result};
-use tentaflow_s3::store::engine::{GetParams, PutParams};
+use tentaflow_s3::store::engine::{ChecksumRequest, GetParams, PutParams};
 use tentaflow_s3::store::lifecycle::{
     Expiration, LifecycleConfig, LifecycleRule, NoncurrentExpiration,
 };
@@ -242,13 +242,15 @@ async fn put_day(
     archive_days: u32,
 ) -> Result<Option<String>> {
     let len = body.len() as u64;
+    // Its bucket may take only files sent with one.
+    let checksum = ChecksumRequest::of(&body);
     let stream: tentaflow_s3::store::io::BodyStream = Box::pin(futures::stream::once(async move {
         Ok::<_, tentaflow_s3::store::io::BoxError>(bytes::Bytes::from(body))
     }));
     let params = PutParams {
         content_length: Some(len),
         content_md5: None,
-        checksum: Default::default(),
+        checksum,
         meta: ObjectMeta {
             content_type: Some("application/x-ndjson".into()),
             content_encoding: Some("zstd".into()),

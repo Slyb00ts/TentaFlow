@@ -157,11 +157,41 @@ pub struct BucketConfig {
     pub public_access_block: Option<super::security::PublicAccessBlock>,
     /// What the files are described with; `None` = [`super::fields::standard`].
     pub fields: Option<Vec<super::fields::Field>>,
+    /// What it asks of those who send files; `None` = nothing.
+    pub transfer: Option<super::transfer::TransferRules>,
+    /// How the files are named; `None` = in any way.
+    pub naming: Option<super::naming::NameRules>,
+    /// How long the files stay; `None` = as the lifecycle rules say.
+    pub keeping: Option<super::keeping::Keeping>,
 }
 
 impl BucketConfig {
     pub fn fields(&self) -> Vec<super::fields::Field> {
         self.fields.clone().unwrap_or_else(super::fields::standard)
+    }
+
+    /// What a person sets about a file: the fields and how long it stays.
+    pub fn settable(&self) -> Vec<super::fields::Field> {
+        let mut all = self.fields();
+        all.push(super::keeping::own_field());
+        all
+    }
+
+    pub fn transfer(&self) -> super::transfer::TransferRules {
+        self.transfer.unwrap_or_default()
+    }
+
+    /// Whether a file that comes may be called `key`.
+    pub fn check_name(&self, key: &str) -> crate::error::Result<()> {
+        self.naming.as_ref().map_or(Ok(()), |n| n.check(key))
+    }
+
+    /// Whether a file may come with this metadata.
+    pub fn check_meta(&self, meta: &super::meta::ObjectMeta) -> crate::error::Result<()> {
+        match self.keeping {
+            Some(_) => super::keeping::check_own(&meta.user_meta),
+            None => Ok(()),
+        }
     }
 }
 

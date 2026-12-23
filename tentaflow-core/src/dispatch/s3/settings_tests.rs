@@ -2,7 +2,10 @@
 
 use std::collections::BTreeSet;
 
-use tentaflow_protocol::s3::{S3BucketAccess, S3BucketConfig, S3CleanupRule, S3CorsRule, S3Pair};
+use tentaflow_protocol::s3::{
+    S3BucketAccess, S3BucketConfig, S3CleanupRule, S3CorsRule, S3FieldValue, S3FileKeeping,
+    S3Keeping, S3KindTerm, S3NamePart, S3NameRules, S3Pair,
+};
 use tentaflow_s3::sign::Unsigned;
 
 use super::live::{why, Live};
@@ -39,7 +42,9 @@ impl Live {
             | S3Payload::BucketLockSetResponse { config, .. }
             | S3Payload::BucketCleanupSetResponse { config, .. }
             | S3Payload::BucketCorsSetResponse { config, .. }
-            | S3Payload::BucketTagsSetResponse { config, .. } => Ok(config),
+            | S3Payload::BucketTagsSetResponse { config, .. }
+            | S3Payload::BucketNamingSetResponse { config, .. }
+            | S3Payload::BucketKeepingSetResponse { config, .. } => Ok(config),
             other => panic!("{other:?}"),
         }
     }
@@ -895,6 +900,25 @@ async fn of_another_organization_nothing_is_told_or_granted() {
     }
     acl("user", &member).unwrap();
     acl("group", &ours).unwrap();
+    // One nobody is in yet belongs to nobody. Whoever runs the platform gives
+    // it rights first and fills it later; the administrator of an organization
+    // hears of it no more than of one that is not there.
+    let new = repository::create_group(db, "nowi", "").unwrap();
+    let new_by = |c: &HandlerContext| {
+        let asked = S3Payload::AclSetRequest {
+            instance_id: l.inst.clone(),
+            bucket: B.into(),
+            grant: grant("group", &new),
+        };
+        super::tests::send(c, asked).map_err(|e| (e.code, e.message, e.reason.map(|r| r.code)))
+    };
+    let mut listed = l.access(&admin);
+    listed.grants.push(grant("group", &new));
+    assert_eq!(why(l.save_access(&admin, &listed)), "invalid");
+    let of_organization = super::tests::ctx(&l.state, &admin, true);
+    assert_eq!(new_by(&of_organization).unwrap_err(), unknown);
+    let of_platform = super::tests::ctx_in(&l.state, &admin, false, "org-1", Some("admin"));
+    new_by(&of_platform).unwrap();
 
     for (kind, id) in [("user", outsider.as_str()), ("group", theirs.as_str())] {
         let mut access = l.access(&admin);
@@ -969,5 +993,254 @@ async fn the_hosts_say_whether_their_disks_are_encrypted() {
     };
     let here = crate::s3::volume_crypt::detect(l.run().engine.volume().root());
     assert_eq!(disk(true).as_deref(), Some(here.state.as_str()));
-    assert_eq!(disk(false), None, "a host that does not answer says nothing");
+    assert_eq!(
+        disk(false),
+        None,
+        "a host that does not answer says nothing"
+    );
+}
+
+/// ST-O 8, PCS 3: whoever runs the bucket says how its files are named. Who
+/// sends one learns the rules with their rights, and a wrong name before
+/// anything is sent; nobody else learns them.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn files_are_named_as_the_bucket_wants() {
+    let l = Live::start("names");
+    let rights = ["s3.read", "s3.write", "s3.keys"];
+    let (owner, sender) = (l.user("owner", &rights), l.user("sender", &rights));
+    let reader = l.user("reader", &["s3.read"]);
+    l.bucket(B, &owner, false).await;
+    l.acl(B, ("user", &sender), "write", "allow");
+    l.acl(B, ("user", &reader), "read", "allow");
+
+    let part = |label: &str, values: &[&str]| S3NamePart {
+        label: label.into(),
+        values: values.iter().map(|v| v.to_string()).collect(),
+    };
+    let rules = S3NameRules {
+        enabled: true,
+        parts: vec![part("Projekt", &[]), part("Badanie", &["TK", "MR"])],
+    };
+    let set = |user: &str, naming: &S3NameRules, revision: Option<&str>| {
+        let (naming, revision) = (naming.clone(), revision.map(str::to_string));
+        l.save(user, B, |instance_id, bucket| {
+            S3Payload::BucketNamingSetRequest {
+                instance_id,
+                bucket,
+                naming,
+                revision,
+            }
+        })
+    };
+    let before = l.config(&owner, B).unwrap();
+    assert_eq!(before.naming, S3NameRules::default());
+    assert_eq!(why(set(&sender, &rules, None)), "not_administrator");
+    let empty = S3NameRules {
+        enabled: true,
+        parts: vec![],
+    };
+    assert_eq!(why(set(&owner, &empty, None)), "invalid");
+    let after = set(&owner, &rules, Some(&before.naming_revision)).unwrap();
+    assert_eq!(after.naming, rules);
+    let late = set(
+        &owner,
+        &S3NameRules::default(),
+        Some(&before.naming_revision),
+    );
+    assert_eq!(why(late), "naming_changed");
+
+    let told = |user: &str| {
+        let asked = S3Payload::BucketRightsRequest {
+            instance_id: l.inst.clone(),
+            bucket: B.into(),
+            subject_type: "me".into(),
+            subject_id: String::new(),
+        };
+        match l.ask(user, asked).unwrap() {
+            S3Payload::BucketRightsResponse { naming, .. } => naming,
+            other => panic!("{other:?}"),
+        }
+    };
+    assert_eq!(told(&sender), Some(rules.clone()));
+    assert_eq!(told(&reader), None);
+
+    for operation in ["upload", "upload_start"] {
+        let e = l.link(&sender, "onko/mr/a.dcm", operation, |_| {});
+        let reason = e.unwrap_err().reason.unwrap();
+        assert_eq!(reason.code, "name_refused");
+        assert_eq!(reason.params["example"], "onko/MR/a.dcm");
+        assert_eq!(reason.params["values"], "TK, MR");
+    }
+    let link = l.link(&sender, "onko/MR/a.dcm", "upload", |_| {}).unwrap();
+    assert!(l.follow(&link[0], b"skan").await.ok());
+
+    set(&owner, &S3NameRules::default(), None).unwrap();
+    assert_eq!(told(&sender), None);
+    l.link(&sender, "a.dcm", "upload", |_| {}).unwrap();
+}
+
+/// ST-O 10, GEN 20: whoever runs the bucket says how long its files stay and
+/// which bucket of theirs is the archive; the files go there with the rights
+/// of that person, and nobody deletes files by a setting they were not told
+/// about.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn files_stay_as_long_as_the_bucket_says_and_go_to_the_archive() {
+    const DAY_MS: i64 = 86_400_000;
+    let l = Live::start("keeping");
+    let rights = ["s3.read", "s3.write", "s3.keys"];
+    let (owner, other) = (l.user("owner", &rights), l.user("other", &rights));
+    l.bucket(B, &owner, false).await;
+    for (bucket, whose) in [("archiwum", &owner), ("cudze", &other)] {
+        l.bucket(bucket, whose, false).await;
+        l.save(whose, bucket, versions(true)).unwrap();
+    }
+    l.bucket("bez-wersji", &owner, false).await;
+    l.acl(B, ("user", &other), "write", "allow");
+    let link = l.link(&owner, "a.txt", "upload", |_| {}).unwrap();
+    assert!(l.follow(&link[0], b"skan").await.ok());
+
+    let to = |archive: Option<&str>| S3Keeping {
+        days: 30,
+        kinds: vec![S3KindTerm {
+            kind: "dicom".into(),
+            days: 0,
+        }],
+        archive: archive.map(str::to_string),
+        starts_ms: 0,
+    };
+    let set = |user: &str, keeping: S3Keeping, understood: bool, revision: Option<&str>| {
+        let revision = revision.map(str::to_string);
+        l.save(user, B, |instance_id, bucket| {
+            S3Payload::BucketKeepingSetRequest {
+                instance_id,
+                bucket,
+                keeping: Some(keeping),
+                understood,
+                revision,
+            }
+        })
+    };
+    let get = |user: &str| {
+        let asked = S3Payload::BucketKeepingGetRequest {
+            instance_id: l.inst.clone(),
+            bucket: B.into(),
+            count: true,
+        };
+        l.ask(user, asked).map(|answer| match answer {
+            S3Payload::BucketKeepingGetResponse {
+                files, progress, ..
+            } => (files, progress),
+            other => panic!("{other:?}"),
+        })
+    };
+    let before = l.config(&owner, B).unwrap();
+    assert_eq!(before.keeping, None);
+    assert_eq!(why(get(&other)), "not_administrator");
+    let (files, progress) = get(&owner).unwrap();
+    assert_eq!((files[0].files, files[0].bytes, progress), (1, 4, None));
+
+    let archive = to(Some("archiwum"));
+    for (user, keeping, refused) in [
+        (&other, archive.clone(), "not_administrator"),
+        (&owner, to(Some("cudze")), "archive_denied"),
+        (&owner, to(Some("nie-ma")), "archive_gone"),
+        (&owner, to(Some("bez-wersji")), "archive_unversioned"),
+        (&owner, to(Some(B)), "invalid"),
+        (&owner, to(None), "keeping_removes"),
+        (
+            &owner,
+            S3Keeping {
+                days: 45,
+                ..archive.clone()
+            },
+            "invalid",
+        ),
+    ] {
+        assert_eq!(why(set(user, keeping, false, None)), refused);
+    }
+    let seen = before.keeping_revision.as_str();
+    let after = set(&owner, archive.clone(), false, Some(seen)).unwrap();
+    let saved = after.keeping.unwrap();
+    assert!(saved.starts_ms > chrono::Utc::now().timestamp_millis() + DAY_MS);
+    let same = S3Keeping {
+        starts_ms: 0,
+        ..saved
+    };
+    assert_eq!(same, archive);
+    assert_eq!(
+        why(set(&owner, to(None), true, Some(seen))),
+        "keeping_changed"
+    );
+
+    let head = || {
+        let asked = S3Payload::ObjectHeadRequest {
+            instance_id: l.inst.clone(),
+            bucket: B.into(),
+            key: "a.txt".into(),
+            version_id: None,
+            source_version: None,
+        };
+        l.ask(&owner, asked)
+    };
+    let about = || -> S3FileKeeping {
+        match head().unwrap() {
+            S3Payload::ObjectHeadResponse { object, .. } => object.keeping.unwrap(),
+            other => panic!("{other:?}"),
+        }
+    };
+    assert!(about().due_ms.is_some());
+    let own = |value: Option<&str>| {
+        l.ask(
+            &owner,
+            S3Payload::ObjectDescribeRequest {
+                instance_id: l.inst.clone(),
+                bucket: B.into(),
+                key: "a.txt".into(),
+                version_id: None,
+                set: vec![S3FieldValue {
+                    name: "keep-days".into(),
+                    value: value.map(str::to_string),
+                }],
+                expected_etag: None,
+            },
+        )
+    };
+    own(Some("forever")).unwrap();
+    let kept = about();
+    assert_eq!(
+        (kept.own_days, kept.usual_days, kept.days),
+        (Some(0), 30, 0)
+    );
+    assert_eq!(kept.due_ms, None);
+    assert_eq!(why(own(Some("45"))), "field_value");
+    own(None).unwrap();
+
+    let run = app::running(&l.inst).unwrap();
+    let pass = |days: i64| {
+        let then = chrono::Utc::now().timestamp_millis() + days * DAY_MS;
+        tentaflow_s3::carry::pass(&run.engine, &run.service, B, then)
+    };
+    let report = pass(31).await.unwrap().unwrap();
+    assert_eq!((report.gone, report.problem), (1, None));
+    assert_eq!(why(head()), "no_such_key");
+    let (_, progress) = get(&owner).unwrap();
+    assert_eq!(progress.unwrap().gone, 1);
+
+    // Whoever set it is gone: the files wait until somebody else does.
+    let link = l.link(&owner, "b.txt", "upload", |_| {}).unwrap();
+    assert!(l.follow(&link[0], b"skan 2").await.ok());
+    let off = "UPDATE user_accounts SET is_active = 0 WHERE id = ?1";
+    l.state.db.write().unwrap().execute(off, [&owner]).unwrap();
+    let report = pass(31).await.unwrap().unwrap();
+    assert_eq!((report.gone, report.waiting), (1, 1));
+    let admin = l.user("root", &["s3.admin"]);
+    let (_, progress) = get(&admin).unwrap();
+    assert_eq!(progress.unwrap().problem.unwrap().code, "archive_nobody");
+    for action in ["read", "write", "admin"] {
+        l.acl("archiwum", ("user", &admin), action, "allow");
+    }
+    set(&admin, archive, false, None).unwrap();
+    let report = pass(31).await.unwrap().unwrap();
+    // Counted from the new setting on.
+    assert_eq!((report.gone, report.problem), (1, None));
 }
