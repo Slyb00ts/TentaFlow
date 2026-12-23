@@ -5269,7 +5269,7 @@
     "addon": "Application",
     "action": "Code de l'événement",
     "resource": "Concerne",
-    "ip": "Adresse",
+    "ip": "Adresse IP",
     "node": "Nœud",
     "page_of": "Page {page} sur {pages}",
     "prev": "Précédent",
@@ -18915,7 +18915,7 @@
   },
   "access_keys": {
     "title": "Accès et clés API",
-    "subtitle": "/v1 externe - DENY par défaut, clés et droits synchronisés par le mesh",
+    "subtitle": "Qui peut utiliser les modèles et les flux en dehors de la console",
     "tab_keys": "Clés",
     "tab_matrix": "Matrice d'accès",
     "tab_by_resource": "Par ressource",

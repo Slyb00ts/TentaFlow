@@ -5269,7 +5269,7 @@
     "addon": "Anwendung",
     "action": "Ereigniscode",
     "resource": "Betrifft",
-    "ip": "Adresse",
+    "ip": "IP-Adresse",
     "node": "Knoten",
     "page_of": "Seite {page} von {pages}",
     "prev": "Zurück",
@@ -18915,7 +18915,7 @@
   },
   "access_keys": {
     "title": "Zugriff und API-Schlüssel",
-    "subtitle": "Externes /v1 - Standard DENY, Schlüssel und Berechtigungen über das Mesh synchronisiert",
+    "subtitle": "Wer außerhalb der Konsole Modelle und Flows nutzen darf",
     "tab_keys": "Schlüssel",
     "tab_matrix": "Zugriffsmatrix",
     "tab_by_resource": "Nach Ressource",

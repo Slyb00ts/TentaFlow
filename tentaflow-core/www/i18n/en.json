@@ -5054,7 +5054,7 @@
     "addon": "Application",
     "action": "Event code",
     "resource": "About",
-    "ip": "Address",
+    "ip": "IP address",
     "node": "Node",
     "page_of": "Page {page} of {pages}",
     "prev": "Previous",
@@ -18915,7 +18915,7 @@
   },
   "access_keys": {
     "title": "Access & API keys",
-    "subtitle": "External /v1 - default-DENY, keys and permissions synced over the mesh",
+    "subtitle": "Who outside the console may use models and flows",
     "tab_keys": "Keys",
     "tab_matrix": "Access matrix",
     "tab_by_resource": "By resource",

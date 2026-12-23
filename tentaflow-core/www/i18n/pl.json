@@ -5116,7 +5116,7 @@
     "addon": "Aplikacja",
     "action": "Kod zdarzenia",
     "resource": "Czego dotyczy",
-    "ip": "Adres",
+    "ip": "Adres IP",
     "node": "Węzeł",
     "page_of": "Strona {page} z {pages}",
     "prev": "Poprzednia",
@@ -18915,7 +18915,7 @@
   },
   "access_keys": {
     "title": "Dostęp i klucze API",
-    "subtitle": "Zewnętrzne /v1 - default-DENY, klucze i uprawnienia synchronizowane przez mesh",
+    "subtitle": "Kto spoza konsoli może używać modeli i przepływów",
     "tab_keys": "Klucze",
     "tab_matrix": "Macierz dostępu",
     "tab_by_resource": "Wg zasobu",

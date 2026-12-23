@@ -1903,7 +1903,8 @@ input, textarea, select {
 .audit-list { padding: 0; overflow: hidden; }
 .audit-empty { padding: 36px; }
 .audit-next { display: flex; justify-content: center; margin-top: 14px; }
-.audit-now { padding: 0; margin: 0; }
+.form-hint.audit-now { padding: 0; margin: 0 0 10px; }
+.audit-screen [data-part="notes"] .form-hint { padding: 0 14px; margin: 0 0 12px; }
 .audit-row:hover { background: var(--bg-card-hover); }
 .audit-row .audit-about { color: var(--text-3); overflow-wrap: anywhere; }
 .audit-row .ts { color: var(--text-3); font-family: 'SF Mono', monospace; font-size: 11px; }
@@ -4630,7 +4631,7 @@ tf-screen {
 
 /* The question whether anybody is still here. */
 .idle-warning p { margin: 0 0 8px; }
-.idle-warning [role="timer"] { font-weight: 700; }
+.idle-warning [role="timer"] { display: block; font-weight: 700; }
 .idle-warning .idle-lost { margin: 0; font-size: 12px; color: var(--text-3); }
 
 /* Toolbar (search + filtry) nad tabela users/groups - ten sam padding co reszta body. */

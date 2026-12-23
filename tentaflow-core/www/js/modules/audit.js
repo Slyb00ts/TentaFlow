@@ -53,10 +53,10 @@ const AuditScreen = {
       <div class="page-header">
         <div>
           <h1>${sprite('audit')} ${escapeHtml(I18n.t('audit.title'))}</h1>
-          <div class="sub" id="audit-sub" data-tab="events">${escapeHtml(I18n.t('common.loading'))}</div>
-          <div class="sub" id="audit-api-sub" data-tab="api" hidden></div>
+          <div class="sub" id="audit-sub" data-on-tab="events">${escapeHtml(I18n.t('common.loading'))}</div>
+          <div class="sub" id="audit-api-sub" data-on-tab="api" hidden></div>
         </div>
-        <div class="actions" data-tab="events">
+        <div class="actions" data-on-tab="events">
           <tf-button variant="ghost" icon="download" id="audit-export">
             ${escapeHtml(I18n.t('audit.export_csv'))}
           </tf-button>
@@ -64,7 +64,7 @@ const AuditScreen = {
             ${escapeHtml(I18n.t('audit.cleanup'))}
           </tf-button>
         </div>
-        <div class="actions" data-tab="api" hidden>
+        <div class="actions" data-on-tab="api" hidden>
           <tf-button variant="ghost" icon="download" id="audit-api-export">${escapeHtml(I18n.t('audit.export_csv'))}</tf-button>
           <tf-button data-write variant="ghost" icon="settings" id="audit-api-keeping">${escapeHtml(I18n.t('audit.requests.keeping'))}</tf-button>
         </div>
@@ -75,9 +75,9 @@ const AuditScreen = {
         <tf-tab id="files" icon="file">${escapeHtml(I18n.t('audit.tab_files'))}</tf-tab>
         <tf-tab id="api" icon="key">${escapeHtml(I18n.t('audit.tab_requests'))}</tf-tab>
       </tf-tabs>
-      <div id="audit-files" data-tab="files" hidden></div>
-      <div id="audit-api" data-tab="api" hidden></div>
-      <div data-tab="events">
+      <div id="audit-files" data-on-tab="files" hidden></div>
+      <div id="audit-api" data-on-tab="api" hidden></div>
+      <div data-on-tab="events">
       <div class="card" style="padding: 14px; margin-bottom: 14px;">
         <div class="audit-filters">
           <tf-searchbox id="audit-f-search" placeholder="${escapeAttr(I18n.t('audit.filter_search'))}" debounce="300"></tf-searchbox>
@@ -163,7 +163,7 @@ const AuditScreen = {
 
 function showTab(tab) {
   shown = tab;
-  for (const el of document.querySelectorAll('.audit-screen [data-tab]')) el.hidden = el.dataset.tab !== tab;
+  for (const el of document.querySelectorAll('.audit-screen [data-on-tab]')) el.hidden = el.dataset.onTab !== tab;
   if (tab === 'files') opened.files ??= mountFiles(byId('audit-files'));
   if (tab === 'api') opened.api ??= mountRequests(byId('audit-api'), { says: (text) => { byId('audit-api-sub').textContent = text; } });
 }

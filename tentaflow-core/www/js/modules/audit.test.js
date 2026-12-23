@@ -97,6 +97,20 @@ test('the filters are asked of the server, and what was typed is shown as text',
   AuditScreen.unmount();
 });
 
+test('a tab shows its own part of the page and leaves the other tabs within reach', async (context) => {
+  context.after(() => AuditScreen.unmount());
+  ApiBinary.action = async () => ({ requests: [], next: null, total: 0, keepDays: 90, away: [], records: [] });
+  document.body.innerHTML = AuditScreen.render();
+  await AuditScreen.mount();
+  const tabs = document.getElementById('audit-tabs');
+  const seen = () => ['audit-body', 'audit-files', 'audit-api'].filter((id) => !document.getElementById(id).closest('[hidden]'));
+  for (const [tab, part] of [['api', 'audit-api'], ['files', 'audit-files'], ['events', 'audit-body']]) {
+    tabs.querySelector(`#${tab} button`).click();
+    assert.deepEqual(seen(), [part]);
+    assert.equal(tabs.querySelectorAll('[hidden]').length, 0);
+  }
+});
+
 test('the operations on files are asked with their filters, and covered names are said to be covered', async () => {
   const { mountFiles } = await import('./audit/files.js');
   const sent = [];
