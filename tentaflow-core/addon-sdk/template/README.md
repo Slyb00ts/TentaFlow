@@ -34,7 +34,7 @@ tentaflow-addon-sdk = { path = "/sciezka/do/TentaFlow/tentaflow-core/addon-sdk/s
 |---|---|
 | `Cargo.toml` | `name`: nazwa pliku z dodatkiem, np. `moj-dodatek` |
 | `manifest.toml` | `id`: małe litery, cyfry i myślniki, niepowtarzalne na serwerze; `name`, `description`, `author` |
-| `blocks.json` | `type`: krótka nazwa bloku; `label` i `description`: to, co widać na liście bloków; `category`: grupa na tej liście, jedna z `trigger`, `service`, `transform`, `logic`, `filter`, `output`, a każda inna trafia do „Inne” |
+| `blocks.json` | `type`: krótka nazwa bloku; `label` i `description`: to, co widać na liście bloków; `category`: grupa na tej liście, jedna z `trigger`, `service`, `transform`, `logic`, `filter`, `output`, a każda inna trafia do „Inne”; `inputs` i `outputs`: porty, `type` każdego to rodzaj danych: `any` (dowolne), `text`, `json`, `audio`, `image`, `video`, `embedding` albo `other` (inny plik). Połączyć można porty tego samego typu, a `any` z każdym. Paczki z innym typem serwer nie przyjmie |
 | `DESCRIPTION.md` | opis widoczny w katalogu |
 
 Gdy zmienisz `type` w `blocks.json`, zmień tak samo nazwę w `src/lib.rs`:

@@ -1,7 +1,7 @@
 [addon]
 id = "contacts"
 name = "Contacts"
-version = "0.1.4"
+version = "0.1.5"
 description = "Centralna baza firm, osób, zatrudnień i relacji dla CRM, Calendar, Billing, Activity i narzędzi AI."
 category = "crm"
 keywords = ["contacts", "crm", "firmy", "osoby", "relacje", "nip"]

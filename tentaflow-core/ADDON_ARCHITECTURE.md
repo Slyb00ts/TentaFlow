@@ -1366,6 +1366,18 @@ Brak parametrow.
 
 ## 11. blocks.json Format
 
+Porty bloku to `inputs` i `outputs`: lista obiektów
+`{ "name": "in", "type": "json", "required": true }`. Starsze `input_ports`
+i `output_ports` niosą same nazwy, a typem takiego portu jest `any`.
+
+`type` to rodzaj danych na połączeniu, jeden z listy `FlowDataType::ALL`
+(`src/flow_engine/types.rs`): `any`, `text`, `audio`, `image`, `video`,
+`embedding`, `json`, `other`. Łączą się porty tego samego typu, a `any`
+z każdym. Tej samej listy używają sprawdzanie przepływu i konsola. Nazwy
+z JSON Schema (`object`, `array`, `string`, `number`, `integer`, `boolean`),
+spotykane w starszych paczkach, znaczą `any`. Paczka z każdą inną nazwą jest
+odrzucana przy instalacji.
+
 ```json
 {
   "blocks": [

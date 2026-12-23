@@ -5078,7 +5078,8 @@
     "missing": "Ce module n'indique pas la version de son format de données et ce serveur exige la version {expected}. Recompilez-le avec le SDK de la même version de TentaFlow ou demandez à l'auteur un paquet plus récent.",
     "duplicate": "Ce module indique deux fois la version de son format de données. Le SDK l'écrit lui-même : retirez du code du module votre propre entrée « tentaflow.wire_rev », puis recompilez le paquet.",
     "mismatch": "Ce module a été compilé pour une autre version de TentaFlow : il utilise le format de données {found} et ce serveur exige {expected}. Recompilez-le avec le SDK de la version de ce serveur ou demandez à l'auteur un paquet adapté.",
-    "client_code": "Ce paquet contient du code exécuté dans le navigateur. Seuls les modules sans ce code s'installent depuis un fichier ZIP. Retirez la section [client] et les fonctions #[client] et #[server], puis recompilez le paquet."
+    "client_code": "Ce paquet contient du code exécuté dans le navigateur. Seuls les modules sans ce code s'installent depuis un fichier ZIP. Retirez la section [client] et les fonctions #[client] et #[server], puis recompilez le paquet.",
+    "port_type": "Le bloc « {block} » a un port « {port} » de type « {type} », que TentaFlow ne connaît pas. Indiquez dans blocks.json l'un de ces types : {known}. Recompilez ensuite le paquet."
   },
   "addon_uninstall": {
     "confirm_title": "Désinstaller l'extension",

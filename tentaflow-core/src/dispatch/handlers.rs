@@ -3066,10 +3066,10 @@ pub fn flow_node_templates_list(
         for b in blocks.list_all_blocks() {
             let input_ports: Vec<String> = b.inputs.iter().map(|p| p.name.clone()).collect();
             let output_ports: Vec<String> = b.outputs.iter().map(|p| p.name.clone()).collect();
-            let input_port_types: Vec<String> =
-                b.inputs.iter().map(|p| p.port_type.clone()).collect();
-            let output_port_types: Vec<String> =
-                b.outputs.iter().map(|p| p.port_type.clone()).collect();
+            let type_name =
+                |p: &crate::addon::flow_blocks::BlockPort| p.port_type.as_wire_str().to_string();
+            let input_port_types: Vec<String> = b.inputs.iter().map(type_name).collect();
+            let output_port_types: Vec<String> = b.outputs.iter().map(type_name).collect();
             let params_schema = if b.config_schema.is_null() {
                 String::new()
             } else {
