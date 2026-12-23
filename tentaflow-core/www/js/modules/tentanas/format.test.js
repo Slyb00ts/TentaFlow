@@ -33,6 +33,8 @@ function nodeRefusalCodes() {
     // (`broker::HELPER_VERSION_MARKER`), not a code.
     for (const m of source.matchAll(/"refusal:([a-z0-9_]+)"/g)) if (!m[1].endsWith('_')) codes.add(m[1]);
     for (const m of source.matchAll(/Refusal::(?:not_available|bad_request|not_found|conflict)\(\s*"([a-z0-9_]+)"/g)) codes.add(m[1]);
+    // An `ApprovalError` prints `refusal:{code}` from a list of its own.
+    for (const m of source.matchAll(/=> "(approval_[a-z0-9_]+)"/g)) codes.add(m[1]);
     // `refuse(` in disks.rs builds a wipe PLAN's refusal (its own codes,
     // worded by the wipe dialog), not a wire refusal.
     if (file === 'tentanas/disks.rs') continue;
