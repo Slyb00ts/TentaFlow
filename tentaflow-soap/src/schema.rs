@@ -12,10 +12,13 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt::Write as _;
+use std::rc::Rc;
 
 use roxmltree::Node;
 
 use crate::files::{DescriptionError, XSD};
+use crate::read::MAX_NAMESPACE_BYTES;
+use crate::work::Work;
 use crate::xml::escape;
 
 type Xml<'a> = Node<'a, 'a>;
@@ -24,10 +27,13 @@ type Name<'a> = (Option<&'a str>, &'a str);
 pub type TypeId = usize;
 
 pub const UNBOUNDED: u32 = u32::MAX;
-/// More types than the largest known descriptions have.
-const MAX_TYPES: usize = 50_000;
-/// How long a chain of types built on each other may be.
+/// How long a chain of types built on each other may be: it is followed by a
+/// function that calls itself.
 const MAX_CHAIN: usize = 32;
+/// Longest name of an element.
+const MAX_NAME: usize = 256;
+/// The schema check takes no larger schema.
+const MAX_OUTLINE: usize = 256 << 10;
 const MAX_DOC_CHARS: usize = 500;
 /// The schema check counts repetitions one by one; more than this many are
 /// checked as "any number".
@@ -46,6 +52,30 @@ impl QName {
             local: local.to_string(),
         }
     }
+
+    /// A name from a description, or `None` when no element can be called that:
+    /// it goes into the tags of a message as it is.
+    pub(crate) fn declared(ns: &str, local: &str) -> Option<Self> {
+        let fits = is_ncname(local) && local.len() <= MAX_NAME && ns.len() <= MAX_NAMESPACE_BYTES;
+        fits.then(|| QName::new(ns, local))
+    }
+}
+
+/// A name without a prefix, as the standard of XML namespaces has it.
+fn is_ncname(name: &str) -> bool {
+    let start = |c: char| {
+        matches!(c, 'A'..='Z' | '_' | 'a'..='z' | '\u{c0}'..='\u{d6}' | '\u{d8}'..='\u{f6}'
+            | '\u{f8}'..='\u{2ff}' | '\u{370}'..='\u{37d}' | '\u{37f}'..='\u{1fff}'
+            | '\u{200c}'..='\u{200d}' | '\u{2070}'..='\u{218f}' | '\u{2c00}'..='\u{2fef}'
+            | '\u{3001}'..='\u{d7ff}' | '\u{f900}'..='\u{fdcf}' | '\u{fdf0}'..='\u{fffd}'
+            | '\u{10000}'..='\u{effff}')
+    };
+    let inside = |c: char| {
+        start(c)
+            || matches!(c, '-' | '.' | '0'..='9' | '\u{b7}' | '\u{300}'..='\u{36f}'
+                | '\u{203f}'..='\u{2040}')
+    };
+    name.starts_with(start) && name.chars().all(inside)
 }
 
 /// The kinds of plain values, as XSD names them.
@@ -106,6 +136,8 @@ pub enum Content {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Attribute {
     pub name: QName,
+    /// Its key in a value: its name, or `_name` when an element has that one.
+    pub key: String,
     pub simple: Simple,
     pub required: bool,
     pub doc: String,
@@ -302,13 +334,6 @@ impl<'a> Place<'a> {
     fn flag(self, attribute: &str) -> bool {
         matches!(self.node.attribute(attribute), Some("true" | "1"))
     }
-
-    fn doc(self) -> String {
-        let text = self
-            .child("annotation")
-            .and_then(|note| note.child("documentation"));
-        text.map_or(String::new(), |text| words(text.node))
-    }
 }
 
 /// A prefixed name where `node` stands.
@@ -322,6 +347,11 @@ pub(crate) fn qname<'a>(node: Xml<'a>, text: &'a str) -> Option<Name<'a>> {
             Some((ns, text))
         }
     }
+}
+
+/// What it costs to look a name up, next to the step itself.
+pub(crate) fn weight(name: Name<'_>) -> usize {
+    (name.0.map_or(0, str::len) + name.1.len()) / 64
 }
 
 /// The text of a description for a person: one line, not too long.
@@ -390,6 +420,8 @@ struct Unsaid;
 
 pub(crate) struct Builder<'a> {
     index: Index<'a>,
+    /// Everything that is built counts here, however it is asked for.
+    work: Rc<Work>,
     types: Vec<Type>,
     known: HashMap<Name<'a>, TypeId>,
     /// Types with a number whose content is still to be read.
@@ -397,9 +429,10 @@ pub(crate) struct Builder<'a> {
 }
 
 impl<'a> Builder<'a> {
-    pub(crate) fn new(index: Index<'a>) -> Self {
+    pub(crate) fn new(index: Index<'a>, work: Rc<Work>) -> Self {
         Builder {
             index,
+            work,
             types: vec![Type::Xml],
             known: HashMap::new(),
             waiting: VecDeque::new(),
@@ -408,18 +441,38 @@ impl<'a> Builder<'a> {
 
     pub(crate) fn finish(mut self) -> Result<Types, DescriptionError> {
         while let Some((id, place)) = self.waiting.pop_front() {
-            if self.types.len() > MAX_TYPES {
-                return Err(DescriptionError::TooLarge);
+            if self.work.is_spent() {
+                break;
             }
             self.types[id] = self.definition(place).unwrap_or(Type::Xml);
         }
+        // What was built last may lack a part.
+        if self.work.is_spent() {
+            return Err(DescriptionError::TooLarge);
+        }
         Ok(Types { list: self.types })
+    }
+
+    fn spend(&self, units: usize) -> Result<(), Unsaid> {
+        self.work.spend(units).then_some(()).ok_or(Unsaid)
+    }
+
+    /// The name in an attribute of `place`, to be looked up.
+    fn refers(&self, place: Place<'a>, attribute: &str) -> Result<Option<Name<'a>>, Unsaid> {
+        let name = place.name(attribute);
+        self.spend(name.map_or(0, weight))?;
+        Ok(name)
+    }
+
+    /// Counts a look at everything that stands in `place`.
+    fn enter(&self, place: Place<'a>) -> Result<(), Unsaid> {
+        self.spend(1 + place.node.children().count())
     }
 
     /// The element a message part names.
     pub(crate) fn global_element(&mut self, name: Name<'a>) -> Option<Element> {
         let place = *self.index.elements.get(&name)?;
-        Some(self.declared(place, place))
+        self.declared(place, place).ok()
     }
 
     /// An element no schema declares, around the parameters of a call.
@@ -482,10 +535,15 @@ impl<'a> Builder<'a> {
         if place.flag("abstract") {
             return Err(Unsaid);
         }
-        let complex = self.complex(place, 0)?;
+        let mut complex = self.complex(place, 0)?;
         if let Content::Group(group) = &complex.content {
             let mut names = HashSet::new();
             distinct(group, false, &mut names)?;
+            for attribute in &mut complex.attributes {
+                if names.contains(attribute.name.local.as_str()) {
+                    attribute.key.insert(0, '_');
+                }
+            }
         }
         Ok(Type::Complex(complex))
     }
@@ -496,17 +554,21 @@ impl<'a> Builder<'a> {
         if chain > MAX_CHAIN {
             return Err(Unsaid);
         }
+        self.enter(place)?;
         if let Some(restriction) = place.child("restriction") {
-            let mut simple = match (restriction.name("base"), restriction.child("simpleType")) {
+            let mut simple = match (
+                self.refers(restriction, "base")?,
+                restriction.child("simpleType"),
+            ) {
                 (Some(base), _) => self.simple_named(base, chain)?,
                 (None, Some(inline)) => self.simple(inline, chain + 1)?,
                 (None, None) => return Err(Unsaid),
             };
-            simple.steps.extend(facets(restriction));
+            simple.steps.extend(self.facets(restriction)?);
             return Ok(simple);
         }
         if let Some(list) = place.child("list") {
-            let mut item = match (list.name("itemType"), list.child("simpleType")) {
+            let mut item = match (self.refers(list, "itemType")?, list.child("simpleType")) {
                 (Some(item), _) => self.simple_named(item, chain)?,
                 (None, Some(inline)) => self.simple(inline, chain + 1)?,
                 (None, None) => return Err(Unsaid),
@@ -548,19 +610,28 @@ impl<'a> Builder<'a> {
         if chain > MAX_CHAIN || place.flag("mixed") {
             return Err(Unsaid);
         }
+        self.enter(place)?;
         if let Some(content) = place.child("simpleContent") {
             let derived = content
                 .child("extension")
                 .or_else(|| content.child("restriction"));
             let derived = derived.ok_or(Unsaid)?;
-            let base = derived.name("base").ok_or(Unsaid)?;
-            let mut simple = self.simple_named(base, chain)?;
-            simple.steps.extend(facets(derived));
-            let mut attributes = match self.index.types.get(&base).copied() {
-                Some(base) if base.is("complexType") => self.complex(base, chain + 1)?.attributes,
-                _ => Vec::new(),
-            };
-            merge(&mut attributes, self.attributes(derived, chain)?);
+            let base = self.refers(derived, "base")?.ok_or(Unsaid)?;
+            let is_complex = |place: &Place<'a>| place.is("complexType");
+            let (mut attributes, mut simple) =
+                match self.index.types.get(&base).copied().filter(is_complex) {
+                    Some(_) => {
+                        let whole = self.base(derived, chain)?;
+                        let Content::Text(simple) = whole.content else {
+                            return Err(Unsaid);
+                        };
+                        (whole.attributes, simple)
+                    }
+                    None => (Vec::new(), self.simple_named(base, chain)?),
+                };
+            simple.steps.extend(self.facets(derived)?);
+            let own = self.attributes(derived, chain)?;
+            self.merge(&mut attributes, own)?;
             return Ok(Complex {
                 attributes,
                 content: Content::Text(simple),
@@ -583,7 +654,7 @@ impl<'a> Builder<'a> {
     }
 
     fn base(&mut self, derived: Place<'a>, chain: usize) -> Result<Complex, Unsaid> {
-        let name = derived.name("base").ok_or(Unsaid)?;
+        let name = self.refers(derived, "base")?.ok_or(Unsaid)?;
         if name == (Some(XSD), "anyType") {
             return Ok(Complex::default());
         }
@@ -597,7 +668,8 @@ impl<'a> Builder<'a> {
     /// The content of the base, then what the type adds.
     fn extended(&mut self, extension: Place<'a>, chain: usize) -> Result<Complex, Unsaid> {
         let mut whole = self.base(extension, chain)?;
-        merge(&mut whole.attributes, self.attributes(extension, chain)?);
+        let own = self.attributes(extension, chain)?;
+        self.merge(&mut whole.attributes, own)?;
         whole.content = match (whole.content, self.content(extension, chain)?) {
             (content, Content::Empty) | (Content::Empty, content) => content,
             (Content::Group(base), Content::Group(added)) => Content::Group(Group {
@@ -615,12 +687,14 @@ impl<'a> Builder<'a> {
     /// named again.
     fn restricted(&mut self, restriction: Place<'a>, chain: usize) -> Result<Complex, Unsaid> {
         let mut whole = self.base(restriction, chain)?;
-        merge(&mut whole.attributes, self.attributes(restriction, chain)?);
+        let own = self.attributes(restriction, chain)?;
+        self.merge(&mut whole.attributes, own)?;
         whole.content = self.content(restriction, chain)?;
         Ok(whole)
     }
 
     fn content(&mut self, place: Place<'a>, chain: usize) -> Result<Content, Unsaid> {
+        self.enter(place)?;
         for child in place.children() {
             if let Some(group) = self.group(child, chain)? {
                 return Ok(if group.items.is_empty() {
@@ -637,14 +711,16 @@ impl<'a> Builder<'a> {
         if chain > MAX_CHAIN {
             return Err(Unsaid);
         }
+        self.enter(place)?;
         let (min, max) = occurs(place.node);
         let order = match place.node.tag_name().name() {
             "sequence" => Order::Sequence,
             "choice" => Order::Choice,
             "all" => Order::All,
             "group" => {
-                let name = place.name("ref").ok_or(Unsaid)?;
+                let name = self.refers(place, "ref")?.ok_or(Unsaid)?;
                 let named = *self.index.groups.get(&name).ok_or(Unsaid)?;
+                self.enter(named)?;
                 for child in named.children() {
                     if let Some(group) = self.group(child, chain + 1)? {
                         return Ok(Some(Group { min, max, ..group }));
@@ -660,7 +736,7 @@ impl<'a> Builder<'a> {
                 continue;
             }
             match child.node.tag_name().name() {
-                "element" => items.push(self.element(child)),
+                "element" => items.push(self.element(child)?),
                 "any" => items.push(Item::Any),
                 _ => items.extend(self.group(child, chain + 1)?.map(Item::Group)),
             }
@@ -673,32 +749,84 @@ impl<'a> Builder<'a> {
         }))
     }
 
-    fn element(&mut self, place: Place<'a>) -> Item {
-        let Some(name) = place.name("ref") else {
-            return Item::Element(self.declared(place, place));
+    fn element(&mut self, place: Place<'a>) -> Result<Item, Unsaid> {
+        let Some(name) = self.refers(place, "ref")? else {
+            return Ok(Item::Element(self.declared(place, place)?));
         };
-        match self.index.elements.get(&name).copied() {
+        Ok(match self.index.elements.get(&name).copied() {
             // Another element of its family stands here instead.
             Some(global) if global.flag("abstract") => Item::Any,
-            Some(global) => Item::Element(self.declared(global, place)),
+            Some(global) => Item::Element(self.declared(global, place)?),
             None => {
                 let (min, max) = occurs(place.node);
                 Item::Element(Element {
-                    name: QName::new(name.0.unwrap_or_default(), name.1),
+                    name: self.name(name.0, name.1)?,
                     ty: 0,
                     min,
                     max,
                     nillable: false,
-                    doc: place.doc(),
+                    doc: self.doc(place)?,
                 })
             }
+        })
+    }
+
+    fn name(&self, ns: Option<&str>, local: &str) -> Result<QName, Unsaid> {
+        self.spend(weight((ns, local)))?;
+        QName::declared(ns.unwrap_or_default(), local).ok_or(Unsaid)
+    }
+
+    /// The name of an element or an attribute in a message: a global one always
+    /// has the namespace of its schema, a local one when the schema says so.
+    fn local_name(&self, place: Place<'a>, default: &str) -> Result<QName, Unsaid> {
+        let global = place.node.parent() == Some(place.root());
+        let form = place
+            .node
+            .attribute("form")
+            .or_else(|| place.root().attribute(default));
+        let ns = place.target.filter(|_| global || form == Some("qualified"));
+        self.name(ns, place.node.attribute("name").unwrap_or_default())
+    }
+
+    fn doc(&self, place: Place<'a>) -> Result<String, Unsaid> {
+        self.enter(place)?;
+        let text = place
+            .child("annotation")
+            .and_then(|note| note.child("documentation"));
+        text.map_or(Ok(String::new()), |text| {
+            self.spend(1 + text.node.range().len() / 64)?;
+            Ok(words(text.node))
+        })
+    }
+
+    fn facets(&self, restriction: Place<'a>) -> Result<Option<Facets>, Unsaid> {
+        self.enter(restriction)?;
+        let mut list = Vec::new();
+        for child in restriction.children() {
+            let name = FACETS.iter().find(|name| child.is(name));
+            if let (Some(name), Some(value)) = (name, child.node.attribute("value")) {
+                self.spend(1 + value.len() / 64)?;
+                list.push((*name, value.to_string()));
+            }
         }
+        Ok((!list.is_empty()).then_some(Facets { list }))
+    }
+
+    /// Adds attributes to those of the base; one named again replaces it.
+    fn merge(&self, list: &mut Vec<Attribute>, more: Vec<Attribute>) -> Result<(), Unsaid> {
+        for attribute in more {
+            self.spend(1 + list.len() / 8)?;
+            list.retain(|other| other.name != attribute.name);
+            list.push(attribute);
+        }
+        Ok(())
     }
 
     /// An element from its declaration; `used` says how often it occurs.
-    fn declared(&mut self, place: Place<'a>, used: Place<'a>) -> Element {
+    fn declared(&mut self, place: Place<'a>, used: Place<'a>) -> Result<Element, Unsaid> {
+        let name = self.local_name(place, "elementFormDefault")?;
         let (min, max) = occurs(used.node);
-        let ty = match place.name("type") {
+        let ty = match self.refers(place, "type")? {
             Some(name) => self.named(name),
             None => match place
                 .child("complexType")
@@ -708,79 +836,77 @@ impl<'a> Builder<'a> {
                 None => 0,
             },
         };
-        let doc = used.doc();
-        Element {
-            name: local_name(place, "elementFormDefault"),
+        let mut doc = self.doc(used)?;
+        if doc.is_empty() && place.node != used.node {
+            doc = self.doc(place)?;
+        }
+        Ok(Element {
+            name,
             ty,
             min,
             max,
             nillable: place.flag("nillable"),
-            doc: if doc.is_empty() { place.doc() } else { doc },
-        }
+            doc,
+        })
     }
 
     fn attributes(&mut self, place: Place<'a>, chain: usize) -> Result<Vec<Attribute>, Unsaid> {
         if chain > MAX_CHAIN {
             return Err(Unsaid);
         }
+        self.enter(place)?;
         let mut list = Vec::new();
         for child in place.children() {
             if child.is("attributeGroup") {
-                let name = child.name("ref").ok_or(Unsaid)?;
+                let name = self.refers(child, "ref")?.ok_or(Unsaid)?;
                 let group = *self.index.attribute_groups.get(&name).ok_or(Unsaid)?;
-                merge(&mut list, self.attributes(group, chain + 1)?);
+                let own = self.attributes(group, chain + 1)?;
+                self.merge(&mut list, own)?;
             }
             if !child.is("attribute") {
                 continue;
             }
-            let declared = match child.name("ref") {
+            let declared = match self.refers(child, "ref")? {
                 // `xml:lang` and its like, which nobody declares.
                 Some((Some(ns), local))
                     if !self.index.attributes.contains_key(&(Some(ns), local)) =>
                 {
-                    list.push(Attribute {
-                        name: QName::new(ns, local),
+                    let attribute = Attribute {
+                        name: self.name(Some(ns), local)?,
+                        key: local.to_string(),
                         simple: Simple::text(),
                         required: child.node.attribute("use") == Some("required"),
-                        doc: child.doc(),
-                    });
+                        doc: self.doc(child)?,
+                    };
+                    self.merge(&mut list, vec![attribute])?;
                     continue;
                 }
                 Some(name) => *self.index.attributes.get(&name).ok_or(Unsaid)?,
                 None => child,
             };
-            let simple = match (declared.name("type"), declared.child("simpleType")) {
-                (Some(name), _) => self.simple_named(name, 0),
-                (None, Some(inline)) => self.simple(inline, 0),
+            // The type of an attribute may be broken and have attributes too, so
+            // it goes on with the same chain.
+            let simple = match (self.refers(declared, "type")?, declared.child("simpleType")) {
+                (Some(name), _) => self.simple_named(name, chain + 1),
+                (None, Some(inline)) => self.simple(inline, chain + 1),
                 (None, None) => Ok(Simple::text()),
             };
+            let name = self.local_name(declared, "attributeFormDefault")?;
             let attribute = Attribute {
-                name: local_name(declared, "attributeFormDefault"),
+                key: name.local.clone(),
+                name,
                 simple: simple.unwrap_or_else(|_| Simple::text()),
                 required: child.node.attribute("use") == Some("required"),
-                doc: child.doc(),
+                doc: self.doc(child)?,
             };
             if child.node.attribute("use") == Some("prohibited") {
                 list.retain(|other: &Attribute| other.name != attribute.name);
             } else {
-                merge(&mut list, vec![attribute]);
+                self.merge(&mut list, vec![attribute])?;
             }
         }
         Ok(list)
     }
-}
-
-/// The name of an element or an attribute in a message: a global one always
-/// has the namespace of its schema, a local one when the schema says so.
-fn local_name(place: Place<'_>, default: &str) -> QName {
-    let global = place.node.parent() == Some(place.root());
-    let form = place
-        .node
-        .attribute("form")
-        .or_else(|| place.root().attribute(default));
-    let ns = place.target.filter(|_| global || form == Some("qualified"));
-    let local = place.node.attribute("name").unwrap_or_default();
-    QName::new(ns.unwrap_or_default(), local)
 }
 
 fn occurs(node: Xml<'_>) -> (u32, u32) {
@@ -792,24 +918,6 @@ fn occurs(node: Xml<'_>) -> (u32, u32) {
         None => 1,
     };
     (min.min(max), max)
-}
-
-fn facets(restriction: Place<'_>) -> Option<Facets> {
-    let list: Vec<_> = restriction
-        .children()
-        .filter_map(|child| {
-            let name = FACETS.iter().find(|name| child.is(name))?;
-            Some((*name, child.node.attribute("value")?.to_string()))
-        })
-        .collect();
-    (!list.is_empty()).then_some(Facets { list })
-}
-
-fn merge(list: &mut Vec<Attribute>, more: Vec<Attribute>) {
-    for attribute in more {
-        list.retain(|other| other.name != attribute.name);
-        list.push(attribute);
-    }
 }
 
 /// Refuses content that named fields cannot say: one name for two fields, and
@@ -862,6 +970,9 @@ impl Types {
         );
         while let Some(id) = outline.waiting.pop() {
             outline.write(id, self.get(id));
+            if outline.out.len() > MAX_OUTLINE {
+                return None;
+            }
         }
         outline.out.push_str("</xs:schema>");
         Some(outline.out)
@@ -952,6 +1063,9 @@ impl Outline {
             "<xs:simpleType name=\"{name}\"><xs:restriction base=\"{base}\">"
         );
         for (facet, value) in step.iter().flat_map(|(step, _)| &step.list) {
+            if self.out.len() > MAX_OUTLINE {
+                break;
+            }
             let text = step.is_some_and(|(_, kind)| kind == Kind::Text);
             let facets: &[&str] = match *facet {
                 "length" if text => &["minLength", "maxLength"],
@@ -1003,6 +1117,10 @@ impl Outline {
         };
         let _ = write!(out, "<xs:{order}{}>", counted(min, max));
         for item in &group.items {
+            // Too large to be used, so the rest does not matter.
+            if out.len() > MAX_OUTLINE {
+                break;
+            }
             match item {
                 Item::Element(element) => {
                     self.need(element.ty);

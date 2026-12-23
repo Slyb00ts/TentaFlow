@@ -12,16 +12,19 @@
 //! says is checked and nothing in it is dropped silently; an answer is read as
 //! it came, with unknown elements under their names.
 
-use std::collections::HashSet;
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 use base64::Engine as _;
 use roxmltree::Node as Xml;
 use serde_json::{Map, Number, Value};
 
-use crate::read::{self, MESSAGE};
+use crate::read::{self, ReadError, MESSAGE};
 use crate::schema::{
     Attribute, Complex, Content, Element, Group, Item, Kind, Order, Simple, Type, TypeId, Types,
 };
+use crate::work::Work;
 use crate::xml::{self, escape, Node, XSI};
 
 /// Key of the elements the schema leaves open.
@@ -30,6 +33,16 @@ const MAX_DEPTH: usize = 90;
 /// How far the list of fields for a person goes.
 const FIELD_DEPTH: usize = 6;
 const MAX_FIELDS: usize = 400;
+/// A longer list of allowed values is nothing to choose from.
+const MAX_CHOICES: usize = 200;
+const MAX_CHOICE_BYTES: usize = 200;
+/// Names an error lists when any of them would do.
+const MAX_LISTED: usize = 20;
+/// What the values of one answer may take together: XML inside a value repeats
+/// the namespaces around it, so a small answer could become an enormous one.
+const MAX_VALUE_BYTES: usize = 4 * MESSAGE.bytes;
+/// What a value takes besides its text.
+const ENTRY_BYTES: usize = 64;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum Reason {
@@ -107,10 +120,16 @@ impl Types {
         let Content::Group(group) = &complex.content else {
             return None;
         };
-        match named(group).as_slice() {
-            [(element, true)] if complex.attributes.is_empty() && !is_open(group) => Some(element),
-            _ => None,
+        let (mut group, mut many) = (group, false);
+        while complex.attributes.is_empty() {
+            many |= group.max > 1;
+            match group.items.as_slice() {
+                [Item::Element(element)] if many || element.max > 1 => return Some(element),
+                [Item::Group(inside)] => group = inside,
+                _ => break,
+            }
         }
+        None
     }
 
     fn list_fields(
@@ -122,8 +141,11 @@ impl Types {
         fields: &mut Vec<Field>,
     ) {
         for attribute in &complex.attributes {
+            if fields.len() >= MAX_FIELDS {
+                return;
+            }
             fields.push(Field {
-                name: format!("{prefix}{}", attribute_key(complex, attribute)),
+                name: format!("{prefix}{}", attribute.key),
                 kind: kind(&attribute.simple),
                 required: required && attribute.required,
                 choices: choices(&attribute.simple),
@@ -167,17 +189,18 @@ impl Types {
                 Item::Group(group) => {
                     self.group_fields(group, prefix, required, many, depth, fields)
                 }
-                Item::Any
-                    if fields
-                        .iter()
-                        .any(|field| field.name == format!("{prefix}{OPEN}")) => {}
-                Item::Any => fields.push(Field {
-                    name: format!("{prefix}{OPEN}"),
-                    kind: "xml",
-                    required: false,
-                    choices: Vec::new(),
-                    doc: String::new(),
-                }),
+                Item::Any => {
+                    let name = format!("{prefix}{OPEN}");
+                    if fields.iter().all(|field| field.name != name) {
+                        fields.push(Field {
+                            name,
+                            kind: "xml",
+                            required: false,
+                            choices: Vec::new(),
+                            doc: String::new(),
+                        });
+                    }
+                }
             }
         }
     }
@@ -230,7 +253,12 @@ fn kind(simple: &Simple) -> &'static str {
 }
 
 fn choices(simple: &Simple) -> Vec<String> {
-    simple.choices().into_iter().map(str::to_string).collect()
+    let choices = simple.choices();
+    let long = |choice: &&str| choice.len() > MAX_CHOICE_BYTES;
+    if choices.len() > MAX_CHOICES || choices.iter().any(long) {
+        return Vec::new();
+    }
+    choices.into_iter().map(str::to_string).collect()
 }
 
 /// Every element of a content with whether it may occur more than once.
@@ -256,17 +284,6 @@ fn is_open(group: &Group) -> bool {
         Item::Group(group) => is_open(group),
         Item::Element(_) => false,
     })
-}
-
-fn attribute_key(complex: &Complex, attribute: &Attribute) -> String {
-    let name = &attribute.name.local;
-    let taken = match &complex.content {
-        Content::Group(group) => named(group)
-            .iter()
-            .any(|(other, _)| other.name.local == *name),
-        Content::Text(_) | Content::Empty => false,
-    };
-    format!("{}{name}", if taken { "_" } else { "" })
 }
 
 /// `value`, or another key when an attribute is called that.
@@ -433,10 +450,9 @@ impl Writer<'_> {
             used: HashSet::new(),
         };
         for attribute in &complex.attributes {
-            let key = attribute_key(complex, attribute);
-            let path = below(path, &key);
+            let path = below(path, &attribute.key);
             let value = given
-                .take(&key)
+                .take(&attribute.key)
                 .filter(|value| !is_blank(&attribute.simple, value));
             match value {
                 Some(value) => out.attributes.push((
@@ -507,10 +523,9 @@ impl Writer<'_> {
                 Some(item) => self.item(out, item, given, false, true, depth),
                 None if group.min == 0 || group.items.iter().any(may_be_empty) => Ok(()),
                 None => {
-                    let names: Vec<_> = named(group)
-                        .iter()
-                        .map(|(e, _)| e.name.local.as_str())
-                        .collect();
+                    let named = named(group);
+                    let names = named.iter().map(|(e, _)| e.name.local.as_str());
+                    let names: Vec<_> = names.take(MAX_LISTED).collect();
                     Err(fail(
                         &below(given.path, &names.join(" | ")),
                         Reason::Missing,
@@ -700,21 +715,216 @@ fn ready(value: &Value, path: &str) -> Result<Node, ValueError> {
 
 // ----- XML to JSON -----
 
-/// The value of the element a message carries.
-pub(crate) fn read(types: &Types, element: &Element, node: Xml<'_, '_>) -> Value {
-    match types.record(element.ty) {
-        Some(complex) if !is_nil(node) => record(types, complex, node),
-        Some(_) => Value::Object(Map::new()),
-        None => {
-            let value = content(types, element.ty, node);
-            Value::Object(Map::from_iter([(element.name.local.clone(), value)]))
+/// Reads the values of one answer.
+pub(crate) struct Reading<'t> {
+    types: &'t Types,
+    /// Bytes the values may still take.
+    left: Work,
+    shapes: RefCell<HashMap<TypeId, Rc<Shape<'t>>>>,
+}
+
+/// A type with fields, so prepared that an element costs what it holds and not
+/// what its type could hold.
+struct Shape<'t> {
+    attributes: HashMap<(Option<&'t str>, &'t str), &'t Attribute>,
+    /// The text next to the attributes, with its key.
+    text: Option<(&'static str, &'t Simple)>,
+    /// By name, with whether there may be more than one.
+    elements: HashMap<&'t str, (&'t Element, bool)>,
+    /// An empty list is a list too, so a flow can go through it.
+    lists: Vec<&'t str>,
+    open: bool,
+}
+
+impl<'t> Shape<'t> {
+    fn of(complex: &'t Complex) -> Self {
+        let named_so = |attribute: &'t Attribute| {
+            let name = &attribute.name;
+            ((name.ns.as_deref(), name.local.as_str()), attribute)
+        };
+        let mut shape = Shape {
+            attributes: complex.attributes.iter().map(named_so).collect(),
+            text: None,
+            elements: HashMap::new(),
+            lists: Vec::new(),
+            open: false,
+        };
+        match &complex.content {
+            Content::Empty => {}
+            Content::Text(simple) => shape.text = Some((text_key(complex), simple)),
+            Content::Group(group) => {
+                let elements = named(group).into_iter();
+                shape.elements = elements
+                    .map(|(element, many)| (element.name.local.as_str(), (element, many)))
+                    .collect();
+                if group.order != Order::Choice {
+                    let lists = group.items.iter().filter_map(|item| match item {
+                        Item::Element(element) if group.max > 1 || element.max > 1 => {
+                            Some(element.name.local.as_str())
+                        }
+                        _ => None,
+                    });
+                    shape.lists = lists.collect();
+                }
+                shape.open = is_open(group);
+            }
         }
+        shape
     }
 }
 
-/// The value of an element whose name is known from elsewhere.
-pub(crate) fn read_named(types: &Types, element: &Element, node: Xml<'_, '_>) -> Value {
-    content(types, element.ty, node)
+impl<'t> Reading<'t> {
+    pub fn new(types: &'t Types) -> Self {
+        Reading {
+            types,
+            left: Work::new(MAX_VALUE_BYTES),
+            shapes: RefCell::default(),
+        }
+    }
+
+    /// The value of the element a message carries.
+    pub fn message(&self, element: &Element, node: Xml<'_, '_>) -> Result<Value, ReadError> {
+        match self.types.record(element.ty) {
+            Some(complex) if !is_nil(node) => self.record(element.ty, complex, node),
+            Some(_) => Ok(Value::Object(Map::new())),
+            None => {
+                let value = self.named(element, node)?;
+                Ok(Value::Object(Map::from_iter([(
+                    element.name.local.clone(),
+                    value,
+                )])))
+            }
+        }
+    }
+
+    /// The value of an element whose name is known from elsewhere.
+    pub fn named(&self, element: &Element, node: Xml<'_, '_>) -> Result<Value, ReadError> {
+        self.content(element.ty, node)
+    }
+
+    fn take(&self, bytes: usize) -> Result<(), ReadError> {
+        self.left
+            .spend(bytes)
+            .then_some(())
+            .ok_or(ReadError::TooLarge)
+    }
+
+    fn text(&self, node: Xml<'_, '_>) -> Result<String, ReadError> {
+        let text = text(node);
+        self.take(text.len())?;
+        Ok(text)
+    }
+
+    fn content(&self, id: TypeId, node: Xml<'_, '_>) -> Result<Value, ReadError> {
+        self.take(ENTRY_BYTES)?;
+        if is_nil(node) {
+            return Ok(Value::Null);
+        }
+        match self.types.get(id) {
+            Type::Xml => self.unknown(node),
+            Type::Simple(simple) => Ok(typed(simple, &self.text(node)?)),
+            Type::Complex(complex) => {
+                let Some(item) = self.types.list(id) else {
+                    return self.record(id, complex, node);
+                };
+                let children = node.children().filter(Xml::is_element);
+                children.map(|child| self.content(item.ty, child)).collect()
+            }
+        }
+    }
+
+    fn shape(&self, id: TypeId, complex: &'t Complex) -> Rc<Shape<'t>> {
+        let mut shapes = self.shapes.borrow_mut();
+        let shape = shapes
+            .entry(id)
+            .or_insert_with(|| Rc::new(Shape::of(complex)));
+        shape.clone()
+    }
+
+    fn record(
+        &self,
+        id: TypeId,
+        complex: &'t Complex,
+        node: Xml<'_, '_>,
+    ) -> Result<Value, ReadError> {
+        let shape = self.shape(id, complex);
+        let mut out = Map::new();
+        for given in node.attributes() {
+            if let Some(known) = shape.attributes.get(&(given.namespace(), given.name())) {
+                self.take(ENTRY_BYTES + given.value().len())?;
+                out.insert(known.key.clone(), typed(&known.simple, given.value()));
+            }
+        }
+        if let Some((key, simple)) = shape.text {
+            out.insert(key.to_string(), typed(simple, &self.text(node)?));
+            return Ok(Value::Object(out));
+        }
+        self.take(shape.lists.len() * ENTRY_BYTES)?;
+        let lists = shape.lists.iter();
+        out.extend(lists.map(|name| (name.to_string(), Value::Array(Vec::new()))));
+        let mut rest = String::new();
+        for child in node.children().filter(Xml::is_element) {
+            let name = child.tag_name().name();
+            match shape.elements.get(name) {
+                Some((element, many)) => add(&mut out, name, self.named(element, child)?, *many),
+                None if shape.open => rest.push_str(&self.whole(child)?),
+                // An answer may carry more than its description says.
+                None => add(&mut out, name, self.unknown(child)?, false),
+            }
+        }
+        if !rest.is_empty() {
+            out.insert(OPEN.to_string(), Value::String(rest));
+        }
+        Ok(Value::Object(out))
+    }
+
+    /// What the description does not say anything about: a text, or the XML
+    /// inside.
+    pub fn unknown(&self, node: Xml<'_, '_>) -> Result<Value, ReadError> {
+        self.take(ENTRY_BYTES)?;
+        if is_nil(node) {
+            return Ok(Value::Null);
+        }
+        if !node.children().any(|child| child.is_element()) {
+            return Ok(Value::String(self.text(node)?));
+        }
+        let mut out = String::new();
+        for child in node.children() {
+            if child.is_element() {
+                out.push_str(&self.whole(child)?);
+            } else if let Some(text) = child.text().filter(|_| child.is_text()) {
+                let text = escape(text);
+                self.take(text.len())?;
+                out.push_str(&text);
+            }
+        }
+        Ok(Value::String(out.trim().to_string()))
+    }
+
+    /// An element as it stood in the message, with the namespaces it takes from
+    /// the elements around it.
+    fn whole(&self, node: Xml<'_, '_>) -> Result<String, ReadError> {
+        let source = &node.document().input_text()[node.range()];
+        self.take(source.len())?;
+        let name_end = source
+            .find(|c: char| c.is_whitespace() || c == '>' || c == '/')
+            .unwrap_or(source.len());
+        let (name, rest) = source.split_at(name_end);
+        let own = own_prefixes(rest);
+        let mut out = String::from(name);
+        for namespace in node.namespaces() {
+            let prefix = namespace.name();
+            if prefix == Some("xml") || own.contains(&prefix) {
+                continue;
+            }
+            let colon = if prefix.is_some() { ":" } else { "" };
+            let prefix = prefix.unwrap_or("");
+            let declared = format!(" xmlns{colon}{prefix}=\"{}\"", escape(namespace.uri()));
+            self.take(declared.len())?;
+            out.push_str(&declared);
+        }
+        Ok(out + rest)
+    }
 }
 
 fn is_nil(node: Xml<'_, '_>) -> bool {
@@ -722,85 +932,6 @@ fn is_nil(node: Xml<'_, '_>) -> bool {
         node.attribute((XSI, "nil")).map(str::trim),
         Some("true" | "1")
     )
-}
-
-fn content(types: &Types, id: TypeId, node: Xml<'_, '_>) -> Value {
-    if is_nil(node) {
-        return Value::Null;
-    }
-    match types.get(id) {
-        Type::Xml => unknown(node),
-        Type::Simple(simple) => typed(simple, &text(node)),
-        Type::Complex(complex) => {
-            let Some(item) = types.list(id) else {
-                return record(types, complex, node);
-            };
-            let children = node.children().filter(Xml::is_element);
-            children
-                .map(|child| content(types, item.ty, child))
-                .collect()
-        }
-    }
-}
-
-fn record(types: &Types, complex: &Complex, node: Xml<'_, '_>) -> Value {
-    let mut out = Map::new();
-    for attribute in &complex.attributes {
-        let name = &attribute.name;
-        let value = match name.ns.as_deref() {
-            Some(ns) => node.attribute((ns, name.local.as_str())),
-            None => node.attribute(name.local.as_str()),
-        };
-        if let Some(value) = value {
-            out.insert(
-                attribute_key(complex, attribute),
-                typed(&attribute.simple, value),
-            );
-        }
-    }
-    let children = node.children().filter(Xml::is_element);
-    let group = match &complex.content {
-        Content::Text(simple) => {
-            out.insert(text_key(complex).to_string(), typed(simple, &text(node)));
-            return Value::Object(out);
-        }
-        Content::Group(group) => group,
-        // An answer may carry more than its description says.
-        Content::Empty => {
-            children
-                .for_each(|child| add(&mut out, child.tag_name().name(), unknown(child), false));
-            return Value::Object(out);
-        }
-    };
-    let elements = named(group);
-    if group.order != Order::Choice {
-        // An empty list is a list, so a flow can go through it.
-        for item in &group.items {
-            match item {
-                Item::Element(element) if group.max > 1 || element.max > 1 => {
-                    out.insert(element.name.local.clone(), Value::Array(Vec::new()));
-                }
-                _ => {}
-            }
-        }
-    }
-    let open = is_open(group);
-    let mut rest = String::new();
-    for child in children {
-        let name = child.tag_name().name();
-        match elements
-            .iter()
-            .find(|(element, _)| element.name.local == name)
-        {
-            Some((element, many)) => add(&mut out, name, content(types, element.ty, child), *many),
-            None if open => rest.push_str(&whole(child)),
-            None => add(&mut out, name, unknown(child), false),
-        }
-    }
-    if !rest.is_empty() {
-        out.insert(OPEN.to_string(), Value::String(rest));
-    }
-    Value::Object(out)
 }
 
 /// A second value under a name that should have one makes a list of them.
@@ -863,50 +994,6 @@ fn decimal(text: &str) -> Option<Number> {
         return whole_number(text);
     }
     Number::from_f64(text.parse().ok()?)
-}
-
-/// What the description does not say anything about: a text, or the XML inside.
-pub(crate) fn unknown(node: Xml<'_, '_>) -> Value {
-    if is_nil(node) {
-        return Value::Null;
-    }
-    if !node.children().any(|child| child.is_element()) {
-        return Value::String(text(node));
-    }
-    let mut out = String::new();
-    for child in node.children() {
-        if child.is_element() {
-            out.push_str(&whole(child));
-        } else if let Some(text) = child.text().filter(|_| child.is_text()) {
-            out.push_str(&escape(text));
-        }
-    }
-    Value::String(out.trim().to_string())
-}
-
-/// An element as it stood in the message, with the namespaces it takes from
-/// the elements around it.
-fn whole(node: Xml<'_, '_>) -> String {
-    let source = &node.document().input_text()[node.range()];
-    let name_end = source
-        .find(|c: char| c.is_whitespace() || c == '>' || c == '/')
-        .unwrap_or(source.len());
-    let (name, rest) = source.split_at(name_end);
-    let own = own_prefixes(rest);
-    let mut out = String::from(name);
-    for namespace in node.namespaces() {
-        let prefix = namespace.name();
-        if prefix == Some("xml") || own.contains(&prefix) {
-            continue;
-        }
-        let colon = if prefix.is_some() { ":" } else { "" };
-        out.push_str(&format!(
-            " xmlns{colon}{}=\"{}\"",
-            prefix.unwrap_or(""),
-            escape(namespace.uri())
-        ));
-    }
-    out + rest
 }
 
 /// The prefixes a start tag declares itself; `tag` begins after its name.

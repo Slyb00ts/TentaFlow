@@ -22,5 +22,6 @@ pub mod read;
 pub mod schema;
 pub mod security;
 pub mod value;
+mod work;
 pub mod wsdl;
 mod xml;

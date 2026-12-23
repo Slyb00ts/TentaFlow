@@ -37,6 +37,9 @@ pub const MESSAGE: Limits = Limits {
 
 /// Namespaces known at one place of a document.
 const MAX_NAMESPACES: usize = 128;
+/// Longest name of a namespace. Every name in a document is compared together
+/// with its namespace, so a long one costs far more than its own length.
+pub(crate) const MAX_NAMESPACE_BYTES: usize = 2_000;
 /// The parser copies every known namespace to a tag that declares one of its
 /// own; this bounds the copying in a whole document.
 const MAX_NAMESPACE_WORK: usize = 200_000_000;
@@ -157,7 +160,12 @@ fn namespaces(
             return Err(ReadError::TooLarge);
         }
         let name = attribute.key.as_ref();
-        declared += usize::from(name == b"xmlns" || name.starts_with(b"xmlns:"));
+        if name == b"xmlns" || name.starts_with(b"xmlns:") {
+            declared += 1;
+            if attribute.value.len() > MAX_NAMESPACE_BYTES {
+                return Err(ReadError::TooLarge);
+            }
+        }
     }
     let known = open.last().copied().unwrap_or(0) + declared;
     if declared > 0 {
@@ -202,6 +210,8 @@ mod tests {
         };
         let many = format!("<a{}><b{}/></a>", declare(0), declare(100));
         assert_eq!(refused(&many), ReadError::TooLarge);
+        let long = format!("<a xmlns='urn:{}'/>", "x".repeat(MAX_NAMESPACE_BYTES));
+        assert_eq!(refused(&long), ReadError::TooLarge);
         let copied = format!(
             "<a{}>{}</a>",
             declare(0),

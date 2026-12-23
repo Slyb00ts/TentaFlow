@@ -5,7 +5,7 @@
 //! where a connection may go. Files that came together in a ZIP refer to each
 //! other by path and are never fetched.
 
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::io::{Cursor, Read};
 
 use roxmltree::Node;
@@ -15,6 +15,9 @@ use crate::read::{self, ReadError, DESCRIPTION};
 
 pub const MAX_FILES: usize = 50;
 pub const MAX_TOTAL_BYTES: usize = 8 << 20;
+/// Different places one file may refer to, and the length of each.
+const MAX_REFERENCES: usize = 200;
+const MAX_REFERENCE_BYTES: usize = 2_000;
 
 pub const WSDL: &str = "http://schemas.xmlsoap.org/wsdl/";
 pub const WSDL2: &str = "http://www.w3.org/ns/wsdl";
@@ -38,7 +41,7 @@ pub enum DescriptionError {
     /// Files the description refers to and nobody can give.
     #[error("the description refers to files that are not there: {}", .0.join(", "))]
     Missing(Vec<String>),
-    #[error("the description has more than {MAX_FILES} files or more than 8 MB")]
+    #[error("the description has more than {MAX_FILES} files, more than 8 MB or too much in them")]
     TooLarge,
     #[error("the description has no operation that can be called with SOAP over HTTP")]
     NoSoap,
@@ -155,13 +158,18 @@ impl Files {
         }
     }
 
+    fn is_missing(&self, name: &str) -> bool {
+        self.missing.iter().any(|missing| missing == name)
+    }
+
     fn check_start(&self) -> Result<(), DescriptionError> {
         start_of(&self.list).map(|_| ())
     }
 
     fn check_size(&self) -> Result<(), DescriptionError> {
         let bytes: usize = self.list.iter().map(|file| file.text.len()).sum();
-        if self.list.len() + self.wanted.len() > MAX_FILES || bytes > MAX_TOTAL_BYTES {
+        let files = self.list.len() + self.wanted.len() + self.missing.len();
+        if files > MAX_FILES || bytes > MAX_TOTAL_BYTES {
             return Err(DescriptionError::TooLarge);
         }
         Ok(())
@@ -171,7 +179,14 @@ impl Files {
         let file = &self.list[index];
         let document = parse(file)?;
         let mut found = Vec::new();
-        for reference in references(document.root_element()) {
+        let mut seen = HashSet::new();
+        let references = references(document.root_element());
+        let references: Vec<_> = references.filter(|place| seen.insert(*place)).collect();
+        let long = |place: &&str| place.len() > MAX_REFERENCE_BYTES;
+        if references.len() > MAX_REFERENCES || references.iter().any(long) {
+            return Err(DescriptionError::TooLarge);
+        }
+        for reference in references {
             if find(&self.list, &file.location, reference).is_some() {
                 continue;
             }
@@ -182,8 +197,9 @@ impl Files {
         }
         for reference in found {
             match reference {
-                Ok(url) if self.wanted.contains(&url) => {}
+                Ok(url) if self.wanted.contains(&url) || self.is_missing(url.as_str()) => {}
                 Ok(url) => self.wanted.push_back(url),
+                Err(name) if self.is_missing(&name) => {}
                 Err(name) => self.missing.push(name),
             }
         }

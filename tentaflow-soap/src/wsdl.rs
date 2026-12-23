@@ -5,13 +5,15 @@
 //! only named in `skipped`, the rest of the service stays usable.
 
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 use roxmltree::Node;
 
 use crate::files::{find, parse, reference, DescriptionError, File, WSDL, XSD};
 use crate::message::Version;
-use crate::policy::Needs;
-use crate::schema::{qname, words, Builder, Element, Index, QName, Types};
+use crate::policy::{Needs, Policies};
+use crate::schema::{qname, weight, words, Builder, Element, Index, QName, Types};
+use crate::work::Work;
 
 type Xml<'a> = Node<'a, 'a>;
 type Name<'a> = (Option<&'a str>, &'a str);
@@ -23,6 +25,14 @@ const HTTP: &[&str] = &[
     "http://schemas.xmlsoap.org/soap/http",
     "http://www.w3.org/2003/05/soap/bindings/HTTP/",
 ];
+/// What a whole description may cost to read. The ones of Microsoft Exchange
+/// and eBay, among the largest in use, cost less than a third of it.
+const MAX_WORK: usize = 300_000;
+const MAX_PORTS: usize = 100;
+/// In all ports together.
+const MAX_OPERATIONS: usize = 5_000;
+/// Headers of a message and kinds of faults of an operation.
+const MAX_PARTS: usize = 100;
 const ACTION: &[&str] = &[
     "http://www.w3.org/2007/05/addressing/metadata",
     "http://www.w3.org/2006/05/addressing/wsdl",
@@ -76,8 +86,10 @@ impl Description {
     pub fn read(files: &[File]) -> Result<Description, DescriptionError> {
         let documents: Vec<_> = files.iter().map(parse).collect::<Result<_, _>>()?;
         let roots: Vec<Xml<'_>> = documents.iter().map(|doc| doc.root_element()).collect();
+        let work = Rc::new(Work::new(MAX_WORK));
         let mut parts = Parts {
             files,
+            work: work.clone(),
             roots: &roots,
             seen: HashSet::new(),
             seen_schemas: HashSet::new(),
@@ -94,31 +106,40 @@ impl Description {
         } = parts;
         let mut reader = Reader {
             definitions,
-            builder: Builder::new(index),
+            builder: Builder::new(index, work.clone()),
+            policies: Policies::new(&roots),
+            work,
+            operations: 0,
         };
+        let ports: Vec<_> = services
+            .into_iter()
+            .flat_map(|service| children(service, "port").map(move |port| (service, port)))
+            .collect();
+        if ports.len() > MAX_PORTS {
+            return Err(DescriptionError::TooLarge);
+        }
         let mut endpoints = Vec::new();
-        for service in services {
-            for port in children(service, "port") {
-                endpoints.extend(reader.endpoint(service, port));
-            }
+        for (service, port) in ports {
+            endpoints.extend(reader.endpoint(service, port)?);
         }
         endpoints.retain(|endpoint| !endpoint.operations.is_empty());
+        let types = reader.builder.finish()?;
         if endpoints.is_empty() {
             return Err(DescriptionError::NoSoap);
         }
-        Ok(Description {
-            endpoints,
-            types: reader.builder.finish()?,
-        })
+        Ok(Description { endpoints, types })
     }
 
-    /// The endpoint of a name, or the first one that asks for nothing unknown.
+    /// The endpoint of a name, or the one that asks for the least: nothing
+    /// unknown and, if there is a choice, no signature and no encryption.
     pub fn endpoint(&self, port: &str) -> Option<&Endpoint> {
         if !port.is_empty() {
             return self.endpoints.iter().find(|endpoint| endpoint.port == port);
         }
-        let known = |endpoint: &&Endpoint| endpoint.needs.other.is_empty();
-        self.endpoints.iter().find(known).or(self.endpoints.first())
+        self.endpoints.iter().min_by_key(|endpoint| {
+            let needs = &endpoint.needs;
+            (!needs.other.is_empty(), needs.protection())
+        })
     }
 }
 
@@ -133,6 +154,7 @@ impl Endpoint {
 /// Everything the files declare, under its name.
 struct Parts<'a> {
     files: &'a [File],
+    work: Rc<Work>,
     roots: &'a [Xml<'a>],
     seen: HashSet<usize>,
     /// Schemas already read, each with the namespace it was read for.
@@ -144,6 +166,13 @@ struct Parts<'a> {
 }
 
 impl<'a> Parts<'a> {
+    /// Counts reading everything directly inside `node` under the names of
+    /// `target`.
+    fn enter(&self, node: Xml<'a>, target: Option<&'a str>) -> bool {
+        let each = 1 + weight((target, ""));
+        self.work.spend(1 + node.children().count() * each)
+    }
+
     fn definitions(&mut self, file: usize) {
         let mut waiting = vec![file];
         while let Some(file) = waiting.pop() {
@@ -156,6 +185,9 @@ impl<'a> Parts<'a> {
                 continue;
             }
             let target = root.attribute("targetNamespace");
+            if !self.enter(root, target) {
+                return;
+            }
             for node in root
                 .children()
                 .filter(|node| node.tag_name().namespace() == Some(WSDL))
@@ -193,17 +225,25 @@ impl<'a> Parts<'a> {
             if is_whole_file && !self.seen_schemas.insert((file, target)) {
                 continue;
             }
+            // One file may be used by any number of schemas.
+            if !self.enter(schema, target) {
+                return;
+            }
             self.index.add(schema, target);
+            let mut used = HashSet::new();
             for node in schema
                 .children()
                 .filter(|node| node.tag_name().namespace() == Some(XSD))
             {
+                let imported = node.tag_name().name() == "import";
+                if !used.insert((imported, reference(node))) {
+                    continue;
+                }
                 let Some(other) = self.other(file, node) else {
                     continue;
                 };
                 let root = self.roots[other];
                 let own = root.attribute("targetNamespace");
-                let imported = node.tag_name().name() == "import";
                 waiting.push((other, root, if imported { own } else { own.or(target) }));
             }
         }
@@ -216,67 +256,129 @@ struct Skipped;
 struct Reader<'a> {
     definitions: HashMap<(&'a str, Name<'a>), Xml<'a>>,
     builder: Builder<'a>,
+    policies: Policies<'a>,
+    work: Rc<Work>,
+    /// Read so far, in every endpoint.
+    operations: usize,
 }
 
 impl<'a> Reader<'a> {
     /// What an attribute such as `binding="tns:UslugaSoap"` names.
     fn named(&self, node: Xml<'a>, kind: &'static str) -> Option<Xml<'a>> {
         let attribute = if kind == "portType" { "type" } else { kind };
-        let name = qname(node, node.attribute(attribute)?)?;
+        let name = self.refers(node, attribute)?;
         self.definitions.get(&(kind, name)).copied()
     }
 
-    fn endpoint(&mut self, service: Xml<'a>, port: Xml<'a>) -> Option<Endpoint> {
-        let binding = self.named(port, "binding")?;
+    /// The name in an attribute, to be looked up.
+    fn refers(&self, node: Xml<'a>, attribute: &str) -> Option<Name<'a>> {
+        let name = qname(node, node.attribute(attribute)?)?;
+        self.work.spend(weight(name)).then_some(name)
+    }
+
+    /// A copy of something the description says, which counts like everything
+    /// else: many operations may share one long text.
+    fn copy(&self, text: &str) -> String {
+        match self.work.copy(text) {
+            true => text.to_string(),
+            false => String::new(),
+        }
+    }
+
+    fn doc(&self, node: Xml<'a>) -> String {
+        let Some(doc) = child(node, "documentation") else {
+            return String::new();
+        };
+        match self.work.spend(1 + doc.range().len() / 64) {
+            true => words(doc),
+            false => String::new(),
+        }
+    }
+
+    /// The version of a SOAP binding over HTTP, its element and its interface.
+    fn soap(&self, binding: Xml<'a>) -> Option<(Version, Xml<'a>, Xml<'a>)> {
         let (version, soap) = [(Version::Soap11, BINDING_11), (Version::Soap12, BINDING_12)]
             .into_iter()
             .find_map(|(version, ns)| Some((version, element(binding, ns, "binding")?)))?;
-        if !HTTP.contains(&soap.attribute("transport").unwrap_or(HTTP[0])) {
-            return None;
-        }
-        let interface = self.named(binding, "portType")?;
+        let is_http = HTTP.contains(&soap.attribute("transport").unwrap_or(HTTP[0]));
+        is_http.then_some((version, soap, self.named(binding, "portType")?))
+    }
+
+    /// `None` for a port that is no SOAP over HTTP.
+    fn endpoint(
+        &mut self,
+        service: Xml<'a>,
+        port: Xml<'a>,
+    ) -> Result<Option<Endpoint>, DescriptionError> {
+        let Some(binding) = self.named(port, "binding") else {
+            return Ok(None);
+        };
+        let Some((version, soap, interface)) = self.soap(binding) else {
+            return Ok(None);
+        };
         let ns = soap.tag_name().namespace().unwrap_or_default();
         let address = element(port, ns, "address").and_then(|node| node.attribute("location"));
         let bound: Vec<_> = children(binding, "operation").collect();
+        self.operations += bound.len();
+        if self.operations > MAX_OPERATIONS {
+            return Err(DescriptionError::TooLarge);
+        }
         let messages = bound.iter().flat_map(|operation| operation.children());
         let policies = [port, binding]
             .into_iter()
             .chain(bound.iter().copied())
             .chain(messages);
         let mut endpoint = Endpoint {
-            service: name_of(service),
-            port: name_of(port),
-            doc: Some(doc(service))
+            service: self.copy(name_of(service)),
+            port: self.copy(name_of(port)),
+            doc: Some(self.doc(service))
                 .filter(|doc| !doc.is_empty())
-                .unwrap_or_else(|| doc(interface)),
-            address: address.unwrap_or_default().trim().to_string(),
+                .unwrap_or_else(|| self.doc(interface)),
+            address: self.copy(address.unwrap_or_default().trim()),
             version,
-            needs: Needs::of(policies),
+            needs: self.policies.needs(policies),
             operations: Vec::new(),
             skipped: Vec::new(),
         };
         let style = soap.attribute("style").unwrap_or("document");
-        for operation in bound {
+        let mut declared = HashMap::new();
+        if !self.work.spend(interface.children().count()) {
+            return Err(DescriptionError::TooLarge);
+        }
+        for operation in children(interface, "operation") {
             let name = name_of(operation);
-            let known = endpoint.operation(&name).is_some();
-            match self.operation(interface, operation, ns, style) {
-                Ok(operation) if !known => endpoint.operations.push(operation),
-                _ => endpoint.skipped.push(name),
+            if !self.work.spend(weight((None, name))) {
+                return Err(DescriptionError::TooLarge);
+            }
+            declared.entry(name).or_insert(operation);
+        }
+        for operation in bound {
+            // An operation is known by its name, so a second one of that name
+            // has nothing left to be declared by.
+            let name = name_of(operation);
+            let declared = declared.remove(name).ok_or(Skipped);
+            let read = declared
+                .and_then(|declared| self.operation(interface, declared, operation, ns, style));
+            if self.work.is_spent() {
+                return Err(DescriptionError::TooLarge);
+            }
+            match read {
+                Ok(operation) => endpoint.operations.push(operation),
+                Err(Skipped) => endpoint.skipped.push(self.copy(name)),
             }
         }
-        Some(endpoint)
+        Ok(Some(endpoint))
     }
 
     fn operation(
         &mut self,
         interface: Xml<'a>,
+        declared: Xml<'a>,
         bound: Xml<'a>,
         ns: &str,
         style: &'a str,
     ) -> Result<Operation, Skipped> {
         let name = name_of(bound);
-        let declared = children(interface, "operation").find(|node| name_of(*node) == name);
-        let declared = declared.ok_or(Skipped)?;
         let soap = element(bound, ns, "operation");
         let style = soap
             .and_then(|soap| soap.attribute("style"))
@@ -291,7 +393,8 @@ impl<'a> Reader<'a> {
             return Err(Skipped);
         }
         let mut faults: Vec<Element> = Vec::new();
-        for fault in children(declared, "fault") {
+        // The rest is read all the same, only without its types.
+        for fault in children(declared, "fault").take(MAX_PARTS) {
             let element = self.parts(fault).and_then(|parts| match parts.as_slice() {
                 [part] => self.global(*part),
                 _ => Err(Skipped),
@@ -303,31 +406,32 @@ impl<'a> Reader<'a> {
             }
         }
         Ok(Operation {
-            doc: doc(declared),
-            soap_action: soap_action.to_string(),
-            action: action(interface, declared, input, output.is_some(), soap_action),
-            input: self.message(input, child(bound, "input"), ns, style, name.clone())?,
+            doc: self.doc(declared),
+            soap_action: self.copy(soap_action),
+            action: self.action(interface, declared, input, output.is_some(), soap_action),
+            input: self.message(input, child(bound, "input"), ns, style, name)?,
             output: match output {
                 Some(output) => {
                     let wrapper = format!("{name}Response");
-                    Some(self.message(output, child(bound, "output"), ns, style, wrapper)?)
+                    Some(self.message(output, child(bound, "output"), ns, style, &wrapper)?)
                 }
                 None => None,
             },
             faults,
-            name,
+            name: self.copy(name),
         })
     }
 
     fn parts(&self, node: Xml<'a>) -> Result<Vec<Xml<'a>>, Skipped> {
         let message = self.named(node, "message").ok_or(Skipped)?;
+        let units = 1 + message.children().count();
+        self.work.spend(units).then_some(()).ok_or(Skipped)?;
         Ok(children(message, "part").collect())
     }
 
     fn global(&mut self, part: Xml<'a>) -> Result<Element, Skipped> {
-        let name = part.attribute("element").and_then(|name| qname(part, name));
-        name.and_then(|name| self.builder.global_element(name))
-            .ok_or(Skipped)
+        let name = self.refers(part, "element").ok_or(Skipped)?;
+        self.builder.global_element(name).ok_or(Skipped)
     }
 
     fn message(
@@ -336,7 +440,7 @@ impl<'a> Reader<'a> {
         bound: Option<Xml<'a>>,
         ns: &str,
         style: &str,
-        wrapper: String,
+        wrapper: &str,
     ) -> Result<Message, Skipped> {
         let bound = bound.ok_or(Skipped)?;
         // Without a body of its own the message has parts next to the envelope.
@@ -346,13 +450,18 @@ impl<'a> Reader<'a> {
         }
         let mut parts = self.parts(declared)?;
         if let Some(chosen) = body.attribute("parts") {
-            parts.retain(|part| chosen.split_whitespace().any(|name| name == name_of(*part)));
+            self.work.copy(chosen).then_some(()).ok_or(Skipped)?;
+            let chosen: HashSet<_> = chosen.split_whitespace().collect();
+            parts.retain(|part| chosen.contains(name_of(*part)));
         }
         let mut headers = Vec::new();
         for header in bound
             .children()
             .filter(|node| node.has_tag_name((ns, "header")))
         {
+            if headers.len() == MAX_PARTS {
+                return Err(Skipped);
+            }
             let name = header.attribute("part").unwrap_or_default();
             let part = self
                 .parts(header)?
@@ -363,15 +472,21 @@ impl<'a> Reader<'a> {
             headers.push(self.global(part)?);
         }
         let body = if style == "rpc" {
-            let mut parameters = Vec::new();
+            let mut parameters: Vec<Element> = Vec::new();
+            let mut names = HashSet::new();
             for part in parts {
-                let ty = part.attribute("type").and_then(|name| qname(part, name));
-                let ty = self.builder.named(ty.ok_or(Skipped)?);
-                let mut parameter = Element::once(QName::new("", &name_of(part)), ty);
-                parameter.doc = doc(part);
+                if !names.insert(name_of(part)) {
+                    return Err(Skipped);
+                }
+                let ty = self.refers(part, "type").ok_or(Skipped)?;
+                let ty = self.builder.named(ty);
+                let name = QName::declared("", name_of(part)).ok_or(Skipped)?;
+                let mut parameter = Element::once(name, ty);
+                parameter.doc = self.doc(part);
                 parameters.push(parameter);
             }
-            let name = QName::new(body.attribute("namespace").unwrap_or_default(), &wrapper);
+            let ns = body.attribute("namespace").unwrap_or_default();
+            let name = QName::declared(ns, wrapper).ok_or(Skipped)?;
             Some(self.builder.wrapper(name, parameters))
         } else {
             match parts.as_slice() {
@@ -382,43 +497,41 @@ impl<'a> Reader<'a> {
         };
         Ok(Message { body, headers })
     }
-}
 
-/// The action WS-Addressing sends: named in the description, the same as the
-/// SOAP action, or put together from the names.
-fn action(
-    interface: Xml<'_>,
-    operation: Xml<'_>,
-    input: Xml<'_>,
-    answered: bool,
-    soap_action: &str,
-) -> String {
-    let named = ACTION
-        .iter()
-        .find_map(|ns| input.attribute((*ns, "Action")));
-    if let Some(action) = named
-        .or(Some(soap_action))
-        .filter(|action| !action.is_empty())
-    {
-        return action.to_string();
+    /// The action WS-Addressing sends: named in the description, the same as
+    /// the SOAP action, or put together from the names.
+    fn action(
+        &self,
+        interface: Xml<'a>,
+        operation: Xml<'a>,
+        input: Xml<'a>,
+        answered: bool,
+        soap_action: &str,
+    ) -> String {
+        let named = ACTION
+            .iter()
+            .find_map(|ns| input.attribute((*ns, "Action")));
+        if let Some(action) = named
+            .or(Some(soap_action))
+            .filter(|action| !action.is_empty())
+        {
+            return self.copy(action);
+        }
+        let root = interface.document().root_element();
+        let target = root.attribute("targetNamespace").unwrap_or_default();
+        let between = if target.starts_with("urn:") { ":" } else { "/" };
+        let (input, end) = match input.attribute("name") {
+            Some(name) => (name, ""),
+            None => (name_of(operation), if answered { "Request" } else { "" }),
+        };
+        let target = target.strip_suffix(between).unwrap_or(target);
+        let parts = [target, between, name_of(interface), between, input, end];
+        parts.iter().map(|part| self.copy(part)).collect()
     }
-    let root = interface.document().root_element();
-    let target = root.attribute("targetNamespace").unwrap_or_default();
-    let between = if target.starts_with("urn:") { ":" } else { "/" };
-    let input = match input.attribute("name") {
-        Some(name) => name.to_string(),
-        None => format!(
-            "{}{}",
-            name_of(operation),
-            if answered { "Request" } else { "" }
-        ),
-    };
-    let target = target.strip_suffix(between).unwrap_or(target);
-    [target, &name_of(interface), &input].join(between)
 }
 
-fn name_of(node: Xml<'_>) -> String {
-    node.attribute("name").unwrap_or_default().to_string()
+fn name_of<'a>(node: Xml<'a>) -> &'a str {
+    node.attribute("name").unwrap_or_default()
 }
 
 fn children<'a>(node: Xml<'a>, name: &'static str) -> impl Iterator<Item = Xml<'a>> {
@@ -432,8 +545,4 @@ fn child<'a>(node: Xml<'a>, name: &'static str) -> Option<Xml<'a>> {
 
 fn element<'a>(node: Xml<'a>, ns: &str, name: &str) -> Option<Xml<'a>> {
     node.children().find(|child| child.has_tag_name((ns, name)))
-}
-
-fn doc(node: Xml<'_>) -> String {
-    child(node, "documentation").map_or(String::new(), words)
 }

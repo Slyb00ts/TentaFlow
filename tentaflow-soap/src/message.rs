@@ -9,7 +9,7 @@ use crate::addressing;
 use crate::read::{self, ReadError, MESSAGE};
 use crate::schema::{Element as Declared, Types};
 use crate::security::{self, Credentials, SecurityError, WSSE};
-use crate::value::{self, text, unknown, Field, ValueError};
+use crate::value::{self, text, Field, Reading, ValueError};
 use crate::wsdl::{Endpoint, Message, Operation};
 use crate::xml::Element;
 
@@ -17,6 +17,8 @@ pub const SOAP_11: &str = "http://schemas.xmlsoap.org/soap/envelope/";
 pub const SOAP_12: &str = "http://www.w3.org/2003/05/soap-envelope";
 /// Key of the header parts of a message next to the fields of its body.
 pub const HEADERS: &str = "_headers";
+/// Parts in the header of an answer.
+const MAX_HEADERS: usize = 200;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Version {
@@ -306,18 +308,15 @@ pub fn reply(
     if !ours {
         return Err(ReplyError::NotOurs);
     }
+    let reading = Reading::new(types);
     let first = body.children().find(Node::is_element);
     if let Some(fault) = first.filter(|node| node.has_tag_name((ns, "Fault"))) {
-        return Ok(Reply::Fault(read_fault(
-            types,
-            &operation.faults,
-            fault,
-            ns,
-        )));
+        let fault = read_fault(&reading, &operation.faults, fault, ns)?;
+        return Ok(Reply::Fault(fault));
     }
     let mut answer = match (output.and_then(|output| output.body.as_ref()), first) {
         (Some(expected), Some(found)) if found.tag_name().name() == expected.name.local => {
-            value::read(types, expected, found)
+            reading.message(expected, found)?
         }
         (Some(expected), found) => {
             return Err(ReplyError::Other {
@@ -326,12 +325,15 @@ pub fn reply(
             });
         }
         // A service that promised nothing and answers later all the same.
-        (None, found) => {
-            let named = |found: Node<'_, '_>| (found.tag_name().name().to_string(), unknown(found));
-            Value::Object(found.map(named).into_iter().collect())
+        (None, Some(found)) => {
+            let name = found.tag_name().name().to_string();
+            Value::Object(Map::from_iter([(name, reading.unknown(found)?)]))
         }
+        (None, None) => Value::Object(Map::new()),
     };
-    let headers = header.map_or(Map::new(), |header| read_headers(types, declared, header));
+    let headers = header.map_or(Ok(Map::new()), |header| {
+        read_headers(&reading, declared, header)
+    })?;
     if let (Value::Object(answer), false) = (&mut answer, headers.is_empty()) {
         answer.insert(HEADERS.to_string(), Value::Object(headers));
     }
@@ -353,7 +355,10 @@ fn check_headers(
     declared: &[Declared],
     now: DateTime<Utc>,
 ) -> Result<(), ReplyError> {
-    for part in header.children().filter(Node::is_element) {
+    for (index, part) in header.children().filter(Node::is_element).enumerate() {
+        if index == MAX_HEADERS {
+            return Err(ReadError::TooLarge.into());
+        }
         let must = matches!(
             part.attribute((ns, "mustUnderstand")).map(str::trim),
             Some("1" | "true")
@@ -371,18 +376,27 @@ fn check_headers(
     Ok(())
 }
 
-fn read_headers(types: &Types, declared: &[Declared], header: Node<'_, '_>) -> Map<String, Value> {
+fn read_headers(
+    reading: &Reading<'_>,
+    declared: &[Declared],
+    header: Node<'_, '_>,
+) -> Result<Map<String, Value>, ReadError> {
     let mut out = Map::new();
     for part in header.children().filter(Node::is_element) {
         let name = part.tag_name().name();
         if let Some(known) = declared.iter().find(|known| known.name.local == name) {
-            out.insert(name.to_string(), value::read_named(types, known, part));
+            out.insert(name.to_string(), reading.named(known, part)?);
         }
     }
-    out
+    Ok(out)
 }
 
-fn read_fault(types: &Types, declared: &[Declared], fault: Node<'_, '_>, ns: &str) -> Fault {
+fn read_fault(
+    reading: &Reading<'_>,
+    declared: &[Declared],
+    fault: Node<'_, '_>,
+    ns: &str,
+) -> Result<Fault, ReadError> {
     // SOAP 1.1 leaves these names without a namespace.
     let inside = |node: Node<'_, '_>, name: &str| {
         let mut found = node
@@ -439,12 +453,12 @@ fn read_fault(types: &Types, declared: &[Declared], fault: Node<'_, '_>, ns: &st
     {
         let name = part.tag_name().name();
         let value = match declared.iter().find(|known| known.name.local == name) {
-            Some(known) => value::read_named(types, known, part),
-            None => unknown(part),
+            Some(known) => reading.named(known, part)?,
+            None => reading.unknown(part)?,
         };
         parts.insert(name.to_string(), value);
     }
-    Fault {
+    Ok(Fault {
         code,
         about_request,
         reason,
@@ -452,5 +466,5 @@ fn read_fault(types: &Types, declared: &[Declared], fault: Node<'_, '_>, ns: &st
             (true, Some(detail)) if !words(detail).is_empty() => Value::String(words(detail)),
             _ => Value::Object(parts),
         },
-    }
+    })
 }
