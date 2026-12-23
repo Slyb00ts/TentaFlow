@@ -5076,6 +5076,7 @@
   },
   "addon_wire_rev": {
     "missing": "Dieses Add-on nennt seine Datenformat-Version nicht, dieser Server verlangt Version {expected}. Bauen Sie es mit dem SDK derselben TentaFlow-Version neu oder bitten Sie den Autor um ein neueres Paket.",
+    "duplicate": "Dieses Add-on nennt seine Datenformat-Version zweimal. Das SDK schreibt sie selbst: Entfernen Sie den eigenen Eintrag „tentaflow.wire_rev“ aus dem Code des Add-ons und bauen Sie das Paket neu.",
     "mismatch": "Dieses Add-on wurde für eine andere TentaFlow-Version gebaut: Es verwendet das Datenformat {found}, dieser Server verlangt {expected}. Bauen Sie es mit dem SDK der Version dieses Servers neu oder bitten Sie den Autor um ein passendes Paket.",
     "client_code": "Dieses Paket enthält Code, der im Browser läuft. Aus einer ZIP-Datei lassen sich nur Add-ons ohne solchen Code installieren. Entfernen Sie den Abschnitt [client] und die Funktionen #[client] und #[server] und bauen Sie das Paket neu."
   },

@@ -28,6 +28,7 @@ for (const lang of ['pl', 'en', 'de', 'es', 'fr']) {
       packageRefusalText('addon_wire_rev_refused:1:3: addon speaks 1'),
       words.mismatch.replace('{found}', '1').replace('{expected}', '3'),
     );
+    assert.equal(packageRefusalText('addon_wire_rev_refused:duplicate:3: addon names it twice'), words.duplicate);
     assert.equal(packageRefusalText('client_code_bundled_only: client.wasm'), words.client_code);
     assert.equal(packageRefusalText('disk full'), null);
   });

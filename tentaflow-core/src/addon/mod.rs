@@ -1409,6 +1409,14 @@ impl std::fmt::Display for AddonWireRevRefused {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let expected = tentaflow_sdk_spec::ADDON_WIRE_REV;
         match self.found {
+            None if self.detail.as_deref() == Some(tentaflow_addon_wasm_check::DUPLICATE_REV) => {
+                return write!(
+                    f,
+                    "addon_wire_rev_refused:duplicate:{expected}: addon '{}' names its addon wire \
+                     revision more than once",
+                    self.addon_id
+                )
+            }
             None => write!(
                 f,
                 "addon_wire_rev_refused:missing:{expected}: addon '{}' has no valid tentaflow.wire_rev section",
