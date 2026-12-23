@@ -8015,7 +8015,7 @@
       "profile_meta": "{rows} filas · {columns} columnas · {format} · {scanned} filas analizadas",
       "profile_truncated": "(muestra truncada)",
       "profile_empty": "No hay columnas en el perfil",
-      "profile_empty_message": "El archivo no contiene columnas reconocibles.",
+      "profile_empty_message": "Las columnas solo se describen para archivos CSV y Excel.",
       "col_column": "Columna",
       "col_unique": "Únicos",
       "col_missing": "% ausentes",

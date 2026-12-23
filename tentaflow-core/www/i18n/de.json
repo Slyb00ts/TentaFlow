@@ -8015,7 +8015,7 @@
       "profile_meta": "{rows} Zeilen · {columns} Spalten · {format} · {scanned} Zeilen gescannt",
       "profile_truncated": "(Stichprobe gekürzt)",
       "profile_empty": "Keine Spalten im Profil",
-      "profile_empty_message": "Die Datei enthält keine erkennbaren Spalten.",
+      "profile_empty_message": "Spalten werden nur für CSV- und Excel-Dateien beschrieben.",
       "col_column": "Spalte",
       "col_unique": "Eindeutig",
       "col_missing": "% fehlend",

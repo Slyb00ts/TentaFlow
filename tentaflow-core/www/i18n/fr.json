@@ -8015,7 +8015,7 @@
       "profile_meta": "{rows} lignes · {columns} colonnes · {format} · {scanned} lignes analysées",
       "profile_truncated": "(échantillon tronqué)",
       "profile_empty": "Aucune colonne dans le profil",
-      "profile_empty_message": "Le fichier ne contient aucune colonne reconnaissable.",
+      "profile_empty_message": "Les colonnes ne sont décrites que pour les fichiers CSV et Excel.",
       "col_column": "Colonne",
       "col_unique": "Uniques",
       "col_missing": "% manquants",

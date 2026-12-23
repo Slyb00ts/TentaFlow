@@ -8110,7 +8110,7 @@
       "profile_meta": "wiersze: {rows} · kolumny: {columns} · {format} · przeskanowane wiersze: {scanned}",
       "profile_truncated": "(próbka obcięta)",
       "profile_empty": "Brak kolumn w profilu",
-      "profile_empty_message": "Plik nie zawiera rozpoznawalnych kolumn.",
+      "profile_empty_message": "Kolumny opisujemy tylko dla plików CSV i Excel.",
       "col_column": "Kolumna",
       "col_unique": "Unikalne",
       "col_missing": "% braków",

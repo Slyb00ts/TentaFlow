@@ -8048,7 +8048,7 @@
       "profile_meta": "{rows} rows · {columns} columns · {format} · {scanned} rows scanned",
       "profile_truncated": "(sample truncated)",
       "profile_empty": "No columns in the profile",
-      "profile_empty_message": "The file contains no recognisable columns.",
+      "profile_empty_message": "Columns are described only for CSV and Excel files.",
       "col_column": "Column",
       "col_unique": "Unique",
       "col_missing": "% missing",
