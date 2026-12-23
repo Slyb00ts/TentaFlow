@@ -3,13 +3,20 @@
 import { T } from '/js/modules/s3/format.js';
 import { fieldLabel, standardLabel } from '/js/modules/s3/describe-model.js';
 import { decide, mergeMap } from '/js/modules/s3/merge.js';
-import { btn, cancelBtn, check, choicesIn, common, esc, field, hint, input, mark, meetingBox, openWindow, resultHtml, select } from '/js/modules/s3/ui.js';
+import { btn, cancelBtn, check, choicesIn, common, disclosure, esc, field, hint, input, mark, meetingBox, mono, openWindow, resultHtml, select, vrow, vrows } from '/js/modules/s3/ui.js';
 
 const FIELDS_MAX = 50;
 const HOLDS = ['text', 'list', 'number', 'date'];
 const isName = (s) => /^[a-z0-9_-]{1,64}$/.test(s);
 /** "Numer próbki" as a header can hold it: `numer-probki`. */
 export const nameFrom = (label) => label.toLowerCase().replace(/ł/g, 'l').normalize('NFD').replace(/\p{M}/gu, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 64);
+/** The name a new field gets: `platform-2` where `platform` is taken. */
+export function freeName(label, taken) {
+  const wanted = nameFrom(label) || 'field';
+  let name = wanted;
+  for (let n = 2; taken.includes(name); n += 1) name = `${wanted.slice(0, 60)}-${n}`;
+  return name;
+}
 const plain = ({ name, label, holds, options }) => ({ name, label: label || null, holds, options: holds === 'list' ? options : [] });
 const listed = (fields) => new Map(fields.map((f) => [f.name, JSON.stringify(plain(f))]));
 /** "Platforma (lista: NovaSeq X, NextSeq)" */
@@ -28,18 +35,23 @@ export function openFields({ subtitle, fields, everywhere, save, kept }) {
   let rows = fields.map((f) => ({ ...f, label: fieldLabel(f) }));
   const at = (w, i, what) => w.$(`[data-field="${i}"] [data-role="${what}"]`);
 
-  const rowHtml = (r, i) => `<div class="s3p-field" data-field="${i}">
-    <div class="s3p-pair">${input('label', T('fields.label'), r.label, { maxlength: 100 })}${select('holds', T('fields.holds'), HOLDS.map((h) => [h, T(`fields.${h}`)]), r.holds)}${btn('', { act: 'drop', icon: 'trash', variant: 'ghost', aria: T('fields.drop_what', { name: r.label || r.name }), title: T('fields.drop') })}</div>
-    <div data-role="options-field"${r.holds === 'list' ? '' : ' hidden'}>${field(T('fields.options'), '<tf-tag-input data-role="options"></tf-tag-input>', T('fields.options_hint'))}</div>
-    ${r.made ? input('name', T('fields.name'), r.name, { mono: true, maxlength: 64, hint: T('fields.name_hint') }) : hint(T('fields.header', { header: `x-amz-meta-${r.name}` }))}</div>`;
+  const rowHtml = (r, i) => `<div class="stack" data-field="${i}">
+    <div class="s3p-pair">${input('label', i ? '' : T('fields.label'), r.label, { aria: T('fields.label'), maxlength: 100 })}${select('holds', i ? '' : T('fields.holds'), HOLDS.map((h) => [h, T(`fields.${h}`)]), r.holds, { aria: T('fields.holds') })}${btn('', { act: 'drop', icon: 'trash', variant: 'ghost', aria: T('fields.drop_what', { name: r.label || r.name }), title: T('fields.drop') })}</div>
+    <div data-role="options-field"${r.holds === 'list' ? '' : ' hidden'}>${field(T('fields.options'), '<tf-tag-input data-role="options"></tf-tag-input>', T('fields.options_hint'))}</div></div>`;
+  const headerHtml = (r, i) => vrow(r.label || T('fields.new'), r.made
+    ? `<div data-header="${i}">${input('name', '', r.name, { mono: true, maxlength: 64, aria: T('fields.header_of', { name: r.label || T('fields.new') }), hint: T('fields.name_hint') })}</div>`
+    : mono(`x-amz-meta-${r.name}`));
+  const drawHeaders = (w) => { w.role('headers').innerHTML = vrows(...rows.map(headerHtml)); };
+  const nameInput = (w, i) => w.$(`[data-header="${i}"] [data-role="name"]`);
   function draw(w) {
     w.role('rows').innerHTML = rows.map(rowHtml).join('');
     rows.forEach((r, i) => { at(w, i, 'options').tags = r.options; });
+    drawHeaders(w);
     w.role('add').toggleAttribute('disabled', rows.length >= FIELDS_MAX);
   }
   /** Takes over what the fields of the window hold. */
   function read(w) {
-    rows = rows.map((r, i) => ({ ...r, label: at(w, i, 'label').value.trim(), holds: at(w, i, 'holds').value, options: at(w, i, 'options').tags, name: r.made ? at(w, i, 'name').value.trim() : r.name }));
+    rows = rows.map((r, i) => ({ ...r, label: at(w, i, 'label').value.trim(), holds: at(w, i, 'holds').value, options: at(w, i, 'options').tags, name: r.made ? nameInput(w, i).value.trim() : r.name }));
     return rows;
   }
   /** The usual words are left to the language of whoever reads them. */
@@ -48,10 +60,15 @@ export function openFields({ subtitle, fields, everywhere, save, kept }) {
 
   function problem(w) {
     let found = false;
+    const first = (what, i) => rows.findIndex((x) => x[what].toLowerCase() === rows[i][what].toLowerCase()) === i;
     rows.forEach((r, i) => {
-      const say = (what, message) => { mark(at(w, i, what), message); found ||= Boolean(message); };
-      say('label', r.label ? '' : T('fields.no_label'));
-      if (r.made) say('name', !isName(r.name) ? T('fields.wrong_name') : rows.findIndex((x) => x.name === r.name) !== i ? T('fields.twice') : '');
+      const say = (el, message) => { mark(el, message); found ||= Boolean(message); };
+      say(at(w, i, 'label'), !r.label ? T('fields.no_label') : first('label', i) ? '' : T('fields.twice'));
+      if (r.made) {
+        const wrong = !isName(r.name) ? T('fields.wrong_name') : first('name', i) ? '' : T('fields.twice');
+        say(nameInput(w, i), wrong);
+        if (wrong) w.role('programs').open = true;
+      }
       if (r.holds === 'list' && !r.options.length) found = T('fields.no_options', { name: r.label });
     });
     return found;
@@ -88,16 +105,21 @@ export function openFields({ subtitle, fields, everywhere, save, kept }) {
     title: T('fields.title'), subtitle, icon: 'edit', width: 640,
     body: `${hint(T('fields.what'))}<div class="stack" data-role="rows"></div>
       <div class="s3p-act"><tf-button size="sm" variant="ghost" icon="plus" data-act="add" data-role="add">${esc(T('fields.add'))}</tf-button></div>
-      ${everywhere ? check('everywhere', T('fields.everywhere')) : ''}${hint(T('fields.stay'))}`,
+      ${everywhere ? check('everywhere', T('fields.everywhere')) : ''}${hint(T('fields.stay'))}
+      ${disclosure(T('fields.programs'), `${hint(T('fields.headers'))}<div data-role="headers"></div>`, { role: 'programs' })}`,
     footer: cancelBtn() + btn(common('save'), { variant: 'primary', act: 'save', main: true }),
     wire(w) {
       draw(w);
       const edited = (e) => {
         const i = Number(e.target.closest('[data-field]').dataset.field);
+        const others = rows.filter((_, n) => n !== i).map((r) => r.name);
         // The header takes its name from the label until somebody writes another one.
-        const follows = rows[i].made && rows[i].name === nameFrom(rows[i].label);
+        const follows = rows[i].made && rows[i].name === freeName(rows[i].label, others);
         read(w);
-        if (follows && e.target.dataset.role === 'label') { rows[i].name = nameFrom(rows[i].label); at(w, i, 'name').value = rows[i].name; }
+        if (e.target.dataset.role === 'label') {
+          if (follows) rows[i].name = freeName(rows[i].label, others);
+          drawHeaders(w);
+        }
         at(w, i, 'options-field').hidden = rows[i].holds !== 'list';
         w.sync();
       };
@@ -108,7 +130,7 @@ export function openFields({ subtitle, fields, everywhere, save, kept }) {
     on: {
       add(w) {
         read(w);
-        rows = [...rows, { name: '', label: '', holds: 'text', options: [], made: true }];
+        rows = [...rows, { name: freeName('', rows.map((r) => r.name)), label: '', holds: 'text', options: [], made: true }];
         draw(w);
         [...w.el.querySelectorAll('[data-role="label"] input')].at(-1)?.focus();
       },

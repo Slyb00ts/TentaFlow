@@ -29,6 +29,7 @@ use super::meta::{
 use super::quota::{Counted, QuotaBook, QuotaHold};
 use super::security::{encrypts_by_default, BucketEncryption, PublicAccessBlock};
 use super::sse::{self, CustomerKey, Dek, ReadKey, SegmentSealer, SseMode, SseRecord};
+use super::transfer::{self, Checked, Outcome, Source, Transfer, TransferRules, Unsummed};
 use super::volume::{now_ms, random_hex, segment_name, Durability, Volume};
 use crate::error::{Error, Result};
 use crate::platform::{
@@ -52,7 +53,12 @@ const OUTBOX_ACTIONS: &[&str] = &[
     "s3.lifecycle.apply",
     "s3.volume.adopt.public_access_block",
     "s3.volume.adopt.policy_set_aside",
+    TRANSFER_REFUSED,
+    super::keeping::APPLIED,
 ];
+
+/// A file that did not arrive as its sender has it.
+pub const TRANSFER_REFUSED: &str = "s3.transfer.refused";
 
 #[derive(Debug, Clone)]
 pub struct EngineConfig {
@@ -99,6 +105,53 @@ pub struct ChecksumRequest {
     pub expected: Option<String>,
     /// Declared in `x-amz-trailer`: the value must arrive in the trailer.
     pub trailer: Option<TrailerFn>,
+}
+
+impl ChecksumRequest {
+    /// The checksum of data that is at hand, for a write of the host itself.
+    pub fn of(data: &[u8]) -> Self {
+        use sha2::Digest;
+        Self {
+            algorithm: Some(ChecksumAlgorithm::Sha256),
+            expected: Some(checksum::b64(&sha2::Sha256::digest(data))),
+            trailer: None,
+        }
+    }
+
+    /// The sender gives a value, now or after the data.
+    fn is_claimed(&self) -> bool {
+        self.expected.is_some() || self.trailer.is_some()
+    }
+
+    /// The SHA-256 (hex) when it is given before the data.
+    fn sha256(&self) -> Option<String> {
+        let value = self
+            .expected
+            .as_ref()
+            .filter(|_| self.algorithm == Some(ChecksumAlgorithm::Sha256))?;
+        checksum::unb64(value).map(hex::encode)
+    }
+}
+
+/// A file somebody sends, for the journal when it is refused.
+struct Sent {
+    key: String,
+    size: Option<u64>,
+    source_id: Option<String>,
+    actor: Option<String>,
+    part: Option<u32>,
+}
+
+impl Sent {
+    fn new(key: &str, size: Option<u64>, meta: Option<&ObjectMeta>, actor: Option<&str>) -> Self {
+        Self {
+            key: key.to_string(),
+            size,
+            source_id: meta.and_then(transfer::source_id).map(str::to_string),
+            actor: actor.map(str::to_string),
+            part: None,
+        }
+    }
 }
 
 /// Encryption a write asks for (plan §7.6).
@@ -350,6 +403,12 @@ pub struct Engine {
     trees: tokio::sync::Mutex<()>,
     /// One lock per upload with a Complete in flight, keyed `bucket_id/upload_id`.
     completing: CompletingMap,
+    /// Held once more by every body being received or sent: what reads files
+    /// on its own account ([`Engine::run_sums`]) steps back for them.
+    bodies: Arc<()>,
+    /// Buckets with files whose SHA-256 is to be computed now.
+    to_sum: Mutex<std::collections::BTreeSet<String>>,
+    summing: tokio::sync::Notify,
     /// Closed by `close`: no bucket database is opened again afterwards, so a
     /// request still in flight on a stopped instance cannot reopen one (and
     /// reset uploads another engine on the same volume is completing).
@@ -425,6 +484,9 @@ impl Engine {
             open_lock: tokio::sync::Mutex::new(()),
             trees: tokio::sync::Mutex::new(()),
             completing: Arc::new(Mutex::new(HashMap::new())),
+            bodies: Arc::default(),
+            to_sum: Mutex::default(),
+            summing: tokio::sync::Notify::new(),
             works: Arc::default(),
             gate: Arc::new(tokio::sync::RwLock::new(())),
             quota: Arc::new(Mutex::new(QuotaBook::default())),
@@ -1555,7 +1617,7 @@ impl Engine {
 
     /// [`Engine::deliver_audit`] after a change that already committed with
     /// its entry: a failure leaves the entry in the outbox and is logged.
-    async fn deliver_audit_logged(&self, h: &BucketHandle) {
+    pub(super) async fn deliver_audit_logged(&self, h: &BucketHandle) {
         if let Err(e) = self.deliver_audit(h).await {
             tracing::warn!(
                 bucket = %h.record.name,
@@ -1717,6 +1779,9 @@ impl Engine {
         last_modified_ms: i64,
     ) -> Option<(i64, String)> {
         let cfg = h.settings().await.ok()?;
+        if cfg.keeping.is_some() {
+            return None;
+        }
         let lc = cfg.lifecycle.as_ref()?;
         lc.expiration_of(key, tags, size, last_modified_ms)
             .map(|(d, id)| (d, id.to_string()))
@@ -1731,9 +1796,19 @@ impl Engine {
     pub async fn apply_lifecycle(&self, bucket: &str, now: i64) -> Result<LifecycleReport> {
         let h = self.bucket(bucket).await?;
         let mut report = LifecycleReport::default();
-        let Some(lc) = h.settings().await?.lifecycle.clone() else {
+        let settings = h.settings().await?;
+        let Some(mut lc) = settings.lifecycle.clone() else {
             return Ok(report);
         };
+        if settings.keeping.is_some() {
+            // How long the current files stay is set apart from the rules.
+            for rule in &mut lc.rules {
+                rule.expiration = rule
+                    .expiration
+                    .take()
+                    .filter(|e| e.expired_object_delete_marker.is_some());
+            }
+        }
         let res = self.lifecycle_pass(&h, &lc, now, &mut report).await;
         if !report.is_empty() {
             let ev = AuditEvent {
@@ -1987,7 +2062,13 @@ impl Engine {
         Ok(true)
     }
 
-    fn lifecycle_record(&self, h: &BucketHandle, operation: &str, key: &str, bytes: u64) {
+    pub(super) fn lifecycle_record(
+        &self,
+        h: &BucketHandle,
+        operation: &str,
+        key: &str,
+        bytes: u64,
+    ) {
         self.platform.record_access(AccessRecord {
             time_ms: now_ms(),
             request_id: random_hex(8).to_uppercase(),
@@ -2135,6 +2216,7 @@ impl Engine {
 
     /// Streams `body` to a new file and verifies length and checksums.
     /// The file is removed on any error, so a rejected body leaves nothing.
+    /// With the data comes what the sender said of it, when it said anything.
     /// `name`: the key of an object written whole, to say what it is.
     #[allow(clippy::too_many_arguments)]
     async fn receive(
@@ -2149,7 +2231,8 @@ impl Engine {
         extra: Option<ChecksumAlgorithm>,
         seal: Option<SegmentSealer>,
         name: Option<&str>,
-    ) -> Result<WriteOutcome> {
+    ) -> Result<(WriteOutcome, Option<Checked>)> {
+        let _body = self.bodies.clone();
         let res = async {
             let want_md5 = match &content_md5 {
                 Some(s) => {
@@ -2165,7 +2248,7 @@ impl Engine {
             // match the body either: BadDigest before the body is read.
             if let (Some(a), Some(v)) = (alg, &ck.expected) {
                 if checksum::unb64(v).map(|r| r.len()) != Some(a.raw_len()) {
-                    return Err(Error::ChecksumMismatch(a.as_str()));
+                    return Err(Checked::malformed(a, v));
                 }
             }
             let out = write_body(
@@ -2179,10 +2262,10 @@ impl Engine {
                 name.map(str::to_string),
             )
             .await?;
+            let mut checked = None;
             if let Some(m) = want_md5 {
-                if m != out.md5 {
-                    return Err(Error::BadDigest);
-                }
+                let (claimed, computed) = (hex::encode(m), checksum::md5_hex(&out.md5));
+                checked = Some(Checked::hex(transfer::MD5, &claimed, &computed)?);
             }
             if let Some((a, raw)) = &out.checksum {
                 let claimed = match ck.trailer.take() {
@@ -2195,12 +2278,10 @@ impl Engine {
                     None => ck.expected.clone(),
                 };
                 if let Some(c) = claimed {
-                    if checksum::unb64(&c).as_deref() != Some(raw.as_slice()) {
-                        return Err(Error::ChecksumMismatch(a.as_str()));
-                    }
+                    checked = Some(Checked::header(*a, &c, raw)?);
                 }
             }
-            Ok(out)
+            Ok((out, checked))
         }
         .await;
         if res.is_err() {
@@ -2218,10 +2299,34 @@ impl Engine {
     ) -> Result<PutOutcome> {
         validate_key(key)?;
         let h = self.bucket(bucket).await?;
-        if p.lock.wants_compliance() {
-            self.require_compliance_archive(&h).await?;
+        let sent = Sent::new(key, p.content_length, Some(&p.meta), p.actor.as_deref());
+        let out = self.store_object(&h, key, body, p).await;
+        self.note_refused(&h, sent, out).await
+    }
+
+    async fn store_object(
+        &self,
+        h: &Arc<BucketHandle>,
+        key: &str,
+        body: BodyStream,
+        p: PutParams,
+    ) -> Result<PutOutcome> {
+        let bucket = h.record.name.as_str();
+        let settings = h.settings().await?;
+        settings.check_name(key)?;
+        settings.check_meta(&p.meta)?;
+        let rules = settings.transfer();
+        let source = rules.source(&p.meta)?;
+        let claimed = source.sha256.is_some() || p.content_md5.is_some() || p.checksum.is_claimed();
+        if rules.checksum_required && !claimed {
+            return Err(Error::ChecksumMissing);
         }
-        let enc = self.new_data_key(&h, &p.sse).await?;
+        let known = source.sha256.clone().or_else(|| p.checksum.sha256());
+        self.refuse_repeated(h, rules, &source, known).await?;
+        if p.lock.wants_compliance() {
+            self.require_compliance_archive(h).await?;
+        }
+        let enc = self.new_data_key(h, &p.sse).await?;
         let seal = enc
             .as_ref()
             .map(|(dek, _)| SegmentSealer::new(dek, 0))
@@ -2229,7 +2334,7 @@ impl Engine {
         let declared = p.content_length.unwrap_or(0);
         let _hold = self.reserve(bucket, declared, 1).await?;
         let (tmp, file) = self.vol.create_tmp()?;
-        let out = self
+        let (out, checked) = self
             .receive(
                 tmp.clone(),
                 file,
@@ -2238,11 +2343,19 @@ impl Engine {
                 p.content_md5,
                 p.checksum,
                 Some(ChecksumAlgorithm::Crc64Nvme),
-                own_sha256(enc.as_ref()),
+                own_sha256(enc.as_ref())
+                    .or_else(|| source.sha256.as_ref().map(|_| ChecksumAlgorithm::Sha256)),
                 seal,
                 Some(key),
             )
             .await?;
+        let checked = match compared_with(&source, computed_sha256(&out).as_deref()) {
+            Ok(c) => c.or(checked),
+            Err(e) => {
+                let _ = std::fs::remove_file(&tmp);
+                return Err(e);
+            }
+        };
         // A body without a declared length is checked once its size is known.
         let _more = match self
             .reserve(bucket, out.size.saturating_sub(declared), 0)
@@ -2285,9 +2398,268 @@ impl Engine {
             sha256: stored_sha256(enc.as_ref(), &out),
             sse: enc.map(|(_, r)| r),
         };
-        let origin = Origin::new(Via::Put, p.actor.as_deref());
-        self.commit(&h, rec, p.cond, p.lock, origin, Some(dest))
+        let origin = Origin {
+            checked,
+            ..Origin::new(Via::Put, p.actor.as_deref())
+        };
+        self.commit(h, rec, p.cond, p.lock, origin, Some(dest))
             .await
+    }
+
+    /// Refuses a file the bucket has already, when its sender says its
+    /// SHA-256 before the data. The writer asks once more when it is stored.
+    async fn refuse_repeated(
+        &self,
+        h: &Arc<BucketHandle>,
+        rules: TransferRules,
+        source: &Source,
+        sha256: Option<String>,
+    ) -> Result<()> {
+        if sha256.is_none() || rules == TransferRules::default() {
+            return Ok(());
+        }
+        let id = source.id.clone();
+        let there =
+            h.db.read(move |c| transfer::repeated(c, &rules, id.as_deref(), sha256.as_deref()))
+                .await?;
+        there.map_or(Ok(()), |t| Err(Error::AlreadyStored(Box::new(t))))
+    }
+
+    /// Writes down why a file was not taken, when that is about its checksum
+    /// or because the bucket has it. The sender gets the refusal also when
+    /// that fails.
+    async fn note_refused<T>(
+        &self,
+        h: &Arc<BucketHandle>,
+        sent: Sent,
+        out: Result<T>,
+    ) -> Result<T> {
+        let mut line = Transfer {
+            id: 0,
+            time_ms: now_ms(),
+            key: sent.key,
+            size: sent.size,
+            outcome: Outcome::Missing,
+            algorithm: None,
+            claimed: None,
+            computed: None,
+            source_id: sent.source_id,
+            actor: sent.actor,
+            part: sent.part,
+            version_id: None,
+            stored_as: None,
+        };
+        let mut audit = None;
+        match &out {
+            Err(Error::ChecksumMissing) => {}
+            Err(Error::AlreadyStored(there)) => {
+                line.outcome = Outcome::Repeated;
+                line.version_id = Some(there.version_id.clone());
+                line.stored_as = Some(there.key.clone());
+            }
+            Err(Error::ChecksumMismatch(c)) => {
+                line.outcome = Outcome::Mismatch;
+                line.algorithm = Some(c.algorithm.to_string());
+                line.claimed = Some(c.claimed.clone());
+                line.computed = c.computed.clone();
+                audit = Some(AuditEvent {
+                    action: TRANSFER_REFUSED.into(),
+                    principal: line.actor.clone().map(|owner_id| Principal {
+                        owner_id,
+                        ..Default::default()
+                    }),
+                    bucket: h.record.name.clone(),
+                    key: Some(line.key.clone()),
+                    version_id: None,
+                    details: serde_json::json!({
+                        "source_id": line.source_id,
+                        "part": line.part,
+                        "algorithm": line.algorithm,
+                        "claimed": line.claimed,
+                        "computed": line.computed,
+                    }),
+                });
+            }
+            _ => return out,
+        }
+        let rejected = audit.is_some();
+        match h.db.note_transfer(line, audit).await {
+            Ok(()) if rejected => self.deliver_audit_logged(h).await,
+            Ok(()) => {}
+            Err(e) => tracing::error!(
+                bucket = %h.record.name,
+                "s3: a refused file is missing in the transfer journal: {e}"
+            ),
+        }
+        out
+    }
+
+    /// The transfer journal of a bucket, a page at a time.
+    pub async fn transfers(&self, bucket: &str, q: transfer::Lines) -> Result<transfer::Page> {
+        let h = self.bucket(bucket).await?;
+        h.db.read(move |c| transfer::page(c, &q)).await
+    }
+
+    /// Files refused since then because they were not what their sender said.
+    pub async fn damaged_since(&self, bucket: &str, time_ms: i64) -> Result<u64> {
+        let h = self.bucket(bucket).await?;
+        h.db.read(move |c| transfer::damaged_since(c, time_ms))
+            .await
+    }
+
+    // ---------------------------------------------------- SHA-256 afterwards
+
+    /// How many files of the bucket have no SHA-256, and how much there is to
+    /// read for it.
+    pub async fn unsummed(&self, bucket: &str) -> Result<Unsummed> {
+        self.bucket(bucket).await?.db.read(transfer::unsummed).await
+    }
+
+    /// Begins to compute the SHA-256 of the older files that have none, or
+    /// stops doing it. What was computed stays, so beginning again goes on.
+    pub async fn sum_older(&self, bucket: &str, on: bool) -> Result<()> {
+        let h = self.bucket(bucket).await?;
+        h.db.sum_everything(on).await?;
+        if on {
+            self.sum_soon(&h.record.name);
+        }
+        Ok(())
+    }
+
+    fn sum_soon(&self, bucket: &str) {
+        self.to_sum.lock().insert(bucket.to_string());
+        self.summing.notify_one();
+    }
+
+    /// Computes the SHA-256 of files that have none: of those put together of
+    /// parts soon afterwards, of the older ones when somebody asked. Drops
+    /// old lines of the transfer journals too. Runs until the engine closes;
+    /// the host spawns it and aborts it on shutdown.
+    pub async fn run_sums(self: Arc<Self>) {
+        let mut tick = tokio::time::interval(std::time::Duration::from_secs(3600));
+        loop {
+            let hourly = tokio::select! {
+                _ = tick.tick() => true,
+                _ = self.summing.notified() => false,
+            };
+            if self.works.closed() {
+                return;
+            }
+            let mut buckets = std::mem::take(&mut *self.to_sum.lock());
+            if hourly {
+                match self.platform.list_buckets().await {
+                    Ok(all) => buckets.extend(all.into_iter().map(|b| b.name)),
+                    Err(e) => tracing::warn!("s3: checksums: bucket list failed: {e}"),
+                }
+            }
+            for name in buckets {
+                if hourly {
+                    if let Ok(h) = self.bucket(&name).await {
+                        let kept = h.db.forget_transfers(now_ms() - transfer::KEPT_MS).await;
+                        if let Err(e) = kept {
+                            tracing::warn!(bucket = %name, "s3: transfer journal not shortened: {e}");
+                        }
+                    }
+                }
+                match self.sum_bucket(&name).await {
+                    Ok(()) | Err(Error::NoSuchBucket | Error::Stopped) => {}
+                    Err(e) => tracing::warn!(bucket = %name, "s3: checksums stopped: {e}"),
+                }
+            }
+        }
+    }
+
+    /// One file after another. A file that does not read is passed over and
+    /// tried again another time.
+    pub(crate) async fn sum_bucket(&self, bucket: &str) -> Result<()> {
+        let h = self.bucket(bucket).await?;
+        let everything = h.db.read(transfer::sums_from).await? == 0;
+        let mut after = 0;
+        while let Some((key, seq)) =
+            h.db.read(move |c| transfer::next_unsummed(c, after))
+                .await?
+        {
+            after = seq;
+            // A stopped engine gives the volume away.
+            let _work = self.work()?;
+            match self.sum_in_background(&h, &key, seq, false).await {
+                Ok(Some(sum)) => h.db.summed(key, seq, sum).await?,
+                Ok(None) => {}
+                Err(Error::Stopped) => return Err(Error::Stopped),
+                Err(e) => tracing::warn!(%bucket, %key, "s3: checksum not computed: {e}"),
+            }
+        }
+        if everything {
+            h.db.sums_done(after).await?;
+        }
+        Ok(())
+    }
+
+    /// Steps back for the requests after a read of its own that began then: one
+    /// block is always on the way already, so this never waits for them, it only
+    /// leaves them most of the disk. `own`: so many of the counted bodies belong
+    /// to the reader itself.
+    pub(crate) async fn give_way(&self, began: std::time::Instant, own: usize) -> Result<()> {
+        if self.works.closed() {
+            return Err(Error::Stopped);
+        }
+        if Arc::strong_count(&self.bodies) > 1 + own {
+            tokio::time::sleep(began.elapsed() * 4).await;
+        }
+        Ok(())
+    }
+
+    /// The SHA-256 of a version, computed now when it is not known.
+    pub(crate) async fn sum_of(
+        &self,
+        h: &Arc<BucketHandle>,
+        rec: &ObjectRecord,
+    ) -> Result<Option<String>> {
+        if rec.sha256.is_some() {
+            return Ok(rec.sha256.clone());
+        }
+        let sum = self.sum_in_background(h, &rec.key, rec.seq, true).await?;
+        if let Some(sum) = &sum {
+            h.db.summed(rec.key.clone(), rec.seq, sum.clone()).await?;
+        }
+        Ok(sum)
+    }
+
+    /// `None`: the version is gone, or nobody wants its checksum any more.
+    /// `anyway`: somebody does.
+    async fn sum_in_background(
+        &self,
+        h: &Arc<BucketHandle>,
+        key: &str,
+        seq: i64,
+        anyway: bool,
+    ) -> Result<Option<String>> {
+        /// So many blocks between two looks whether it is still wanted.
+        const LOOKS_EVERY: u64 = 256;
+        let name = key.to_string();
+        let rec =
+            h.db.read(move |c| super::meta::get_seq(c, &name, seq))
+                .await?;
+        let Some(rec) = rec else {
+            return Ok(None);
+        };
+        let bucket_id = &h.record.bucket_id;
+        let key = self.read_key(bucket_id, &rec, None).await?;
+        let mut stream = self.read_stream(bucket_id, &rec, 0, rec.size, key)?;
+        let mut sum = <sha2::Sha256 as sha2::Digest>::new();
+        let mut blocks = 0;
+        loop {
+            let began = std::time::Instant::now();
+            let Some(block) = futures::StreamExt::next(&mut stream).await else {
+                return Ok(Some(hex::encode(sha2::Digest::finalize(sum))));
+            };
+            sha2::Digest::update(&mut sum, &block?);
+            blocks += 1;
+            if !anyway && blocks % LOOKS_EVERY == 0 && h.db.read(transfer::sums_from).await? > seq {
+                return Ok(None);
+            }
+            self.give_way(began, 0).await?;
+        }
     }
 
     /// Commits a version whose data is already placed; on refusal the placed
@@ -2334,7 +2706,7 @@ impl Engine {
         }
     }
 
-    fn remove_data(&self, h: &BucketHandle, old: &DataRef) {
+    pub(super) fn remove_data(&self, h: &BucketHandle, old: &DataRef) {
         match self
             .vol
             .data_path(&h.record.bucket_id, &old.data_id, old.multipart)
@@ -2433,7 +2805,7 @@ impl Engine {
     }
 
     /// The key to read a version with; `None` for one stored in plain.
-    pub(super) async fn read_key(
+    pub(crate) async fn read_key(
         &self,
         bucket_id: &str,
         rec: &ObjectRecord,
@@ -2619,7 +2991,7 @@ impl Engine {
 
     /// Read stream over `start..end` of a version; its data is not unlinked
     /// by a concurrent overwrite or delete until the stream is dropped.
-    pub(super) fn read_stream(
+    pub(crate) fn read_stream(
         &self,
         bucket_id: &str,
         rec: &ObjectRecord,
@@ -2712,7 +3084,8 @@ impl Engine {
             (None, None) => (0, size, false),
         };
         let body = if with_body && end > start {
-            Some(self.read_stream(&h.record.bucket_id, &rec, start, end, read_key)?)
+            let stream = self.read_stream(&h.record.bucket_id, &rec, start, end, read_key)?;
+            Some(stream.counted(self.bodies.clone()))
         } else {
             None
         };
@@ -2961,6 +3334,8 @@ impl Engine {
             ConfigChange::Lifecycle(Some(c)) => c.validate()?,
             ConfigChange::Cors(Some(c)) => c.validate()?,
             ConfigChange::Fields(Some(f)) => super::fields::validate(f)?,
+            ConfigChange::Naming(Some(n)) => n.validate()?,
+            ConfigChange::Keeping(Some(k)) => k.validate(bucket)?,
             _ => {}
         }
         let h = self.bucket(bucket).await?;
@@ -3238,6 +3613,7 @@ impl Engine {
             lock,
             tags,
             SseRequest::Default,
+            None,
         )
         .await
         .map(|(id, _)| id)
@@ -3256,9 +3632,20 @@ impl Engine {
         lock: LockRequest,
         tags: Tags,
         sse: SseRequest,
+        actor: Option<&str>,
     ) -> Result<(String, Option<SseMode>)> {
         validate_key(key)?;
         let h = self.bucket(bucket).await?;
+        let settings = h.settings().await?;
+        settings.check_name(key)?;
+        settings.check_meta(&meta)?;
+        let rules = settings.transfer();
+        let source = rules.source(&meta)?;
+        let sent = Sent::new(key, None, Some(&meta), actor);
+        let known = self
+            .refuse_repeated(&h, rules, &source, source.sha256.clone())
+            .await;
+        self.note_refused(&h, sent, known).await?;
         if lock.wants_compliance() {
             self.require_compliance_archive(&h).await?;
         }
@@ -3357,6 +3744,7 @@ impl Engine {
             content_md5,
             ck,
             None,
+            None,
         )
         .await
     }
@@ -3372,8 +3760,9 @@ impl Engine {
         body: BodyStream,
         content_length: Option<u64>,
         content_md5: Option<String>,
-        mut ck: ChecksumRequest,
+        ck: ChecksumRequest,
         sse_c: Option<CustomerKey>,
+        actor: Option<&str>,
     ) -> Result<PartOutcome> {
         if !(1..=MAX_PARTS).contains(&part_number) {
             return Err(Error::InvalidArgument(
@@ -3382,12 +3771,48 @@ impl Engine {
         }
         let h = self.bucket(bucket).await?;
         let up = self.upload_for(&h, key, upload_id).await?;
-        let enc = self.upload_data_key(&h, &up, sse_c.as_ref()).await?;
+        let sent = Sent {
+            part: Some(part_number),
+            ..Sent::new(key, content_length, Some(&up.meta), actor)
+        };
+        let out = self
+            .store_part(
+                &h,
+                &up,
+                part_number,
+                body,
+                content_length,
+                content_md5,
+                ck,
+                sse_c,
+            )
+            .await;
+        self.note_refused(&h, sent, out).await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn store_part(
+        &self,
+        h: &Arc<BucketHandle>,
+        up: &UploadRecord,
+        part_number: u32,
+        body: BodyStream,
+        content_length: Option<u64>,
+        content_md5: Option<String>,
+        mut ck: ChecksumRequest,
+        sse_c: Option<CustomerKey>,
+    ) -> Result<PartOutcome> {
+        let (bucket, upload_id) = (h.record.name.as_str(), up.upload_id.as_str());
+        let claimed = content_md5.is_some() || ck.is_claimed();
+        if !claimed && parts_need_checksum(h.settings().await?.transfer(), up)? {
+            return Err(Error::ChecksumMissing);
+        }
+        let enc = self.upload_data_key(h, up, sse_c.as_ref()).await?;
         let seal = enc
             .as_ref()
             .map(|(dek, _)| SegmentSealer::new(dek, part_number))
             .transpose()?;
-        let (up_alg, _, explicit) = upload_checksum(&up);
+        let (up_alg, _, explicit) = upload_checksum(up);
         let extra = if explicit {
             if let Some(a) = ck.algorithm.filter(|a| *a != up_alg) {
                 return Err(Error::InvalidRequest(format!(
@@ -3407,7 +3832,7 @@ impl Engine {
         let (path, file) =
             self.vol
                 .create_part_file(&h.record.bucket_id, upload_id, part_number)?;
-        let out = self
+        let (out, checked) = self
             .receive(
                 path.clone(),
                 file,
@@ -3431,8 +3856,17 @@ impl Engine {
                 return Err(e);
             }
         };
-        self.record_part(&h, upload_id, part_number, path, out, up_alg, enc.as_ref())
-            .await
+        self.record_part(
+            h,
+            upload_id,
+            part_number,
+            path,
+            out,
+            checked.is_some(),
+            up_alg,
+            enc.as_ref(),
+        )
+        .await
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -3443,6 +3877,7 @@ impl Engine {
         part_number: u32,
         path: PathBuf,
         out: WriteOutcome,
+        claimed: bool,
         store_alg: ChecksumAlgorithm,
         enc: Option<&(Dek, SseMode)>,
     ) -> Result<PartOutcome> {
@@ -3482,6 +3917,7 @@ impl Engine {
             checksum_value: stored,
             file_name,
             uploaded_ms: now,
+            claimed,
         };
         match h.db.put_part(upload_id.to_string(), rec).await {
             Ok(old) => {
@@ -3516,6 +3952,13 @@ impl Engine {
     ) -> Result<PutOutcome> {
         let h = self.bucket(bucket).await?;
         let upload = h.db.get_upload(upload_id.to_string()).await?;
+        let meta = upload.as_ref().map(|(up, _)| &up.meta);
+        let sent = Sent::new(key, None, meta, checks.actor.as_deref());
+        let settings = h.settings().await?;
+        if upload.is_some() {
+            settings.check_name(key)?;
+        }
+        let rules = settings.transfer();
         // The parts' bytes are counted already; the object is one version
         // more. A retry of a Complete that already succeeded (no upload any
         // more) adds nothing, so it is not refused at the limit.
@@ -3569,7 +4012,8 @@ impl Engine {
         let work = self.work()?;
         let job = complete_locked(
             self.vol.clone(),
-            h,
+            h.clone(),
+            rules,
             self.config.min_part_size,
             upload_id.to_string(),
             key.to_string(),
@@ -3579,7 +4023,7 @@ impl Engine {
             checks,
             dek,
         );
-        tokio::spawn(async move {
+        let out = tokio::spawn(async move {
             let out = job.await;
             drop(turn);
             drop(slot);
@@ -3588,7 +4032,12 @@ impl Engine {
             out
         })
         .await
-        .map_err(|e| Error::Internal(format!("complete task: {e}")))?
+        .map_err(|e| Error::Internal(format!("complete task: {e}")))?;
+        let (out, summed) = self.note_refused(&h, sent, out).await?;
+        if !summed {
+            self.sum_soon(bucket);
+        }
+        Ok(out)
     }
 
     pub async fn abort_multipart(&self, bucket: &str, key: &str, upload_id: &str) -> Result<()> {
@@ -3628,13 +4077,13 @@ impl Engine {
             _ => false,
         };
         let uid = upload_id.to_string();
-        let mut parts = h
-            .db
-            .read(move |c| {
-                let mut st = c.prepare_cached(
-                    "SELECT part_number, size, etag, checksum_value, tmp_path, uploaded_ms FROM parts \
+        let mut parts =
+            h.db.read(move |c| {
+                let mut st = c.prepare_cached(&format!(
+                    "SELECT {} FROM parts \
                      WHERE upload_id = ?1 AND part_number > ?2 ORDER BY part_number LIMIT ?3",
-                )?;
+                    super::meta::PART_COLS
+                ))?;
                 let rows = st.query_map(
                     rusqlite::params![uid, marker, max_parts as i64 + 1],
                     super::meta::part_from_row,
@@ -3742,8 +4191,26 @@ impl Engine {
         p: CopyParams,
     ) -> Result<(PutOutcome, String)> {
         validate_key(dst_key)?;
-        if src_bucket == dst_bucket
-            && src_key == dst_key
+        let dh = self.bucket(dst_bucket).await?;
+        let mut sent = Sent::new(dst_key, None, None, p.actor.as_deref());
+        let out = self
+            .copy_into(&dh, src_bucket, src_key, dst_key, p, &mut sent)
+            .await;
+        self.note_refused(&dh, sent, out).await
+    }
+
+    async fn copy_into(
+        &self,
+        dh: &Arc<BucketHandle>,
+        src_bucket: &str,
+        src_key: &str,
+        dst_key: &str,
+        p: CopyParams,
+        sent: &mut Sent,
+    ) -> Result<(PutOutcome, String)> {
+        let dst_bucket = dh.record.name.as_str();
+        let in_place = src_bucket == dst_bucket && src_key == dst_key;
+        if in_place
             && p.src_version_id.is_none()
             && p.replace_meta.is_none()
             && p.replace_tags.is_none()
@@ -3756,9 +4223,12 @@ impl Engine {
                     .into(),
             ));
         }
-        let dh = self.bucket(dst_bucket).await?;
+        // A file that is here already keeps its name.
+        if !in_place {
+            dh.settings().await?.check_name(dst_key)?;
+        }
         if p.lock.wants_compliance() {
-            self.require_compliance_archive(&dh).await?;
+            self.require_compliance_archive(dh).await?;
         }
         let (src, body, len) = self
             .open_copy_source(
@@ -3770,7 +4240,18 @@ impl Engine {
                 p.src_sse_c.as_ref(),
             )
             .await?;
-        let enc = self.new_data_key(&dh, &p.sse).await?;
+        let meta = p.replace_meta.unwrap_or_else(|| src.meta.clone());
+        dh.settings().await?.check_meta(&meta)?;
+        sent.size = Some(src.size);
+        sent.source_id = transfer::source_id(&meta).map(str::to_string);
+        let mut source = Source::default();
+        if !in_place {
+            let rules = dh.settings().await?.transfer();
+            source = rules.source(&meta)?;
+            self.refuse_repeated(dh, rules, &source, src.sha256.clone())
+                .await?;
+        }
+        let enc = self.new_data_key(dh, &p.sse).await?;
         let seal = enc
             .as_ref()
             .map(|(dek, _)| SegmentSealer::new(dek, 0))
@@ -3789,7 +4270,7 @@ impl Engine {
             algorithm: Some(alg),
             ..Default::default()
         };
-        let out = self
+        let (out, _) = self
             .receive(
                 tmp.clone(),
                 file,
@@ -3798,11 +4279,23 @@ impl Engine {
                 None,
                 ck,
                 None,
-                own_sha256(enc.as_ref()),
+                own_sha256(enc.as_ref())
+                    .or_else(|| source.sha256.as_ref().map(|_| ChecksumAlgorithm::Sha256)),
                 seal,
                 Some(dst_key),
             )
             .await?;
+        // The sender is the stored source here: what it says of itself.
+        let sha256 = computed_sha256(&out);
+        let checked = transfer::copied(&src, sha256.as_deref(), out.checksum.as_ref(), &out.md5)
+            .and_then(|c| Ok(compared_with(&source, sha256.as_deref())?.or(c)));
+        let checked = match checked {
+            Ok(c) => c,
+            Err(e) => {
+                let _ = std::fs::remove_file(&tmp);
+                return Err(e);
+            }
+        };
         let data_id = random_hex(16);
         let dest = self.vol.data_path(&dh.record.bucket_id, &data_id, false)?;
         if let Err(e) = self.vol.place_file(&tmp, &dest).await {
@@ -3819,7 +4312,7 @@ impl Engine {
             data_id: Some(data_id),
             segments: None,
             part_checksums: None,
-            meta: p.replace_meta.unwrap_or(src.meta),
+            meta,
             checksum: out.checksum.as_ref().map(|(a, raw)| StoredChecksum {
                 algorithm: a.as_str().into(),
                 checksum_type: ChecksumType::FullObject.as_str().into(),
@@ -3835,9 +4328,13 @@ impl Engine {
             sha256: stored_sha256(enc.as_ref(), &out),
             sse: enc.map(|(_, r)| r),
         };
-        let origin = Origin::new(Via::Copy, p.actor.as_deref());
+        let origin = Origin {
+            checked,
+            in_place,
+            ..Origin::new(Via::Copy, p.actor.as_deref())
+        };
         let out = self
-            .commit(&dh, rec, p.dest_cond, p.lock, origin, Some(dest))
+            .commit(dh, rec, p.dest_cond, p.lock, origin, Some(dest))
             .await?;
         Ok((out, src.version_id))
     }
@@ -3864,6 +4361,10 @@ impl Engine {
         }
         let h = self.bucket(bucket).await?;
         let up = self.upload_for(&h, key, upload_id).await?;
+        // A part of a file says nothing of itself to compare it with.
+        if parts_need_checksum(h.settings().await?.transfer(), &up)? {
+            return Err(Error::ChecksumMissing);
+        }
         let enc = self.upload_data_key(&h, &up, sse_c.as_ref()).await?;
         let seal = enc
             .as_ref()
@@ -3888,7 +4389,7 @@ impl Engine {
         let (path, file) =
             self.vol
                 .create_part_file(&h.record.bucket_id, upload_id, part_number)?;
-        let out = self
+        let (out, _) = self
             .receive(
                 path.clone(),
                 file,
@@ -3902,8 +4403,17 @@ impl Engine {
                 None,
             )
             .await?;
-        self.record_part(&h, upload_id, part_number, path, out, up_alg, enc.as_ref())
-            .await
+        self.record_part(
+            &h,
+            upload_id,
+            part_number,
+            path,
+            out,
+            false,
+            up_alg,
+            enc.as_ref(),
+        )
+        .await
     }
 }
 
@@ -3924,12 +4434,35 @@ fn own_sha256(enc: Option<&(Dek, SseRecord)>) -> Option<ChecksumAlgorithm> {
 }
 
 fn stored_sha256(enc: Option<&(Dek, SseRecord)>, out: &WriteOutcome) -> Option<String> {
-    let want = own_sha256(enc)?;
+    own_sha256(enc).and_then(|_| computed_sha256(out))
+}
+
+fn computed_sha256(out: &WriteOutcome) -> Option<String> {
     [&out.checksum, &out.extra]
         .into_iter()
         .flatten()
-        .find(|(a, _)| *a == want)
+        .find(|(a, _)| *a == ChecksumAlgorithm::Sha256)
         .map(|(_, raw)| hex::encode(raw))
+}
+
+/// Compares the file with the SHA-256 it has where it comes from. `None`: the
+/// sender did not say one.
+fn compared_with(source: &Source, computed: Option<&str>) -> Result<Option<Checked>> {
+    let Some(claimed) = &source.sha256 else {
+        return Ok(None);
+    };
+    let computed =
+        computed.ok_or_else(|| Error::Internal("the SHA-256 was not computed".into()))?;
+    Checked::sha256(claimed, computed).map(Some)
+}
+
+/// SHA-256 (hex) of everything the stream gives.
+async fn sha256_of(mut stream: ReadStream) -> Result<String> {
+    let mut sum = <sha2::Sha256 as sha2::Digest>::new();
+    while let Some(block) = futures::StreamExt::next(&mut stream).await {
+        sha2::Digest::update(&mut sum, &block?);
+    }
+    Ok(hex::encode(sha2::Digest::finalize(sum)))
 }
 
 /// The two ends of a stored version; `read` gives a stream of a range of it.
@@ -4423,6 +4956,15 @@ pub fn upload_checksum(up: &UploadRecord) -> (ChecksumAlgorithm, ChecksumType, b
     }
 }
 
+/// Whether every part must come with a checksum: the bucket asks for one,
+/// and none was announced for the whole file.
+fn parts_need_checksum(rules: TransferRules, up: &UploadRecord) -> Result<bool> {
+    let (_, ty, explicit) = upload_checksum(up);
+    let of_the_whole =
+        rules.source(&up.meta)?.sha256.is_some() || explicit && ty == ChecksumType::FullObject;
+    Ok(rules.checksum_required && !of_the_whole)
+}
+
 /// Validates the CompleteMultipartUpload part list against the stored parts
 /// and computes the object's ETag (`-N`) and checksum. Returns the parts to
 /// place, in order, and the record (without data id).
@@ -4533,10 +5075,11 @@ pub(crate) fn assemble(
                 }
             };
             if let Some((walg, wval)) = whole {
-                let wraw = wval.split('-').next().and_then(checksum::unb64);
-                if *walg != alg || wraw.as_deref() != Some(raw.as_slice()) {
-                    return Err(Error::ChecksumMismatch(walg.as_str()));
+                if *walg != alg {
+                    return Err(Checked::malformed(*walg, wval));
                 }
+                // The value of parts ends with their number.
+                Checked::header(alg, wval.split('-').next().unwrap_or_default(), &raw)?;
             }
             Some(StoredChecksum {
                 algorithm: alg.as_str().into(),
@@ -4654,8 +5197,12 @@ fn list_uploads_sql(
     Ok(page)
 }
 
-/// What an upload made of parts is, from the ends of its placed segments.
-async fn class_of_parts(dir: &Path, rec: &ObjectRecord, dek: Option<Dek>) -> Result<Class> {
+/// Reads a range of a file put together of parts in `dir` and not stored yet.
+fn read_parts(
+    dir: &Path,
+    rec: &ObjectRecord,
+    dek: Option<Dek>,
+) -> Result<impl Fn(u64, u64) -> Result<ReadStream>> {
     let key = match (&rec.sse, dek) {
         (None, _) => None,
         (Some(s), Some(dek)) => Some(Arc::new(ReadKey {
@@ -4665,14 +5212,21 @@ async fn class_of_parts(dir: &Path, rec: &ObjectRecord, dek: Option<Dek>) -> Res
         (Some(_), None) => return Err(Error::Internal("its key could not be read".into())),
     };
     let segments = segments_in(dir, rec.segments.as_deref().unwrap_or_default());
-    let ends = read_ends(rec.size, |from, to| {
+    Ok(move |from, to| {
         let stream = ReadStream::new(segments.clone(), from, to);
         Ok(match &key {
             Some(k) => stream.with_key(k.clone()),
             None => stream,
         })
     })
-    .await?;
+}
+
+/// What an upload made of parts is, from its two ends.
+async fn class_of_parts(
+    rec: &ObjectRecord,
+    read: impl Fn(u64, u64) -> Result<ReadStream>,
+) -> Result<Class> {
+    let ends = read_ends(rec.size, read).await?;
     classify(ends, rec.key.clone()).await
 }
 
@@ -4688,11 +5242,13 @@ fn segments_in(dir: &Path, sizes: &[u64]) -> Vec<Segment> {
 }
 
 /// The part of CompleteMultipartUpload that runs under the upload's turn, in
-/// its own task (see `Engine::complete_multipart`).
+/// its own task (see `Engine::complete_multipart`). `false`: the SHA-256 of
+/// the new file is to be computed yet.
 #[allow(clippy::too_many_arguments)]
 async fn complete_locked(
     vol: Arc<Volume>,
     h: Arc<BucketHandle>,
+    rules: TransferRules,
     min_part_size: u64,
     upload_id: String,
     key: String,
@@ -4701,7 +5257,7 @@ async fn complete_locked(
     cond: WriteCond,
     checks: CompleteChecks,
     dek: Option<Dek>,
-) -> Result<PutOutcome> {
+) -> Result<(PutOutcome, bool)> {
     let (up, stored) = match h.db.begin_complete(upload_id.clone(), key.clone()).await {
         Ok(v) => v,
         Err(Error::NoSuchUpload) => {
@@ -4725,7 +5281,7 @@ async fn complete_locked(
                         (_, Some(_)) => return Err(not_applicable()),
                         _ => {}
                     }
-                    Ok(PutOutcome {
+                    let out = PutOutcome {
                         version_id: (rec.version_id != "null").then(|| rec.version_id.clone()),
                         expiration: Engine::expiration_of(
                             &h,
@@ -4740,7 +5296,8 @@ async fn complete_locked(
                         size: rec.size,
                         checksum: rec.checksum,
                         last_modified_ms: rec.last_modified_ms,
-                    })
+                    };
+                    Ok((out, true))
                 }
                 _ => Err(Error::NoSuchUpload),
             };
@@ -4754,8 +5311,23 @@ async fn complete_locked(
         whole_checksum.as_ref(),
         &checks,
         min_part_size,
-    );
-    let (rec_parts, mut rec) = match assembled {
+    )
+    .and_then(|(parts, rec)| {
+        let (alg, _, _) = upload_checksum(&up);
+        let said = whole_checksum.is_some() || parts.iter().all(|p| p.claimed);
+        let value = rec.checksum.as_ref().filter(|_| said).map(|c| &c.value);
+        let checked = value.map(|v| Checked {
+            algorithm: alg.as_str(),
+            claimed: v.clone(),
+            computed: Some(v.clone()),
+        });
+        let source = rules.source(&up.meta)?;
+        if rules.checksum_required && checked.is_none() && source.sha256.is_none() {
+            return Err(Error::ChecksumMissing);
+        }
+        Ok((parts, rec, source, checked))
+    });
+    let (rec_parts, mut rec, source, mut checked) = match assembled {
         Ok(v) => v,
         Err(e) => {
             h.db.cancel_complete(upload_id.clone()).await?;
@@ -4781,7 +5353,12 @@ async fn complete_locked(
     }
     rec.data_id = Some(data_id);
     rec.key = key;
-    rec.class = match class_of_parts(&dest, &rec, dek).await {
+    let read = read_parts(&dest, &rec, dek);
+    let class = match &read {
+        Ok(read) => class_of_parts(&rec, read).await,
+        Err(e) => Err(Error::Internal(e.to_string())),
+    };
+    rec.class = match class {
         Ok(c) => Some(c),
         // The file is whole either way; it is looked at again later.
         Err(e) => {
@@ -4789,6 +5366,32 @@ async fn complete_locked(
             None
         }
     };
+    let hidden = rec
+        .sse
+        .as_ref()
+        .is_some_and(|s| s.mode == SseMode::Customer);
+    // Only a file that has to be compared before it is stored keeps its
+    // sender waiting; the others are read afterwards.
+    let compares = rules.refuse_same_content || source.id.is_some();
+    if source.sha256.is_some() || compares && !hidden {
+        let sum = match read.and_then(|read| read(0, rec.size)) {
+            Ok(all) => sha256_of(all).await,
+            Err(e) => Err(e),
+        };
+        let compared = sum.and_then(|s| Ok((compared_with(&source, Some(&s))?, s)));
+        match compared {
+            Ok((c, sum)) => {
+                checked = c.or(checked);
+                rec.sha256 = (!hidden).then_some(sum);
+            }
+            Err(e) => {
+                let _ = vol.unplace_segments(&dest);
+                h.db.cancel_complete(upload_id.clone()).await?;
+                return Err(e);
+            }
+        }
+    }
+    let summed = hidden || rec.sha256.is_some();
     let mut outcome = PutOutcome {
         etag: rec.etag.clone(),
         size: rec.size,
@@ -4800,7 +5403,10 @@ async fn complete_locked(
         sse: rec.sse.as_ref().map(|s| s.mode),
     };
     let lock = up.lock;
-    let origin = Origin::new(Via::Complete, checks.actor.as_deref());
+    let origin = Origin {
+        checked,
+        ..Origin::new(Via::Complete, checks.actor.as_deref())
+    };
     match h
         .db
         .finish_complete(upload_id.clone(), rec, cond, lock, origin)
@@ -4815,7 +5421,7 @@ async fn complete_locked(
             outcome.version_id = reported_version(&r);
             // Parts uploaded but not listed in the request.
             vol.remove_later(dir);
-            Ok(outcome)
+            Ok((outcome, summed))
         }
         Err(e) => {
             let _ = vol.unplace_segments(&dest);

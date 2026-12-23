@@ -2,12 +2,12 @@
 // File: s3/templates.rs - space templates (ML 31, plan §6.7, S3-5).
 //
 //       A "space" is a bucket set up for one kind of data or source: DICOM,
-//       omics, histopathology, HIS/FHIR, the bronze/silver/gold zones of the
-//       lakehouse, project spaces and exports. A template fixes versioning,
-//       the lifecycle (incomplete uploads, noncurrent versions, expiry), the
-//       bucket tags and a suggested quota; the request adds the name, the
-//       project, the quota and a group that gets read and write. Encryption
-//       comes with SSE in S3-6.
+//       descriptions of examinations, omics, histopathology, HIS/FHIR, the
+//       bronze/silver/gold zones of the lakehouse, project spaces and exports.
+//       A template fixes versioning, the lifecycle (incomplete uploads,
+//       noncurrent versions, expiry), the bucket tags and a suggested quota;
+//       the request adds the name, the project, the quota and a group that
+//       gets read and write. Encryption comes with SSE in S3-6.
 // =============================================================================
 
 use tentaflow_protocol::s3::S3SpaceTemplate;
@@ -57,6 +57,7 @@ pub fn all() -> Vec<S3SpaceTemplate> {
     vec![
         // Sources: kept whole, previous versions for a month after a change.
         t("dicom", true, Some(50 * TIB), Some(30), None),
+        t("descriptions", true, Some(TIB), Some(30), None),
         t("omics", true, Some(20 * TIB), Some(30), None),
         t("histopathology", true, Some(50 * TIB), Some(30), None),
         t("his-fhir", true, Some(TIB), Some(30), None),

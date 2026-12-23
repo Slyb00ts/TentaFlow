@@ -22,14 +22,17 @@ use tokio::sync::oneshot;
 use super::cors::CorsConfig;
 use super::events::{EventsConfig, ObjectEvent, Origin};
 use super::fields::{Described, Field};
+use super::keeping::{Keeping, Leaving, Left, Moving, Progress};
 use super::kind::{Class, Doubt, Kind, Packing, UNRECOGNISED};
 use super::lifecycle::LifecycleConfig;
 use super::lock::{
     lock_from_columns, BucketConfig, DefaultRetention, LockRequest, Retention, Tags, Versioning,
 };
+use super::naming::NameRules;
 use super::quota::Usage;
 use super::security::{BucketEncryption, PublicAccessBlock};
 use super::sse::{SseMode, SseRecord};
+use super::transfer::{Transfer, TransferRules};
 use crate::error::{Error, Result};
 use crate::platform::{AuditEvent, BucketRecord};
 use crate::policy::{Kind as PolicyKind, StoredPolicy};
@@ -232,6 +235,8 @@ pub struct PartRecord {
     /// column `tmp_path`. Relative, so the volume may be mounted elsewhere.
     pub file_name: String,
     pub uploaded_ms: i64,
+    /// The sender gave a checksum of it, which it has.
+    pub claimed: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -900,7 +905,7 @@ impl MetaDb {
     pub async fn described(self: &Arc<Self>, key: String, limit: usize) -> Result<Vec<Described>> {
         self.read(move |c| {
             let mut st = c.prepare_cached(
-                "SELECT time_ms, actor, version_id, name, old, new FROM described \
+                "SELECT time_ms, actor, version_id, name, old, old_version, new FROM described \
                  WHERE key = ?1 ORDER BY id DESC LIMIT ?2",
             )?;
             let rows = st.query_map(rusqlite::params![key, limit as i64], |r| {
@@ -910,7 +915,8 @@ impl MetaDb {
                     version_id: r.get(2)?,
                     name: r.get(3)?,
                     old: r.get(4)?,
-                    new: r.get(5)?,
+                    old_version: r.get(5)?,
+                    new: r.get(6)?,
                 })
             })?;
             Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
@@ -922,6 +928,69 @@ impl MetaDb {
     /// nobody has said so before.
     pub async fn classify(&self, found: Vec<Classified>) -> Result<()> {
         self.submit(Op::Classify(found)).await.map(|_| ())
+    }
+
+    /// Writes down a file that was refused; `audit` goes to the outbox with
+    /// it.
+    pub async fn note_transfer(&self, line: Transfer, audit: Option<AuditEvent>) -> Result<()> {
+        self.submit(Op::NoteTransfer(line, audit)).await.map(|_| ())
+    }
+
+    /// Drops the lines of the transfer journal older than `before_ms`.
+    pub async fn forget_transfers(&self, before_ms: i64) -> Result<()> {
+        self.submit(Op::ForgetTransfers(before_ms))
+            .await
+            .map(|_| ())
+    }
+
+    /// Whether the files of unknown SHA-256 are read that are older than the
+    /// bucket counting them.
+    pub async fn sum_everything(&self, on: bool) -> Result<()> {
+        self.submit(Op::SumEverything(on)).await.map(|_| ())
+    }
+
+    /// Every file up to `seq` was read: the asked for work ends, unless there
+    /// is more behind it by now.
+    pub async fn sums_done(&self, seq: i64) -> Result<()> {
+        self.submit(Op::SumsDone(seq)).await.map(|_| ())
+    }
+
+    pub async fn summed(&self, key: String, seq: i64, sha256: String) -> Result<()> {
+        self.submit(Op::Summed { key, seq, sha256 })
+            .await
+            .map(|_| ())
+    }
+
+    pub(crate) async fn moved(&self, key: String, seq: i64, moving: Moving) -> Result<()> {
+        self.submit(Op::Moved { key, seq, moving })
+            .await
+            .map(|_| ())
+    }
+
+    pub(crate) async fn keeping_ran(&self, progress: Progress) -> Result<()> {
+        self.submit(Op::KeepingRan(progress)).await.map(|_| ())
+    }
+
+    /// Takes away files whose time is over at `at` and queues the audit entry
+    /// about them, all in one transaction. Each is looked at once more in it.
+    /// `None`: `keeping` is not what the bucket says any more.
+    pub(crate) async fn leave(
+        &self,
+        bucket: String,
+        keeping: Keeping,
+        files: Vec<Leaving>,
+        at: i64,
+    ) -> Result<Option<Vec<Left>>> {
+        let op = Op::Leave {
+            bucket,
+            keeping,
+            files,
+            at,
+        };
+        match self.submit(op).await? {
+            OpResult::Left(r) => Ok(r),
+            _ => unreachable!(),
+        }
     }
 
     pub async fn follow(&self, token: String) -> Result<()> {
@@ -1207,6 +1276,13 @@ pub(crate) fn get_latest(c: &Connection, key: &str) -> Result<Option<ObjectRecor
         .map_err(Error::from)
 }
 
+pub(crate) fn get_seq(c: &Connection, key: &str, seq: i64) -> Result<Option<ObjectRecord>> {
+    let sql = format!("SELECT {VERSION_COLS} FROM versions WHERE key = ?1 AND seq = ?2");
+    c.query_row(&sql, rusqlite::params![key, seq], record_from_row)
+        .optional()
+        .map_err(Error::from)
+}
+
 pub(crate) fn get_version(
     c: &Connection,
     key: &str,
@@ -1313,14 +1389,17 @@ pub(crate) fn load_config(c: &Connection) -> Result<BucketConfig> {
         Option<String>,
         Option<String>,
         Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
     );
     let (
         (v, lock, default, tags, lifecycle, cors, events),
-        (encryption, policy, pab, principals, fields),
+        (encryption, policy, pab, principals, fields, transfer, naming, keeping),
     ): (Row, Rest) = c.query_row(
         "SELECT versioning, object_lock, default_retention, tags, lifecycle, cors, events, \
-         encryption, policy, public_access_block, policy_principals, fields \
-         FROM bucket_config WHERE id = 1",
+         encryption, policy, public_access_block, policy_principals, fields, \
+         transfer, naming, keeping FROM bucket_config WHERE id = 1",
         [],
         |r| {
             Ok((
@@ -1333,7 +1412,16 @@ pub(crate) fn load_config(c: &Connection) -> Result<BucketConfig> {
                     r.get(5)?,
                     r.get(6)?,
                 ),
-                (r.get(7)?, r.get(8)?, r.get(9)?, r.get(10)?, r.get(11)?),
+                (
+                    r.get(7)?,
+                    r.get(8)?,
+                    r.get(9)?,
+                    r.get(10)?,
+                    r.get(11)?,
+                    r.get(12)?,
+                    r.get(13)?,
+                    r.get(14)?,
+                ),
             ))
         },
     )?;
@@ -1377,6 +1465,15 @@ pub(crate) fn load_config(c: &Connection) -> Result<BucketConfig> {
     let fields = fields
         .map(|j| serde_json::from_str::<Vec<Field>>(&j).map_err(|_| unreadable("fields")))
         .transpose()?;
+    let transfer = transfer
+        .map(|j| serde_json::from_str::<TransferRules>(&j).map_err(|_| unreadable("transfer")))
+        .transpose()?;
+    let naming = naming
+        .map(|j| serde_json::from_str::<NameRules>(&j).map_err(|_| unreadable("naming")))
+        .transpose()?;
+    let keeping = keeping
+        .map(|j| serde_json::from_str::<Keeping>(&j).map_err(|_| unreadable("keeping")))
+        .transpose()?;
     Ok(BucketConfig {
         versioning,
         object_lock,
@@ -1389,6 +1486,9 @@ pub(crate) fn load_config(c: &Connection) -> Result<BucketConfig> {
         policy,
         public_access_block,
         fields,
+        transfer,
+        naming,
+        keeping,
     })
 }
 
@@ -1600,6 +1700,9 @@ pub(crate) fn upload_from_row(r: &Row<'_>) -> rusqlite::Result<UploadRecord> {
     })
 }
 
+pub(crate) const PART_COLS: &str =
+    "part_number, size, etag, checksum_value, tmp_path, uploaded_ms, claimed";
+
 pub(crate) fn part_from_row(r: &Row<'_>) -> rusqlite::Result<PartRecord> {
     let stored: String = r.get(4)?;
     // Only a part file name this engine writes becomes a path (N21).
@@ -1620,6 +1723,7 @@ pub(crate) fn part_from_row(r: &Row<'_>) -> rusqlite::Result<PartRecord> {
         checksum_value: r.get(3)?,
         file_name,
         uploaded_ms: r.get(5)?,
+        claimed: r.get(6)?,
     })
 }
 

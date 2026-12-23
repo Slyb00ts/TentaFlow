@@ -38,6 +38,9 @@ export function kindCell(kind) {
 export const STANDARD = ['analysis-type', 'material-source', 'platform', 'operator'];
 export const standardLabel = (name) => (STANDARD.includes(name) ? T(`usual.${name.replace('-', '_')}`) : '');
 export const fieldLabel = (f) => f.label || standardLabel(f.name) || f.name;
+/** A file's own time, set on its page like a field: `30`, `60`, `90` or `forever`. */
+export const KEEP_DAYS = 'keep-days';
+export const termText = (days) => (days ? T('lock.days', { n: days }) : T('keep.forever'));
 export const valueOf = (metadata, field) => metadata.find((m) => m.name === field.name)?.value || '';
 
 const NUMBER = /^[+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?$/i;
@@ -50,6 +53,7 @@ export function fits(field, value) {
 }
 /** A value as a person reads it. */
 export function valueText(field, value) {
+  if (field.holds === 'term') return termText(Number(value) || 0);
   if (field.holds === 'number' && NUMBER.test(value)) return value.replace('.', decimalMark());
   const day = field.holds === 'date' && DAY.exec(value);
   return day ? fmtDay(new Date(Number(day[1]), Number(day[2]) - 1, Number(day[3])).getTime()) : value;

@@ -26,6 +26,7 @@ import { keysPage } from '/js/modules/s3/keys.js';
 import { keyPage } from '/js/modules/s3/key-page.js';
 import { nodesPage } from '/js/modules/s3/nodes.js';
 import { searchPage } from '/js/modules/s3/search.js';
+import { unitsPage } from '/js/modules/s3/units.js';
 import '/js/components/tf-breadcrumb.js';
 import '/js/components/tf-select.js';
 import '/js/components/tf-tabs.js';
@@ -152,7 +153,7 @@ function createShell(root, instance, all) {
         self.admin = mine !== null;
         viewerIsAdmin(self.admin);
         viewerRunsPlatform(Boolean(me?.platform));
-        return { admin: self.admin, hosts: [], candidates: [], manage: false, ...mine, addresses: overview.addresses, pathStyle: overview.pathStyle };
+        return { admin: self.admin, platform: Boolean(me?.platform), hosts: [], candidates: [], manage: false, ...mine, addresses: overview.addresses, pathStyle: overview.pathStyle };
       });
     },
     /** The account with its rights outside this store. */
@@ -282,7 +283,7 @@ function createShell(root, instance, all) {
     self.view = view;
     self.drawn = null;
     ctx.notice('');
-    const make = view.access ? keyPage : view.tab === 'keys' ? keysPage : view.tab === 'nodes' ? nodesPage : view.tab === 'search' ? searchPage : !view.bucket ? bucketsPage : view.key ? filePage : bucketPage;
+    const make = view.make ? unitsPage : view.access ? keyPage : view.tab === 'keys' ? keysPage : view.tab === 'nodes' ? nodesPage : view.tab === 'search' ? searchPage : !view.bucket ? bucketsPage : view.key ? filePage : bucketPage;
     self.shown += 1;
     const mine = self.shown;
     self.page = make(contextOf(() => self.alive && mine === self.shown), view);

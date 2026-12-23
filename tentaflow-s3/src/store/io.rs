@@ -397,6 +397,8 @@ pub struct ReadStream {
     key: Option<Arc<ReadKey>>,
     /// Holds off delayed deletion of the segments while streaming.
     _guard: Option<super::volume::ReadGuard>,
+    /// Counted as a request being answered while it is there.
+    _counted: Option<Arc<()>>,
 }
 
 impl ReadStream {
@@ -414,6 +416,7 @@ impl ReadStream {
             sequential_hint,
             key: None,
             _guard: None,
+            _counted: None,
         }
     }
 
@@ -425,6 +428,11 @@ impl ReadStream {
 
     pub fn with_guard(mut self, guard: super::volume::ReadGuard) -> Self {
         self._guard = Some(guard);
+        self
+    }
+
+    pub fn counted(mut self, among: Arc<()>) -> Self {
+        self._counted = Some(among);
         self
     }
 

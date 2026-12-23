@@ -1110,7 +1110,12 @@ pub async fn apply_with(
             encryption: false,
         };
         match super::jobs::run_step(handle, &command, explicit, STEP_TIMEOUT).await {
-            Ok(_) => handle.log(format!("dataset {}: created", dataset.name)),
+            Ok(_) => {
+                if kind == tentanas_helper::DatasetKind::Volume {
+                    super::targets::volume_ready(&dataset.name).await;
+                }
+                handle.log(format!("dataset {}: created", dataset.name));
+            }
             Err(e) => handle.log(format!("dataset {}: create failed: {}", dataset.name, super::jobs::log_text(&e))),
         }
         step(handle, &mut done);

@@ -31,6 +31,7 @@ use convert::*;
 const MAX_KEYS: i32 = 1000;
 
 /// The S3 front of one engine.
+#[derive(Clone)]
 pub struct S3Engine {
     engine: Arc<Engine>,
 }
@@ -75,24 +76,34 @@ fn s3_config() -> s3s::config::S3Config {
     c
 }
 
-/// Runs `f` as its own task, so dropping the request future does not cancel
-/// it. The task takes along what the request holds in its extensions (its
+/// Runs `f` as its own task from here on, so dropping the request future does
+/// not cancel it. The task takes along what the request holds in its extensions (its
 /// places under the limits of its key and of the node) and counts as work on
 /// the volume, which a stopped engine keeps until the task is done.
-async fn detached<T: Send + 'static>(
+fn detached<T: Send + 'static>(
     engine: &Engine,
     held: http::Extensions,
     f: impl std::future::Future<Output = crate::error::Result<T>> + Send + 'static,
-) -> crate::error::Result<T> {
-    let work = engine.work()?;
-    tokio::spawn(crate::authz::Decided::inherit(async move {
-        let out = f.await;
-        drop((held, work));
-        out
-    }))
-    .await
-    .map_err(|e| crate::error::Error::Internal(format!("detached task failed: {e}")))?
+) -> impl std::future::Future<Output = crate::error::Result<T>> + Send + 'static {
+    let task = engine.work().map(|work| {
+        tokio::spawn(crate::authz::Decided::inherit(async move {
+            let out = f.await;
+            drop((held, work));
+            out
+        }))
+    });
+    async move {
+        task?
+            .await
+            .map_err(|e| crate::error::Error::Internal(format!("detached task failed: {e}")))?
+    }
 }
+
+/// A file made of parts that takes longer to put together and to compare is
+/// answered in a body that keeps the connection busy meanwhile, as on AWS:
+/// clients give up on a silent one after a minute.
+const ANSWERS_WITHIN: std::time::Duration =
+    std::time::Duration::from_secs(if cfg!(test) { 1 } else { 10 });
 
 /// The caller as the access check established it.
 fn caller<T>(req: &S3Request<T>) -> Caller {
@@ -665,6 +676,16 @@ impl S3Engine {
         .await
     }
 
+    /// Why a file was not taken. Where it lies already is told only to who
+    /// may read it there.
+    async fn not_taken(&self, c: &Caller, bucket: &str, e: crate::Error) -> S3Error {
+        let crate::Error::AlreadyStored(there) = &e else {
+            return s3err(e);
+        };
+        let may = self.check(c, "GetObject", bucket, Some(&there.key), None);
+        already_stored(may.await.is_ok().then_some(there))
+    }
+
     /// The destination is checked by `S3Access`; the copy source needs its own read check.
     ///
     /// A source another node keeps cannot be read from here. Its policy is
@@ -841,6 +862,7 @@ impl S3 for S3Engine {
         &self,
         req: S3Request<PutObjectInput>,
     ) -> S3Result<S3Response<PutObjectOutput>> {
+        let c = caller(&req);
         let S3Request {
             input: i,
             headers,
@@ -903,26 +925,22 @@ impl S3 for S3Engine {
             Some(b) => Box::pin(b),
             None => Box::pin(futures::stream::empty()),
         };
-        let out = self
-            .engine
-            .put_object(
-                &i.bucket,
-                &i.key,
-                body,
-                PutParams {
-                    content_length: Some(len),
-                    content_md5: i.content_md5,
-                    checksum,
-                    meta,
-                    cond,
-                    lock,
-                    tags,
-                    actor,
-                    sse,
-                },
-            )
-            .await
-            .map_err(s3err)?;
+        let params = PutParams {
+            content_length: Some(len),
+            content_md5: i.content_md5,
+            checksum,
+            meta,
+            cond,
+            lock,
+            tags,
+            actor,
+            sse,
+        };
+        let put = self.engine.put_object(&i.bucket, &i.key, body, params);
+        let out = match put.await {
+            Ok(out) => out,
+            Err(e) => return Err(self.not_taken(&c, &i.bucket, e).await),
+        };
         let mut o = PutObjectOutput {
             e_tag: Some(etag(&out.etag)),
             size: Some(out.size as i64),
@@ -1279,14 +1297,14 @@ impl S3 for S3Engine {
         &self,
         req: S3Request<CreateMultipartUploadInput>,
     ) -> S3Result<S3Response<CreateMultipartUploadOutput>> {
-        let is_secure = secure(&req.extensions);
+        let c = caller(&req);
         let i = req.input;
         acl_ok(i.acl.as_ref().map(|a| a.as_str()))?;
         let ck = customer_key(
             i.sse_customer_algorithm.as_ref(),
             i.sse_customer_key.as_ref(),
             i.sse_customer_key_md5.as_ref(),
-            is_secure,
+            c.conn.secure,
         )?;
         let ck_echo = ck.clone();
         let sse = sse_request(
@@ -1328,11 +1346,15 @@ impl S3 for S3Engine {
         // Same defaults as the engine: CRC64NVME, full-object unless stated otherwise.
         let eff_alg = alg.unwrap_or(crate::store::checksum::ChecksumAlgorithm::Crc64Nvme);
         let eff_ty = ty.unwrap_or_else(|| eff_alg.default_multipart_type());
-        let (upload_id, mode) = self
+        let actor = c.principal.as_ref().map(|p| p.owner_id.as_str());
+        let created = self
             .engine
-            .create_multipart_sse(&i.bucket, &i.key, meta, alg, ty, lock, tags, sse)
-            .await
-            .map_err(s3err)?;
+            .create_multipart_sse(&i.bucket, &i.key, meta, alg, ty, lock, tags, sse, actor)
+            .await;
+        let (upload_id, mode) = match created {
+            Ok(v) => v,
+            Err(e) => return Err(self.not_taken(&c, &i.bucket, e).await),
+        };
         let mut o = CreateMultipartUploadOutput {
             bucket: Some(i.bucket),
             key: Some(i.key),
@@ -1362,6 +1384,7 @@ impl S3 for S3Engine {
             i.sse_customer_key_md5.as_ref(),
             secure(&extensions),
         )?;
+        let actor = extensions.get::<Principal>().map(|p| p.owner_id.clone());
         let n = part_number(i.part_number)?;
         let len = body_length(i.content_length, &headers)?;
         let checksums = checksum_request(
@@ -1392,6 +1415,7 @@ impl S3 for S3Engine {
                 i.content_md5,
                 checksums,
                 ck.clone(),
+                actor.as_deref(),
             )
             .await
             .map_err(s3err)?;
@@ -1414,7 +1438,8 @@ impl S3 for S3Engine {
             .extensions
             .get::<Principal>()
             .map(|p| p.owner_id.clone());
-        let is_secure = secure(&req.extensions);
+        let c = caller(&req);
+        let is_secure = c.conn.secure;
         let (i, held) = (req.input, req.extensions);
         // SSE-C headers: required for an SSE-C upload (the engine checks
         // them against its key), refused for any other.
@@ -1484,27 +1509,39 @@ impl S3 for S3Engine {
         // complete would leave the upload locked until the next restart.
         let engine = self.engine.clone();
         let (b, k, u) = (i.bucket.clone(), i.key.clone(), i.upload_id.clone());
-        let out = detached(&self.engine, held, async move {
+        let done = detached(&self.engine, held, async move {
             engine
                 .complete_multipart(&b, &k, &u, requested, whole, cond, checks)
                 .await
-        })
-        .await
-        .map_err(s3err)?;
-        let mut o = CompleteMultipartUploadOutput {
-            bucket: Some(i.bucket),
-            key: Some(i.key),
-            e_tag: Some(etag(&out.etag)),
-            version_id: out.version_id,
-            expiration: rules::expiration_header(out.expiration),
-            server_side_encryption: sse_out(out.sse, None).sse,
-            ..Default::default()
-        };
-        if let Some(c) = out.checksum {
-            o.checksum_type = Some(checksum_type_dto(&c));
-            set_checksum!(o, c.algorithm.as_str(), c.value);
+        });
+        let this = self.clone();
+        let mut answer = Box::pin(async move {
+            let out = match done.await {
+                Ok(out) => out,
+                Err(e) => return Err(this.not_taken(&c, &i.bucket, e).await),
+            };
+            let mut o = CompleteMultipartUploadOutput {
+                bucket: Some(i.bucket),
+                key: Some(i.key),
+                e_tag: Some(etag(&out.etag)),
+                version_id: out.version_id,
+                expiration: rules::expiration_header(out.expiration),
+                server_side_encryption: sse_out(out.sse, None).sse,
+                ..Default::default()
+            };
+            if let Some(c) = out.checksum {
+                o.checksum_type = Some(checksum_type_dto(&c));
+                set_checksum!(o, c.algorithm.as_str(), c.value);
+            }
+            Ok(o)
+        });
+        match tokio::time::timeout(ANSWERS_WITHIN, &mut answer).await {
+            Ok(answer) => answer.map(S3Response::new),
+            Err(_) => Ok(S3Response::new(CompleteMultipartUploadOutput {
+                future: Some(answer),
+                ..Default::default()
+            })),
         }
-        Ok(S3Response::new(o))
     }
 
     async fn abort_multipart_upload(
@@ -1742,11 +1779,13 @@ impl S3 for S3Engine {
             sse,
             src_sse_c: src_ck,
         };
-        let (out, src_vid) = self
+        let copied = self
             .engine
-            .copy_object(&src_bucket, &src_key, &i.bucket, &i.key, params)
-            .await
-            .map_err(s3err)?;
+            .copy_object(&src_bucket, &src_key, &i.bucket, &i.key, params);
+        let (out, src_vid) = match copied.await {
+            Ok(v) => v,
+            Err(e) => return Err(self.not_taken(&c, &i.bucket, e).await),
+        };
         let mut r = CopyObjectResult {
             e_tag: Some(etag(&out.etag)),
             last_modified: Some(ts(out.last_modified_ms)),

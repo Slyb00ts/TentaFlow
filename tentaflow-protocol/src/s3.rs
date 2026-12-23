@@ -229,6 +229,10 @@ pub struct S3BucketInfo {
     /// Versions can be kept from deletion (retention, legal hold).
     #[serde(default)]
     pub object_lock: bool,
+    /// Files refused within the last week because they were not what their
+    /// sender said.
+    #[serde(default)]
+    pub damaged: u64,
 }
 
 /// Quota limits; `None` = no limit on that axis. Bytes count every version
@@ -298,8 +302,8 @@ pub struct S3LifecycleReport {
 /// gets. Names and descriptions are translated by the console from `id`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct S3SpaceTemplate {
-    /// `dicom`, `omics`, `histopathology`, `his-fhir`, `bronze`, `silver`,
-    /// `gold`, `projects`, `export`.
+    /// `dicom`, `omics`, `histopathology`, `descriptions`, `his-fhir`,
+    /// `bronze`, `silver`, `gold`, `projects`, `export`.
     pub id: String,
     pub versioning: bool,
     /// Suggested quota; the request may change it.
@@ -827,6 +831,9 @@ pub struct S3ObjectDetail {
     /// know nothing about a previous one.
     #[serde(default)]
     pub catalogue: Option<S3CatalogueKey>,
+    /// `None` = the cleanup rules of the bucket decide.
+    #[serde(default)]
+    pub keeping: Option<S3FileKeeping>,
 }
 
 /// What the data catalogue of the organization knows a file by.
@@ -1057,6 +1064,164 @@ pub struct S3BucketConfig {
     pub fields: Vec<S3Field>,
     #[serde(default)]
     pub fields_revision: String,
+    #[serde(default)]
+    pub transfer: S3TransferRules,
+    #[serde(default)]
+    pub transfer_revision: String,
+    #[serde(default)]
+    pub naming: S3NameRules,
+    #[serde(default)]
+    pub naming_revision: String,
+    /// How long the files stay; `None` = as the cleanup rules say.
+    #[serde(default)]
+    pub keeping: Option<S3Keeping>,
+    #[serde(default)]
+    pub keeping_revision: String,
+}
+
+/// How long the current files of a bucket stay in it and what comes then. A
+/// file may have a time of its own (`keep-days` in its metadata: `30`, `60`,
+/// `90` or `forever`), which goes before those here.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct S3Keeping {
+    /// 30, 60 or 90; 0 = forever.
+    pub days: u32,
+    pub kinds: Vec<S3KindTerm>,
+    /// The bucket the files go to; `None` = they are deleted.
+    pub archive: Option<String>,
+    /// No file goes sooner, whatever its age. Of a setting that is saved
+    /// already; not read in a request.
+    pub starts_ms: i64,
+}
+
+/// Another time for one kind of files.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct S3KindTerm {
+    pub kind: String,
+    pub days: u32,
+}
+
+/// So many current files of a bucket are alike in what their time depends on.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct S3FilesAlike {
+    /// `None` = not recognised yet; `unrecognised` = it was no known kind.
+    pub kind: Option<String>,
+    /// Their own time.
+    pub days: Option<u32>,
+    /// They are kept from deletion now.
+    pub locked: bool,
+    /// Encrypted with the key of whoever sent them: no archive can take them.
+    pub sealed: bool,
+    pub files: u64,
+    pub bytes: u64,
+    pub oldest_ms: i64,
+}
+
+/// How the files of a bucket went whose time was over, the last time any were.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct S3KeepingProgress {
+    pub ran_ms: i64,
+    /// Why none of them goes.
+    pub problem: Option<ErrorReason>,
+    /// Files that went since it was set, and of those whose time is over the
+    /// ones that go next and the ones that stay for a reason of their own.
+    pub gone: u64,
+    pub waiting: u64,
+    pub staying: u64,
+    /// The first of the last.
+    pub stay: Vec<S3FileStays>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct S3FileStays {
+    pub key: String,
+    pub why: ErrorReason,
+}
+
+/// How long one file stays.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct S3FileKeeping {
+    /// The time of its own, when it has one, the one it would have without
+    /// it, and the one that holds; 0 = forever.
+    pub own_days: Option<u32>,
+    pub usual_days: u32,
+    pub days: u32,
+    /// When it goes; `None` = never.
+    pub due_ms: Option<i64>,
+    /// It does not go sooner by any other time it is given now.
+    pub starts_ms: i64,
+    /// To the archive; otherwise it is deleted.
+    pub archive: bool,
+    pub locked: bool,
+    /// Why it is still there although it was tried.
+    pub problem: Option<ErrorReason>,
+}
+
+/// How the files of a bucket are named: folders one after another, the
+/// file's own name at the end. A file named differently is refused; what is
+/// in the bucket already stays.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct S3NameRules {
+    pub enabled: bool,
+    pub parts: Vec<S3NamePart>,
+}
+
+/// One folder of a name.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct S3NamePart {
+    /// "Project", "Kind of examination".
+    pub label: String,
+    /// What it may be; empty = anything.
+    pub values: Vec<String>,
+}
+
+/// What a bucket asks of those who send files to it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct S3TransferRules {
+    /// A file without a checksum of its sender is refused, every comparison
+    /// is written down, and a source file is kept once.
+    pub checksum_required: bool,
+    /// A file is refused when the bucket has one of the same content.
+    pub refuse_same_content: bool,
+}
+
+/// A file somebody sent to a bucket, and what came of it.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct S3Transfer {
+    pub id: i64,
+    pub at_ms: i64,
+    /// Under what name it was sent.
+    pub key: String,
+    pub size: Option<u64>,
+    /// `match`: stored; refused: `mismatch`, `missing` (no checksum came
+    /// with it) or `repeated` (the bucket has it already).
+    pub outcome: String,
+    /// What was compared, in the sender's words and, for a mismatch, as the
+    /// data had it.
+    pub algorithm: Option<String>,
+    pub claimed: Option<String>,
+    pub computed: Option<String>,
+    /// What the file is called where it comes from.
+    pub source_id: Option<String>,
+    /// `user:<id>` or `key:<api key uid>`, and their name.
+    pub by: Option<String>,
+    pub by_name: Option<String>,
+    /// The part of a file sent in parts that was refused.
+    pub part: Option<u32>,
+    /// The version stored, or the one that is there already.
+    pub version_id: Option<String>,
+    /// Under what name the file is there already.
+    pub stored_as: Option<String>,
+}
+
+/// A file that is put together of its parts and compared right now.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct S3TransferChecking {
+    pub key: String,
+    pub size: u64,
 }
 
 /// Somebody who has, or may be given, access to a bucket.
@@ -2013,6 +2178,9 @@ pub enum S3Payload {
         /// those it has when it does.
         usable: bool,
         rights: Vec<S3Right>,
+        /// How the files are named, for who may send some; `None` = in any way.
+        #[serde(default)]
+        naming: Option<S3NameRules>,
     },
     /// The buckets the caller may use: their own and those shared with them
     /// by the access list, a group or a policy. With `person` those of
@@ -2319,6 +2487,105 @@ pub enum S3Payload {
         bucket: String,
         key: String,
         changes: Vec<S3FieldChange>,
+    },
+    /// What the bucket asks of those who send files to it.
+    BucketTransferSetRequest {
+        instance_id: String,
+        bucket: String,
+        transfer: S3TransferRules,
+        /// `transfer_revision`, as in the cleanup: `transfer_changed`.
+        #[serde(default)]
+        revision: Option<String>,
+    },
+    BucketTransferSetResponse {
+        instance_id: String,
+        bucket: String,
+        config: S3BucketConfig,
+    },
+    /// The files sent to the bucket and what came of them, the newest first.
+    TransferListRequest {
+        instance_id: String,
+        bucket: String,
+        /// Part of the name or of the source's id, in any case.
+        text: Option<String>,
+        /// Only those refused for their checksum.
+        refused: bool,
+        /// `next` of the answer before.
+        before: Option<i64>,
+        limit: u32,
+    },
+    TransferListResponse {
+        instance_id: String,
+        bucket: String,
+        transfers: Vec<S3Transfer>,
+        /// With the first answer for the whole list only.
+        checking: Vec<S3TransferChecking>,
+        /// There may be more, also when fewer came than were asked for.
+        next: Option<i64>,
+    },
+    /// The files of the bucket whose SHA-256 is not known. `run`: begin to
+    /// read them, or stop; `None` = only ask.
+    BucketSumsRequest {
+        instance_id: String,
+        bucket: String,
+        run: Option<bool>,
+    },
+    BucketSumsResponse {
+        instance_id: String,
+        bucket: String,
+        files: u64,
+        bytes: u64,
+        running: bool,
+    },
+    /// How the files of the bucket are named.
+    BucketNamingSetRequest {
+        instance_id: String,
+        bucket: String,
+        naming: S3NameRules,
+        /// `naming_revision`, as in the cleanup: `naming_changed`.
+        #[serde(default)]
+        revision: Option<String>,
+    },
+    BucketNamingSetResponse {
+        instance_id: String,
+        bucket: String,
+        config: S3BucketConfig,
+    },
+    /// What the bucket holds, for whoever says how long it stays, and how
+    /// the last files went to the archive.
+    BucketKeepingGetRequest {
+        instance_id: String,
+        bucket: String,
+        /// Count the files too; it reads the whole list of them.
+        count: bool,
+    },
+    BucketKeepingGetResponse {
+        instance_id: String,
+        bucket: String,
+        /// Empty when they were not asked for.
+        files: Vec<S3FilesAlike>,
+        /// `S3Keeping::starts_ms` of a setting saved now.
+        starts_ms: i64,
+        progress: Option<S3KeepingProgress>,
+    },
+    /// How long the files of the bucket stay; `None` leaves it to the
+    /// cleanup rules.
+    BucketKeepingSetRequest {
+        instance_id: String,
+        bucket: String,
+        keeping: Option<S3Keeping>,
+        /// The person was told that files which are there will be deleted;
+        /// without it `keeping_removes`.
+        #[serde(default)]
+        understood: bool,
+        /// `keeping_revision`, as in the cleanup: `keeping_changed`.
+        #[serde(default)]
+        revision: Option<String>,
+    },
+    BucketKeepingSetResponse {
+        instance_id: String,
+        bucket: String,
+        config: S3BucketConfig,
     },
 }
 

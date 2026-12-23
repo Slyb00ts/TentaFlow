@@ -9,6 +9,8 @@ use crate::error::Error;
 use crate::store::checksum::{ChecksumAlgorithm, ChecksumType};
 use crate::store::engine::{ByteRange, ChecksumRequest, ReadConditions};
 use crate::store::meta::{ObjectMeta, StoredChecksum, WriteCond};
+use crate::store::naming::BadName;
+use crate::store::transfer::Stored;
 
 pub(crate) fn s3err(e: Error) -> S3Error {
     use S3ErrorCode as C;
@@ -26,16 +28,27 @@ pub(crate) fn s3err(e: Error) -> S3Error {
             last_modified_ms,
         } => return not_modified(&etag, last_modified_ms),
         Error::InvalidRange { .. } => (C::InvalidRange, None),
-        Error::BadDigest => (
+        Error::ChecksumMismatch(c) => (
             C::BadDigest,
-            Some("The Content-MD5 you specified did not match what we received.".into()),
+            Some(match &c.computed {
+                Some(is) => format!(
+                    "The {} of the data received is {is}, not {}. The file was not stored.",
+                    c.algorithm, c.claimed
+                ),
+                None => format!("{} is not a value of {}.", c.claimed, c.algorithm),
+            }),
         ),
-        Error::ChecksumMismatch(alg) => (
-            C::BadDigest,
-            Some(format!(
-                "The {alg} you specified did not match the calculated checksum."
-            )),
+        Error::ChecksumMissing => (
+            C::InvalidRequest,
+            Some(
+                "This bucket takes only files sent with a checksum: an x-amz-checksum-* or \
+                 Content-MD5 header (of every part, for a file sent in parts), or \
+                 x-amz-meta-source-sha256 with the SHA-256 of the whole file."
+                    .into(),
+            ),
         ),
+        Error::AlreadyStored(_) => return already_stored(None),
+        Error::NameRefused(b) => return name_refused(&b),
         Error::InvalidDigest(m) => (C::InvalidDigest, Some(m)),
         Error::InvalidArgument(m) => (C::InvalidArgument, Some(m)),
         Error::InvalidRequest(m) => (C::InvalidRequest, Some(m)),
@@ -124,6 +137,61 @@ fn delete_marker(version_id: &str, by_version: bool) -> S3Error {
         h.insert("x-amz-version-id", v);
     }
     e.set_headers(h);
+    e
+}
+
+/// Custom code: S3 has none for a file that is refused because it is there.
+pub(crate) const ALREADY_STORED: &str = "ObjectAlreadyStored";
+
+/// 409 for a file the bucket has already. `there`: which one it is, for who
+/// may read it; a program that sent it twice sees that it arrived.
+pub(crate) fn already_stored(there: Option<&Stored>) -> S3Error {
+    let text = match there {
+        Some(s) => format!("The bucket has this file already, as {:?}.", s.key),
+        None => "The bucket has this file already.".to_string(),
+    };
+    let mut e = S3Error::with_message(S3ErrorCode::Custom(ALREADY_STORED.into()), text);
+    e.set_status_code(http::StatusCode::CONFLICT);
+    if let Some(s) = there {
+        let mut h = http::HeaderMap::new();
+        for (name, value) in [
+            ("x-tentaflow-stored-key", in_header(&s.key)),
+            ("x-tentaflow-stored-version-id", s.version_id.clone()),
+            ("x-tentaflow-stored-etag", format!("\"{}\"", s.etag)),
+        ] {
+            if let Ok(v) = http::HeaderValue::from_str(&value) {
+                h.insert(name, v);
+            }
+        }
+        e.set_headers(h);
+    }
+    e
+}
+
+/// A file's name as a header carries it: percent-encoded.
+fn in_header(key: &str) -> String {
+    let parts: Vec<_> = key.split('/').map(urlencoding::encode).collect();
+    parts.join("/")
+}
+
+/// 400 for a file named differently than the bucket's files are, with a name
+/// that would do.
+fn name_refused(b: &BadName) -> S3Error {
+    let mut text = format!(
+        "Files here are named {}<file>. {:?} does not fit at {:?}",
+        b.folders, b.name, b.part.label
+    );
+    if !b.part.values.is_empty() {
+        text += &format!(" (one of: {})", b.part.values.join(", "));
+    }
+    text += &format!(". A good name: {:?}.", b.example);
+    let mut e = S3Error::with_message(S3ErrorCode::Custom("InvalidObjectName".into()), text);
+    e.set_status_code(http::StatusCode::BAD_REQUEST);
+    if let Ok(v) = http::HeaderValue::from_str(&in_header(&b.example)) {
+        let mut h = http::HeaderMap::new();
+        h.insert("x-tentaflow-name-example", v);
+        e.set_headers(h);
+    }
     e
 }
 

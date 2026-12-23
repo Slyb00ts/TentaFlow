@@ -8,22 +8,26 @@ use tokio::sync::oneshot;
 use super::{
     cbor_de, cbor_ser, class_columns, load_config, load_policy, object_id, part_from_row,
     upload_from_row, Classified, DataRef, DeleteResult, Deletion, Expects, ObjectRecord,
-    PartRecord, PutResult, RetentionChange, UploadRecord, VersionSet, WriteCond, UPLOAD_COLS,
+    PartRecord, PutResult, RetentionChange, UploadRecord, VersionSet, WriteCond, PART_COLS,
+    UPLOAD_COLS,
 };
 use crate::error::{Error, Result};
-use crate::platform::AuditEvent;
+use crate::platform::{AuditEvent, Principal};
 use crate::policy::StoredPolicy;
 use crate::store::cors::CorsConfig;
 use crate::store::events::{EventsConfig, Origin, Via};
 use crate::store::fields::{self, Field};
+use crate::store::keeping::{self, Keeping, Leaving, Left, Moving, Progress, Then};
 use crate::store::lifecycle::{started_by, LifecycleConfig, LifecycleRule};
 use crate::store::lock::{
     lock_from_columns, BucketConfig, DefaultRetention, LockMode, LockRequest, Retention, Tags,
     Versioning,
 };
+use crate::store::naming::NameRules;
 use crate::store::quota::Usage;
 use crate::store::security::{BucketEncryption, PublicAccessBlock};
 use crate::store::sse::SseRecord;
+use crate::store::transfer::{self, Outcome, Transfer, TransferRules};
 use crate::store::volume::{now_ms, random_hex};
 
 const MAX_BATCH: usize = 256;
@@ -63,6 +67,12 @@ pub enum ConfigChange {
     PublicAccessBlock(Option<PublicAccessBlock>),
     /// What the files are described with (validated by the caller).
     Fields(Option<Vec<Field>>),
+    /// What the bucket asks of those who send files.
+    Transfer(Option<TransferRules>),
+    /// How the files are named (validated by the caller).
+    Naming(Option<NameRules>),
+    /// How long the files stay (validated by the caller).
+    Keeping(Option<Keeping>),
 }
 
 /// What a settings change is for. The writer checks it in the transaction
@@ -190,6 +200,29 @@ pub(super) enum Op {
         expects: Option<Expects>,
     },
     Classify(Vec<Classified>),
+    NoteTransfer(Transfer, Option<AuditEvent>),
+    ForgetTransfers(i64),
+    SumEverything(bool),
+    SumsDone(i64),
+    Summed {
+        key: String,
+        seq: i64,
+        sha256: String,
+    },
+    Moved {
+        key: String,
+        seq: i64,
+        moving: Moving,
+    },
+    KeepingRan(Progress),
+    /// Takes away files whose time is over at `at`, with the entry of the
+    /// audit log about them; the bucket is named in it.
+    Leave {
+        bucket: String,
+        keeping: Keeping,
+        files: Vec<Leaving>,
+        at: i64,
+    },
     /// Begins to write down what changes, for the one who holds the token.
     /// Changes written down before are dropped.
     Follow(String),
@@ -250,6 +283,7 @@ pub(super) enum OpResult {
     Upload(UploadRecord, Vec<PartRecord>),
     Parts(Vec<PartRecord>),
     Lifecycle(Option<DeleteResult>),
+    Left(Option<Vec<Left>>),
     Count(u64),
     Done,
 }
@@ -283,6 +317,9 @@ fn checkpoint(conn: &Connection) -> Result<()> {
 thread_local! {
     /// The audit key of the database this writer thread serves.
     static AUDIT_KEY: std::cell::Cell<[u8; 32]> = const { std::cell::Cell::new([0; 32]) };
+    /// The versions the open transaction changed, some of them more than once.
+    static TOUCHED: std::cell::RefCell<Vec<(String, i64)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
 }
 
 pub(super) fn mac(key: &[u8; 32], data: &[u8]) -> [u8; 32] {
@@ -406,8 +443,11 @@ fn apply_batch(
 ) -> Result<BatchOutcome> {
     let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let mut results = Vec::with_capacity(batch.len());
+    // A batch that failed leaves its own behind.
+    TOUCHED.take();
     for job in batch.iter_mut() {
         tx.execute_batch("SAVEPOINT op")?;
+        let touched = TOUCHED.with_borrow(Vec::len);
         let op = std::mem::replace(
             &mut job.op,
             Op::CancelComplete {
@@ -454,9 +494,11 @@ fn apply_batch(
             *last_seq = seq;
         } else {
             tx.execute_batch("ROLLBACK TO op; RELEASE op")?;
+            TOUCHED.with_borrow_mut(|t| t.truncate(touched));
         }
         results.push(r);
     }
+    note_touched(&tx, TOUCHED.take())?;
     tx.execute("UPDATE stats SET last_seq = ?1 WHERE id = 1", [*last_seq])?;
     let usage = read_usage(&tx)?;
     tx.commit()?;
@@ -629,7 +671,8 @@ fn apply(tx: &Transaction<'_>, op: Op, seq: &mut i64) -> Result<OpResult> {
                 "UPDATE versions SET tags = ?3 WHERE key = ?1 AND seq = ?2",
                 params![key, s, blob],
             )?;
-            touch(tx, &key, s)?;
+            keeping::described_anew(tx, &key, s)?;
+            touch(&key, s);
             Ok(OpResult::Version(vid))
         }
         Op::Describe {
@@ -643,16 +686,28 @@ fn apply(tx: &Transaction<'_>, op: Op, seq: &mut i64) -> Result<OpResult> {
             if let Some(e) = &expects {
                 check_version(tx, &key, Some(s), e)?;
             }
-            let fields = load_config(tx)?.fields();
+            let fields = load_config(tx)?.settable();
             let old = user_meta(tx, &key, s)?;
             let new = fields::describe(&fields, &old, &set)?;
-            tx.execute(
-                "UPDATE versions SET user_meta = ?3 WHERE key = ?1 AND seq = ?2",
-                params![key, s, (!new.is_empty()).then(|| cbor_ser(&new))],
-            )?;
             let changed = fields::changed(&fields, &old, &new);
-            write_described(tx, &key, &vid, actor.as_deref(), changed, now)?;
-            touch(tx, &key, s)?;
+            let retimed = changed.iter().any(|(name, ..)| name == keeping::KEEP_DAYS);
+            tx.execute(
+                "UPDATE versions SET user_meta = ?3, keep_days = ?4, \
+                 keep_set_ms = COALESCE(?5, keep_set_ms) WHERE key = ?1 AND seq = ?2",
+                params![
+                    key,
+                    s,
+                    (!new.is_empty()).then(|| cbor_ser(&new)),
+                    keeping::own_term(&new).map(u32::from),
+                    retimed.then_some(now)
+                ],
+            )?;
+            // How long the original stays is not part of its copy.
+            if changed.iter().any(|(name, ..)| name != keeping::KEEP_DAYS) {
+                keeping::described_anew(tx, &key, s)?;
+            }
+            write_described(tx, &key, &vid, None, actor.as_deref(), changed, now)?;
+            touch(&key, s);
             Ok(OpResult::Version(vid))
         }
         Op::CloseIfEmpty | Op::Reopen => unreachable!("handled by apply_batch"),
@@ -666,11 +721,67 @@ fn apply(tx: &Transaction<'_>, op: Op, seq: &mut i64) -> Result<OpResult> {
                     )?
                     .execute(params![f.key, f.seq, kind, packing, doubt])?;
                 if said > 0 {
-                    touch(tx, &f.key, f.seq)?;
+                    touch(&f.key, f.seq);
                 }
             }
             Ok(OpResult::Done)
         }
+        Op::NoteTransfer(line, audit) => {
+            transfer::write(tx, &line)?;
+            if let Some(ev) = audit {
+                write_audit(tx, &ev, now)?;
+            }
+            Ok(OpResult::Done)
+        }
+        Op::ForgetTransfers(before) => {
+            // Lines are written in the order of time.
+            let first: Option<i64> = tx
+                .query_row(
+                    "SELECT id FROM transfers WHERE time_ms >= ?1 ORDER BY id LIMIT 1",
+                    [before],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            tx.execute(
+                "DELETE FROM transfers WHERE id < ?1",
+                [first.unwrap_or(i64::MAX)],
+            )?;
+            Ok(OpResult::Done)
+        }
+        Op::SumEverything(on) => {
+            tx.execute("UPDATE summing SET everything = ?1 WHERE id = 1", [on])?;
+            Ok(OpResult::Done)
+        }
+        Op::SumsDone(seq) => {
+            if transfer::next_unsummed(tx, seq)?.is_none() {
+                tx.execute("UPDATE summing SET everything = 0 WHERE id = 1", [])?;
+            }
+            Ok(OpResult::Done)
+        }
+        Op::Summed { key, seq, sha256 } => {
+            let said = tx.execute(
+                "UPDATE versions SET sha256 = ?3 WHERE key = ?1 AND seq = ?2 AND sha256 IS NULL",
+                params![key, seq, sha256],
+            )?;
+            if said > 0 {
+                touch(&key, seq);
+            }
+            Ok(OpResult::Done)
+        }
+        Op::Moved { key, seq, moving } => {
+            keeping::write_moving(tx, &key, seq, &moving, now)?;
+            Ok(OpResult::Done)
+        }
+        Op::KeepingRan(progress) => {
+            keeping::write_progress(tx, &progress)?;
+            Ok(OpResult::Done)
+        }
+        Op::Leave {
+            bucket,
+            keeping,
+            files,
+            at,
+        } => leave(tx, bucket, &keeping, files, at, seq, now).map(OpResult::Left),
         Op::Follow(token) => {
             tx.execute("DELETE FROM changed", [])?;
             tx.execute(
@@ -755,8 +866,8 @@ fn apply(tx: &Transaction<'_>, op: Op, seq: &mut i64) -> Result<OpResult> {
                 )
                 .optional()?;
             tx.execute(
-                "INSERT OR REPLACE INTO parts (upload_id, part_number, size, etag, checksum_value, tmp_path, uploaded_ms) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                "INSERT OR REPLACE INTO parts (upload_id, part_number, size, etag, checksum_value, tmp_path, uploaded_ms, claimed) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
                 params![
                     upload_id,
                     part.part_number,
@@ -764,7 +875,8 @@ fn apply(tx: &Transaction<'_>, op: Op, seq: &mut i64) -> Result<OpResult> {
                     part.etag,
                     part.checksum_value,
                     part.file_name,
-                    part.uploaded_ms
+                    part.uploaded_ms,
+                    part.claimed
                 ],
             )?;
             let delta = part.size as i64 - old.as_ref().map(|o| o.1).unwrap_or(0);
@@ -844,10 +956,9 @@ fn upload_state(tx: &Transaction<'_>, upload_id: &str, want: i64) -> Result<()> 
 }
 
 fn list_parts(tx: &Transaction<'_>, upload_id: &str) -> Result<Vec<PartRecord>> {
-    let mut st = tx.prepare_cached(
-        "SELECT part_number, size, etag, checksum_value, tmp_path, uploaded_ms FROM parts \
-         WHERE upload_id = ?1 ORDER BY part_number",
-    )?;
+    let mut st = tx.prepare_cached(&format!(
+        "SELECT {PART_COLS} FROM parts WHERE upload_id = ?1 ORDER BY part_number"
+    ))?;
     let rows = st.query_map([upload_id], part_from_row)?;
     Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
 }
@@ -940,6 +1051,9 @@ fn check_config(tx: &Transaction<'_>, change: &ConfigChange, cond: &ConfigCond) 
                     ConfigChange::Lifecycle(_) => super::revision(&cfg.lifecycle),
                     ConfigChange::Cors(_) => super::revision(&cfg.cors),
                     ConfigChange::Fields(_) => super::revision(&cfg.fields),
+                    ConfigChange::Transfer(_) => super::revision(&cfg.transfer),
+                    ConfigChange::Naming(_) => super::revision(&cfg.naming),
+                    ConfigChange::Keeping(_) => super::revision(&cfg.keeping),
                     _ => return Err(Error::Internal("a revision of a part that has none".into())),
                 }
         }
@@ -1137,15 +1251,27 @@ fn set_retention(
 
 // ------------------------------------------------------------- changes
 
-/// Writes down that a version changed, came or went, in the transaction that
-/// did it, when somebody follows the changes (`feed.rs`).
-fn touch(tx: &Transaction<'_>, key: &str, seq: i64) -> Result<()> {
+/// A version changed, came or went: whoever follows the bucket (`feed.rs`) is
+/// told with [`note_touched`], in the transaction that did it.
+fn touch(key: &str, seq: i64) {
+    TOUCHED.with_borrow_mut(|t| t.push((key.to_string(), seq)));
+}
+
+/// Writes the versions of a batch down, each once and all with one step of the
+/// counter: one file written touches its version two or three times.
+fn note_touched(tx: &Transaction<'_>, mut touched: Vec<(String, i64)>) -> Result<()> {
+    touched.sort_unstable();
+    touched.dedup();
+    if touched.is_empty() {
+        return Ok(());
+    }
+    let count = touched.len() as i64;
     let followed: Option<(i64, i64)> = tx
         .prepare_cached(
-            "UPDATE follower SET mark = mark + 1 WHERE id = 1 AND token IS NOT NULL \
+            "UPDATE follower SET mark = mark + ?1 WHERE id = 1 AND token IS NOT NULL \
              RETURNING mark, taken",
         )?
-        .query_row([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .query_row([count], |r| Ok((r.get(0)?, r.get(1)?)))
         .optional()?;
     let Some((mark, taken)) = followed else {
         return Ok(());
@@ -1156,11 +1282,13 @@ fn touch(tx: &Transaction<'_>, key: &str, seq: i64) -> Result<()> {
         tx.execute("DELETE FROM changed", [])?;
         return Ok(());
     }
-    tx.prepare_cached(
+    let mut note = tx.prepare_cached(
         "INSERT INTO changed (key, seq, mark) VALUES (?1, ?2, ?3) \
          ON CONFLICT(key, seq) DO UPDATE SET mark = excluded.mark",
-    )?
-    .execute(params![key, seq, mark])?;
+    )?;
+    for (mark, (key, seq)) in (mark - count + 1..).zip(touched) {
+        note.execute(params![key, seq, mark])?;
+    }
     Ok(())
 }
 
@@ -1175,20 +1303,25 @@ fn user_meta(tx: &Transaction<'_>, key: &str, seq: i64) -> Result<UserMeta> {
     Ok(stored.and_then(|b| cbor_de(&b)).unwrap_or_default())
 }
 
-/// The description of the current version, when there is one.
-fn current_meta(tx: &Transaction<'_>, key: &str) -> Result<Option<UserMeta>> {
-    let seq: Option<i64> = tx
-        .prepare_cached("SELECT seq FROM current WHERE key = ?1")?
-        .query_row([key], |r| r.get(0))
+/// The id and the description of the current version, when there is one.
+fn current_meta(tx: &Transaction<'_>, key: &str) -> Result<Option<(String, UserMeta)>> {
+    let current: Option<(String, Option<Vec<u8>>)> = tx
+        .prepare_cached(
+            "SELECT v.version_id, v.user_meta FROM current c \
+             JOIN versions v ON v.key = c.key AND v.seq = c.seq WHERE c.key = ?1",
+        )?
+        .query_row([key], |r| Ok((r.get(0)?, r.get(1)?)))
         .optional()?;
-    seq.map(|s| user_meta(tx, key, s)).transpose()
+    Ok(current.map(|(id, meta)| (id, meta.and_then(|b| cbor_de(&b)).unwrap_or_default())))
 }
 
-/// Notes how a description changed, in the transaction of the change.
+/// Notes how a description changed, in the transaction of the change. The old
+/// values are those of `old_version`, when that is another one.
 fn write_described(
     tx: &Transaction<'_>,
     key: &str,
     version_id: &str,
+    old_version: Option<&str>,
     actor: Option<&str>,
     changed: Vec<(String, Option<String>, Option<String>)>,
     now: i64,
@@ -1198,10 +1331,19 @@ fn write_described(
     }
     for (name, old, new) in changed {
         tx.prepare_cached(
-            "INSERT INTO described (key, version_id, time_ms, actor, name, old, new) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            "INSERT INTO described (key, version_id, time_ms, actor, name, old, new, old_version) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
         )?
-        .execute(params![key, version_id, now, actor, name, old, new])?;
+        .execute(params![
+            key,
+            version_id,
+            now,
+            actor,
+            name,
+            old,
+            new,
+            old_version
+        ])?;
     }
     tx.prepare_cached(
         "DELETE FROM described WHERE key = ?1 AND id <= \
@@ -1291,9 +1433,9 @@ fn insert_version(
          data_id, segments, content_type, content_encoding, content_disposition, content_language, cache_control, \
          expires, user_meta, storage_class, checksum_alg, checksum_type, checksum_value, part_checksums, \
          lock_mode, lock_until_ms, legal_hold, tags, sse_mode, sse_wrapped_dek, sse_kek_id, sse_c_key_hmac, \
-         sse_parts, written_by, object_id, kind, packing, doubt, sha256) \
+         sse_parts, written_by, object_id, kind, packing, doubt, sha256, source_id, keep_days) \
          VALUES (?1, ?2, ?3, 0, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, \
-         ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35, ?36)",
+         ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35, ?36, ?37, ?38)",
     )?
     .execute(params![
         rec.key,
@@ -1332,6 +1474,8 @@ fn insert_version(
         packing,
         doubt,
         rec.sha256,
+        transfer::source_id(&rec.meta),
+        keeping::own_term(&m.user_meta).map(u32::from),
     ])?;
     tx.prepare_cached(
         "UPDATE stats SET versions = versions + 1, version_bytes = version_bytes + ?1 WHERE id = 1",
@@ -1352,7 +1496,8 @@ fn remove_version(tx: &Transaction<'_>, key: &str, seq: i64) -> Result<(Option<D
         "DELETE FROM versions WHERE key = ?1 AND seq = ?2",
         params![key, seq],
     )?;
-    touch(tx, key, seq)?;
+    keeping::forget_moving(tx, key, seq)?;
+    touch(key, seq);
     tx.prepare_cached(
         "UPDATE stats SET versions = versions - 1, version_bytes = version_bytes - ?1 WHERE id = 1",
     )?
@@ -1475,17 +1620,20 @@ fn refresh_latest(tx: &Transaction<'_>, key: &str, now: i64) -> Result<()> {
         .query_map(params![key, now, top_seq], |r| r.get(0))?
         .collect::<rusqlite::Result<Vec<i64>>>()?;
     for seq in outdated {
-        touch(tx, key, seq)?;
+        touch(key, seq);
     }
     if top.is_some() {
         let new = tx
             .prepare_cached(
-                "UPDATE versions SET is_latest = 1, noncurrent_since_ms = NULL \
+                // Brought back by somebody who took away what was newer, it
+                // does not go by its age at once.
+                "UPDATE versions SET is_latest = 1, noncurrent_since_ms = NULL, \
+                 keep_set_ms = iif(noncurrent_since_ms IS NULL, keep_set_ms, ?3) \
                  WHERE key = ?1 AND seq = ?2 AND is_latest = 0",
             )?
-            .execute(params![key, top_seq])?;
+            .execute(params![key, top_seq, now])?;
         if new > 0 {
-            touch(tx, key, top_seq)?;
+            touch(key, top_seq);
         }
     }
     if top.is_none() {
@@ -1537,10 +1685,25 @@ fn put(
 ) -> Result<PutResult> {
     let cfg = load_config(tx)?;
     check_cond(tx, &rec.key, cond)?;
+    let rules = cfg.transfer();
+    if !origin.in_place {
+        // Asked before the data came as well; the rules or the files may have
+        // changed since.
+        if rules.checksum_required && origin.checked.is_none() {
+            return Err(Error::ChecksumMissing);
+        }
+        let source_id = transfer::source_id(&rec.meta);
+        let there = transfer::repeated(tx, &rules, source_id, rec.sha256.as_deref())?;
+        if let Some(there) = there {
+            return Err(Error::AlreadyStored(Box::new(there)));
+        }
+    }
     let (retention, hold) = resolve_lock(&cfg, lock, now)?;
     let object = object_id(tx, &rec.key)?.or_else(|| rec.data_id.clone());
-    let described = current_meta(tx, &rec.key)?
-        .map(|old| fields::changed(&cfg.fields(), &old, &rec.meta.user_meta));
+    let before = current_meta(tx, &rec.key)?;
+    let described = before
+        .as_ref()
+        .map(|(_, old)| fields::changed(&cfg.settable(), old, &rec.meta.user_meta));
     let replaced = match cfg.versioning {
         Versioning::Enabled => None,
         Versioning::Off | Versioning::Suspended => remove_null(tx, &rec.key, false, now)?.data,
@@ -1565,10 +1728,32 @@ fn put(
         tx,
         &rec.key,
         &rec.version_id,
+        before
+            .as_ref()
+            .map(|(id, _)| id.as_str())
+            .filter(|id| *id != rec.version_id),
         origin.actor.as_deref(),
         described.unwrap_or_default(),
         now,
     )?;
+    if let Some(checked) = origin.checked.as_ref().filter(|_| rules.checksum_required) {
+        let line = Transfer {
+            id: 0,
+            time_ms: now,
+            key: rec.key.clone(),
+            size: Some(rec.size),
+            outcome: Outcome::Match,
+            algorithm: Some(checked.algorithm.to_string()),
+            claimed: Some(checked.claimed.clone()),
+            computed: None,
+            source_id: transfer::source_id(&rec.meta).map(str::to_string),
+            actor: origin.actor.clone(),
+            part: None,
+            version_id: Some(rec.version_id.clone()),
+            stored_as: None,
+        };
+        transfer::write(tx, &line)?;
+    }
     emit(
         tx,
         origin.created_kind(),
@@ -1672,13 +1857,33 @@ fn delete(
         });
     }
     *seq += 1;
+    let id = match cfg.versioning {
+        Versioning::Enabled => new_version_id(*seq),
+        _ => "null".into(),
+    };
+    let version_id = insert_marker(tx, key, id, origin, *seq, now)?;
+    Ok(DeleteResult {
+        version_id: Some(version_id),
+        delete_marker: true,
+        removed: null.data,
+        bypassed: null.bypassed,
+        bytes: null.bytes,
+    })
+}
+
+/// Hides the versions of `key` behind a delete marker. Returns its id.
+fn insert_marker(
+    tx: &Transaction<'_>,
+    key: &str,
+    version_id: String,
+    origin: &Origin,
+    seq: i64,
+    now: i64,
+) -> Result<String> {
     let marker = ObjectRecord {
         key: key.to_string(),
-        seq: *seq,
-        version_id: match cfg.versioning {
-            Versioning::Enabled => new_version_id(*seq),
-            _ => "null".into(),
-        },
+        seq,
+        version_id,
         size: 0,
         etag: String::new(),
         last_modified_ms: now,
@@ -1708,12 +1913,106 @@ fn delete(
         origin,
         now,
     )?;
-    Ok(DeleteResult {
-        version_id: Some(marker.version_id),
-        delete_marker: true,
-        removed: null.data,
-        bypassed: null.bypassed,
-        bytes: null.bytes,
+    Ok(marker.version_id)
+}
+
+// -------------------------------------------------- files whose time is over
+
+/// `None`: the bucket keeps its files in another way by now, and nothing was
+/// done. Otherwise what came of each of `files`, in their order; those that
+/// went and the entry about them are one transaction.
+fn leave(
+    tx: &Transaction<'_>,
+    bucket: String,
+    keeping: &Keeping,
+    files: Vec<Leaving>,
+    at: i64,
+    seq: &mut i64,
+    now: i64,
+) -> Result<Option<Vec<Left>>> {
+    if load_config(tx)?.keeping.as_ref() != Some(keeping) {
+        return Ok(None);
+    }
+    let origin = Origin::new(Via::Lifecycle, None);
+    let mut out = Vec::with_capacity(files.len());
+    let (mut gone, mut size) = (0u64, 0u64);
+    for f in files {
+        let left = leave_one(tx, keeping, f, at, &origin, seq, now)?;
+        if let Left::Gone { bytes, .. } = &left {
+            gone += 1;
+            size += bytes;
+        }
+        out.push(left);
+    }
+    if gone > 0 {
+        keeping::note_gone(tx, keeping, gone)?;
+        let archive = match &keeping.then {
+            Then::Remove => None,
+            Then::Archive(archive) => Some(archive),
+        };
+        let ev = AuditEvent {
+            action: keeping::APPLIED.into(),
+            principal: Some(Principal {
+                owner_id: keeping.by.clone(),
+                ..Default::default()
+            }),
+            bucket,
+            key: None,
+            version_id: None,
+            details: serde_json::json!({
+                "files": gone,
+                "bytes": size,
+                "then": if archive.is_some() { "archived" } else { "deleted" },
+                "archive": archive,
+            }),
+        };
+        write_audit(tx, &ev, now)?;
+    }
+    Ok(Some(out))
+}
+
+fn leave_one(
+    tx: &Transaction<'_>,
+    keeping: &Keeping,
+    f: Leaving,
+    at: i64,
+    origin: &Origin,
+    seq: &mut i64,
+    now: i64,
+) -> Result<Left> {
+    let Some(version_id) = keeping::may_leave(tx, keeping, &f, at)? else {
+        return Ok(Left::Changed);
+    };
+    match ensure_removable(tx, &f.key, f.seq, false, now) {
+        Ok(_) => {}
+        Err(Error::AccessDenied(_)) => return Ok(Left::Locked),
+        Err(e) => return Err(e),
+    }
+    let earlier: Option<bool> = tx
+        .prepare_cached(
+            "SELECT is_delete_marker FROM versions WHERE key = ?1 AND seq < ?2 \
+             ORDER BY seq DESC LIMIT 1",
+        )?
+        .query_row(params![f.key, f.seq], |r| r.get(0))
+        .optional()?;
+    if earlier == Some(false) {
+        // The marker comes first, so the earlier version is not the current
+        // one at any time and stays as long as it would have. Its id is one
+        // of its own also while versioning is suspended: a `null` one would
+        // take the place of an earlier version.
+        *seq += 1;
+        insert_marker(tx, &f.key, new_version_id(*seq), origin, *seq, now)?;
+    }
+    let item = Deletion {
+        key: f.key,
+        version_id: Some(version_id),
+        bypass: false,
+        expects: Some(Expects::Write(f.seq)),
+    };
+    let done = delete(tx, item, origin, seq, now)?;
+    Ok(Left::Gone {
+        data: done.removed,
+        bytes: done.bytes,
     })
 }
 
@@ -1764,7 +2063,8 @@ fn lifecycle(
                 return Ok(None);
             };
             let size = size.max(0) as u64;
-            let due = rule.current_due(lm).is_some_and(|d| d <= at);
+            let due =
+                rule.current_due(lm).is_some_and(|d| d <= at) && load_config(tx)?.keeping.is_none();
             if !latest || marker || !due || !rule.matches(&key, &tags_of(tags), size) {
                 return Ok(None);
             }
@@ -1868,6 +2168,24 @@ fn store_config(tx: &Transaction<'_>, cfg: &BucketConfig) -> Result<()> {
         .map(serde_json::to_string)
         .transpose()
         .map_err(ser)?;
+    let transfer = cfg
+        .transfer
+        .as_ref()
+        .map(serde_json::to_string)
+        .transpose()
+        .map_err(ser)?;
+    let naming = cfg
+        .naming
+        .as_ref()
+        .map(serde_json::to_string)
+        .transpose()
+        .map_err(ser)?;
+    let keeping = cfg
+        .keeping
+        .as_ref()
+        .map(serde_json::to_string)
+        .transpose()
+        .map_err(ser)?;
     let principals = cfg
         .policy
         .as_ref()
@@ -1877,7 +2195,8 @@ fn store_config(tx: &Transaction<'_>, cfg: &BucketConfig) -> Result<()> {
     tx.execute(
         "UPDATE bucket_config SET versioning = ?1, object_lock = ?2, default_retention = ?3, tags = ?4, \
          lifecycle = ?5, cors = ?6, events = ?7, encryption = ?8, policy = ?9, public_access_block = ?10, \
-         policy_principals = ?11, fields = ?12 WHERE id = 1",
+         policy_principals = ?11, fields = ?12, transfer = ?13, naming = ?14, keeping = ?15 \
+         WHERE id = 1",
         params![
             cfg.versioning.as_str(),
             cfg.object_lock as i64,
@@ -1890,7 +2209,10 @@ fn store_config(tx: &Transaction<'_>, cfg: &BucketConfig) -> Result<()> {
             cfg.policy.as_ref().map(|p| p.text.as_str()),
             pab,
             principals,
-            fields
+            fields,
+            transfer,
+            naming,
+            keeping
         ],
     )?;
     Ok(())
@@ -1954,6 +2276,18 @@ fn set_config(tx: &Transaction<'_>, change: ConfigChange) -> Result<BucketConfig
         ConfigChange::Policy(_) => unreachable!("handled above"),
         ConfigChange::PublicAccessBlock(p) => cfg.public_access_block = p,
         ConfigChange::Fields(f) => cfg.fields = f,
+        ConfigChange::Naming(n) => cfg.naming = n,
+        ConfigChange::Keeping(k) => cfg.keeping = k,
+        ConfigChange::Transfer(t) => {
+            cfg.transfer = t;
+            // Only this rule looks a file up by its content.
+            tx.execute_batch(if cfg.transfer().refuse_same_content {
+                "CREATE INDEX IF NOT EXISTS versions_content ON versions(sha256) \
+                 WHERE sha256 IS NOT NULL"
+            } else {
+                "DROP INDEX IF EXISTS versions_content"
+            })?;
+        }
     }
     store_config(tx, &cfg)?;
     Ok(cfg)

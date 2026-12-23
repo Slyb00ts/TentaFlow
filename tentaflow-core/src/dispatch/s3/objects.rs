@@ -70,7 +70,9 @@ pub(super) fn error_of(r: ErrorReason) -> ProtocolError {
         "no_such_bucket" | "no_such_key" | "no_such_version" | "object_deleted"
         | "no_such_user" | "no_such_node" => C::NotFound,
         "access_denied" | "legal_hold" | "retention" | "quota_exceeded" => C::PolicyDenied,
-        "invalid" | "too_many" | "link_too_long" | "confirm_required" => C::BadRequest,
+        "invalid" | "too_many" | "link_too_long" | "confirm_required" | "name_refused" => {
+            C::BadRequest
+        }
         "not_running" => C::AppUnavailable,
         "node_unreachable" | "bucket_unreachable" => C::NodeUnreachable,
         "internal" => C::Internal,
@@ -290,15 +292,15 @@ fn lock_reason(s: &VersionState) -> Option<ErrorReason> {
     s.lock_unreadable.then(|| reason("lock_unreadable", []))
 }
 
-/// Names of the people and programs that deleted files.
-struct Names<'a> {
+/// Names of people and programs, each looked up once.
+pub(super) struct Names<'a> {
     ctx: &'a HandlerContext,
     instance_id: &'a str,
     known: HashMap<String, Option<String>>,
 }
 
 impl<'a> Names<'a> {
-    fn new(ctx: &'a HandlerContext, instance_id: &'a str) -> Self {
+    pub(super) fn new(ctx: &'a HandlerContext, instance_id: &'a str) -> Self {
         Self {
             ctx,
             instance_id,
@@ -306,7 +308,7 @@ impl<'a> Names<'a> {
         }
     }
 
-    fn of(&mut self, subject: &str) -> Result<Option<String>, ProtocolError> {
+    pub(super) fn of(&mut self, subject: &str) -> Result<Option<String>, ProtocolError> {
         if let Some(name) = self.known.get(subject) {
             return Ok(name.clone());
         }
@@ -899,6 +901,8 @@ async fn detail(
         }),
         _ => None,
     };
+    let keeping = person.kept(bucket, key, &s.version_id).await;
+    let keeping = keeping.map_err(engine_err)?;
     let entry = entry(&mut names, line, s, seen)?;
     Ok(S3ObjectDetail {
         entry: S3ObjectEntry { kind, ..entry },
@@ -918,6 +922,7 @@ async fn detail(
         expires_at_ms,
         expiry_rule,
         catalogue,
+        keeping: keeping.as_ref().map(super::keeping::file_to_wire),
     })
 }
 
@@ -982,6 +987,34 @@ pub(super) fn require_known_origin(
         }
     }
     Err(invalid("origin"))
+}
+
+/// Refuses a name the files of the bucket do not have before a file is sent
+/// under it; the service would do so only once it comes.
+fn check_name(instance_id: &str, bucket: &str, key: &str) -> Result<(), ProtocolError> {
+    /// How many of the right values the answer names.
+    const NAMED: usize = 10;
+    let run = app::running(instance_id).ok_or_else(|| not_running(instance_id))?;
+    let cfg = block_on(run.engine.bucket_config(bucket))?.map_err(engine_err)?;
+    cfg.check_name(key).map_err(|e| match e {
+        tentaflow_s3::Error::NameRefused(b) => {
+            let mut values: Vec<&str> = b.part.values.iter().map(String::as_str).collect();
+            if values.len() > NAMED {
+                values.splice(NAMED.., ["…"]);
+            }
+            let values = values.join(", ");
+            refuse(
+                "name_refused",
+                [
+                    ("name", b.name),
+                    ("part", b.part.label),
+                    ("values", values),
+                    ("example", b.example),
+                ],
+            )
+        }
+        e => engine_err(e),
+    })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1105,6 +1138,9 @@ pub(super) fn presign(
             }
         }
     })??;
+    if matches!(operation, "upload" | "upload_start") {
+        check_name(instance_id, bucket, key)?;
+    }
     let now = chrono::Utc::now().timestamp_millis();
     let links = parts
         .into_iter()

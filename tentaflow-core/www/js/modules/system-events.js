@@ -35,7 +35,10 @@ function handleSystemEvent({ body }) {
   if (!body || !body._variant) return;
   if (body._variant === 'SystemEventBody.ServiceStatusChanged') handleServiceStatus(body);
   else if (body._variant === 'SystemEventBody.MeshPeerStatusChanged') handleMeshPeerStatus(body);
-  else if (body._variant === 'SystemEventBody.UserNotification') showProcessNotice(body);
+  else if (body._variant === 'SystemEventBody.UserNotification') {
+    if (body.kind === DAMAGED_FILE_KIND) showDamagedFileNotice(body);
+    else showProcessNotice(body);
+  }
 }
 
 export function init() {
@@ -76,6 +79,8 @@ function handleMeshPeerStatus(ev) {
 // `UserNotification.kind` of the notices about processes: a case that stopped and a person's task. Project Studio
 // listens to the same variant and skips these kinds.
 export const PROCESS_NOTICE_KINDS = ['process_incident', 'process_task'];
+// The object store refused a file that changed on its way (`s3/notices.rs`).
+export const DAMAGED_FILE_KIND = 's3_damaged_file';
 
 const NOTICE_MEMORY = 200;
 const NOTICE_TOAST_MS = 15_000;
@@ -109,6 +114,28 @@ function showSummary(fold, count, { tone, title, action }) {
   }
   fold.count = count;
   fold.toast = TfToast.show({ tone, title: title(count), duration: NOTICE_TOAST_MS, action });
+}
+
+// The server sends names and the place alone; the sentence is built here in the
+// reader's language, and the button leads to the list of files of that bucket.
+export function showDamagedFileNotice(ev) {
+  let link = null;
+  try { link = JSON.parse(ev.linkJson); } catch { /* a notice without its place says nothing useful */ }
+  if (!link?.instanceId || !link.bucket || seenNotices.has(ev.notificationId)) return;
+  seenNotices.add(ev.notificationId);
+  TfToast.show({
+    tone: 'warning',
+    title: I18n.t('s3.sent.damaged_title', { bucket: link.bucket }),
+    message: I18n.t('s3.sent.damaged_text', { name: link.key }),
+    duration: NOTICE_TOAST_MS,
+    action: {
+      label: I18n.t('s3.sent.damaged_open'),
+      onClick: (shown) => {
+        shown.dismiss();
+        location.hash = `#/s3?${new URLSearchParams({ instance: link.instanceId, bucket: link.bucket, section: 'transfers' })}`;
+      },
+    },
+  });
 }
 
 const toastAction = (label, run) => ({ label, onClick: (shown) => { shown.dismiss(); run(); } });
