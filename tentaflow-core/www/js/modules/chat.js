@@ -21,8 +21,10 @@ import {
   answerFiles, applyTurn, beginRepeat, hasSharedHistory, historyKey, loadHistory, saveHistory,
 } from '/js/lib/chat-history.js';
 import {
-  MAX_FILES, MAX_FILE_BYTES, MAX_UNSENT_BYTES, addFile, draftOf, forgetDraft, hasDraft, moveDraft, openDrafts,
+  MAX_FILES, MAX_FILE_BYTES, MAX_UNSENT_BYTES, addFile, addPicture, draftOf, forgetDraft, hasDraft, moveDraft,
+  openDrafts, originalOf,
 } from '/js/lib/chat-drafts.js';
+import { PICTURE_TYPES, PictureRefused, pictureReaders, pictureStop, sendPicture } from '/js/lib/picture.js';
 import { measureItemHeight, getDefaultFont, getDefaultLineHeight } from '/js/lib/text-measure.js';
 import { createVirtualList } from '/js/lib/virtual-list.js';
 import { renderMarkdown, extractPlainText } from '/js/lib/md-lite.js';
@@ -33,6 +35,7 @@ import { TfWindow } from '/js/components/tf-window.js';
 import FaceBackground from '/js/modules/faceBackground.js';
 import { AudioPipeline } from '/js/modules/chat-audio.js';
 import { createAudioView } from '/js/modules/chat-audio-view.js';
+import { composerPicture, isPictureFile, pictureHeight, sentPicture, usedPicture } from '/js/modules/chat-picture.js';
 import '/js/components/tf-agent-activity.js';
 import '/js/components/tf-disclosure.js';
 import { activityLabels, attachAgentActivity } from '/js/lib/agent-activity-bridge.js';
@@ -60,7 +63,7 @@ const REVIEW_PART = 200;
 const ATTACH_LIMITS = { count: MAX_FILES, kb: MAX_FILE_BYTES / 1024, mb: MAX_UNSENT_BYTES / 1024 / 1024 };
 // Such a text names the file and says what to do about it, so it takes longer to read.
 const ATTACH_TOAST_MS = 9000;
-const ATTACH_ACCEPT = 'text/*,.md,.json,.csv,.log,.yaml,.yml,.toml,.xml,.html,.css,.js,.ts,.py,.rs,.go,.java,.c,.cpp,.h,.sh,.sql';
+const ATTACH_ACCEPT = `${PICTURE_TYPES},text/*,.md,.json,.csv,.log,.yaml,.yml,.toml,.xml,.html,.css,.js,.ts,.py,.rs,.go,.java,.c,.cpp,.h,.sh,.sql`;
 
 // Reading column: 28px avatar + 12px gap; the user bubble is capped like the CSS.
 const AVATAR_AND_GAP_PX = 28 + 12;
@@ -497,7 +500,10 @@ const ANSWER_ACTIONS = {
 // that never got there is sent as it was. For any other the way to an answer is a new question.
 function answerAction(conv, msg) {
   if (msg.check) return msg.check === 'failed' ? 'check' : null;
-  if (msg !== conv.messages.at(-1) || msg.failed?.final || !questionOf(conv, msg)) return null;
+  if (msg !== conv.messages.at(-1) || msg.failed?.final) return null;
+  const question = questionOf(conv, msg);
+  // The conversation keeps a small copy of a picture, and that is not what the question was about.
+  if (!question || (question.picture && !originalOf(question.picture.id))) return null;
   if (msg.unsent) return 'resend';
   if (!msg.turnId || msg.past) return 'anew';
   return msg.failed ? 'resume' : 'regenerate';
@@ -588,7 +594,17 @@ function enterClass(msg) {
   return ' chat-msg--enter';
 }
 
+// A model gets a picture with its own question only, so a later one does not reach back to it.
+// Null while that question still waits for its answer.
+function usedPictureOf(conv, msg) {
+  if (!msg.picture) return null;
+  const answer = conv.messages[conv.messages.indexOf(msg) + 1];
+  if (!answer || answer.streaming || answer.check || answerAction(conv, answer) === 'resend') return null;
+  return { again: !!originalOf(msg.picture.id) };
+}
+
 function renderMessage(msg) {
+  const conv = activeConv();
   const isUser = msg.role === 'user';
   const streaming = msg.streaming === true;
   if (isUser) {
@@ -597,12 +613,13 @@ function renderMessage(msg) {
         <div class="chat-msg__av" aria-hidden="true">${escapeHtml(userInitials)}</div>
         <div class="chat-msg__body">
           <div class="chat-msg__who">${whoLine(msg)}</div>
+          ${sentPicture(msg.picture)}
           ${attachmentChips(msg)}
           <div class="chat-msg__txt">${escapeHtml(msg.text || '').replaceAll('\n', '<br>')}</div>
+          ${usedPicture(usedPictureOf(conv, msg))}
         </div>
       </div>`;
   }
-  const conv = activeConv();
   const written = splitToolText(shownText(msg), { streaming });
   const hasText = written.rest.trim().length > 0;
   const notationOnly = written.calls > 0 && !hasText;
@@ -683,6 +700,7 @@ function itemHeight(msg) {
     lineHeight: getDefaultLineHeight(),
   });
   if (!isUser) extra += (msg.documents?.length || 0) * DOCUMENT_CARD_PX;
+  if (msg.picture) extra += pictureHeight(msg.picture);
   if (msg.withoutTools) extra += msg.withoutTools === 'first' ? TOOLS_NOTE_PX : TOOLS_LABEL_PX;
   const chrome = isUser ? 22 + 24 : 22 + 44;
   // + the 20px gap that is real padding-bottom on .vlist-item.
@@ -992,6 +1010,7 @@ function attachUnsub(tn, promise) {
 function abandonTurn(tn) {
   tn.cancelled = true;
   clearInterval(tn.sampler);
+  tn.sending?.abort();
   try { tn.unsub?.(); } catch { /* the socket may already be gone */ }
   if (turn === tn) turn = null;
   setSendMode(false);
@@ -1042,6 +1061,8 @@ function settleTurn(tn, stored = false) {
   conv.updatedAt = Date.now();
   saveConversations();
   onStreamTick();
+  // The question has something new to say too: its picture has been used.
+  if (conv === activeConv() && questionOf(conv, msg)?.picture) refreshList();
   renderConvList();
   updateMetrics();
   queueMicrotask(presentBackgroundResults);
@@ -1058,11 +1079,12 @@ function failTurn(tn, err) {
     tn.msg.failed = { kind: 'interrupted' };
   } else {
     const files = refusedFiles(tn, raw);
+    const picture = err instanceof PictureRefused ? err : pictureStop(raw);
     tn.msg.failed = {
       kind: /no model/i.test(raw) ? 'unavailable' : 'fault',
-      reason: protectionStop(raw) || files || refusedRepeat(raw) || (/no right to use/.test(raw) ? t('err_no_right') : ''),
-      // The same files would be refused again.
-      final: files !== '',
+      reason: protectionStop(raw) || files || picture?.message || refusedRepeat(raw) || (/no right to use/.test(raw) ? t('err_no_right') : ''),
+      // The same files would be refused again, and so would the same picture once it arrived.
+      final: files !== '' || (!!picture && picture.reason !== 'gone'),
     };
   }
   if (tn.msg.previous && /repeat refused \((?:unavailable|changed)\)/.test(raw)) tn.msg.previous.past = true;
@@ -1208,6 +1230,21 @@ function newAnswer(fields) {
   return { id: nextMsgId++, role: 'assistant', text: '', ts: Date.now(), streaming: true, turnId: crypto.randomUUID(), ...fields };
 }
 
+// Brings the picture of a question to the server and resolves to what the question names it by.
+async function uploadPicture(tn, picture) {
+  tn.sending = new AbortController();
+  const onPart = (part) => {
+    tn.msg.status = t('picture_sending', { percent: Math.round(part * 100) });
+    onStreamTick();
+  };
+  onPart(0);
+  const uploadId = await sendPicture(originalOf(picture.id), { signal: tn.sending.signal, onPart });
+  tn.msg.status = activityLabels().thinking;
+  tn.meter.restart();
+  onStreamTick();
+  return uploadId;
+}
+
 // `repeatOf` names the execution whose answer is written again; without it this is a new question.
 function runTextTurn(conv, userMsg, assistantMsg, repeatOf = null) {
   if (!defaultChatFlow) {
@@ -1223,12 +1260,12 @@ function runTextTurn(conv, userMsg, assistantMsg, repeatOf = null) {
   tn.fresh = true;
   const utf8 = new TextEncoder();
   const attachments = (userMsg.attachments ?? []).map((file) => ({ name: file.name, bytes: utf8.encode(file.content) }));
-  attachUnsub(tn, ApiBinary.subscribe(
+  const ask = (picture) => ApiBinary.subscribe(
     'chatStreamRequest',
     // conv.id is the flow session id - lets conversation_history / memory nodes
-    // in Default Chat key off the conversation. modelId stays empty on purpose:
-    // the models come from the flow's blocks.
-    { modelId: '', userMessage: userMsg.text, attachments, flowId: defaultChatFlow.id, sessionId: conv.id, turnId: assistantMsg.turnId, repeatOf },
+    // in Default Chat key off the conversation. The models come from the flow's
+    // blocks; modelId names one only when they do not read the picture.
+    { modelId: userMsg.picture?.model ?? '', userMessage: userMsg.text, attachments, picture, flowId: defaultChatFlow.id, sessionId: conv.id, turnId: assistantMsg.turnId, repeatOf },
     {
       onChunk: (body) => {
         if (tn.cancelled || body._variant !== 'ChatStreamChunkBody') return;
@@ -1274,7 +1311,8 @@ function runTextTurn(conv, userMsg, assistantMsg, repeatOf = null) {
       },
       onError: (err) => failTurn(tn, err),
     },
-  ));
+  );
+  attachUnsub(tn, userMsg.picture ? uploadPicture(tn, userMsg.picture).then(ask) : ask());
 }
 
 // A voice utterance goes to the flow engine as one FlowInvoke: audio → STT →
@@ -1414,11 +1452,11 @@ function onAnswerAction(msg) {
 
 // Adds a question with its answer to the conversation on screen and sends it. One that the screen
 // asks by itself (`asked`) is not shown.
-function askQuestion(conv, { text, attachments, asked }) {
-  if (!asked) pushMessage(conv, { id: nextMsgId++, role: 'user', text, ts: Date.now(), via: 'text', attachments });
+function askQuestion(conv, { text, attachments, picture, asked }) {
+  if (!asked) pushMessage(conv, { id: nextMsgId++, role: 'user', text, ts: Date.now(), via: 'text', attachments, picture });
   const answer = newAnswer({ via: 'text', asked: asked ? text : undefined });
   pushMessage(conv, answer);
-  runTextTurn(conv, { text, attachments }, answer);
+  runTextTurn(conv, { text, attachments, picture }, answer);
   refreshList();
   vlist?.scrollToBottom();
 }
@@ -1458,7 +1496,7 @@ function onInputChange() {
 // The unsent message of the conversation on screen. Nothing is kept before it is known whose
 // conversation it is.
 function currentDraft() {
-  return owner ? draftOf(activeConvId) : { text: '', files: [] };
+  return owner ? draftOf(activeConvId) : { text: '', files: [], picture: null };
 }
 
 function showDraft() {
@@ -1477,10 +1515,18 @@ async function sendMessage() {
     toast(t('unavailable'), 'error');
     return;
   }
-  const { files } = currentDraft();
+  const { files, picture } = currentDraft();
   // Sent now, the message would go without them.
   if (files.some((file) => file.content === null)) {
     toast(t('attach_reading'), 'info');
+    return;
+  }
+  if (picture && !picture.readers) {
+    toast(t('picture_wait'), 'info');
+    return;
+  }
+  if (picture?.readers.refusal) {
+    toast(picture.readers.refusal, 'error', ATTACH_TOAST_MS);
     return;
   }
   const conv = ensureActiveConv();
@@ -1498,7 +1544,8 @@ async function sendMessage() {
   }
   forgetDraft(conv.id);
   showDraft();
-  askQuestion(conv, { text, attachments: files.length ? files : undefined });
+  const { readers, ...sentWith } = picture ?? {};
+  askQuestion(conv, { text, attachments: files.length ? files : undefined, picture: picture ? sentWith : undefined });
   renderConvList();
 }
 
@@ -1565,14 +1612,46 @@ function updateInputCounter() {
 
 function renderAttachments() {
   const host = byId('chat-attachments');
-  if (host) host.innerHTML = currentDraft().files.map((file, place) => fileChip(file.name, place)).join('');
+  if (!host) return;
+  const { files, picture } = currentDraft();
+  host.innerHTML = files.map((file, place) => fileChip(file.name, place)).join('');
+  if (picture) host.prepend(composerPicture(picture));
+}
+
+// Puts a picture into the message being written, and finds out who can answer about it before it is
+// sent: the model of the conversation, or another one the person may ask.
+async function attachPicture(file) {
+  const draft = currentDraft();
+  const opened = addPicture(draft, file);
+  const { picture } = draft;
+  renderAttachments();
+  try {
+    if (!(await opened)) return;
+    renderAttachments();
+    renderConvList();
+    picture.readers = await pictureReaders({ flowId: defaultChatFlow?.id });
+    picture.model = picture.readers.reads ? '' : picture.readers.models[0] ?? '';
+  } catch (err) {
+    if (!(err instanceof PictureRefused)) {
+      if (draft.picture !== picture) return;
+      console.warn('[chat] cannot tell which model reads the picture:', err?.message);
+      draft.picture = null;
+    }
+    toast(err instanceof PictureRefused ? err.message : t('picture_unknown'), 'error', ATTACH_TOAST_MS);
+    renderConvList();
+  }
+  renderAttachments();
 }
 
 // A file goes to the message it was picked for, whichever conversation is on screen once it is read.
 function onFilesPicked(picked) {
-  const files = Array.from(picked ?? []);
+  const files = Array.from(picked ?? []).filter((file) => !isPictureFile(file));
+  const pictures = Array.from(picked ?? []).filter(isPictureFile);
   byId('chat-attach')?.clear();
-  if (!files.length || !ownerKnown()) return;
+  if (!files.length && !pictures.length) return;
+  if (!ownerKnown()) return;
+  if (pictures.length) attachPicture(pictures[0]);
+  if (pictures.length > 1) toast(t('picture_one'), 'info', ATTACH_TOAST_MS);
   const draft = currentDraft();
   const told = new Set();
   for (const file of files) {
@@ -1589,9 +1668,10 @@ function onFilesPicked(picked) {
 }
 
 function onFileRemoved({ target }) {
-  const place = Number(target.closest('[data-file]').dataset.file);
   const byKeyboard = !!target.querySelector(':focus-visible');
-  currentDraft().files.splice(place, 1);
+  const place = Number(target.closest('[data-file]')?.dataset.file ?? 0);
+  if (target.localName === 'tf-picture') currentDraft().picture = null;
+  else currentDraft().files.splice(place, 1);
   renderAttachments();
   if (!byKeyboard) return;
   // The button that had the focus is gone; the next one takes it over, or the one that adds files.
@@ -1687,7 +1767,10 @@ function onBodyClick(e) {
     return;
   }
   if (act.dataset.act === 'file') showFile(msg, Number(act.dataset.file));
-  else if (act.dataset.act === 'open-run') Router.navigate('events', { run: act.dataset.run });
+  else if (act.dataset.act === 'picture-again') {
+    attachPicture(originalOf(msg.picture.id));
+    byId('chat-input')?.focus();
+  } else if (act.dataset.act === 'open-run') Router.navigate('events', { run: act.dataset.run });
   else if (act.dataset.act === 'copy') copyText(shownText(msg));
   else if (act.dataset.act in ANSWER_ACTIONS) {
     // The button goes with the state it belongs to; whoever pressed a key on it goes on below.
