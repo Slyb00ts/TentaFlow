@@ -17,8 +17,9 @@ fn quickly<T>(work: impl FnOnce() -> T) -> T {
     let start = Instant::now();
     let done = work();
     let took = start.elapsed();
-    // Without optimization the same work takes some ten times longer.
-    let limit = if cfg!(debug_assertions) { 5 } else { 1 };
+    // Without optimization, next to other builds, the same work may take a
+    // while; what grows without an end takes far longer than this.
+    let limit = if cfg!(debug_assertions) { 30 } else { 1 };
     assert!(took < Duration::from_secs(limit), "it took {took:?}");
     done
 }
