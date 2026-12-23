@@ -3602,6 +3602,8 @@ pub(crate) fn test_handler_context(
 #[cfg(test)]
 mod access_log_tests;
 #[cfg(test)]
+mod ready_roles_tests;
+#[cfg(test)]
 mod unreadable_rights_tests;
 
 #[cfg(test)]
