@@ -52,6 +52,15 @@ impl Version {
         })
     }
 
+    /// One voice of the system. Its better tiers are installed and removed
+    /// without a system update, so the release alone does not say which spoke.
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    pub(crate) fn of_system_voice(voice_id: &str) -> Result<Self> {
+        let mut version = Self::of_system()?;
+        version.value = format!("{}:{voice_id}", version.value);
+        Ok(version)
+    }
+
     pub(crate) fn measure(path: &Path) -> Result<Self> {
         ensure!(path.exists(), "model artifact unavailable");
         // Only a snapshot inside this node's managed cache can vouch for a hub revision.

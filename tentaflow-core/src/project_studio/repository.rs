@@ -1823,6 +1823,47 @@ pub fn set_source_status(pool: &DbPool, source_id: &str, status: &str, error: &s
     Ok(())
 }
 
+/// Sets the state of a source from all its files. A job reads some of them, so what became of
+/// the job says nothing about the others: an error of an earlier job would go unseen. While
+/// another job of the source is outstanding the source stays `indexing`, and that job settles it.
+pub fn settle_source(pool: &DbPool, source_id: &str) -> Result<()> {
+    // One writer connection for the counts and the update: of two jobs that end together, the
+    // later one counts what the earlier one left.
+    let conn = pool.write().map_err(write_err)?;
+    let outstanding: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM ingest_jobs WHERE source_id = ?1 AND status = 'running')",
+        params![source_id],
+        |row| row.get(0),
+    )?;
+    let (total, failed, unread, graph_failed): (u32, u32, u32, u32) = conn.query_row(
+        "SELECT COUNT(*), COALESCE(SUM(f.status = 'error'), 0), \
+         COALESCE(SUM(f.status IN ('pending', 'indexing')), 0), \
+         COALESCE(SUM(f.status = 'ready' AND d.status = 'failed'), 0) \
+         FROM source_files f LEFT JOIN tg_documents d ON d.doc_id = f.file_id \
+         WHERE f.source_id = ?1",
+        params![source_id],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+    )?;
+    let (status, error) = if outstanding {
+        ("indexing", String::new())
+    } else if unread > 0 && failed == 0 {
+        // An indexing that was stopped left files behind. A failed graph beside them must not
+        // read as a source that lacks nothing but its graph.
+        ("cancelled", String::new())
+    } else {
+        match super::ingest::files_problem(failed, graph_failed, total) {
+            Some(problem) => ("error", problem),
+            None => ("ready", String::new()),
+        }
+    };
+    conn.execute(
+        "UPDATE sources SET status = ?1, error = ?2, updated_at = datetime('now') \
+         WHERE source_id = ?3",
+        params![status, error, source_id],
+    )?;
+    Ok(())
+}
+
 /// Removes the source row together with its files and jobs. Vector/blob
 /// cleanup happens in the dispatcher BEFORE this call.
 pub fn delete_source_rows(
@@ -2223,12 +2264,24 @@ pub fn record_file_progress(
             params![uuid::Uuid::new_v4().to_string(), job_id, file_id],
         )?;
     }
-    tx.execute(
+    count_job_file(&tx, job_id, chunk_count)?;
+    tx.commit()?;
+    Ok(())
+}
+
+/// The progress of a job over a file whose row it leaves as it is: a graph build that did not
+/// touch the index of an indexed file.
+pub fn record_unchanged_file(pool: &DbPool, job_id: &str, chunk_count: u32) -> Result<()> {
+    let conn = pool.write().map_err(write_err)?;
+    count_job_file(&conn, job_id, chunk_count)
+}
+
+fn count_job_file(conn: &rusqlite::Connection, job_id: &str, chunk_count: u32) -> Result<()> {
+    conn.execute(
         "UPDATE ingest_jobs SET files_done = files_done + 1, chunks_done = chunks_done + ?1 \
          WHERE job_id = ?2",
         params![chunk_count as i64, job_id],
     )?;
-    tx.commit()?;
     Ok(())
 }
 

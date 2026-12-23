@@ -12,9 +12,11 @@
 // could cut the vector write short. Here dense and BM25 are already stored
 // when the first model call starts.
 //
-// Runs only when the run carries a knowledge source bound for writing (a
-// project ingest) and `tentagraf_enabled` is not explicitly false. Otherwise
-// the envelope passes untouched: not one model call, not one write.
+// Runs only when the run may write the graph of its knowledge source (a
+// project ingest, or a build of the graph of an indexed file, which hands the
+// stored fragments over in the place of `store`) and `tentagraf_enabled` is
+// not explicitly false. Otherwise the envelope passes untouched: not one model
+// call, not one write.
 
 use std::time::Duration;
 
@@ -63,16 +65,17 @@ pub(crate) fn tentagraf_enabled(node: &FlowNode, envelope: &FlowEnvelope) -> boo
         .unwrap_or(true)
 }
 
-/// The knowledge source of the run when it is bound for writing. A chat holds
+/// The knowledge source of the run when it may write its graph. A chat holds
 /// its source read-only and an addon run has none, so neither builds a graph.
-pub(crate) fn writable_source(ctx: &ExecutionContext) -> Option<&KnowledgeScope> {
+pub(crate) fn graph_source(ctx: &ExecutionContext) -> Option<&KnowledgeScope> {
     ctx.knowledge
         .as_deref()
-        .filter(|source| source.access() == KnowledgeAccess::Write)
+        .filter(|source| source.access() != KnowledgeAccess::Read)
 }
 
-/// The document the run writes: the block's own `doc_id`, else the one the
-/// envelope carries (the `source_files.file_id` of a project file).
+/// The document the run writes: the one Core bound the run to, else the
+/// block's own `doc_id`, else the one the envelope carries (the
+/// `source_files.file_id` of a project file).
 pub(crate) fn document_id(
     source: &KnowledgeScope,
     node: &FlowNode,
@@ -81,6 +84,9 @@ pub(crate) fn document_id(
 ) -> Result<String> {
     if let Some(doc) = source.addon_ingest() {
         return Ok(doc.doc_id.clone());
+    }
+    if let Some(reading) = source.graph_reading() {
+        return Ok(reading.file.file_id.clone());
     }
     node.config
         .get("doc_id")
@@ -272,6 +278,11 @@ impl ChatModel for FlowChatModel<'_> {
             if let Some(doc) = scope.addon_ingest() {
                 crate::services::knowledge::addon_index::charge_extraction(scope.org_id(), doc)?;
             }
+            // Fragments read back from the index may take hours of calls, and none may follow a
+            // new reading of the file or the withdrawal of the initiator's access.
+            if let Some(reading) = scope.graph_reading() {
+                reading.check()?;
+            }
         }
         let response = model_call::chat(
             self.node,
@@ -361,7 +372,7 @@ impl NodeAdapter for TentaGrafOpenIeNodeAdapter {
         if !tentagraf_enabled(node, envelope) {
             return Ok(out);
         }
-        let Some(source) = writable_source(ctx) else {
+        let Some(source) = graph_source(ctx) else {
             return Ok(out);
         };
 

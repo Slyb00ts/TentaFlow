@@ -1158,9 +1158,10 @@ fn retrieval_does_not_attribute_old_or_external_text_to_the_current_file() {
     let current = version("8");
     passages::index(&db, ORG, &current, [(9, "Nowa treść")].into_iter()).unwrap();
     let summarize = |v: &str| {
-        passages::summary_input(
+        passages::indexed_input(
             &db,
             ORG,
+            "project_file",
             "project-a",
             "doc",
             &digest(v.as_bytes()),

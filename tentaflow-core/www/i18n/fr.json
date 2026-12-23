@@ -25187,8 +25187,7 @@
     "log_indexing": "Indexation de {count} {count|fichier|fichiers}",
     "log_graph_on": "Le graphe de connaissances est activé, chaque nouveau fragment demande jusqu’à deux appels au modèle",
     "log_vectors": "Recalcul du graphe de connaissances",
-    "log_vectors_done": "Le graphe de connaissances a été recalculé",
-    "log_rewritten": "Entrées d’index actualisées pour {count} {count|fichier|fichiers}"
+    "log_vectors_done": "Le graphe de connaissances a été recalculé"
   },
   "protection_stop": {
     "text": "La protection des données a arrêté l'opération, car le contenu n'a pas pu être lu et vérifié.",

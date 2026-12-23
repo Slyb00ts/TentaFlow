@@ -19,8 +19,8 @@ use tentaflow_zvec::{
 };
 
 use super::backend::{
-    Field, FieldSpec, FieldValue, Filter, Fusion, Metric, SearchHit, SparseVector, UpsertItem,
-    VectorBackend,
+    Field, FieldSpec, FieldValue, Filter, Fusion, Metric, SearchHit, SparseVector, StoredVector,
+    UpsertItem, VectorBackend,
 };
 use super::error::{Result, VectorError};
 use super::filter;
@@ -70,18 +70,21 @@ fn from_zvalue(v: ZFieldValue) -> FieldValue {
     }
 }
 
+fn from_zfields(fields: Vec<ZField>) -> Vec<Field> {
+    fields
+        .into_iter()
+        .map(|f| Field {
+            name: f.name,
+            value: from_zvalue(f.value),
+        })
+        .collect()
+}
+
 fn into_search_hit(h: tentaflow_zvec::Hit) -> SearchHit {
     SearchHit {
         ref_id: h.ref_id,
         score: h.score,
-        fields: h
-            .fields
-            .into_iter()
-            .map(|f| Field {
-                name: f.name,
-                value: from_zvalue(f.value),
-            })
-            .collect(),
+        fields: from_zfields(h.fields),
     }
 }
 
@@ -377,6 +380,22 @@ impl VectorBackend for ZvecBackend {
             return false;
         }
         self.inner.lock().contains(ref_id).unwrap_or(false)
+    }
+
+    fn fetch(&self, ref_ids: &[u64], output_fields: &[String]) -> Result<Vec<StoredVector>> {
+        let stored = self
+            .inner
+            .lock()
+            .fetch(ref_ids, output_fields)
+            .map_err(map_err)?;
+        Ok(stored
+            .into_iter()
+            .map(|doc| StoredVector {
+                ref_id: doc.ref_id,
+                vector: doc.vector,
+                fields: from_zfields(doc.fields),
+            })
+            .collect())
     }
 
     fn count(&self) -> u64 {

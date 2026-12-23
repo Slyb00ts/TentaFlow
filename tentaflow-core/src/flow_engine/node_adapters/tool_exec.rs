@@ -705,7 +705,7 @@ impl ToolExecNodeAdapter {
     /// The result never exceeds `max_chars`: when the budget is too small to
     /// fit even the marker, the marker is dropped and the content is hard-cut
     /// to the budget (a pathological config like `max_result_chars: 5`, not the
-    /// 16k default - but the invariant must still hold).
+    /// 16k default - but the invariant must still hold). No JSON escape is cut in two.
     fn truncate_middle_out(content: String, max_chars: usize) -> String {
         let total = content.chars().count();
         if total <= max_chars {
@@ -719,9 +719,27 @@ impl ToolExecNodeAdapter {
         let head_len = keep / 2;
         let tail_len = keep - head_len;
         let chars: Vec<char> = content.chars().collect();
-        let head: String = chars[..head_len].iter().collect();
-        let tail: String = chars[chars.len() - tail_len..].iter().collect();
+        let resumed = chars.len() - tail_len;
+        let head_end = Self::split_escape(&chars, head_len).map_or(head_len, |cut| cut.start);
+        let tail_start = Self::split_escape(&chars, resumed).map_or(resumed, |cut| cut.end);
+        let head: String = chars[..head_end].iter().collect();
+        let tail: String = chars[tail_start..].iter().collect();
         format!("{head}{TRUNCATION_MARKER}{tail}")
+    }
+
+    /// The JSON escape that a cut at `at` would split. What is left of `\n` or `\u0142` reads as
+    /// letters, and the check for personal data takes them for a part of the word behind them.
+    fn split_escape(chars: &[char], at: usize) -> Option<Range<usize>> {
+        let digits = chars[..at].iter().rev().take(3);
+        let digits = digits.take_while(|c| c.is_ascii_hexdigit()).count();
+        // Between the digits of `\uXXXX` the escape begins before its `u`.
+        let unit = (at - digits..=at).find(|end| chars[..*end].ends_with(&['\\', 'u']));
+        let named = unit.map_or(at, |end| end - 1);
+        let slash = |c: &&char| **c == '\\';
+        let start = named - chars[..named].iter().rev().take_while(slash).count();
+        let last = named + chars[named..].iter().take_while(slash).count();
+        let length = if chars.get(last) == Some(&'u') { 5 } else { 1 };
+        (start < named).then(|| start..(last + length).min(chars.len()))
     }
 
     /// True for the async sub-agent control builtins, dispatched through the
@@ -2514,6 +2532,7 @@ impl NodeAdapter for ToolExecNodeAdapter {
                 overview |= project_knowledge::label_overview(&parsed, &mut citations);
             }
         }
+        excerpts.label(ctx, citations.len());
         if citations.len() > known || overview {
             out.meta
                 .insert(RAG_CITATIONS_META.into(), Value::Array(citations));
@@ -2792,6 +2811,29 @@ mod tests {
             ToolExecNodeAdapter::truncate_middle_out("hi".into(), 3),
             "hi"
         );
+    }
+
+    /// The rest of a cut `\n` became the first letter of a name, which the check for personal
+    /// data then did not know.
+    #[test]
+    fn a_cut_never_leaves_a_part_of_an_escape() {
+        let nested = json!({"text": "a\n\"Łucja\"\\"}).to_string();
+        let inside = json!({"b": nested, "c": "\u{1}b\n\tJan"}).to_string();
+        let whole = inside.repeat(3);
+        let marker = TRUNCATION_MARKER.chars().count();
+        for budget in marker + 2..whole.chars().count() {
+            let left = ToolExecNodeAdapter::truncate_middle_out(whole.clone(), budget);
+            assert!(left.chars().count() <= budget);
+            let (head, tail) = left.split_once(TRUNCATION_MARKER).unwrap();
+            assert!(whole.starts_with(head) && whole.ends_with(tail));
+            assert!(!head.ends_with('\\'), "{head}");
+            let before = &whole[..whole.len() - tail.len()];
+            assert!(!before.ends_with('\\'), "{tail}");
+            for (at, _) in whole.match_indices("\\u0001") {
+                assert!(!(at + 1..at + 6).contains(&head.len()), "{head}");
+                assert!(!(at + 1..at + 6).contains(&before.len()), "{tail}");
+            }
+        }
     }
 
     #[tokio::test]

@@ -14718,6 +14718,14 @@ mod tests {
         repository::create_user_account_with_rights(node, &account, &[]).unwrap()
     }
 
+    /// The account of the administrator every new database starts with. A write
+    /// names its author by the account, and the journal refuses one it does not
+    /// have.
+    fn first_administrator(node: &crate::db::DbPool) -> String {
+        let account = repository::get_user_account_by_username(node, "admin").unwrap();
+        account.expect("the first administrator").id
+    }
+
     /// Every new database starts with an active administrator.
     fn switch_off_the_first_administrator(node: &crate::db::DbPool) {
         let off = "UPDATE user_accounts SET is_active = 0 WHERE username = 'admin'";
@@ -14865,15 +14873,17 @@ mod tests {
             use crate::services::org::repo::{add_membership, set_compliance_permissions_tx};
             use crate::services::org::set_membership_role;
             {
+                let admin = first_administrator(&c);
                 let mut conn = c.write().unwrap();
                 let tx = conn.transaction().unwrap();
                 let right = [COMPLIANCE_RIGHT.to_string()];
-                let set = set_compliance_permissions_tx(&tx, org, &id, Some(&right), "admin");
+                let set = set_compliance_permissions_tx(&tx, org, &id, Some(&right), &admin);
                 assert!(set.unwrap());
                 tx.commit().unwrap();
             }
             let late = sent_by(&c, "node-c");
-            assert!(set_membership_role(&b, org, &id, operator, "admin").unwrap());
+            let admin = first_administrator(&b);
+            assert!(set_membership_role(&b, org, &id, operator, &admin).unwrap());
             deliver(sent_by(&b, "node-b"), &c);
             assert_eq!(account_on(&c, &id), (true, 1));
             assert!(holds_compliance_right(&c, &id), "the new role took it away");
@@ -14896,7 +14906,8 @@ mod tests {
                 assert_eq!(account_on(node, &id), (true, 0), "{what}");
                 assert!(members_of(node, &group).is_empty(), "{what}");
             }
-            assert!(add_membership(&c, org, &id, operator, "admin").unwrap());
+            let admin = first_administrator(&c);
+            assert!(add_membership(&c, org, &id, operator, &admin).unwrap());
             let given = sent_by(&c, "node-c");
             for node in [&a, &b] {
                 deliver([given.clone(), late.clone()].concat(), node);

@@ -17,6 +17,7 @@ use tentaflow_protocol::{
 use super::HandlerContext;
 use crate::api::dashboard::auth;
 use crate::db::{self, repository};
+use crate::project_studio::citations::{DocumentAccess, Withheld};
 
 // =============================================================================
 // Helpery
@@ -9381,6 +9382,8 @@ struct AgentRunSummary<'a> {
     flow_execution_id: Option<i64>,
     user_id: Option<&'a str>,
     prompt_excerpt: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    prompt_withheld: Option<Withheld>,
     status: &'a str,
     exit_reason: Option<&'a str>,
     iterations: i64,
@@ -9886,10 +9889,35 @@ pub fn agents_delete(
     ))
 }
 
+/// The reason a run ended for, without the text behind its code: an error may quote the task.
+fn exit_code(reason: &str) -> &str {
+    reason.split(':').next().unwrap_or_default()
+}
+
+/// The steps of a run without the words of the model that chose the agent for its task. A log
+/// that cannot be read is left out.
+fn log_without_reasons(log: &str) -> String {
+    let mut steps: Vec<serde_json::Value> = serde_json::from_str(log).unwrap_or_default();
+    for step in &mut steps {
+        if let Some(routing) = step.get_mut("routing").and_then(|r| r.as_object_mut()) {
+            routing.remove("reason");
+        }
+    }
+    serde_json::Value::from(steps).to_string()
+}
+
+/// The organization a caller reads runs in.
+fn runs_org(ctx: &HandlerContext) -> &str {
+    ctx.org_context
+        .as_ref()
+        .map(|org| org.org_id.as_str())
+        .unwrap_or(crate::services::org::DEFAULT_ORG_ID)
+}
+
 #[handler(variant = "AgentRunsListRequest", since = (1, 0))]
 #[policy(UserSession)]
 #[observed]
-pub fn agent_runs_list(
+pub async fn agent_runs_list(
     req: &MessageBody,
     ctx: &HandlerContext,
 ) -> Result<MessageBody, ProtocolError> {
@@ -9911,17 +9939,27 @@ pub fn agent_runs_list(
         user_id: user_filter,
     };
     let runs = repository::list_agent_runs(&ctx.state.db, &filter).map_err(db_err)?;
+    let (db, org_id) = (&ctx.state.db, runs_org(ctx));
+    let closed = DocumentAccess::closed_tasks(db, &runs, org_id, &actor_id).await;
     let summaries: Vec<AgentRunSummary<'_>> = runs
         .iter()
-        .map(|r| AgentRunSummary {
+        .map(|r| (r, closed.get(&r.id).copied()))
+        .map(|(r, withheld)| AgentRunSummary {
             id: &r.id,
             agent_id: &r.agent_id,
             parent_run_id: r.parent_run_id.as_deref(),
             flow_execution_id: r.flow_execution_id,
             user_id: r.user_id.as_deref(),
-            prompt_excerpt: prompt_excerpt(&r.prompt),
+            prompt_excerpt: match withheld {
+                Some(_) => String::new(),
+                None => prompt_excerpt(&r.prompt),
+            },
+            prompt_withheld: withheld,
             status: &r.status,
-            exit_reason: r.exit_reason.as_deref(),
+            exit_reason: match withheld {
+                Some(_) => r.exit_reason.as_deref().map(exit_code),
+                None => r.exit_reason.as_deref(),
+            },
             iterations: r.iterations,
             total_tokens: r.total_tokens,
             last_heartbeat_at: r.last_heartbeat_at.as_deref(),
@@ -9964,26 +10002,36 @@ pub async fn agent_run_detail(
             payload.run_id
         )));
     }
-    if run.result.is_none()
-        && run.status == "completed"
-        && run.user_id.as_deref() == Some(actor_id.as_str())
-    {
-        let org_id = ctx
-            .org_context
-            .as_ref()
-            .map(|org| org.org_id.as_str())
-            .unwrap_or(crate::services::org::DEFAULT_ORG_ID);
-        run.result = crate::project_studio::citations::DocumentAccess::agent_result(
-            &ctx.state.db,
-            &run.id,
-            org_id,
-            &actor_id,
-            None,
-        )
-        .await;
+    let encode_err =
+        |e: serde_json::Error| ProtocolError::internal(format!("agent run encode failed: {}", e));
+    let (db, org_id) = (&ctx.state.db, runs_org(ctx));
+    let mut result_withheld = None;
+    if run.result.is_none() && run.status == "completed" {
+        match DocumentAccess::agent_result(db, &run.id, org_id, &actor_id, None).await {
+            Some(Ok(text)) => run.result = Some(text),
+            Some(Err(reason)) => result_withheld = Some(reason),
+            None => {}
+        }
     }
-    let run_json = serde_json::to_string(&run)
-        .map_err(|e| ProtocolError::internal(format!("agent run encode failed: {}", e)))?;
+    let one = std::slice::from_ref(&run);
+    let prompt_withheld = DocumentAccess::closed_tasks(db, one, org_id, &actor_id)
+        .await
+        .remove(&run.id);
+    if prompt_withheld.is_some() {
+        run.prompt.clear();
+        run.exit_reason = run.exit_reason.as_deref().map(|r| exit_code(r).to_owned());
+        run.run_log = run.run_log.as_deref().map(log_without_reasons);
+    }
+    let mut view = serde_json::to_value(&run).map_err(encode_err)?;
+    for (field, reason) in [
+        ("prompt_withheld", prompt_withheld),
+        ("result_withheld", result_withheld),
+    ] {
+        if let Some(reason) = reason {
+            view[field] = serde_json::to_value(reason).map_err(encode_err)?;
+        }
+    }
+    let run_json = view.to_string();
     Ok(MessageBody::AgentsBody(
         tentaflow_protocol::AgentsPayload::RunDetailResponse(
             tentaflow_protocol::AgentRunDetailResponse { run_json },

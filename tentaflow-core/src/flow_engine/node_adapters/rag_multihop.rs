@@ -719,7 +719,7 @@ impl NodeAdapter for RagAccumulateNodeAdapter {
         &self,
         node: &FlowNode,
         inputs: &[NodeInput],
-        _ctx: &ExecutionContext,
+        ctx: &ExecutionContext,
     ) -> Result<FlowEnvelope> {
         let input = inputs
             .first()
@@ -747,13 +747,14 @@ impl NodeAdapter for RagAccumulateNodeAdapter {
             .find_map(|key| out.meta.get(*key).and_then(|v| v.as_str()))
             .unwrap_or("")
             .to_string();
-        let (context, _, _) = build_context_text(
+        let (context, _, rendered) = build_context_text(
             &question,
             &merged,
             budget.max_context_chars,
             None,
             ContextExtras::default(),
         );
+        ctx.excerpts().label(ctx, rendered);
         out.payload = FlowValue::Text(context);
         Ok(out)
     }
@@ -998,6 +999,7 @@ impl NodeAdapter for RagFinalizeNodeAdapter {
                 earlier_answers: &earlier,
             },
         );
+        ctx.excerpts().label(ctx, rendered);
         out.payload = FlowValue::Text(context);
 
         // The answer's sources are the passages its context shows; the output

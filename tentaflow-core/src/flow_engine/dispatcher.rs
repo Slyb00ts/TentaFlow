@@ -1606,6 +1606,48 @@ impl FlowDispatcher {
         }
     }
 
+    /// Runs only the TentaGraf branch of the ingest flow of `model_name`
+    /// (`CompiledFlow::graph_branch`) for a document whose fragments are in the
+    /// index. `stored` stands in for the answer of the flow's `store`. A model
+    /// without an ingest flow has no such branch, so there is nothing to fall
+    /// back to.
+    pub async fn dispatch_graph_branch(
+        &self,
+        model_name: &str,
+        stored: FlowEnvelope,
+        meta: FlowRequestMeta,
+    ) -> std::result::Result<FlowExecutionOutcome, DispatchError> {
+        let failed = |flow_id: &str, msg: String| DispatchError::CompileFailed {
+            flow_id: flow_id.to_string(),
+            msg,
+        };
+        let cache_key = format!("{model_name}:ingest:document");
+        let ResolvedFlow::Found(cached) = self
+            .resolve_cached(&cache_key, model_name, "ingest", "document")
+            .await
+            .map_err(DispatchError::from)?
+        else {
+            return Err(failed("", format!("no usable ingest flow for '{model_name}'")));
+        };
+        if !self.acl_allow(&cached.flow.id, &meta) {
+            return Err(DispatchError::Denied {
+                flow_id: cached.flow.id.clone(),
+            });
+        }
+        let branch = cached
+            .compiled
+            .graph_branch()
+            .map_err(|e| failed(&cached.flow.id, e.to_string()))?;
+        self.run_blocking(
+            Arc::new(branch),
+            stored,
+            meta,
+            RunDescriptor::resolved(model_name, "ingest", "document"),
+            None,
+        )
+        .await
+    }
+
     pub async fn dispatch_by_flow_id(
         &self,
         flow_id: String,

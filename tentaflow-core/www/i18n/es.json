@@ -25187,8 +25187,7 @@
     "log_indexing": "Indexando {count} {count|archivo|archivos}",
     "log_graph_on": "El grafo de conocimiento está activado, cada fragmento nuevo necesita hasta dos llamadas al modelo",
     "log_vectors": "Recalculando el grafo de conocimiento",
-    "log_vectors_done": "El grafo de conocimiento se ha recalculado",
-    "log_rewritten": "Entradas del índice actualizadas para {count} {count|archivo|archivos}"
+    "log_vectors_done": "El grafo de conocimiento se ha recalculado"
   },
   "protection_stop": {
     "text": "La protección de datos detuvo la operación porque no se pudo leer ni comprobar el contenido.",

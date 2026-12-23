@@ -11,8 +11,11 @@
 
 mod access;
 
-pub(crate) use access::{DocumentAccess, Documents, Evidence};
+pub(crate) use access::{DocumentAccess, Documents, Evidence, Withheld, CONTINUATION};
+use regex::Regex;
 use serde_json::Value;
+use std::ops::Range;
+use std::sync::LazyLock;
 
 /// An answer whose footnotes all point at a fragment it was given.
 #[derive(Debug, PartialEq)]
@@ -99,6 +102,40 @@ pub fn settle(answer: &str, citations: Option<&Value>) -> Settled {
 /// end here, so an answer reads the same whichever of them asked.
 pub fn finish_answer(streamed: &str, meta: &std::collections::BTreeMap<String, Value>) -> Settled {
     settle(streamed, meta.get("rag_citations"))
+}
+
+static LABEL: LazyLock<Regex> = LazyLock::new(|| {
+    let label = "F[1-9][0-9]{0,5}";
+    Regex::new(&format!(r"\[{label}(?:(?:[,;] ?| ){label})*\]")).unwrap()
+});
+
+/// Where `text` names fragments by the labels `F1` to `F<given>` that Core gave them. Stricter
+/// than [`settle`], which corrects what a model wrote: a number no fragment has, a bare number, a
+/// file name and a bracket that Markdown takes for a link, a picture or a definition can be
+/// anything, so none of them counts here.
+pub(crate) fn labels(text: &str, given: usize) -> Vec<Range<usize>> {
+    if given == 0 {
+        return Vec::new();
+    }
+    let known = |label: &str| {
+        let number = label.strip_prefix('F').map(str::parse::<usize>);
+        matches!(number, Some(Ok(number)) if number <= given)
+    };
+    LABEL
+        .find_iter(text)
+        .filter(|found| {
+            let before = text[..found.start()].chars().next_back();
+            let after = text[found.end()..].chars().next();
+            let named = found.as_str().trim_matches(['[', ']']);
+            !before.is_some_and(|c| matches!(c, '[' | '!' | '\\'))
+                && !after.is_some_and(|c| c.is_alphanumeric() || "(:]_".contains(c))
+                && named
+                    .split([',', ';', ' '])
+                    .filter(|label| !label.is_empty())
+                    .all(known)
+        })
+        .map(|found| found.range())
+        .collect()
 }
 
 /// Keep the first maximal mention per candidate, in input order. A shorter

@@ -27,23 +27,27 @@ runtime = "embedded"
 # wkompilowany na macOS/iOS, gated tylko przez target_os, nie przez Cargo
 # feature. Uzytkownik nie ma jak go wylaczyc i nie powinien.
 
+# `repo` to glos w systemie: koncowka identyfikatora Apple
+# `com.apple.voice.<odmiana>.<jezyk>.<imie>`. Usluga mowi tylko tym glosem,
+# najlepsza zainstalowana odmiana. Brak glosu w systemie to blad wdrozenia.
+
 [[model_preset]]
 id = "zosia-pl"
 display_name = "Zosia (pl-PL)"
-repo = "system"
+repo = "pl-PL.Zosia"
 recommended = true
 
 [[model_preset]]
 id = "samantha-en"
 display_name = "Samantha (en-US)"
-repo = "system"
+repo = "en-US.Samantha"
 
 [[model_preset]]
 id = "daniel-en-gb"
 display_name = "Daniel (en-GB)"
-repo = "system"
+repo = "en-GB.Daniel"
 
 [[model_preset]]
 id = "karen-en-au"
 display_name = "Karen (en-AU)"
-repo = "system"
+repo = "en-AU.Karen"

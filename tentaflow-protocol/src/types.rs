@@ -247,6 +247,9 @@ pub struct ForwardIdentity {
     pub initiator: Option<String>,
     pub issued_at_ms: i64,
     pub markers: Vec<String>,
+    /// How many fragments the sender has labelled `F1`, `F2` and so on for the models of the run
+    /// of `initiator`. An answer names them in its footnotes.
+    pub fragments: u32,
 }
 
 #[derive(SerdeSerialize, SerdeDeserialize)]

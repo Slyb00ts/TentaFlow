@@ -1,24 +1,37 @@
 // =============================================================================
-// Plik: AppleTTSEngine.swift
-// Opis: Natywny TTS Apple (AVSpeechSynthesizer) na iOS. Renderuje PCM Float32
-//       offline przez `write(_:toBufferCallback:)` i rejestruje wskazniki
-//       funkcji w Rust core (tentaflow_register_apple_tts) - analogicznie do
-//       MLXSwiftEngine. Na iOS nie ma libMLXBridge.dylib do dlopen, wiec Rust
-//       dostaje wskazniki przez rejestracje przy starcie aplikacji.
+// File: AppleTTSEngine.swift - Apple system speech rendered into a buffer
+//
+// `AVSpeechSynthesizer` hands out its buffers and its delegate calls on the
+// main queue only, whichever thread asked for them. The caller therefore waits
+// on its own thread, never on the main queue, and every wait has a limit.
+// iOS has no libMLXBridge.dylib to open, so Rust gets the functions through
+// `tentaflow_register_apple_tts` when the app starts. macOS has the same engine
+// in `MLXBridge/Tts/AppleTtsEngine.swift`.
 // =============================================================================
 
 import AVFoundation
 import Foundation
 
-/// Wynik syntezy: czysty PCM Float32 + sample rate.
-struct AppleTTSResult {
+/// Mono Float32 PCM and its sample rate.
+struct AppleTTSResult: Sendable {
     let pcm: [Float]
     let sampleRate: Int
 }
 
+/// Why there is no speech. The raw value crosses the C interface and is read
+/// by `Failure` in `tentaflow-core/src/tts/apple_tts.rs`.
+enum AppleTTSFailure: Int32, Error {
+    case invalidRequest = 1
+    case voiceUnavailable = 2
+    case mainQueueBlocked = 3
+    case timedOut = 4
+    case cancelled = 5
+    case noAudio = 6
+}
+
 enum AppleTTSEngine {
-    /// Rejestruje wskazniki cdecl w Rust core. Wywolywane raz z AppDelegate
-    /// przed `tentaflow_mobile_start()`.
+    /// Hands the C functions to the Rust core. Called once from AppDelegate
+    /// before `tentaflow_mobile_start()`.
     static func registerWithRust() {
         tentaflow_register_apple_tts(
             appleTtsListVoices,
@@ -28,90 +41,142 @@ enum AppleTTSEngine {
         print("[AppleTTS] Callbacks zarejestrowane w Rust")
     }
 
-    /// Lista zainstalowanych glosow systemowych z metadanymi.
+    /// Longest silence of the system: before the first buffer and between two.
+    static let quietLimit = DispatchTimeInterval.seconds(20)
+    /// Longest whole synthesis; the system renders about 40 times faster than speech.
+    static let totalLimit = DispatchTimeInterval.seconds(120)
+
+    /// Voices installed in the system.
     static func availableVoices() -> [[String: String]] {
         return AVSpeechSynthesisVoice.speechVoices().map { v in
-            [
-                "id": v.identifier,
-                "name": v.name,
-                "language": v.language,
-                "quality": v.quality == .enhanced ? "enhanced" : "default",
-            ]
+            ["id": v.identifier, "name": v.name, "language": v.language]
         }
     }
 
-    /// Synchroniczna synteza dla cdecl FFI. `write` dostarcza buffery przez
-    /// main run-loop - pompujemy go recznie az do pustego bufora (sygnal konca).
-    /// Caller (Rust spawn_blocking) NIE moze byc na main queue.
-    static func synthesizeSync(
+    /// Renders `text` with exactly the voice `voiceId`, or says why it did not.
+    /// Blocks the calling thread, which must not be the main one.
+    static func synthesize(
         text: String,
-        voiceId: String? = nil,
-        language: String = "en-US",
+        voiceId: String,
+        language: String,
         rate: Float = AVSpeechUtteranceDefaultSpeechRate
-    ) -> AppleTTSResult? {
-        let utterance = AVSpeechUtterance(string: text)
-        if let voiceId, let v = AVSpeechSynthesisVoice(identifier: voiceId) {
-            utterance.voice = v
-        } else if let v = AVSpeechSynthesisVoice(language: language) {
-            utterance.voice = v
+    ) -> Result<AppleTTSResult, AppleTTSFailure> {
+        let run = SpeechRun()
+        DispatchQueue.global(qos: .userInitiated).async {
+            // For a tier that is not installed (compact, enhanced) the system
+            // returns another tier of the same voice instead of nil.
+            guard let voice = AVSpeechSynthesisVoice(identifier: voiceId),
+                  voice.identifier == voiceId, voice.language == language else {
+                run.end(.failure(.voiceUnavailable))
+                return
+            }
+            run.voiceFound()
+            DispatchQueue.main.async { run.start(text: text, voice: voice, rate: rate) }
         }
+        let outcome = run.wait(quiet: quietLimit, total: totalLimit)
+        // The synthesizer is made and released on the main queue.
+        DispatchQueue.main.async { run.release() }
+        return outcome
+    }
+}
+
+/// One synthesis: collects buffers on the main queue for the waiting thread.
+private final class SpeechRun: NSObject, AVSpeechSynthesizerDelegate, @unchecked Sendable {
+    private let lock = NSLock()
+    /// Signalled on every step forward, so waiting measures silence, not length.
+    private let progress = DispatchSemaphore(value: 0)
+    private var waitsForMainQueue = false
+    private var outcome: Result<AppleTTSResult, AppleTTSFailure>?
+    private var samples: [Float] = []
+    private var sampleRate = 0
+    /// Touched on the main queue only.
+    private var synth: AVSpeechSynthesizer?
+
+    func voiceFound() {
+        lock.withLock { waitsForMainQueue = true }
+        progress.signal()
+    }
+
+    func start(text: String, voice: AVSpeechSynthesisVoice, rate: Float) {
+        let abandoned = lock.withLock {
+            waitsForMainQueue = false
+            return outcome != nil
+        }
+        if abandoned { return }
+        progress.signal()
+        let utterance = AVSpeechUtterance(string: text)
+        utterance.voice = voice
         utterance.rate = max(AVSpeechUtteranceMinimumSpeechRate,
                              min(AVSpeechUtteranceMaximumSpeechRate, rate))
+        let synth = AVSpeechSynthesizer()
+        synth.delegate = self
+        self.synth = synth
+        synth.write(utterance) { [weak self] buffer in self?.append(buffer) }
+    }
 
-        let runOnMain: () -> AppleTTSResult? = {
-            let box = SynthBox()
-            var samples: [Float] = []
-            var detectedRate: Int = 0
-            var done = false
-            box.synth.write(utterance) { buffer in
-                if done { return }
-                guard let pcmBuffer = buffer as? AVAudioPCMBuffer else { return }
-                let frameLen = Int(pcmBuffer.frameLength)
-                detectedRate = Int(pcmBuffer.format.sampleRate)
-                if frameLen == 0 {
-                    done = true
-                    return
-                }
-                if let f32 = pcmBuffer.floatChannelData {
-                    samples.append(contentsOf: UnsafeBufferPointer(start: f32[0], count: frameLen))
-                } else if let i16 = pcmBuffer.int16ChannelData {
-                    let buf = UnsafeBufferPointer(start: i16[0], count: frameLen)
-                    samples.reserveCapacity(samples.count + frameLen)
-                    for s in buf { samples.append(Float(s) / 32768.0) }
-                }
-            }
-            let deadline = Date(timeIntervalSinceNow: 60)
-            while !done && Date() < deadline {
-                RunLoop.current.run(mode: .default, before: Date(timeIntervalSinceNow: 0.1))
-            }
-            if !done { return nil }
-            return AppleTTSResult(pcm: samples, sampleRate: detectedRate)
-        }
+    func release() {
+        synth = nil
+    }
 
-        if Thread.isMainThread {
-            return runOnMain()
-        } else {
-            var out: AppleTTSResult? = nil
-            DispatchQueue.main.sync { out = runOnMain() }
-            return out
+    /// The first outcome stands; whatever comes later is dropped.
+    func end(_ result: Result<AppleTTSResult, AppleTTSFailure>) {
+        lock.withLock {
+            if outcome == nil { outcome = result }
+            samples = []
         }
+        progress.signal()
+    }
+
+    func wait(
+        quiet: DispatchTimeInterval, total: DispatchTimeInterval
+    ) -> Result<AppleTTSResult, AppleTTSFailure> {
+        let last = DispatchTime.now() + total
+        while true {
+            let moved = progress.wait(timeout: min(DispatchTime.now() + quiet, last)) == .success
+            if let outcome = lock.withLock({ outcome }) { return outcome }
+            if !moved {
+                end(.failure(lock.withLock { waitsForMainQueue } ? .mainQueueBlocked : .timedOut))
+            }
+        }
+    }
+
+    private func append(_ buffer: AVAudioBuffer) {
+        guard let pcm = buffer as? AVAudioPCMBuffer else { return end(.failure(.noAudio)) }
+        let count = Int(pcm.frameLength)
+        // An empty buffer closes one stretch of a long text, not the speech:
+        // only `didFinish` does.
+        if count == 0 { return }
+        lock.withLock {
+            guard outcome == nil else { return }
+            sampleRate = Int(pcm.format.sampleRate)
+            if let channel = pcm.floatChannelData?[0] {
+                samples.append(contentsOf: UnsafeBufferPointer(start: channel, count: count))
+            } else if let channel = pcm.int16ChannelData?[0] {
+                samples.append(contentsOf: UnsafeBufferPointer(start: channel, count: count)
+                    .lazy.map { Float($0) / 32768.0 })
+            }
+        }
+        progress.signal()
+    }
+
+    func speechSynthesizer(_: AVSpeechSynthesizer, didFinish _: AVSpeechUtterance) {
+        let (pcm, rate) = lock.withLock { (samples, sampleRate) }
+        let audible = rate > 0 && pcm.contains { $0 != 0 }
+        end(audible ? .success(AppleTTSResult(pcm: pcm, sampleRate: rate)) : .failure(.noAudio))
+    }
+
+    func speechSynthesizer(_: AVSpeechSynthesizer, didCancel _: AVSpeechUtterance) {
+        end(.failure(.cancelled))
     }
 }
 
-/// Trzyma synth + stan zywe podczas callbackow `write(_:toBufferCallback:)`.
-private final class SynthBox {
-    let synth = AVSpeechSynthesizer()
-    var samples: [Float] = []
-    var detectedRate: Int = 0
-    var completed: Bool = false
-}
-
 // =============================================================================
-// Wskazniki funkcji przekazywane do Rust (tentaflow_register_apple_tts).
-// Top-level funkcje bez przechwytywania -> Swift konwertuje na C function ptr.
+// Functions handed to Rust; they capture nothing, so Swift passes them as C
+// function pointers.
 // =============================================================================
 
-/// Listuje glosy systemowe jako JSON. Caller (Rust) zwalnia przez free().
+/// Installed voices as a JSON array of `id`, `name`, `language`.
+/// The caller releases the text with `free()`.
 private func appleTtsListVoices() -> UnsafeMutablePointer<CChar>? {
     let voices = AppleTTSEngine.availableVoices()
     guard let data = try? JSONSerialization.data(withJSONObject: voices),
@@ -119,8 +184,8 @@ private func appleTtsListVoices() -> UnsafeMutablePointer<CChar>? {
     return strdup(s)
 }
 
-/// Synteza -> malloc'd bufor Float32 + sample_rate + num_samples. Caller
-/// zwalnia bufor przez appleTtsFreeBuffer.
+/// Speech as Float32 samples, released with `appleTtsFreeBuffer`. NULL means
+/// no speech, and `outNumSamples` then holds the negated `AppleTTSFailure`.
 private func appleTtsSynthesize(
     _ text: UnsafePointer<CChar>?,
     _ voiceId: UnsafePointer<CChar>?,
@@ -129,27 +194,30 @@ private func appleTtsSynthesize(
     _ outSampleRate: UnsafeMutablePointer<Int32>?,
     _ outNumSamples: UnsafeMutablePointer<Int32>?
 ) -> UnsafeMutablePointer<Float>? {
-    guard let text = text.flatMap({ String(cString: $0) }),
-          let outSampleRate, let outNumSamples else { return nil }
-    let voiceIdStr = voiceId.flatMap { String(cString: $0) }
-    let languageStr = language.flatMap { String(cString: $0) } ?? "en-US"
-
-    let result = AppleTTSEngine.synthesizeSync(
-        text: text,
-        voiceId: voiceIdStr,
-        language: languageStr,
+    guard let outSampleRate, let outNumSamples else { return nil }
+    guard let text, let voiceId, let language else {
+        outNumSamples.pointee = -AppleTTSFailure.invalidRequest.rawValue
+        return nil
+    }
+    switch AppleTTSEngine.synthesize(
+        text: String(cString: text),
+        voiceId: String(cString: voiceId),
+        language: String(cString: language),
         rate: rate
-    )
-    guard let r = result, !r.pcm.isEmpty else { return nil }
-
-    outSampleRate.pointee = Int32(r.sampleRate)
-    outNumSamples.pointee = Int32(r.pcm.count)
-    let buf = UnsafeMutablePointer<Float>.allocate(capacity: r.pcm.count)
-    buf.update(from: r.pcm, count: r.pcm.count)
-    return buf
+    ) {
+    case .failure(let failure):
+        outNumSamples.pointee = -failure.rawValue
+        return nil
+    case .success(let speech):
+        outSampleRate.pointee = Int32(speech.sampleRate)
+        outNumSamples.pointee = Int32(speech.pcm.count)
+        let buffer = UnsafeMutablePointer<Float>.allocate(capacity: speech.pcm.count)
+        buffer.initialize(from: speech.pcm, count: speech.pcm.count)
+        return buffer
+    }
 }
 
-/// Zwalnia bufor zwrocony przez appleTtsSynthesize. Bezpieczny dla NULL.
+/// Releases a buffer of `appleTtsSynthesize`; NULL is allowed.
 private func appleTtsFreeBuffer(_ ptr: UnsafeMutablePointer<Float>?) {
     ptr?.deallocate()
 }

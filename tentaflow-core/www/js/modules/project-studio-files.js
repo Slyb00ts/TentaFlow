@@ -124,7 +124,6 @@ const LOG_LINES = [
   [/^TentaGraf is on\b/, 'log_graph_on'],
   [/^recomputing TentaGraf vectors$/, 'log_vectors'],
   [/^TentaGraf vectors recomputed:/, 'log_vectors_done'],
-  [/^(?<count>\d+) file\(s\) were indexed with fragments that no longer match/, 'log_rewritten'],
 ];
 
 /// One line of the live log and the advice that goes with it. `text` is the path for a

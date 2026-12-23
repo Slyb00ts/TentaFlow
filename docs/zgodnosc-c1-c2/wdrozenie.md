@@ -54,13 +54,14 @@ Po aktualizacji ostatniego węzła sprawdź, czy wszystkie mają tę samą wersj
 | Główna baza, 246 | Prawa ustawiane osobno dla członka organizacji |
 | Główna baza, 247 | Historia rozmów przypisana do konta i organizacji |
 | Główna baza, 248 | Bezpośredni wykonawca przy każdym nowym wywołaniu modelu. Starsze próby nie są zmieniane i karta pokazuje przy nich „Nie zapisano przy tej próbie”. CSV zadań ma kolumny `performer_kind`, `performer_id` i `performer_name`, puste dla starszych prób. |
+| Główna baza, 250 | Wyniki przebiegów agentów i zlecenia dla sub-agentów sprzed aktualizacji zostają w bazie, ale większości z nich nikt nie zobaczy, także administrator. Osoba, która pytała, zachowuje wgląd w odpowiedzi z czatu, które na pewno powstały z samej rozmowy. Zasady i sposób kontroli opisuje część [Wyniki agentów sprzed aktualizacji](#wyniki-agentów-sprzed-aktualizacji). |
 | Główna baza, bez nowej migracji | Przy pierwszym starcie zapisane zadania dostają „Tak”, jeśli użytą w nich wersję oceniono później jako dane osobowe. Ręczne decyzje zostają. CSV zadań ma nową ostatnią kolumnę `personal_assessed_at` z datą takiej oceny. |
 | Główna baza, oceny z wersji roboczych | Dotyczy tylko węzłów testowych. Dawne wykluczenia nie mają zapisanych kategorii, więc wersja z wcześniejszym wykryciem wróci do „Wykryto dane osobowe”. Osoba z prawem weryfikacji musi zapisać decyzję ponownie. |
 | ML Studio, 9 | Wersje treści zbiorów i zatwierdzone kopie treningowe. Pierwszy start liczy skróty istniejących zbiorów. |
 | ML Studio, 10 | Historia i wersje próbek mowy. Próbki sprzed aktualizacji same trafiają do Katalogu. |
 | Baza każdego bucketu, 9 | Stała tożsamość obiektu. Starsza wersja programu nie otworzy tej bazy. Szczegóły są w [opisie S3](katalog-s3-tentanas.md#pierwsze-uruchomienie-po-aktualizacji). |
 
-Przebieg migracji sprawdź na kopii własnych baz. [Próby](wyniki-prob.md) odbyły się na bazie testowej w wersji 248 i nie obejmowały danych produkcyjnych.
+Przebieg migracji sprawdź na kopii własnych baz. [Próby](wyniki-prob.md) odbyły się na bazach testowych w wersji 248, a dwa scenariusze także w wersji 249. Nie obejmowały danych produkcyjnych ani migracji 250.
 
 ### Kto wykonał wywołanie
 
@@ -69,6 +70,44 @@ Karta zadania rozdziela dwie role. „Konto inicjujące” mówi, dla kogo wykon
 - Prób sprzed migracji 248 nie da się uzupełnić, bo nikt tej informacji nie zapisał. Nie dopisuj jej w bazie i nie wnioskuj z konta inicjującego. Jeśli jest potrzebna, szukaj jej w dziennikach z tamtego czasu.
 - Własne kontrole TentaFlow mają jako wykonawcę system.
 - Dla ludzi karta pokazuje nazwy. Gdy konta, zasobu lub usługi już nie ma albo nie wolno ich zobaczyć, stoi opis taki jak „Konto niedostępne”. Identyfikatory są w zwiniętych „Danych technicznych” i w CSV.
+
+### Wyniki sub-agentów
+
+Razem z wynikiem przebiegu agenta zapisywane są konto, organizacja oraz identyfikatory projektów i dokumentów, które ten przebieg odczytał. Nie ma tam nazw, treści ani danych osobowych. Zlecenie dla sub-agenta dostaje taki zapis od razu, zanim sub-agent zacznie pracę. Prawo do każdego z tych źródeł jest sprawdzane przy każdym odczycie zlecenia i wyniku, także po ponownym uruchomieniu węzła.
+
+- Zlecenie i wynik zostają wstrzymane w całości, gdy osoba straciła dostęp choć do jednego źródła, źródło usunięto albo prawa nie da się sprawdzić. Treść pozostaje w bazie i po przywróceniu dostępu znów ją widać.
+- Zlecenie i wynik utworzone ze źródeł widzi tylko osoba, dla której powstały. Administrator widzi sam przebieg, jego status i powód odmowy.
+- Lista przebiegów, jej wyszukiwarka i plik CSV stosują te same prawa co szczegóły. Wstrzymana treść nie trafia do przeglądarki, a błąd takiego przebiegu jest podany bez opisu.
+- Polecenie, które osoba wpisała sama, nie jest zleceniem dla sub-agenta i pozostaje widoczne jak dotąd.
+- Gdy przepływ sam złoży tekst dla bloku „Agent” z odczytanych źródeł, przebieg nie zapisuje tego tekstu.
+- Jeśli węzeł uruchomiono ponownie, zanim wynik trafił do rozmowy, dane osobowe z tego wyniku będą w odpowiedzi ukryte.
+
+### Wyniki agentów sprzed aktualizacji
+
+Starsze przebiegi nie zapisywały, z czego korzystały. Migracja 250 sprawdza więc każdy stary wynik i zostawia go osobie, która pytała, tylko wtedy, gdy zgadza się wszystko naraz:
+
+- To zakończona odpowiedź z czatu, a jej pytanie i pełna treść stoją w zapisanej rozmowie jedno za drugim.
+- W tej rozmowie, od początku do tej odpowiedzi, nie ma użycia narzędzia, wyniku sub-agenta, dokumentu, pliku, luki ani odpowiedzi, której nie udało się potwierdzić.
+- Przepływ i jego zapisane kroki mają wyłącznie bloki, które nie czytają źródeł. Przepływu nie zmieniono od czasu odpowiedzi.
+- W czasie odpowiedzi nie działał inny przepływ tej samej osoby.
+
+W każdym innym przypadku „Przebiegi” podają „Nie zapisano, z jakich źródeł to powstało”. Treść zostaje w bazie do końca okresu przechowywania. Nie dopisuj źródeł ręcznie, tylko uruchom zadanie ponownie. Migracja nie zmienia samych rozmów w czacie i nie przypisuje ich do kont.
+
+- Dane przejęte z innego węzła, na przykład przy parowaniu, mogły podmienić przepływ. Wyniki sprzed przejęcia są więc ukryte. Jeśli węzeł znał inne węzły, a zapisu o przejęciu już nie ma, ukryte są wszystkie.
+- Gdy odpowiadał model z innego węzła, baza nie mówi, co się tam działo. Tamten węzeł pracuje wtedy bez konta osoby, a źródła wiedzy bez konta odmawiają odczytu.
+
+Skutki sprawdź przed aktualizacją na kopii bazy. To zapytanie niczego nie zmienia i podaje same liczby:
+
+```sql
+SELECT COUNT(*) AS wyniki,
+       SUM(status = 'completed' AND origin = 'chat' AND actor_kind = 'user'
+           AND parent_run_id IS NULL) AS najwyzej_widoczne
+FROM agent_runs WHERE result <> '';
+```
+
+`najwyzej_widoczne` to górna granica, zwykle wyższa od wyniku. Dokładną liczbę da aktualizacja tej kopii na komputerze testowym odłączonym od sieci. Dziennik ma wtedy wpis `agent results from before their sources were recorded`: `kept_open` to wyniki pozostawione swoim osobom, a `closed` to ukryte wyniki i zlecenia. Ten sam wpis sprawdź po aktualizacji każdego węzła.
+
+Poproś użytkowników, żeby przed aktualizacją skopiowali potrzebne wyniki z „Agenci”, zakładka „Przebiegi”. Migrację cofa tylko przywrócenie kopii bazy.
 
 ### Czynności przygotowane przez system
 
@@ -84,7 +123,7 @@ Zaktualizuj AutoGluon w „Serwisach”. Jeśli wersję potwierdzał skrót plik
 
 Przed każdym treningiem TentaFlow pyta AutoGluon na tym samym węźle o wersję i numer kontraktu, obecnie 3. Starsza usługa daje kod `service_outdated`, inna wersja `model_version_conflict`, a usługa poza węzłem `local_only`. W tych przypadkach zbiór nie jest wysyłany. W trakcie treningu usługa potwierdza skrót SHA-256 danych i wersję, a przy wyniku także kolumnę docelową. Przy niezgodności TentaFlow zatrzymuje trening, a zadanie kończy się błędem. Brak odpowiedzi po przekazaniu danych daje „Wynik nieznany”.
 
-Każdy model AutoGluon zaczyna się uczyć dopiero po zapisaniu go w ewidencji. Usługa czeka na to do 60 sekund, a potem kończy trening. Nie wyłączaj więc TentaFlow w trakcie treningu. [Mapa ścieżek ML](pokrycie-ml.md#treningi-danych-tabelarycznych) opisuje stany modeli i próby odbiorowe.
+Każdy model AutoGluon zaczyna się uczyć dopiero po zapisaniu go w ewidencji. Usługa czeka na to do 60 sekund, a potem kończy trening. Nie wyłączaj więc TentaFlow w trakcie treningu. Jeśli w usłudze nie ma opcjonalnej biblioteki FastAI, ten model jest pomijany, a informacja trafia do dziennika usługi. [Mapa ścieżek ML](pokrycie-ml.md#treningi-danych-tabelarycznych) opisuje stany modeli i próby odbiorowe.
 
 Dostrajanie LLM wymaga tych kroków:
 
@@ -94,6 +133,8 @@ Dostrajanie LLM wymaga tych kroków:
 4. Zapewnij usłudze dostęp do Hugging Face albo gotową pamięć podręczną z tym commitem.
 
 Modele dostrojone wcześniej działają dalej, ale nie da się ich wyeksportować, bo nie zapisano wersji modelu bazowego. Jeśli eksport jest potrzebny, wykonaj go przed aktualizacją albo wytrenuj model ponownie. Zakres potwierdzenia i próby odbiorowe podaje [mapa ścieżek ML](pokrycie-ml.md#dostrajanie-modeli-językowych).
+
+AutoGluon i dostrajanie LLM sprawdzono dotąd [testami na macOS](wyniki-prob.md#trening-z-prawdziwymi-usługami), bez Dockera i bez panelu. Po wdrożeniu uruchom z panelu krótki trening każdej z tych usług na docelowym systemie.
 
 | Silnik | Wersja | Zakres ewidencji |
 | --- | --- | --- |
@@ -173,6 +214,8 @@ We wszystkich trybach tekst przechodzi kontrolę, a wykryte dane są zamieniane 
 | **Tylko lokalnie** | Modele na tym węźle | Modele na tym węźle | Ustawienie początkowe |
 | **Lokalnie i chroniony tekst poza węzłem** | Również inny węzeł lub dostawca | Modele na tym węźle | Po akceptacji ryzyka przeoczeń |
 | **Tylko lokalny tekst** | Modele na tym węźle | Zablokowane | Najwęższy zakres |
+
+Tryb określa miejsce przetwarzania. Żaden z nich, także „Tylko lokalnie”, nie gwarantuje wykrycia wszystkich danych osobowych. Dane przeoczone trafiają do modelu bez zmian.
 
 W trzecim trybie trening wymaga zatwierdzonej kopii. Zmiana trybu w trakcie wywołania zatrzyma to wywołanie.
 
@@ -348,6 +391,8 @@ Każdy wynik OCR trafia do sprawdzenia. Zaplanuj czas osób weryfikujących, szc
 
 Ten odczyt służy tylko ocenie. Tekst skanu do wiedzy projektu czyta osobno model z aliasu `rag-parse`. „Indeksuj ponownie” uruchamia go od nowa i od nowa liczy wektory, a gdy odczytany tekst się zmienił, powstaje też nowe streszczenie. Ocena tej samej treści pozostaje, chyba że pliku wcześniej nie udało się odczytać. Skany zaindeksowane z `[ukryto]` w miejscu danych trzeba zaindeksować ponownie.
 
+Model może pomylić litery lub zgubić akcent, nawet gdy przeczyta stronę do końca. W [próbach na Macu](wyniki-prob.md#odczyt-skanu-na-macu) „wyłącznie” zmieniło się w „wytacznie”, a „Léo” straciło akcent. Ważne nazwiska, numery i kwoty porównaj z oryginałem. Plik zaindeksowany przed aktualizacją sam się nie poprawi, a ponowny odczyt też może zawierać błędy. [Porównanie modeli OCR](wyniki-prob.md#porównanie-modeli-ocr) na fikcyjnych stronach nie uzasadnia obecnie wymiany modelu.
+
 ## Zależności zewnętrzne
 
 | Zależność | Do czego | Bez internetu |
@@ -363,6 +408,7 @@ Ten odczyt służy tylko ocenie. Tekst skanu do wiedzy projektu czyta osobno mod
 | --- | --- |
 | Ewidencja zadań AI, Katalog, oba rejestry, historia zmian i dziennik eksportów | Brak automatycznego usuwania według wieku |
 | Zdarzenia | 30 dni |
+| Polecenia i wyniki przebiegów agentów | Domyślnie 30 dni, potem treść jest usuwana, a wpis o przebiegu zostaje |
 | Audyt AI | Co najmniej 183 dni |
 | Dziennik dostępu S3 | Domyślnie 30 dni |
 | Wiadomości TentaBus | Domyślnie 7 dni lub 10 GiB na partycję |
@@ -393,7 +439,7 @@ Użyj fikcyjnych osób i dokumentów. Zapisz datę, wersję, węzeł i wynik. Cz
 | Wgraj plik bez danych, z danymi i skan | Trzy osobne oceny, skan w „Do sprawdzenia” |
 | Podmień treść pliku | Nowa wersja z własną oceną, poprzednia w historii |
 | Zadaj pytanie w czacie na podstawie dokumentu | Jedno zadanie z kontem, modelem, jego wersją i użytą wersją dokumentu |
-| Przejdź z zadania do Zdarzeń i z powrotem | Ten sam przebieg pod właściwym pytaniem |
+| Przejdź z zadania do Zdarzeń i z powrotem | Ten sam przebieg pod właściwym pytaniem. Uruchomione narzędzie ma tu własny krok. Sam zapis polecenia w treści odpowiedzi nie potwierdza uruchomienia. |
 | Zostaw zadanie z danymi osobowymi bez celu, a potem je uzupełnij | Wpis pojawia się w „Do uzupełnienia” i znika po podaniu celu i odwołania |
 | Uruchom odczyt nowego skanu i przerwij go, zanim skończy się ocena pliku. Inne zadanie z oceną „Nie” wykonaj na pliku, który potem oznaczysz ręcznie jako dane osobowe. | Oba zadania mają „Tak”, źródło „Metadane użytej wersji” i datę oceny. Bez celu są w „Do uzupełnienia” i w CSV z tym filtrem. |
 | Dodaj czynność i naruszenie, a potem zmień oba wpisy | Historia pokazuje osobę, czas i zmianę |
@@ -405,6 +451,7 @@ Użyj fikcyjnych osób i dokumentów. Zapisz datę, wersję, węzeł i wynik. Cz
 | Ustaw bardzo niski limit długości odpowiedzi i poproś o pismo do osoby z wiadomości | Jeśli odpowiedź urwie się w znaczniku, użytkownik nie widzi jej fragmentu, a działa [opisana reakcja](#urwany-znacznik-i-odmowa-bez-podanego-powodu) |
 | Cofnij prawo osobie, która ma otwartą kartę, formularz i trwający eksport | Bez przeładowania strony znikają dane i formularz, eksport zostaje przerwany, a osoba widzi komunikat o ograniczeniu uprawnień. Następna operacja jest odrzucona. |
 | Nadaj dodatkowe prawo osobie, która wypełnia formularz | Formularz zostaje, a widok proponuje „Odśwież” |
+| Zadaj pytanie, przy którym agent zleca sub-agentowi pracę na projekcie. Uruchom węzeł ponownie, odbierz osobie dostęp do projektu, a potem go przywróć. | Bez dostępu lista i szczegóły przebiegu podają powód zamiast zlecenia i wyniku, a wyszukiwanie słowa ze zlecenia nic nie znajduje. Po przywróceniu treść wraca. Administrator nie widzi jej w żadnym z tych stanów. |
 | Wyłącz konto osoby z otwartą sesją | Dane chronione znikają z ekranu |
 | Zaloguj konto innej organizacji | Brak obcych wpisów i nazw |
 | Usuń przypisanie wersji usługi testowej | Wywołanie zatrzymane przed wysłaniem treści |
@@ -413,12 +460,13 @@ Użyj fikcyjnych osób i dokumentów. Zapisz datę, wersję, węzeł i wynik. Cz
 | Wyślij z API listę dwóch tekstów, powtórz ją i zamień kolejność | Dwa pierwsze wywołania mają jedną wersję, trzecie następną |
 | Wklej dokument do wiadomości | Zadanie z oznaczeniem danych osobowych, bez wpisu w Katalogu |
 | Dołącz w czacie plik bez danych i plik z danymi, a potem zadaj drugie pytanie bez plików | Dwa wpisy „Plik z czatu” z osobnymi ocenami. Oba zadania wskazują te same dwie wersje. |
+| Na karcie „Plik z czatu” kliknij „Porównaj z plikiem” i wybierz ten sam plik, a potem kopię ze zmienionym znakiem | „Ta sama treść”, a potem „Inna treść”. Przeglądarka nie wysyła wybranego pliku. |
 | Dołącz plik z nazwiskiem w nazwie | Nazwiska nie ma w Katalogu, w dzienniku ani w treści odebranej przez model |
 | Dołącz 6 plików, plik większy niż 256 KB, pusty i binarny | Odmowa z powodem, model nieużyty |
 | Wgraj przezroczysty PNG z napisem w kolorze tła | Odczytany tekst i wynik w „Do sprawdzenia” |
 | Zatrzymaj model w połowie odczytu skanu PDF | Błąd całego pliku, bez tekstu ze stron już przeczytanych |
 | Ustaw agentowi czytającemu strony limit 50 tokenów i dodaj skan gęstej strony | Błąd pliku i wywołanie modelu ze stanem „Błąd”. Po przywróceniu limitu cała strona. |
-| Na Macu wdroż „PaddleOCR (MLX)”, wskaż go w aliasie `rag-parse` i dodaj skan PDF | Tekst wszystkich stron, z nazwiskami i adresami w oryginalnym brzmieniu. Każde wywołanie „Odczyt dokumentu” ma model, skrót jego plików, wersję pliku i numer strony. |
+| Na Macu wdroż „PaddleOCR (MLX)”, wskaż go w aliasie `rag-parse` i dodaj skan PDF | Tekst wszystkich stron, z widocznymi nazwiskami i adresami zamiast `[ukryto]`. Porównaj go z oryginałem, bo pojedyncze litery mogą się różnić. Każde wywołanie „Odczyt dokumentu” ma model, skrót jego plików, wersję pliku i numer strony. |
 | Użyj „Indeksuj ponownie” na skanie, którego tekst i streszczenie mają `[ukryto]` | Pełny tekst w indeksie, a po chwili nowe streszczenie w imieniu osoby, która zleciła indeksowanie |
 | Powtórz „Indeksuj ponownie” na tym samym skanie | Nowe wywołania odczytu stron. Jeśli tekst wyszedł taki sam, brak nowego wywołania modelu do streszczenia. |
 | Powtórz to w trybie „Tylko lokalny tekst” | Odmowa, zanim silnik dostanie obraz |
@@ -635,9 +683,9 @@ Podaj wersję programu, system, rolę węzła, godzinę, kod blokady i kroki pow
 - Profile głosu zapisane przez wcześniejsze wersje nie mają terminu ani ekranu usunięcia.
 - Trening Whisper LoRA na GPU i ponowny trening z tymi samymi danymi wymagają próby odbiorowej.
 - Dokument wklejony do wiadomości nie ma wersji w Katalogu.
-- [Pliki dołączone w czacie](#pliki-dołączone-w-czacie) sprawdzono w przeglądarce na [dwóch małych dokumentach](wyniki-prob.md#potwierdzone-w-przeglądarce). Limity, odmowy i nazwy z danymi osobowymi wymagają kontroli odbiorowej.
+- [Pliki dołączone w czacie](#pliki-dołączone-w-czacie) sprawdzono w przeglądarce na [dwóch małych dokumentach](wyniki-prob.md#czat-z-dwoma-plikami). Limity, odmowy i nazwy z danymi osobowymi wymagają kontroli odbiorowej.
 - Detektor nie ocenia obrazów ani nagrań przekazanych wprost do modelu.
-- Osobne wywołania modeli AutoGluon wymagają kompilacji, testów i próby z usługą na docelowym systemie.
+- AutoGluon i dostrajanie LLM wymagają próby z panelu na docelowym systemie, także w Dockerze, jeśli będzie używany. Dotąd wykonano tylko [testy na macOS](wyniki-prob.md#trening-z-prawdziwymi-usługami).
 - Kreator kopii treningowej nie obsługuje zbiorów obrazów.
 - Migracje na bazach produkcyjnych, kompletność na GPU i jakość detektora na rzeczywistych pismach wymagają osobnych prób. Dotyczy to każdego zestawu reguł, także obecnego.
 - Spełnienie całej SWZ wymaga oceny pełnych dokumentów i odbioru na docelowej instalacji.

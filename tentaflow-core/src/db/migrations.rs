@@ -1528,6 +1528,11 @@ fn get_migrations() -> Vec<(i64, &'static str, MigrationStep)> {
             ),
         ),
         (249, "conversation_turns", MigrationStep::Sql(CONVERSATION_TURNS)),
+        (
+            250,
+            "agent_result_sources",
+            MigrationStep::Rust(super::agent_result_sources::settle_results_from_before),
+        ),
     ]
 }
 
@@ -16869,6 +16874,69 @@ mod tests {
         assert_eq!(kept, (8, 4, "[1]".to_string()));
     }
 
+    /// The upgrade gives out no result whose sources were not recorded, also when it names some
+    /// documents, and keeps every one of them as it was.
+    #[tokio::test]
+    async fn agent_results_from_v249_are_kept_and_given_to_nobody() {
+        use crate::db::repository;
+        use crate::project_studio::citations::{DocumentAccess, Withheld};
+
+        let conn = Connection::open_in_memory().unwrap();
+        run_ladder_up_to(&conn, 249);
+        let documents =
+            r#"{"org":"org","user":"anna","shared":false,"documents":[["addon:a/b","1"]]}"#;
+        conn.execute(
+            r#"INSERT INTO agent_runs
+                (id, agent_id, user_id, org_id, status, prompt, result, document_access) VALUES
+                ('plain', 'helper', 'anna', 'org', 'completed', '', 'old answer', NULL),
+                ('documents', 'helper', 'anna', 'org', 'completed', '', 'old answer', ?1),
+                ('empty', 'helper', 'anna', 'org', 'completed', '', '', NULL),
+                ('failed', 'helper', 'anna', 'org', 'failed', '', NULL, NULL)"#,
+            [documents],
+        )
+        .unwrap();
+        // Tasks without a result: a person's own, a sub-agent's, one redacted by the retention
+        // and one that hands over what a sub-agent found.
+        conn.execute(
+            "INSERT INTO agent_runs (id, agent_id, parent_run_id, user_id, org_id, status, prompt)
+             VALUES ('own', 'helper', NULL, 'anna', 'org', 'failed', 'my question'),
+                ('task', 'helper', 'plain', 'anna', 'org', 'failed', 'old task'),
+                ('redacted', 'helper', 'plain', 'anna', 'org', 'failed', ''),
+                ('continued', 'helper', NULL, 'anna', 'org', 'failed', ?1 || ' old answer')",
+            [crate::project_studio::citations::CONTINUATION],
+        )
+        .unwrap();
+        run(&conn).unwrap();
+        run(&conn).unwrap();
+
+        let pool: crate::db::DbPool = std::sync::Arc::new(crate::db::Db::from_connection(conn));
+        for (id, refused) in [
+            ("plain", Some(Err(Withheld::Unrecorded))),
+            ("documents", Some(Err(Withheld::Unrecorded))),
+            ("empty", None),
+            ("failed", None),
+        ] {
+            let row = repository::get_agent_run(&pool, id).unwrap().unwrap();
+            assert_eq!(row.result.is_some(), id == "empty", "{id}");
+            let given = DocumentAccess::agent_result(&pool, id, "org", "anna", None).await;
+            assert_eq!(given, refused, "{id}");
+        }
+        let runs = repository::list_agent_runs(&pool, &Default::default()).unwrap();
+        let closed = DocumentAccess::closed_tasks(&pool, &runs, "org", "anna").await;
+        let unrecorded = ["continued", "task"].map(|id| (id.to_owned(), Withheld::Unrecorded));
+        assert_eq!(closed, std::collections::BTreeMap::from(unrecorded));
+        let (kept, named): (i64, i64) = pool
+            .read()
+            .unwrap()
+            .query_row(
+                "SELECT SUM(result = 'old answer'), SUM(document_access = ?1) FROM agent_runs",
+                [documents],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!((kept, named), (2, 1));
+    }
+
     /// A database at v225 with S3 data upgrades to the head with it (review
     /// S3-6-3 D7), through the per-organization addon rungs 226-229 and the
     /// speech rungs 230-231 first: the instance keys stay, a host known
@@ -16956,6 +17024,7 @@ mod tests {
                 (247, "conversation_owners".into()),
                 (248, "model_call_performers".into()),
                 (249, "conversation_turns".into()),
+                (250, "agent_result_sources".into()),
             ]
         );
         conn.execute(
@@ -17087,7 +17156,7 @@ mod tests {
             assert_eq!(*version, index as i64 + 1, "the ladder must stay contiguous");
         }
         let head = ladder.last().unwrap().0;
-        assert_eq!(head, 249);
+        assert_eq!(head, 250);
 
         let fresh = Connection::open_in_memory().unwrap();
         run(&fresh).unwrap();
@@ -17108,7 +17177,7 @@ mod tests {
             .unwrap();
         // Rung 216 (`bus_bridges`) comes from parallel work; the rungs of the
         // knowledge rewrite follow it.
-        assert_eq!(applied_after_179.len(), 70);
+        assert_eq!(applied_after_179.len(), 71);
         assert_eq!(applied_after_179[0], "org_structure");
         assert_eq!(applied_after_179[19], "bpmn_activity_io_witnesses");
         assert_eq!(applied_after_179[20], "org_absences_drop_reason");
@@ -17170,6 +17239,7 @@ mod tests {
         assert_eq!(applied_after_179[67], "conversation_owners");
         assert_eq!(applied_after_179[68], "model_call_performers");
         assert_eq!(applied_after_179[69], "conversation_turns");
+        assert_eq!(applied_after_179[70], "agent_result_sources");
         let tables = |conn: &Connection| -> Vec<String> {
             conn.prepare("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")
                 .unwrap()

@@ -65,7 +65,10 @@ lines, line range as `location`) and URL sources stay on the native path (`inges
 writes their passages to TentaGraf itself (`project_studio/tentagraf.rs`: code as isolated
 passages, pages with full extraction). Vectors live under scope `ps-<project_id>`
 (`project_vector_scope`), namespace `passages` at `<project dir>/vectors`. Jobs: cancel registry +
-`log_bus` progress + panic guard + semaphore of 2 concurrent ingests. Upload: the server takes
+`log_bus` progress + panic guard + semaphore of 2 concurrent ingests. The state of a source comes
+from ALL its files (`repository::settle_source`), never from the last job: a job reads some of them.
+While another job of the source is outstanding it stays `indexing`; files an ingest never reached make it
+`cancelled`. The dashboard reads the phrases of `files_problem` word for word. Upload: the server takes
 chunks up to 4 MiB and caps neither file size nor file count; the dashboard sends 512 KiB chunks
 because a 1 MiB chunk plus its CBOR envelope exceeds the 1 MiB binary-WS frame limit.
 
@@ -164,6 +167,20 @@ gone; v219/v220 dropped the old project graphs and collection files after commit
   file is ready, its graph is recorded failed (`mark_file_failed`, no partial graph), and the job
   ends `failed` with "TentaGraf failed for N of M file(s)". A graph error caused by an
   unavailable backend is retried like any outage.
+- `FileIndexWrites` travels in the ingest scope and says what became of the stored fragments, also when
+  the run fails or is cancelled: written whole = only the graph failed (`with_text_kept`), broken = the
+  file failed.
+- A build of missing, failed or all graphs (`JobMode::TentaGrafBuild`) works on the fragments and vectors
+  the index holds (`ingest.rs::graph_from_index`). It never reads the original, registers no version,
+  calls no OCR and writes no index; its scope (`KnowledgeScope::for_graph_build`, access `Graph`) refuses
+  `store`. Documents run only the graph blocks of the project's ingest flow with their own settings
+  (`CompiledFlow::graph_branch`), code and pages the native build. Every fragment must be recorded in the
+  catalogue as a fragment of the file's present version (`knowledge::indexed_fragments`), and the calls run
+  as the job's initiator with that version as their input. Anything unproven, changed or no longer allowed
+  is refused with a message, NEVER answered by an ingest: the file stays searchable, its graph fails. The
+  index does not name the model of its vectors, so one fragment is embedded again and compared
+  (`confirm_vectors`). `Reading::check` runs before every extraction call; `build_stored` checks again
+  under the write gate and once more behind the write.
 - When `store` rewrote a file without a graph (switch off, graph failed, run cancelled), the
   file's old graph row is withdrawn (`withdraw_stale_graph`, also in `tentagraf_build` with the
   switch off), so the graph never claims to cover text the index no longer holds.

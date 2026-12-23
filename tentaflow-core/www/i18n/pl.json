@@ -25187,8 +25187,7 @@
     "log_indexing": "Indeksuję {count} {count|plik|pliki|plików}",
     "log_graph_on": "Graf wiedzy jest włączony, każdy nowy fragment wymaga do dwóch wywołań modelu",
     "log_vectors": "Przeliczam graf wiedzy",
-    "log_vectors_done": "Przeliczono graf wiedzy",
-    "log_rewritten": "Odświeżono wpisy w indeksie dla {count} {count|pliku|plików|plików}"
+    "log_vectors_done": "Przeliczono graf wiedzy"
   },
   "protection_stop": {
     "text": "Ochrona danych zatrzymała operację, bo nie udało się odczytać i sprawdzić treści.",

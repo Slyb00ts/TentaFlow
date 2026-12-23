@@ -2,6 +2,7 @@
 
 pub(crate) mod inspection;
 pub(crate) mod records;
+mod unfolded;
 use crate::compliance::governance::{Error, Result};
 use crate::hub::model_store::{ModelDownloadSelection, ModelStore};
 use parking_lot::Mutex;

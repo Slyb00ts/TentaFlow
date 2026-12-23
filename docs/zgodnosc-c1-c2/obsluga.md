@@ -38,6 +38,7 @@ Nazwiska, adresy i numery z treści projektów i innych źródeł wiedzy, do kt�
 - O osobę możesz zapytać po nazwisku. Szuka go w treści źródeł sam TentaFlow na tym węźle, a model układający zapytanie widzi znacznik. Źródło dodatku na innym węźle jest przeszukiwane bez nazwiska.
 - Nazwisko w nazwie pliku lub źródła model dostaje ukryte na stałe, więc w tekście odpowiedzi stoi tam `[ukryto]`.
 - Prawo do źródeł jest sprawdzane jeszcze raz przed pokazaniem odpowiedzi. Gdy je w tym czasie stracisz, cała odpowiedź zostanie zatrzymana. Wcześniejsze odpowiedzi z tych źródeł znikną z rozmowy po jej ponownym otwarciu.
+- Zlecenie dla sub-agenta i jego wynik podlegają tym samym źródłom, z których korzystał agent. Prawo do nich jest sprawdzane za każdym razem, gdy wynik trafia do odpowiedzi, oraz na liście i w szczegółach w „Agenci”, zakładka „Przebiegi”. Bez niego widzisz status i powód zamiast treści, a wyszukiwarka takiej treści nie znajdzie. Gdy dostęp wróci, otwórz „Przebiegi” ponownie. Inne osoby, także administrator, nie zobaczą zlecenia ani wyniku. Własne polecenia widzisz zawsze.
 
 Transkrypcja nagrania przechodzi kontrolę dopiero wtedy, gdy jej tekst trafia dalej do modelu tekstowego.
 
@@ -112,6 +113,7 @@ Przycisk „Załącz plik” przyjmuje najwyżej 5 plików tekstowych, każdy do
 | Co, gdy ten sam plik wyśle inna osoba | W jednej organizacji to ten sam wpis i ta sama wersja. Kto ją wysłał, pokazuje zadanie. |
 | Kto widzi treść | Autor rozmowy. Wpis w Katalogu nie daje dostępu ani do treści, ani do rozmowy. |
 | Jak przeczytać wysłany plik | Kliknij jego nazwę przy swoim pytaniu. Zobaczysz tekst w takiej postaci, w jakiej go wysłano, także wtedy, gdy model dostał tylko początek albo wersję zmienioną w przepływie. „Pobierz” zapisuje identyczny plik. Przycisku nie ma przy pliku ze starszej rozmowy, jeśli zachował się z niego tylko tekst. |
+| Jak sprawdzić, czy masz ten sam plik | Na karcie w Katalogu kliknij „Porównaj z plikiem” i wybierz plik. Przeglądarka porówna treść na Twoim urządzeniu, bez wysyłania pliku. Zobaczysz „Ta sama treść” albo „Inna treść”. Nazwa pliku nie wpływa na wynik. |
 | Gdzie jest ta treść | W rozmowie zapisanej w tej przeglądarce dla Twojego konta i organizacji. Na innym urządzeniu jej nie ma, a usunięcie rozmowy usuwa ją również stąd. |
 
 Detektor sprawdza też nazwę pliku. Gdy znajdzie w niej dane osobowe albo ma wątpliwość, model widzi samo rozszerzenie i znacznik.
@@ -224,6 +226,12 @@ Rozmowa
 - Dopisek „tylko Twoje przebiegi” oznacza, że nie widzisz pracy innych osób.
 - „Pokaż w Zdarzeniach” na karcie zadania prowadzi do odpowiadającego mu przebiegu.
 
+### Polecenia wypisane w odpowiedzi
+
+Model bez natywnej obsługi narzędzi może wypisać polecenie jako zwykły tekst. Czat zwija taki fragment pod nagłówkiem „Zapis narzędzi w treści odpowiedzi”. Sam zapis nie potwierdza, że cokolwiek uruchomiono.
+
+Uruchomione narzędzie ma własny krok w Zdarzeniach. Aby to sprawdzić, kliknij pod odpowiedzią „Pokaż w Zdarzeniach”. Przycisk widzi osoba z prawem do Zdarzeń. Komunikat „Brak właściwej odpowiedzi” oznacza, że model poza poleceniami niczego nie napisał.
+
 ### Wyszukiwanie
 
 Pole „Szukaj: przepływ, krok, narzędzie, model” przeszukuje wszystkie strony i zwinięte gałęzie, a nie tylko widoczne wiersze. Działają w nim:
@@ -254,7 +262,7 @@ Zapis w Katalogu nie daje prawa do pliku. „Otwórz plik” i „Otwórz tę we
 
 Aby cofnąć dostęp, usuń zaznaczenie i kliknij „Zapisz prawa”. Cofnięcie nie usuwa plików CSV, które ktoś wcześniej pobrał. W zakładce „Dostęp do danych” nikt nie zmienia własnych praw, robi to inny administrator organizacji.
 
-Bez osobnych ustawień osoba ma prawa swojej roli i zmieniają się one razem z rolą. Gdy zapiszesz inny zestaw, zakładka pokazuje „Ustawione osobno”. Od tej chwili obowiązuje cały zapisany zestaw praw z tabeli powyżej, także to, co odznaczono, a zmiana roli niczego w nim nie dodaje ani nie odbiera. Prawo do ustawień ochrony i pozostałe uprawnienia w organizacji nadal wynikają z roli. Aby wrócić do praw z roli, kliknij „Przywróć prawa z roli”, a potem „Zapisz prawa”.
+Bez osobnych ustawień osoba ma prawa swojej roli i zmieniają się one razem z rolą. Gdy zapiszesz inny zestaw, zakładka pokazuje „Ustawione osobno”. Od tej chwili obowiązuje cały zapisany zestaw praw z tabeli powyżej, także to, co odznaczono, a zmiana roli niczego w nim nie dodaje ani nie odbiera. Oznaczenie zostaje także wtedy, gdy nowa rola daje dokładnie takie same prawa. Prawo do ustawień ochrony i pozostałe uprawnienia w organizacji nadal wynikają z roli. Aby wrócić do praw z roli, kliknij „Przywróć prawa z roli”, a potem „Zapisz prawa”.
 
 Role przydziela administrator platformy w „Organizacje”, przyciskiem „Członkowie i role”. Może tam także dodać do organizacji siebie i zmienić własną rolę, ale nie może siebie usunąć. Usunięcie osoby z organizacji kasuje jej osobny zestaw, a po ponownym dodaniu zaczyna ona od praw wybranej roli. Po zmianie roli sprawdź „Dostęp do danych” tej osoby.
 
@@ -264,6 +272,7 @@ Zmiana praw działa też w otwartym widoku, bez odświeżania strony.
 | --- | --- |
 | Odebrane prawo | Dane i formularz znikają, a trwający eksport zostaje przerwany. Niezapisane zmiany przepadają, o czym mówi komunikat „Ograniczono Twoje uprawnienia”. |
 | Dodane prawo | Widok odświeża się sam. Gdy trwa edycja lub eksport, nic nie znika, a pojawia się „Twoje uprawnienia się zmieniły” z przyciskiem „Odśwież”. |
+| Koniec dostępu do projektu | Projekt znika razem z otwartym plikiem. |
 | Wylogowanie | Otwarte dane i podglądy znikają, także w innych kartach tej samej przeglądarki. |
 
 Do nowych praw dostosowują się od razu także menu, Zdarzenia i oceny pokazywane w Projektach, ML Studio i Magazynie danych.
@@ -280,6 +289,8 @@ Zmianę dostępu do bucketu lub folderu, także przez grupę, otwarty Magazyn da
 | Na co uważać | To nadal dane osobowe. Reszta zdania może wskazać osobę. | Zestaw cech może nadal pozwolić rozpoznać osobę. Wynik trzeba przejrzeć. |
 
 Obie metody zależą od tego, co znajdzie detektor. [Badanie detektorów](research-pii.md) opisuje przeoczenia i zmiany w zwykłym tekście.
+
+Blok „Filtr PII (własne wzorce)” działa inaczej. Zamienia na stałe tylko to, co pasuje do wzorców z ekranu „Reguły”, zakładka „Filtr PII”, i tylko w miejscu, w którym stoi we flow. Nie korzysta z detektora, więc nazwisko spoza wzorców zostaje w tekście. Do danych osób i nazwisk użyj bloku „Ochrona danych”, opisanego niżej.
 
 ## Flow Builder
 
@@ -375,7 +386,7 @@ AutoGluon sam dobiera modele, więc jeden trening może mieć wywołania w róż
 
 Nieudany pojedynczy model nie oznacza błędu całego treningu. Starsze treningi AutoGluon nadal mają na karcie jedno wywołanie.
 
-Przed wysłaniem zbioru do AutoGluon TentaFlow sprawdza wersję usługi. Starsza usługa lub wersja inna niż przypisana zatrzymuje trening, zanim dane zostaną wysłane. Zapisu poszczególnych modeli nie potwierdzono jeszcze w próbie z działającą usługą. Do tego czasu w pracy rozliczanej wybierz silnik wbudowany.
+Przed wysłaniem zbioru do AutoGluon TentaFlow sprawdza wersję usługi. Starsza usługa lub wersja inna niż przypisana zatrzymuje trening, zanim dane zostaną wysłane. Zapis poszczególnych modeli potwierdził dotąd [jeden test na macOS](wyniki-prob.md#trening-z-prawdziwymi-usługami), wykonany z pominięciem panelu. Do czasu odbioru na docelowej instalacji w pracy rozliczanej wybierz silnik wbudowany.
 
 ## Próbki mowy do treningu
 
@@ -443,6 +454,8 @@ Odśwież każdą otwartą kartę. Zrób to także wtedy, gdy okno się nie poja
 | „treść zanonimizowano dla innego miejsca docelowego” | Wybierz w bloku publikacji temat z profilu ochrony. |
 | „zasady dla tego miejsca docelowego nie są zatwierdzone” | Poproś osobę zarządzającą ochroną o sprawdzenie profilu. |
 | „działająca usługa treningowa jest starsza” | Poproś administratora o aktualizację usługi i przypisanie jej wersji. |
+| „Nie masz teraz dostępu do źródeł, z których to powstało” | Poproś o przywrócenie dostępu do projektu. Treść jest zachowana i wróci razem z dostępem. |
+| „Nie zapisano, z jakich źródeł to powstało” | To zlecenie lub wynik sprzed aktualizacji i nie ma pewności, z czego powstał. Uruchom agenta ponownie. |
 | „osoba lub organizacja nie ma dostępu do tych danych” | Poproś administratora o sprawdzenie konta, członkostwa i praw. |
 | „Ta kopia treningowa jest nieaktualna” | Przygotuj i zatwierdź nową kopię w zakładce „Dane”. |
 | „Ta kopia treningowa jest jeszcze sprawdzana” | Poczekaj, przycisk treningu odblokuje się sam. |

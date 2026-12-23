@@ -111,7 +111,7 @@ impl NodeAdapter for PersistTurnNodeAdapter {
             envelope.meta.get("agent_run_id").and_then(|v| v.as_str()),
             crate::agents::agent_run_manager_global(),
         ) {
-            let access = crate::project_studio::citations::DocumentAccess::for_context(ctx)?;
+            let access = crate::project_studio::citations::DocumentAccess::for_turn(ctx)?;
             manager.close_turn_run(
                 run_id,
                 envelope.payload.as_text().unwrap_or_default(),

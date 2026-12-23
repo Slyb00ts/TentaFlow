@@ -35,6 +35,15 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   które pytanie czatu. Dawnych kliknięć „Wygeneruj ponownie” nie zgaduje: zostają
   osobnymi pytaniami, a zamiast ponownego wygenerowania odpowiedzi sprzed
   aktualizacji czat proponuje zadanie pytania jeszcze raz, jako osobnego wpisu.
+- Migracja v250 (`agent_result_sources`) zamyka wyniki przebiegów agentów
+  i zlecenia dla sub-agentów sprzed aktualizacji, bo nie zapisano, z jakich
+  źródeł powstały. Treść zostaje w bazie do końca okresu przechowywania, ale
+  nikt jej nie zobaczy, także administrator. Wyjątkiem są odpowiedzi z czatu,
+  o których zapisane kroki, przepływ i cała wcześniejsza rozmowa zgodnie mówią,
+  że nie użyto żadnego źródła: widzi je dalej tylko osoba, która pytała. Status
+  przebiegu i własne polecenia widać jak dotąd. Pozostałą pracę trzeba zlecić
+  ponownie, a potrzebne wyniki warto skopiować przed aktualizacją. Kontrolę
+  skutków opisuje `docs/zgodnosc-c1-c2/wdrozenie.md`.
 - Cztery czynności, które system zakłada w rejestrze przy tworzeniu organizacji,
   są teraz szkicami. Istniejące wpisy zostają bez zmian, a oba rejestry pokazują,
   których obowiązkowych danych w nich brakuje. W nowej regule celu i przy zadaniu
@@ -296,6 +305,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   ponownie” odświeża teraz także streszczenie pliku. Wcześniej zostawało ono,
   dopóki nie zmienił się sam plik. Gdy odczytany tekst jest taki sam, streszczenie
   zostaje bez wywołania modelu.
+- „Ponów nieudane”, budowa brakujących i przebudowa grafu wiedzy w projekcie
+  korzystają z zapisanych fragmentów i wektorów. Nie uruchamiają ponownie OCR
+  i nie zmieniają indeksu. Gdy nie da się potwierdzić wersji pliku, graf nie
+  powstaje, a plik pozostaje dostępny w wyszukiwaniu.
 - Odpowiedź czatu pokazuje w oryginale nazwiska, adresy i inne dane z projektów
   i źródeł wiedzy, które pytająca osoba może czytać. Wcześniej było w tych
   miejscach `[ukryto]`. Modele nadal widzą same znaczniki. Prawo do źródeł jest
@@ -305,6 +318,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   wyszukiwanie kończyło się odmową ochrony danych. Nazwisko czyta tylko
   wyszukiwanie po słowach na tym samym węźle. Nie dostają go modele, inne
   narzędzia ani dziennik, a zmieniony schemat przepływu nie może go wyprowadzić.
+- Zlecenie dla sub-agenta i jego wynik, które powstały ze źródeł wiedzy, widzi
+  tylko osoba, dla której agent pracował, i tylko dopóki może czytać te źródła.
+  Prawo jest sprawdzane przy każdym odczycie, także po ponownym uruchomieniu
+  węzła. Lista przebiegów, jej wyszukiwarka, plik CSV i szczegóły pokazują bez
+  niego status i powód zamiast treści. Wcześniej lista podawała początek zlecenia
+  także po utracie dostępu.
 - Trening na kopii bez danych osobowych rusza dopiero po sprawdzeniu treści tej
   kopii. Musi ona dostać ocenę „Nie wykryto” albo „Wykluczono po sprawdzeniu”,
   a ocena zbioru źródłowego jej nie zastępuje. Kopia sprawdzana, bez pewnego

@@ -399,7 +399,8 @@ skipping reactive dispatch rather than running under a guessed principal",
 }
 
 /// Builds the seed envelope a reactive flow's entry emits: payload = the child's
-/// result text (empty when none), meta = child run id / status / agent id so the
+/// result text (empty when none, or when it was made from sources: then the entry
+/// block of the flow takes it over), meta = child run id / status / agent id so the
 /// flow can branch on them.
 fn seed_envelope(event: &ChildFinishedEvent, result: Option<&str>) -> FlowEnvelope {
     let mut env = FlowEnvelope::empty();

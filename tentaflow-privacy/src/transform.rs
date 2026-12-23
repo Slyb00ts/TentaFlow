@@ -6,6 +6,7 @@ use hmac::{Hmac, KeyInit, Mac};
 use regex::Regex;
 use sha2::Sha256;
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::ops::Range;
 use std::sync::LazyLock;
 use zeroize::Zeroizing;
 
@@ -124,7 +125,11 @@ static TAGGED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bTF_\w+").unwrap
 /// be restored is for [`restore_visible`] to say. Any other change could name other data, so it is
 /// neither put right nor shown. `issued` are the markers the model was given: only they tell a
 /// short remnant, such as `TF_ID_3f`, from an ordinary name.
-pub fn exact_markers(answer: &str, issued: &[String]) -> Option<String> {
+///
+/// `visible` says that `answer` is the complete text a person will read. Only there may a marker
+/// of `issued` also stand in one pair of brackets in place of two, and only in prose. Elsewhere
+/// such brackets can be a link, a list or an index, and in what a tool is given nobody can tell.
+pub fn exact_markers(answer: &str, issued: &[String], visible: bool) -> Option<String> {
     let mut tags = BTreeSet::new();
     let mut traces = HashSet::new();
     for marker in issued {
@@ -154,33 +159,53 @@ pub fn exact_markers(answer: &str, issued: &[String]) -> Option<String> {
             })
     };
     let mut exact = String::with_capacity(answer.len());
+    // Where in `exact` the markers begin that had one pair of brackets.
+    let mut paired = Vec::new();
     let mut cursor = 0;
     for m in RETURNED.find_iter(answer) {
         let between = &answer[cursor..m.start()];
         if damaged(between, false) {
             return None;
         }
-        exact.push_str(between);
-        if m.as_str().starts_with('[') {
-            exact.push_str(m.as_str());
-        } else {
-            let left = answer[..m.start()].chars().next_back();
-            let right = answer[m.end()..].chars().next();
-            // One bracket left behind is damage too.
-            if left.is_some_and(|c| c.is_alphanumeric() || "_\\[".contains(c))
-                || right.is_some_and(|c| c.is_alphanumeric() || "_\\]".contains(c))
-            {
-                return None;
-            }
-            exact.extend(["[[", m.as_str(), "]]"]);
-        }
         cursor = m.end();
+        if m.as_str().starts_with('[') {
+            exact.extend([between, m.as_str()]);
+            continue;
+        }
+        let marker = format!("[[{}]]", m.as_str());
+        let rest = &answer[m.end()..];
+        match between.strip_suffix('[').filter(|_| rest.starts_with(']')) {
+            Some(before) if visible && issued.contains(&marker) => {
+                exact.push_str(before);
+                paired.push(exact.len());
+                cursor += 1;
+            }
+            _ => {
+                let left = answer[..m.start()].chars().next_back();
+                let right = rest.chars().next();
+                // One bracket left behind is damage too.
+                if left.is_some_and(|c| c.is_alphanumeric() || "_\\[".contains(c))
+                    || right.is_some_and(|c| c.is_alphanumeric() || "_\\]".contains(c))
+                {
+                    return None;
+                }
+                exact.push_str(between);
+            }
+        }
+        exact.push_str(&marker);
     }
     let rest = &answer[cursor..];
     if damaged(rest, true) {
         return None;
     }
     exact.push_str(rest);
+    if !paired.is_empty() {
+        let in_prose =
+            |place: Place| place.prose || paired.binary_search(&place.marker.start).is_err();
+        if !places(&exact).into_iter().all(in_prose) {
+            return None;
+        }
+    }
     Some(exact)
 }
 
@@ -211,10 +236,26 @@ static SYNTAX: LazyLock<Regex> = LazyLock::new(|| {
     ))
     .unwrap()
 });
-// Blocks that reach over blank lines: markup, code, comments, formulas, objects, a leading
-// metadata block and an argument list left open.
-static ENCLOSING: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"(?mR)[<\x60{]|~~~|"""|'''|\$\$|/\*|\A---\s*$|[(\[]\s*$"#).unwrap()
+// Blocks that reach over blank lines and are unknown to [`structures`]: strings, comments,
+// formulas, a leading metadata block and an argument list left open.
+const BLOCKS: &str = r#""""|'''|\$\$|/\*|\A---\s*$|[(\[]\s*$"#;
+// All blocks that reach over blank lines, with markup, code and objects.
+static ENCLOSING: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(&format!(r"(?mR)[<\x60{{]|~~~|{BLOCKS}")).unwrap());
+// What makes brackets or inline code in another paragraph more than they look like.
+static UNSETTLED: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(&format!(r"(?mR){BLOCKS}|^[\s>]*\[[^\[\]]+\]:")).unwrap());
+// A line whose only code is a marker: alone in it or in its list item, behind a label, or in a
+// sentence with a capital letter and a full stop. A command such as "echo `...`" is none of these.
+static QUOTED: LazyLock<Regex> = LazyLock::new(|| {
+    let code = r"\*{0,2}\x60\[\[TF_[A-Z_]{1,40}_[0-9a-f]{24}\]\]\x60\*{0,2}";
+    let item = r"(?:[-*•]|[0-9]{1,3}[.)])\p{Zs}{1,3}";
+    let words = format!(r"(?:{item}\*{{0,2}}\p{{L}}|\*{{0,2}}\p{{Lu}})[^\x60]*");
+    let alone = format!(
+        r"(?:(?:{item})?|{words}:\*{{0,2}}\p{{Zs}}){code}(?:\p{{Zs}}\[F?[0-9]{{1,3}}\])*[.,;]?"
+    );
+    let sentence = format!(r#"(?:(?:{item})?|{words}){code}[^\x60]*[.!?][”"»)*]{{0,3}}"#);
+    Regex::new(&format!(r"^\p{{Zs}}{{0,3}}(?:{alone}|{sentence})\s*$")).unwrap()
 });
 
 /// A slash belongs to references in this line and the line is prose, not a syntax.
@@ -234,18 +275,31 @@ fn plain(line: &str) -> bool {
             })
 }
 
-/// Lines whose slashes cannot be part of an address, a path or code. A paragraph is judged as a
+/// The lines of the paragraphs in which `fits` holds for every line. A paragraph is judged as a
 /// whole, because an address, a definition or a table may continue on the next line.
-fn reference_lines(text: &str) -> Vec<bool> {
+fn paragraphs(text: &str, fits: impl Fn(&str) -> bool) -> Vec<bool> {
     let lines: Vec<&str> = text.split_inclusive('\n').collect();
-    let enclosed = ENCLOSING.is_match(text);
     lines
         .chunk_by(|a, b| !a.trim().is_empty() && !b.trim().is_empty())
         .flat_map(|paragraph| {
-            let plain = !enclosed && paragraph.iter().all(|line| plain(line));
-            std::iter::repeat_n(plain, paragraph.len())
+            let all = paragraph.iter().all(|line| fits(line));
+            std::iter::repeat_n(all, paragraph.len())
         })
         .collect()
+}
+
+/// Lines whose slashes cannot be part of an address, a path or code.
+fn reference_lines(text: &str) -> Vec<bool> {
+    let enclosed = ENCLOSING.is_match(text);
+    paragraphs(text, |line| !enclosed && plain(line))
+}
+
+/// Lines of prose. Inline code that ends in its own line is one more word there.
+fn prose_lines(text: &str) -> Vec<bool> {
+    let unsettled = UNSETTLED.is_match(text);
+    paragraphs(text, |line| {
+        !unsettled && plain(&INLINE_CODE.replace_all(line, "0"))
+    })
 }
 
 // Markdown also ends a line at a lone CR.
@@ -470,26 +524,24 @@ fn opens_element(name: &str, alone_in_line: bool) -> bool {
             ))
 }
 
-/// Puts the data back where the recipient reads it as ordinary text and masks every other marker.
-///
-/// Hidden in the whole line: a line with a backtick, `<`, `>`, `\`, `{`, `}`, `=`, `@`, a
-/// zero-width space, a right-to-left override, `](`, `][` or `]:`, and one with a slash outside
-/// case numbers and dates written in prose. Hidden also: a marker glued to anything but a space,
-/// quotation mark or sentence punctuation, one whose brackets or digits are broken up, and one
-/// inside a structure listed at [`structures`], whichever of LF, CRLF and CR ends its lines.
-///
-/// `text` must be the complete answer. A fragment of it, such as one frame of a stream, does not
-/// show the structure it belongs to.
-pub fn restore_visible(
-    text: &str,
-    mut lookup: impl FnMut(&str) -> Result<Option<Zeroizing<String>>>,
-) -> Result<String> {
-    let mut out = String::with_capacity(text.len());
+/// A marker of an answer and what the recipient sees in its place.
+struct Place {
+    marker: Range<usize>,
+    /// The text is read there and not run, followed or parsed, see [`restore_visible`].
+    readable: bool,
+    /// Readable, and every line of the paragraph is prose, this one also without any code.
+    prose: bool,
+}
+
+/// Every marker of the complete answer `text`, in order.
+fn places(text: &str) -> Vec<Place> {
+    let mut places = Vec::new();
     let mut hidden = false;
     let mut link = false;
     let structures = structures(text);
     let mut start = 0;
-    for (line, references) in text.split_inclusive('\n').zip(reference_lines(text)) {
+    let lines = text.split_inclusive('\n');
+    for ((line, references), prose) in lines.zip(reference_lines(text)).zip(prose_lines(text)) {
         if line.contains('<') {
             hidden = true;
         }
@@ -499,46 +551,38 @@ pub fn restore_visible(
         let block = line.starts_with("    ")
             || line.starts_with('\t')
             || line.trim_start().starts_with("~~~");
+        let quoted = prose && QUOTED.is_match(line) && MARKER.find_iter(line).count() == 1;
         let safe = !hidden
             && !link
             && !block
             && (references || !line.contains('/'))
-            && !line.contains([
-                '\u{60}', '<', '>', '\\', '{', '}', '=', '@', '\u{200b}', '\u{202e}',
-            ])
+            && (quoted
+                || !line.contains([
+                    '\u{60}', '<', '>', '\\', '{', '}', '=', '@', '\u{200b}', '\u{202e}',
+                ]))
             && !line.contains("]:")
             && !line.contains("](")
             && !line.contains("][");
-        let mut cursor = 0;
         for m in MARKER.find_iter(line) {
-            out.push_str(&line[cursor..m.start()]);
-            let left = line[..m.start()].chars().next_back();
-            let right = line[m.end()..].chars().next();
+            let (mut before, mut after) = (&line[..m.start()], &line[m.end()..]);
+            if quoted {
+                before = before.trim_end_matches('\u{60}');
+                after = after.trim_start_matches('\u{60}');
+            }
+            let left = before.chars().next_back();
+            let right = after.chars().next();
             let bounded = left.is_none_or(|c| c.is_whitespace() || "(:„“'\"«*-–".contains(c))
                 && right.is_none_or(|c| c.is_whitespace() || ").,;:?!»”'\"*".contains(c));
-            let within = structures.partition_point(|(line, _)| *line <= start + m.start());
+            let at = start + m.start();
+            let within = structures.partition_point(|(line, _)| *line <= at);
             let structured = within == 0 || structures[within - 1].1;
-            let original = if safe && bounded && !structured {
-                lookup(m.as_str())?
-            } else {
-                None
-            };
-            if let Some(value) = original {
-                // An intermediate node holds the marker itself in place of the data, so its own
-                // text is the one value that may keep the brackets.
-                if value.as_str() != m.as_str()
-                    && value.contains(['\n', '\r', '<', '>', '\u{60}', '[', ']', '\\'])
-                {
-                    out.push_str(MASK);
-                } else {
-                    out.push_str(&value);
-                }
-            } else {
-                out.push_str(MASK);
-            }
-            cursor = m.end();
+            let readable = safe && bounded && !structured;
+            places.push(Place {
+                marker: at..start + m.end(),
+                readable,
+                prose: readable && prose && !quoted,
+            });
         }
-        out.push_str(&line[cursor..]);
         start += line.len();
         if line.contains(')') {
             link = false;
@@ -546,8 +590,52 @@ pub fn restore_visible(
         if line.contains('>') {
             hidden = false;
         }
-        ensure!(out.len() <= 16 * 1024 * 1024, "answer expansion limit");
     }
+    places
+}
+
+/// Puts the data back where the recipient reads it as ordinary text and masks every other marker.
+///
+/// Hidden in the whole line: a line with a backtick, `<`, `>`, `\`, `{`, `}`, `=`, `@`, a
+/// zero-width space, a right-to-left override, `](`, `][` or `]:`, and one with a slash outside
+/// case numbers and dates written in prose. Hidden also: a marker glued to anything but a space,
+/// quotation mark or sentence punctuation, one whose brackets or digits are broken up, and one
+/// inside a structure listed at [`structures`], whichever of LF, CRLF and CR ends its lines.
+///
+/// Backticks do not hide the only marker of a line of prose when they enclose that marker and
+/// nothing else, see [`QUOTED`]. Small models set a copied address that way, and it is still only
+/// read. They stay around the data.
+///
+/// `text` must be the complete answer. A fragment of it, such as one frame of a stream, does not
+/// show the structure it belongs to.
+pub fn restore_visible(
+    text: &str,
+    mut lookup: impl FnMut(&str) -> Result<Option<Zeroizing<String>>>,
+) -> Result<String> {
+    const LIMIT: usize = 16 * 1024 * 1024;
+    let mut out = String::with_capacity(text.len());
+    let mut cursor = 0;
+    for Place {
+        marker: at,
+        readable,
+        ..
+    } in places(text)
+    {
+        out.push_str(&text[cursor..at.start]);
+        cursor = at.end;
+        let marker = &text[at];
+        let original = if readable { lookup(marker)? } else { None };
+        // An intermediate node holds the marker itself in place of the data, so its own text is
+        // the one value that may keep the brackets.
+        let shown = original.filter(|value| {
+            value.as_str() == marker
+                || !value.contains(['\n', '\r', '<', '>', '\u{60}', '[', ']', '\\'])
+        });
+        out.push_str(shown.as_deref().map_or(MASK, String::as_str));
+        ensure!(out.len() <= LIMIT, "answer expansion limit");
+    }
+    out.push_str(&text[cursor..]);
+    ensure!(out.len() <= LIMIT, "answer expansion limit");
     Ok(out)
 }
 
@@ -615,7 +703,7 @@ mod tests {
 
     /// What the user reads when the model was given `PERSON` and `EMAIL`.
     fn answered(text: &str) -> Option<String> {
-        exact_markers(text, &[PERSON.to_owned(), EMAIL.to_owned()]).map(|text| shown(&text))
+        exact_markers(text, &[PERSON.to_owned(), EMAIL.to_owned()], true).map(|text| shown(&text))
     }
 
     /// Bielik 1.5B copied the tag and every digit of a marker without its brackets, and the user
@@ -626,10 +714,10 @@ mod tests {
             "Adres e-mail z załącznika to {E}.",
             "{E}",
             "**{P}** („{P}”, {E})\n\n- {P}, sprawa C/483/2026;\r\n- kontakt: {E}",
+            "\u{60}{P}\u{60}",
             // Places where no marker is restored.
             "https://example.invalid/{P}",
             "[adres](https://example.invalid/{P})",
-            "\u{60}{P}\u{60}",
             "~~~\n{P}\n~~~",
             "{\"osoba\": \"{P}\"}",
             "| {P} | <b>{E}</b> |",
@@ -650,7 +738,7 @@ mod tests {
         let foreign = format!("{} i {}.", bare(FOREIGN), bare(PERSON));
         assert_eq!(answered(&foreign).unwrap(), "[ukryto] i Søren Åström.");
         assert_eq!(
-            exact_markers(&foreign, &[]).map(|t| shown(&t)),
+            exact_markers(&foreign, &[], true).map(|t| shown(&t)),
             answered(&foreign)
         );
     }
@@ -660,8 +748,9 @@ mod tests {
         let core = bare(EMAIL);
         let digits = &core[core.len() - 24..];
         for text in [
-            // Brackets of one side, of one pair, escaped or set apart.
-            format!("[{core}]"),
+            // Brackets of one side, uneven, escaped or set apart.
+            format!("[{core}"),
+            format!("[{core}]]"),
             format!("[[{core}"),
             format!("{core}]]"),
             format!("[[{core}]"),
@@ -713,6 +802,132 @@ mod tests {
                     "{text:?}"
                 );
             }
+        }
+    }
+
+    /// Bielik 4.5B set both markers of its sentence in one pair of brackets, and the whole answer
+    /// was refused.
+    #[test]
+    fn one_pair_of_brackets_is_a_marker_only_in_prose_for_a_person() {
+        let said = |text: &str| {
+            text.replace("{P}", &format!("[{}]", bare(PERSON)))
+                .replace("{E}", &format!("[{}]", bare(EMAIL)))
+        };
+        for text in [
+            "Wnioskodawczyni: {P}, adres e-mail do powiadomienia: {E}.",
+            "{E}",
+            "**{P}** („{P}”)\r\n- kontakt: {E};\n\n~~~\nkod\n~~~\n",
+            "W sprawie C/483/2026 pisze {P} [F1].",
+        ] {
+            let whole = text.replace("{P}", PERSON).replace("{E}", EMAIL);
+            let data = text
+                .replace("{P}", "Søren Åström")
+                .replace("{E}", "soren@example.invalid");
+            assert_eq!(answered(&said(text)), Some(data), "{text:?}");
+            assert_eq!(shown(&whole), answered(&said(text)).unwrap());
+            // What goes to a tool, and a marker of another call.
+            let issued = [PERSON.to_owned(), EMAIL.to_owned()];
+            assert_eq!(exact_markers(&said(text), &issued, false), None);
+            assert_eq!(
+                exact_markers(&said(text), &[FOREIGN.to_owned()], true),
+                None
+            );
+        }
+        for text in [
+            // Links, pictures and definitions, also elsewhere in the answer.
+            "{P}(https://example.invalid)",
+            "{P}[1]",
+            "[1]{P}",
+            "{P}[]",
+            "[akta {P}](https://example.invalid)",
+            "!{P}",
+            "{P}: https://example.invalid",
+            "Pisze {P} [1].\n\n[1]: https://example.invalid",
+            // Lists, indexes, calls, tables and code.
+            "[{P}, {E}]",
+            "[\n{P}\n]",
+            "{\"osoba\": {P}}",
+            "osoba: {P}",
+            "akta{P}",
+            "akta[0]{P}",
+            "wyslij({P}, 1)",
+            "osoba = {P}",
+            "| Osoba | {P} |",
+            "a | b\n{P}",
+            "    {P}",
+            "\u{60}{P}\u{60}",
+            "~~~\n{P}\n~~~",
+            "<b>{P}</b>",
+            "<osoby>\n{P}\n</osoby>",
+            "<tool_call>{\"name\": \"x\", \"arguments\": {P}}</tool_call>",
+            // A good place does not excuse another one.
+            "Pisze {P}.\n\n| Osoba | {P} |",
+            // Not one whole pair around one whole marker.
+            "[{P}",
+            "{P}]",
+            "\\{P}",
+            "{P} i TF_EMAIL_00",
+        ] {
+            assert_eq!(answered(&said(text)), None, "{text:?}");
+        }
+    }
+
+    /// Bielik 4.5B copied an address in backticks, below a call of a tool that it made up, and the
+    /// user read the mask.
+    #[test]
+    fn a_marker_alone_in_backticks_is_shown_in_prose() {
+        for text in [
+            "<tool_call> {\"agent_name\": \"general\", \"task\": {\"description\": \"Znajdź i \
+             zapisz adres e-mail do powiadomienia\", \"sources\": [\"biuro-wniosek.txt\"]}}\
+             </tool_call> \n\nOdpowiedź:\n\nAdres e-mail do powiadomienia: `{E}`",
+            "`{E}`",
+            "Z pliku `wniosek.txt`:\n- E-mail: `{E}`;\r\n- **Osoba:** `{P}` [F1]\n\n```\nkod\n```\n",
+            "Proszę pisać na adres `{E}`, najlepiej rano.",
+        ] {
+            let model = text.replace("{P}", PERSON).replace("{E}", EMAIL);
+            let expected = text
+                .replace("{P}", "Søren Åström")
+                .replace("{E}", "soren@example.invalid");
+            assert_eq!(shown(&model), expected);
+        }
+        assert_eq!(shown(&format!("Osoba: `{FOREIGN}`")), "Osoba: `[ukryto]`");
+        for text in [
+            // More than the marker in the backticks, or not one plain pair of them.
+            "`mail {P}`",
+            "Osoba: `{P} `",
+            "Osoba: ``{P}``",
+            "Osoba: ```{P}```",
+            "Osoba: `{P}",
+            "Osoba: \\`{P}\\`",
+            "Osoby: `{P}` i `{P}`.",
+            // Commands, assignments, addresses and links.
+            "echo `{P}`",
+            "Get-Content `{P}`",
+            "SELECT `{P}` FROM osoby",
+            "Mail -s `{P}`.",
+            "$ `{P}`",
+            "OSOBA=`{P}`",
+            "Adres: https://example.invalid/`{P}`",
+            "[`{P}`](https://example.invalid)",
+            "Wyslij(`{P}`, 1).",
+            // Structures around the line, before it and in the same paragraph.
+            "osoba: `{P}`",
+            "| Osoba | `{P}` |",
+            "a | b\nOsoba: `{P}`",
+            "    Osoba: `{P}`",
+            "a ` b\nOsoba: `{P}`",
+            "~~~\nOsoba: `{P}`\n~~~",
+            "{\nOsoba: `{P}`\n}",
+            "\"\"\"\n\nOsoba: `{P}`\n\n\"\"\"",
+            "<tool_call>\nOsoba: `{P}`\n</tool_call>",
+            "<tool_call>{\"name\": \"x\", \"arguments\": {\"do\": \"`{P}`\"}}</tool_call>",
+            "Osoba:\u{200b} `{P}`",
+        ] {
+            assert_eq!(
+                shown(&text.replace("{P}", PERSON)),
+                text.replace("{P}", MASK),
+                "{text:?}"
+            );
         }
     }
 
