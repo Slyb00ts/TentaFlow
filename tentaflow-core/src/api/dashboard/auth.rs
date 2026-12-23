@@ -17,7 +17,7 @@ use sha2::Sha256;
 /// VULN-004: is_admin USUNIETY z JWT - zawsze sprawdzaj w DB (Zero Trust).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Claims {
-    /// Distinguishes logins even if issued in the same second.
+    /// The sign-in the token stands for (`auth::sessions`).
     pub jti: uuid::Uuid,
     /// Nazwa uzytkownika
     pub sub: String,
@@ -172,7 +172,10 @@ fn key_of_token(
 
 /// Generuje token JWT dla uzytkownika.
 /// VULN-004: Token NIE zawiera flagi is_admin - sprawdzane w DB przy kazdym requeście.
+/// A token opens nothing without its sign-in on record, so `auth::sessions::open`
+/// issues them.
 pub fn generate_jwt(
+    login: uuid::Uuid,
     user_id: &str,
     username: &str,
     secret: &str,
@@ -185,7 +188,7 @@ pub fn generate_jwt(
         .timestamp() as usize;
 
     let claims = Claims {
-        jti: uuid::Uuid::new_v4(),
+        jti: login,
         sub: username.to_string(),
         user_id: user_id.to_string(),
         password_change_only,

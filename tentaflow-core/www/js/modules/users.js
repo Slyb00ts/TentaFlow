@@ -13,6 +13,7 @@ import { I18n } from '/js/i18n.js';
 import { showDataAccess } from './users-data-access.js';
 import { mountLatest } from './users/latest.js';
 import { mountRights } from './users/rights.js';
+import { mountSignIn } from './users/signin.js';
 import { lockForReaders, readsOnly } from '/js/lib/read-only.js';
 import { holds } from '/js/lib/session-rights.js';
 import { PREVIOUS_ACCESS, ROLES, groupName, groupSays, isBuiltIn, isRoleGroup, previousAccessNote, roleName, roleSays } from '/js/lib/ready-roles.js';
@@ -20,7 +21,7 @@ import { PREVIOUS_ACCESS, ROLES, groupName, groupSays, isBuiltIn, isRoleGroup, p
 let me = null;
 let users = [];
 let groups = [];
-let activeTab = 'users'; // 'users' | 'groups'
+let activeTab = 'users'; // 'users' | 'groups' | 'signin'
 let filter = 'all';
 let searchQuery = '';
 // View state: 'list' | 'user-detail' | 'group-detail'.
@@ -93,7 +94,8 @@ function renderActive() {
 // ---- LIST SCREEN ----
 
 function renderListScreen(root) {
-  const isUsers = activeTab === 'users';
+  const isUsers = activeTab !== 'groups';
+  const isSignIn = activeTab === 'signin';
   const active = users.filter((u) => u.isActive).length;
   const inactive = users.length - active;
   const admin = users.filter((u) => u.readyRole === 'administrator').length;
@@ -105,7 +107,7 @@ function renderListScreen(root) {
   const addLabel = isUsers ? I18n.t('users.new_user') : I18n.t('users.new_group');
   const addId = isUsers ? 'btn-add-user' : 'btn-add-group';
 
-  const searchToolbar = isUsers ? `
+  const searchToolbar = isUsers && !isSignIn ? `
     <div class="users-toolbar">
       <tf-searchbox id="users-search" placeholder="${escapeAttr(I18n.t('users.search_ph'))}" debounce="120" value="${escapeAttr(searchQuery)}"></tf-searchbox>
       <div class="tf-filter-group" id="users-filter-group">
@@ -139,12 +141,15 @@ function renderListScreen(root) {
       <tf-tabs slot="tabs" variant="underline" value="${activeTab}" id="users-tabs-nav">
         <tf-tab id="users" icon="user" count="${users.length}">${escapeHtml(I18n.t('users.tab_users'))}</tf-tab>
         <tf-tab id="groups" icon="users" count="${groups.length}">${escapeHtml(I18n.t('users.tab_groups'))}</tf-tab>
+        <tf-tab id="signin" icon="lock">${escapeHtml(I18n.t('users.tab_signin'))}</tf-tab>
       </tf-tabs>
-      ${previousAccessNote(groups)}
-      ${searchToolbar}
-      <div class="tf-section-card" style="padding:0;" id="users-list-body">${isUsers ? renderUsersTable() : renderGroupsTable()}</div>
+      ${isSignIn ? '<div id="users-signin"></div>' : `
+        ${previousAccessNote(groups)}
+        ${searchToolbar}
+        <div class="tf-section-card" style="padding:0;" id="users-list-body">${isUsers ? renderUsersTable() : renderGroupsTable()}</div>`}
     </tf-screen>
   `;
+  if (isSignIn) mountSignIn(byId('users-signin'));
 
   const screen = root.querySelector('tf-screen');
   byId('users-tabs-nav')?.addEventListener('change', (e) => {

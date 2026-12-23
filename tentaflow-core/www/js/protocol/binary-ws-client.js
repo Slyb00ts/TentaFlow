@@ -17,6 +17,8 @@ import { tokenExpired } from './session-token.js';
 const DEFAULT_TIMEOUT_MS = 30_000;
 const RECONNECT_BASE_MS = 1000;
 const RECONNECT_MAX_MS = 30_000;
+// The server closed the socket because its sign-in is over (`api/dashboard/ws_binary.rs`): the token opens no other.
+const SESSION_OVER_CLOSE = 4011;
 // Failed opens (with a token and a reachable server) before the token is
 // treated as rejected: the browser hides the 401 of a WebSocket upgrade.
 const TOKEN_REJECT_AFTER_ATTEMPTS = 3;
@@ -295,6 +297,7 @@ export class BinaryWsClient {
       this.onDisconnected({ reason: info?.reason ?? 'unknown', code: info?.code });
     }
     this.onClose(info);
+    if (info?.code === SESSION_OVER_CLOSE) this._dropToken('ended');
     this._scheduleReconnect(info?.reason ?? 'closed');
   }
 

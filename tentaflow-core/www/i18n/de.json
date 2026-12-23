@@ -2233,6 +2233,14 @@
     "tentagraf_build_error": "TentaGraf-Aufbau konnte nicht gestartet werden"
   },
   "title": "TentaFlow",
+  "idle": {
+    "title": "Sind Sie noch da?",
+    "nobody": "Seit {count} {count|Minute|Minuten} hat hier niemand etwas getan.",
+    "left": "Wir melden Sie in {count} {count|Sekunde|Sekunden} ab.",
+    "unsaved": "Nicht gespeicherte Änderungen gehen verloren.",
+    "stay": "Ich bin da",
+    "end": "Jetzt abmelden"
+  },
   "login": {
     "back_to_login": "Zurück zur Anmeldung",
     "current_password": "Aktuelles Passwort",
@@ -2251,7 +2259,8 @@
     "error_credentials": "Falscher Benutzername oder falsches Passwort. Prüfen Sie beides und versuchen Sie es erneut.",
     "error_current_password": "Das aktuelle Passwort stimmt nicht. Geben Sie es noch einmal ein.",
     "error_too_many": "Zu viele Anmeldeversuche. Warten Sie eine Minute und versuchen Sie es erneut.",
-    "error_account_off": "Dieses Konto ist deaktiviert. Bitten Sie einen Administrator, es zu aktivieren."
+    "error_account_off": "Dieses Konto ist deaktiviert. Bitten Sie einen Administrator, es zu aktivieren.",
+    "idle_end": "Wir haben Sie abgemeldet, weil hier {count} {count|Minute|Minuten} lang niemand etwas getan hat. Melden Sie sich wieder an."
   },
   "nav": {
     "home": "Startseite",
@@ -5331,7 +5340,7 @@
     "addon": "Anwendung",
     "action": "Ereigniscode",
     "resource": "Betrifft",
-    "ip": "Adresse",
+    "ip": "IP-Adresse",
     "node": "Knoten",
     "page_of": "Seite {page} von {pages}",
     "prev": "Zurück",
@@ -5412,7 +5421,11 @@
       "s3_key_on": "S3-Schlüssel eingeschaltet",
       "owner_change": "Eigentümer geändert",
       "file_described": "Beschreibung einer Datei geändert",
-      "file_fields": "Beschreibungsfelder eines Buckets geändert"
+      "file_fields": "Beschreibungsfelder eines Buckets geändert",
+      "site_add": "Webseite für die API zugelassen",
+      "site_remove": "Webseite nicht mehr für die API zugelassen",
+      "requests_kept": "Aufbewahrung der API-Anfragen geändert",
+      "idle_end": "Abmeldung bei Untätigkeit"
     },
     "reason": {
       "wrong_password": "falsches Passwort",
@@ -5510,7 +5523,72 @@
     "number": "Eintragsnummer",
     "every_right": "alle Rechte",
     "operation_view": "{place}: Ansicht",
-    "operation_change": "{place}: Änderung"
+    "operation_change": "{place}: Änderung",
+    "tab_requests": "API-Anfragen",
+    "requests": {
+      "subtitle": "{shown} {count|Anfrage|Anfragen} aus den letzten {days} Tagen",
+      "search": "Nach Anfrage, Person oder Schlüssel suchen…",
+      "any_result": "Jedes Ergebnis",
+      "only_ok": "Erfolgreiche",
+      "only_refused": "Ablehnungen",
+      "only_failed": "Fehler",
+      "result": "Ergebnis",
+      "ok": "erfolgreich",
+      "refused": "abgelehnt",
+      "failed": "Fehler",
+      "lasted": "Dauer",
+      "more": "Ältere anzeigen",
+      "none_yet": "Noch hat niemand die API verwendet. Die erste Anfrage erscheint hier gleich.",
+      "none_found": "Keine Anfrage passt zu diesem Filter.",
+      "away": "Es fehlen Anfragen von Knoten, die gerade nicht antworten: {names}.",
+      "nobody": "ohne Schlüssel",
+      "key": "Schlüssel „{name}“",
+      "key_of": "Schlüssel „{name}“, {who}",
+      "path": "Methode und Pfad",
+      "status": "Antwortcode",
+      "keeping": "Aufbewahrung",
+      "keeping_title": "Aufbewahrung der Anfragen",
+      "delete_older": "Anfragen löschen, die älter sind als",
+      "days": "{count} {count|Tag|Tage}",
+      "now": "Zurzeit: {shown} {count|Anfrage|Anfragen}, {size}. Fragen und Antworten werden nicht gespeichert.",
+      "lost": "Seit {since} {count|fehlt|fehlen} {count} {count|Eintrag|Einträge}, weil der Server sie nicht rechtzeitig schreiben konnte. Die Anfragen selbst wurden bearbeitet.",
+      "lost_do": "Wenn die Zahl wächst, verlegen Sie die Einträge unter „Weitere Einstellungen“ in eine PostgreSQL-Datenbank.",
+      "lost_do_postgres": "Wenn die Zahl wächst, prüfen Sie, ob die PostgreSQL-Datenbank läuft und freien Platz hat.",
+      "more_settings": "Weitere Einstellungen",
+      "place": "Speicherort",
+      "place_node": "Eigene Datei auf jedem Knoten",
+      "place_postgres": "PostgreSQL-Datenbank: {name}",
+      "place_hint": "Wenn Sie eine PostgreSQL-Datenbank wählen, werden auch die früher gespeicherten Anfragen dorthin verschoben.",
+      "place_none": "Um in PostgreSQL zu speichern, fügen Sie zuerst in TentaBus bei den Journalbrücken eine Verbindung zur Datenbank hinzu.",
+      "saved": "Gespeichert.",
+      "name": {
+        "chat": "Gespräch mit einem Modell",
+        "count_tokens": "Zählen der Textlänge",
+        "embeddings": "Text in Vektoren umwandeln",
+        "rerank": "Suchergebnisse ordnen",
+        "read_image": "Bild auslesen",
+        "depth": "Tiefenkarte eines Bildes",
+        "make_image": "Bild erstellen",
+        "speak": "Text in Sprache umwandeln",
+        "transcribe": "Sprache in Text umwandeln",
+        "models": "Liste der Modelle",
+        "flow": "Ablauf starten",
+        "callback": "Ergebnis aus einem anderen System",
+        "bus_send": "Nachrichten an TentaBus senden",
+        "bus_read": "Nachrichten aus TentaBus lesen",
+        "bus_done": "Lesen aus TentaBus bestätigen",
+        "bus_schemas": "Nachrichtenmuster von TentaBus",
+        "metrics": "Messwerte lesen",
+        "health": "Prüfen, ob der Server läuft",
+        "docs": "API-Beschreibung",
+        "sso": "Firmenanmeldung (SSO)",
+        "console": "Konsole",
+        "model_files": "Modell herunterladen",
+        "exports": "Export herunterladen"
+      },
+      "over": "über {count}",
+      "export_more": "Die Datei enthält nur die neuesten Anfragen. Für ältere wählen Sie einen kürzeren Zeitraum."
+    }
   },
   "mesh": {
     "title": "Mesh",
@@ -6858,6 +6936,18 @@
       "whole_module": "Ganzes Modul",
       "each_right": "Alle Rechte des Moduls ({n})",
       "follow_all": "Modelle und Abläufe, die hier fehlen, folgen der Zeile „Alle“. Um sie zu sehen, wählen Sie eine Art oder geben Sie einen Namen ein."
+    },
+    "tab_signin": "Anmeldung",
+    "signin": {
+      "idle_title": "Abmeldung bei Untätigkeit",
+      "idle_sub": "Schützt das Konto, wenn jemand von einem laufenden Computer weggeht.",
+      "idle_label": "Abmelden, wenn niemand etwas tut seit",
+      "idle_hint": "Ein Sprachgespräch, eine Besprechung und das Warten auf die Antwort eines Modells zählen nicht als Untätigkeit.",
+      "never": "Nie",
+      "minutes": "{count} {count|Minute|Minuten}",
+      "hours": "{count} {count|Stunde|Stunden}",
+      "save": "Änderungen speichern",
+      "saved": "Gespeichert. Die neue Zeit gilt sofort, auf allen Knoten."
     }
   },
   "member_access": {
@@ -19317,7 +19407,7 @@
   },
   "access_keys": {
     "title": "Zugriff und API-Schlüssel",
-    "subtitle": "Externes /v1 - Standard DENY, Schlüssel und Berechtigungen über das Mesh synchronisiert",
+    "subtitle": "Wer außerhalb der Konsole Modelle und Flows nutzen darf",
     "tab_keys": "Schlüssel",
     "tab_matrix": "Zugriffsmatrix",
     "tab_by_resource": "Nach Ressource",
@@ -19419,7 +19509,23 @@
     "bus_schema_pick_action": "Kreuzen Sie Lesen, Schreiben oder beides an.",
     "bus_schema_pending_incomplete": "Die Auswahl der Nachrichtenschemas ist nicht fertig: {reason} Oder leeren Sie diese Auswahl.",
     "bus_schema_unknown_instance": "Entfernter TentaBus",
-    "bus_schema_unknown_org": "Entfernte Organisation"
+    "bus_schema_unknown_org": "Entfernte Organisation",
+    "tab_sites": "Webseiten",
+    "sites": {
+      "lead": "Nur diese Webseiten dürfen die API direkt aus dem Browser verwenden. Für Programme und Server gilt die Liste nicht.",
+      "empty": "Zurzeit darf keine Webseite die API aus dem Browser verwenden. Wenn Ihr Portal das tun soll, fügen Sie seine Adresse hinzu.",
+      "col_site": "Webseite",
+      "col_added": "Hinzugefügt",
+      "col_by": "Hinzugefügt von",
+      "add": "Webseite hinzufügen",
+      "add_submit": "Hinzufügen",
+      "address": "Adresse der Webseite",
+      "address_hint": "Kopieren Sie sie aus der Adresszeile. Unterseiten sind sofort eingeschlossen.",
+      "address_wrong": "Das ist keine Adresse einer Webseite. Geben Sie zum Beispiel https://portal.example.org ein.",
+      "added": "Die Webseite {site} darf die API jetzt verwenden.",
+      "remove": "Webseite entfernen",
+      "remove_lead": "Die Webseite {site} funktioniert dort nicht mehr, wo sie die API aus dem Browser verwendet."
+    }
   },
   "addon_disable": {
     "title": "{name} deaktivieren",

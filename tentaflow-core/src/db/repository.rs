@@ -122,7 +122,7 @@ mod core_sync_repository_tests {
         let initial =
             get_sync_permission_epoch(&db, crate::services::org::DEFAULT_ORG_ID).expect("epoch");
 
-        update_user_account_password(&db, &user_id, "new-hash").expect("password");
+        update_user_account_password(&db, &user_id, "new-hash", None).expect("password");
         let after_password =
             get_sync_permission_epoch(&db, crate::services::org::DEFAULT_ORG_ID).expect("epoch");
         assert_eq!(after_password, initial);
@@ -1229,6 +1229,14 @@ pub const SHARED_SETTING_KEYS: &[&str] = &[
     "stats.pg_bridge",
     "stats.retention_minute_hours",
     "stats.retention_hour_days",
+    // How long nobody may be at the computer before a sign-in ends.
+    crate::auth::sessions::IDLE_KEY,
+    // The sites whose pages may use the API from a browser.
+    crate::api::sites::KEY,
+    // The record of requests to the API: how long and where it is kept.
+    crate::api::request_log::settings::KEEP_DAYS_KEY,
+    crate::api::request_log::settings::STORAGE_KEY,
+    crate::api::request_log::settings::PG_BRIDGE_KEY,
 ];
 
 /// Prefixes of per-instance non-secret keys that replicate fleet-wide: a key
@@ -13151,29 +13159,35 @@ pub fn list_user_accounts(pool: &DbPool) -> Result<Vec<UserAccount>> {
 }
 
 /// Aktualizuje hash hasla uzytkownika w tabeli user_accounts.
+/// Every sign-in of the account ends, but `keep`: the one it was changed from.
 pub fn update_user_account_password(
     pool: &DbPool,
     id: &str,
     new_password_hash: &str,
+    keep: Option<uuid::Uuid>,
 ) -> Result<()> {
     let mut conn = acquire(pool)?;
     let tx = conn.transaction()?;
-    update_user_account_password_tx(&tx, id, new_password_hash)?;
+    update_user_account_password_tx(&tx, id, new_password_hash, keep)?;
     tx.commit()?;
+    crate::auth::sessions::changed();
     Ok(())
 }
 
-/// `false` when there is no such account.
+/// `false` when there is no such account. Whoever commits then calls
+/// `auth::sessions::changed`.
 fn update_user_account_password_tx(
     tx: &rusqlite::Transaction<'_>,
     id: &str,
     new_password_hash: &str,
+    keep: Option<uuid::Uuid>,
 ) -> Result<bool> {
     let rows_affected = tx.execute(
         "UPDATE user_accounts SET password_hash = ?1, must_change_password = 0, updated_at = datetime('now') WHERE id = ?2",
         rusqlite::params![new_password_hash, id],
     )?;
     if rows_affected > 0 {
+        crate::auth::sessions::end_all(tx, id, keep)?;
         record_core_capture_tx(
             tx,
             crate::sync::core_registry::CoreSyncResourceKind::UserAccount,
@@ -13243,6 +13257,8 @@ fn update_user_account_tx(
     bump_every_sync_permission_epoch_with_conn(tx)?;
     if is_active {
         add_first_membership_tx(tx, id)?;
+    } else {
+        crate::auth::sessions::end_all(tx, id, None)?;
     }
     Ok(true)
 }
@@ -13250,6 +13266,7 @@ fn update_user_account_tx(
 /// Tells the open pages of an account that was let in or barred. Also a barred
 /// one: a page it left open is told only this way.
 fn user_admission_changed(id: &str) {
+    crate::auth::sessions::changed();
     crate::services::org::repo::membership_changed(crate::services::org::DEFAULT_ORG_ID, id);
 }
 
@@ -13308,6 +13325,7 @@ fn delete_user_account_tx(
 }
 
 fn user_left_organizations(org_ids: &[String], user_id: &str) {
+    crate::auth::sessions::changed();
     for org_id in org_ids {
         crate::services::org::repo::membership_changed(org_id, user_id);
     }

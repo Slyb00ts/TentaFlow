@@ -27,6 +27,8 @@ import { registerPaletteProvider, PLATFORM_SCOPE } from '/js/lib/palette-registr
 import { installFoldTable, foldTableInstalled } from '/js/sdk-runtime/collection-query.js';
 import { initTransport } from '/js/protocol/api-binary-shim.js';
 import { startOver } from '/js/lib/start-over.js';
+import { showIdleWarning } from '/js/lib/idle/warning.js';
+import { startIdleWatch } from '/js/lib/idle/watch.js';
 
 import LoginScreen from '/js/modules/login.js';
 import DashboardScreen from '/js/modules/dashboard.js';
@@ -411,6 +413,16 @@ async function renderApp() {
     ApiBinary.clearSession();
     startOver();
   }
+
+  // The same person comes back to the same place, as after a session that ran out.
+  if (me) startIdleWatch({
+    warn: showIdleWarning,
+    leave: (byChoice) => {
+      if (byChoice) return logout();
+      ApiBinary.clearSession();
+      return startOver({ keepAddress: true });
+    },
+  });
 
   function paint() {
     // Admin is a superset of user: apps first, then admin sections, account last.

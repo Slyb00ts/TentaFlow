@@ -19,6 +19,7 @@ use crate::api::dashboard::auth;
 use crate::audit::object_names::ObjectMarks;
 use crate::auth::acl;
 use crate::auth::ready_roles::right;
+use crate::auth::sessions;
 use crate::db::{self, repository};
 use crate::project_studio::citations::{DocumentAccess, Withheld};
 
@@ -1201,14 +1202,8 @@ pub fn auth_login(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBody
             .map_err(db_err)?
             .ok_or_else(|| ProtocolError::internal("jwt_secret not configured"))?;
 
-    let jwt = auth::generate_jwt(
-        &user.id,
-        &user.username,
-        &jwt_secret,
-        24,
-        user.must_change_password,
-    )
-    .map_err(|e| ProtocolError::internal(format!("jwt generation failed: {}", e)))?;
+    let jwt = sessions::open(&ctx.state.db, user, &jwt_secret, 24)
+        .map_err(|e| ProtocolError::internal(format!("sign-in failed: {e}")))?;
 
     // Zaktualizuj last_login_at (best effort - log w razie bledu, nie failuj logowania).
     if let Err(e) = repository::update_user_account_last_login(&ctx.state.db, &user.id) {
@@ -1244,8 +1239,8 @@ pub fn auth_login(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBody
     }))
 }
 
-/// Says that the person ends their session, for the audit log. The page forgets
-/// its token right after.
+/// The person ends their session, in every tab that shares it, and the audit log
+/// says so.
 #[handler(variant = "IamLogoutRequest", since = (1, 0))]
 #[policy(UserSession)]
 #[observed]
@@ -1262,7 +1257,43 @@ pub fn auth_logout(_req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBo
         Some(&ctx.state.local_node_id),
     )
     .map_err(db_err)?;
+    if let Some(login) = login_of(ctx) {
+        sessions::end(&ctx.state.db, login).map_err(db_err)?;
+    }
     Ok(MessageBody::IamBody(tentaflow_protocol::IamPayload::ResOk))
+}
+
+/// The sign-in the request came with; one that came from another node has none
+/// here.
+fn login_of(ctx: &HandlerContext) -> Option<uuid::Uuid> {
+    ctx.origin
+        .is_local()
+        .then(|| sessions::of_connection(ctx.connection_id))
+        .flatten()
+}
+
+/// The page says for how long nobody has touched it, and learns for how long
+/// that may last.
+#[handler(variant = "IamSessionActivityRequest", since = (1, 0))]
+#[policy(UserSession)]
+#[observed]
+pub fn session_activity(
+    req: &MessageBody,
+    ctx: &HandlerContext,
+) -> Result<MessageBody, ProtocolError> {
+    use tentaflow_protocol::IamPayload as P;
+    let MessageBody::IamBody(P::ReqSessionActivity { idle_ms }) = req else {
+        return Err(ProtocolError::bad_request("expected ReqSessionActivity"));
+    };
+    let activity = match login_of(ctx) {
+        Some(login) => sessions::activity(&ctx.state.db, login, *idle_ms).map_err(db_err)?,
+        None => None,
+    }
+    .ok_or_else(|| ProtocolError::new(ProtocolErrorCode::AuthRequired, "the session is over"))?;
+    Ok(MessageBody::IamBody(P::ResSessionActivity {
+        limit_ms: activity.limit_ms as u64,
+        idle_ms: activity.idle_ms as u64,
+    }))
 }
 
 #[handler(variant = "AuthMeRequest", since = (1, 0))]
@@ -1367,7 +1398,8 @@ pub fn auth_password_change(
     }
     let hash = crate::crypto::hash_password(new_password)
         .map_err(|e| ProtocolError::internal(e.to_string()))?;
-    repository::update_user_account_password(&ctx.state.db, &user_id, &hash).map_err(db_err)?;
+    repository::update_user_account_password(&ctx.state.db, &user_id, &hash, login_of(ctx))
+        .map_err(db_err)?;
     let _ = repository::log_audit(
         &ctx.state.db,
         Some(&user_id),
@@ -4254,6 +4286,25 @@ pub fn settings_update(
     }
 
     refuse_system_managed_settings(&payload.entries)?;
+
+    for entry in &payload.entries {
+        if entry.key == sessions::IDLE_KEY {
+            sessions::check_idle_minutes(&entry.value)
+                .map_err(|e| ProtocolError::bad_request(e.to_string()))?;
+        }
+    }
+
+    // The list of sites and how the requests to the API are kept have requests
+    // of their own, which check them and write what changed to the log.
+    if let Some(entry) = payload.entries.iter().find(|entry| {
+        entry.key == crate::api::sites::KEY
+            || crate::api::request_log::settings::KEYS.contains(&entry.key.as_str())
+    }) {
+        return Err(ProtocolError::bad_request(format!(
+            "setting '{}' is saved by its own request",
+            entry.key
+        )));
+    }
 
     // The statistics settings are checked together (the PostgreSQL connection
     // must be usable) and saved by the TentaBus statistics settings request.
@@ -8551,7 +8602,7 @@ fn proto_entry_from_db(e: crate::db::models::AuditLogEntry) -> tentaflow_protoco
 
 /// One cell of a CSV file. Text a stranger may have typed never starts a
 /// formula in the program that opens the file.
-fn escape_csv(s: &str) -> String {
+pub(super) fn escape_csv(s: &str) -> String {
     let text = if s.starts_with(['=', '+', '-', '@', '\t', '\r']) {
         format!("'{s}")
     } else {
@@ -11574,7 +11625,13 @@ pub fn iam_dispatch(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBo
             return Err(ProtocolError::bad_request("organization request misrouted"));
         }
 
-        P::ReqLogout => return Err(ProtocolError::bad_request("logout request misrouted")),
+        P::ReqLogout | P::ReqSessionActivity { .. } => {
+            return Err(ProtocolError::bad_request("session request misrouted"));
+        }
+        // `dispatch::api_sites`.
+        P::ReqApiSites | P::ReqApiSiteAdd { .. } | P::ReqApiSiteRemove { .. } => {
+            return Err(ProtocolError::bad_request("request about sites misrouted"));
+        }
 
         // Response-only variants nie powinny byc requestowane przez klienta.
         P::ResOrganizationsOverview { .. }
@@ -11592,6 +11649,8 @@ pub fn iam_dispatch(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBo
         | P::ResListPermissions { .. }
         | P::ResSubjectRights { .. }
         | P::ResListOrganizations { .. }
+        | P::ResSessionActivity { .. }
+        | P::ResApiSites { .. }
         | P::ResOk => {
             return Err(ProtocolError::bad_request("response variant in request"));
         }

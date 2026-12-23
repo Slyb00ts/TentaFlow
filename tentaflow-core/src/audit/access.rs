@@ -61,7 +61,8 @@ impl Kind {
                  OR a.action IN ('alias.get', 'user.get_current')))"
             }
             Self::Logins => {
-                "a.action IN ('user.login', 'user.logout', 'user.login_failed', 'sso.login', \
+                "a.action IN ('user.login', 'user.logout', 'user.logout_idle', \
+                 'user.login_failed', 'sso.login', \
                  'sso.login_refused', 'apikey.login', 'apikey.refused', 's3.login', \
                  's3.login_failed')"
             }
@@ -82,7 +83,7 @@ impl Kind {
                  'project_studio.ownership_transferred', 'addon_permission_set', \
                  'addon_permission_default_set', 'addon_visibility_set', \
                  'addon_admin_only_set', 'tentaquant.share', 'tentavm.host.grant', \
-                 'camera.share'))"
+                 'camera.share', 'api.site.add', 'api.site.remove', 'api.requests.keep'))"
             }
         };
         one_of.to_string()

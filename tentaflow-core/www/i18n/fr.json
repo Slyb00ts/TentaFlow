@@ -2233,6 +2233,14 @@
     "tentagraf_build_error": "Impossible de lancer la construction de TentaGraf"
   },
   "title": "TentaFlow",
+  "idle": {
+    "title": "Êtes-vous toujours là ?",
+    "nobody": "Personne n'a rien fait ici depuis {count} {count|minute|minutes}.",
+    "left": "Nous vous déconnecterons dans {count} {count|seconde|secondes}.",
+    "unsaved": "Les modifications non enregistrées seront perdues.",
+    "stay": "Je reste",
+    "end": "Se déconnecter maintenant"
+  },
   "login": {
     "back_to_login": "Retour à la connexion",
     "current_password": "Mot de passe actuel",
@@ -2251,7 +2259,8 @@
     "error_credentials": "Identifiant ou mot de passe incorrect. Vérifiez-les et réessayez.",
     "error_current_password": "Le mot de passe actuel ne correspond pas. Saisissez-le à nouveau.",
     "error_too_many": "Trop de tentatives de connexion. Attendez une minute et réessayez.",
-    "error_account_off": "Ce compte est désactivé. Demandez à un administrateur de l’activer."
+    "error_account_off": "Ce compte est désactivé. Demandez à un administrateur de l’activer.",
+    "idle_end": "Nous vous avons déconnecté, car personne n'a rien fait ici pendant {count} {count|minute|minutes}. Reconnectez-vous."
   },
   "nav": {
     "home": "Accueil",
@@ -5331,7 +5340,7 @@
     "addon": "Application",
     "action": "Code de l'événement",
     "resource": "Concerne",
-    "ip": "Adresse",
+    "ip": "Adresse IP",
     "node": "Nœud",
     "page_of": "Page {page} sur {pages}",
     "prev": "Précédent",
@@ -5412,7 +5421,11 @@
       "s3_key_on": "Clé S3 activée",
       "owner_change": "Propriétaire modifié",
       "file_described": "Description d'un fichier modifiée",
-      "file_fields": "Champs de description d'un bucket modifiés"
+      "file_fields": "Champs de description d'un bucket modifiés",
+      "site_add": "Site autorisé à utiliser l'API",
+      "site_remove": "Site qui n'est plus autorisé à utiliser l'API",
+      "requests_kept": "Changement de conservation des requêtes à l'API",
+      "idle_end": "Déconnexion pour inactivité"
     },
     "reason": {
       "wrong_password": "mauvais mot de passe",
@@ -5510,7 +5523,72 @@
     "number": "Numéro de l'entrée",
     "every_right": "tous les droits",
     "operation_view": "{place} : consultation",
-    "operation_change": "{place} : modification"
+    "operation_change": "{place} : modification",
+    "tab_requests": "Requêtes à l'API",
+    "requests": {
+      "subtitle": "{shown} {count|requête|requêtes} des {days} derniers jours",
+      "search": "Chercher par requête, personne ou clé…",
+      "any_result": "Tout résultat",
+      "only_ok": "Réussies",
+      "only_refused": "Refus",
+      "only_failed": "Erreurs",
+      "result": "Résultat",
+      "ok": "réussie",
+      "refused": "refusée",
+      "failed": "erreur",
+      "lasted": "Durée",
+      "more": "Afficher les plus anciennes",
+      "none_yet": "Personne n'a encore utilisé l'API. La première requête apparaîtra ici dans un instant.",
+      "none_found": "Aucune requête ne correspond à ce filtre.",
+      "away": "Il manque les requêtes des nœuds qui ne répondent pas : {names}.",
+      "nobody": "sans clé",
+      "key": "clé « {name} »",
+      "key_of": "clé « {name} », {who}",
+      "path": "Méthode et chemin",
+      "status": "Code de réponse",
+      "keeping": "Conservation",
+      "keeping_title": "Conservation des requêtes",
+      "delete_older": "Supprimer les requêtes de plus de",
+      "days": "{count} {count|jour|jours}",
+      "now": "Actuellement : {shown} {count|requête|requêtes}, {size}. Le contenu des questions et des réponses n'est pas conservé.",
+      "lost": "Depuis le {since}, il manque {count} {count|entrée|entrées}, car le serveur n'a pas pu les écrire à temps. Les requêtes elles-mêmes ont été traitées.",
+      "lost_do": "Si ce nombre augmente, déplacez les entrées vers une base PostgreSQL dans « Autres réglages ».",
+      "lost_do_postgres": "Si ce nombre augmente, vérifiez que la base PostgreSQL fonctionne et qu'elle a de la place.",
+      "more_settings": "Autres réglages",
+      "place": "Où les conserver",
+      "place_node": "Un fichier séparé sur chaque nœud",
+      "place_postgres": "Base PostgreSQL : {name}",
+      "place_hint": "Si vous choisissez une base PostgreSQL, les requêtes enregistrées auparavant y sont aussi déplacées.",
+      "place_none": "Pour les conserver dans PostgreSQL, ajoutez d'abord une connexion à la base dans TentaBus, dans les ponts du journal.",
+      "saved": "Enregistré.",
+      "name": {
+        "chat": "Conversation avec un modèle",
+        "count_tokens": "Calcul de la longueur du texte",
+        "embeddings": "Conversion de texte en vecteurs",
+        "rerank": "Classement des résultats de recherche",
+        "read_image": "Lecture d'une image",
+        "depth": "Carte de profondeur d'une image",
+        "make_image": "Création d'une image",
+        "speak": "Conversion de texte en parole",
+        "transcribe": "Conversion de parole en texte",
+        "models": "Liste des modèles",
+        "flow": "Exécution d'un flux",
+        "callback": "Résultat d'un autre système",
+        "bus_send": "Envoi de messages à TentaBus",
+        "bus_read": "Lecture de messages de TentaBus",
+        "bus_done": "Confirmation de lecture de TentaBus",
+        "bus_schemas": "Schémas de messages de TentaBus",
+        "metrics": "Lecture des mesures",
+        "health": "Vérification du serveur",
+        "docs": "Description de l'API",
+        "sso": "Connexion d'entreprise (SSO)",
+        "console": "Console",
+        "model_files": "Téléchargement d'un modèle",
+        "exports": "Téléchargement d'un export"
+      },
+      "over": "plus de {count}",
+      "export_more": "Le fichier ne contient que les requêtes les plus récentes. Pour les plus anciennes, choisissez une période plus courte."
+    }
   },
   "mesh": {
     "title": "Mesh",
@@ -6858,6 +6936,18 @@
       "whole_module": "Module entier",
       "each_right": "Tous les droits du module ({n})",
       "follow_all": "Les modèles et les flux absents d’ici suivent la ligne « Tous ». Pour les voir, choisissez un type ou tapez un nom."
+    },
+    "tab_signin": "Connexion",
+    "signin": {
+      "idle_title": "Déconnexion en cas d'inactivité",
+      "idle_sub": "Protège le compte quand quelqu'un s'éloigne d'un ordinateur allumé.",
+      "idle_label": "Déconnecter si personne ne fait rien pendant",
+      "idle_hint": "Une conversation vocale, une réunion et l'attente de la réponse d'un modèle ne comptent pas comme inactivité.",
+      "never": "Jamais",
+      "minutes": "{count} {count|minute|minutes}",
+      "hours": "{count} {count|heure|heures}",
+      "save": "Enregistrer les modifications",
+      "saved": "Enregistré. La nouvelle durée s'applique aussitôt, sur tous les nœuds."
     }
   },
   "member_access": {
@@ -19317,7 +19407,7 @@
   },
   "access_keys": {
     "title": "Accès et clés API",
-    "subtitle": "/v1 externe - DENY par défaut, clés et droits synchronisés par le mesh",
+    "subtitle": "Qui peut utiliser les modèles et les flux en dehors de la console",
     "tab_keys": "Clés",
     "tab_matrix": "Matrice d'accès",
     "tab_by_resource": "Par ressource",
@@ -19419,7 +19509,23 @@
     "bus_schema_pick_action": "Cochez lecture, écriture ou les deux.",
     "bus_schema_pending_incomplete": "Le choix des schémas de messages n'est pas terminé : {reason} Ou effacez ce choix.",
     "bus_schema_unknown_instance": "TentaBus supprimé",
-    "bus_schema_unknown_org": "Organisation supprimée"
+    "bus_schema_unknown_org": "Organisation supprimée",
+    "tab_sites": "Sites web",
+    "sites": {
+      "lead": "Seuls ces sites peuvent utiliser l'API directement depuis le navigateur. La liste ne concerne pas les programmes ni les serveurs.",
+      "empty": "Aucun site ne peut utiliser l'API depuis le navigateur pour le moment. Si votre portail doit le faire, ajoutez son adresse.",
+      "col_site": "Site",
+      "col_added": "Ajouté",
+      "col_by": "Ajouté par",
+      "add": "Ajouter un site",
+      "add_submit": "Ajouter",
+      "address": "Adresse du site",
+      "address_hint": "Copiez-la depuis la barre d'adresse. Ses pages sont incluses aussitôt.",
+      "address_wrong": "Ce n'est pas l'adresse d'un site. Saisissez par exemple https://portal.example.org.",
+      "added": "Le site {site} peut maintenant utiliser l'API.",
+      "remove": "Retirer le site",
+      "remove_lead": "Le site {site} cessera de fonctionner là où il utilise l'API depuis le navigateur."
+    }
   },
   "addon_disable": {
     "title": "Désactiver {name}",

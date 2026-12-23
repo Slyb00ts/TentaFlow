@@ -414,7 +414,10 @@ fn recall_finished(db: &DbPool, mut nodes: Vec<Node>) -> anyhow::Result<Vec<Node
 }
 
 /// `(id, name, last seen)` of the paired nodes that share the organizations.
-fn other_nodes(state: &AppState, here: &str) -> anyhow::Result<Vec<(String, String, Option<i64>)>> {
+pub(super) fn other_nodes(
+    state: &AppState,
+    here: &str,
+) -> anyhow::Result<Vec<(String, String, Option<i64>)>> {
     use tentaflow_protocol::environment::NodeEnvironment;
     let environment = crate::services::environment::try_node_environment(&state.db)?;
     let mut nodes = Vec::new();

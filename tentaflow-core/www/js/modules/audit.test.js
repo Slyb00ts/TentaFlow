@@ -71,6 +71,11 @@ test('an entry says what happened, to whom, from what to what and why', () => {
   assert.equal(whatHappened(network), 'Zmiana ustawień sieci');
   assert.equal(whatAbout(network), 'relay: a -> none');
 
+  const kept = entry('api.requests.keep', { keep_days: 30, storage: 'sqlite' }, { resource: 'api_requests' });
+  assert.equal(whatHappened(kept), 'Zmiana przechowywania żądań do API');
+  assert.equal(whatAbout(kept), '30 dni');
+  assert.equal(whatAbout(entry('audit.export', null, { details: 'rows=5', resource: 'api_requests' })), 'Żądania do API');
+
   // An action nobody named here still shows its code and its text.
   const other = entry('mesh.pair', null, { details: 'node=1', resource: 'node:abc' });
   assert.equal(whatHappened(other), 'mesh.pair');
@@ -90,6 +95,20 @@ test('the filters are asked of the server, and what was typed is shown as text',
   const last = asked.at(-1);
   assert.deepEqual([last.kind, last.person, last.severity, last.offset], ['refusals', 'anna', null, 0]);
   AuditScreen.unmount();
+});
+
+test('a tab shows its own part of the page and leaves the other tabs within reach', async (context) => {
+  context.after(() => AuditScreen.unmount());
+  ApiBinary.action = async () => ({ requests: [], next: null, total: 0, keepDays: 90, away: [], records: [] });
+  document.body.innerHTML = AuditScreen.render();
+  await AuditScreen.mount();
+  const tabs = document.getElementById('audit-tabs');
+  const seen = () => ['audit-body', 'audit-files', 'audit-api'].filter((id) => !document.getElementById(id).closest('[hidden]'));
+  for (const [tab, part] of [['api', 'audit-api'], ['files', 'audit-files'], ['events', 'audit-body']]) {
+    tabs.querySelector(`#${tab} button`).click();
+    assert.deepEqual(seen(), [part]);
+    assert.equal(tabs.querySelectorAll('[hidden]').length, 0);
+  }
 });
 
 test('the operations on files are asked with their filters, and covered names are said to be covered', async () => {

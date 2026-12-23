@@ -7610,6 +7610,47 @@ export const encode = {
     const body = requests.encodeIamSubjectRightsRequest(String(p.subjectType), String(p.subjectId));
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
+  iamApiSitesRequest(correlationId, _payload, sequence = 1) {
+    assertReady();
+    const body = requests.encodeIamApiSitesRequest();
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+  iamApiSiteAddRequest(correlationId, p, sequence = 1) {
+    assertReady();
+    const body = requests.encodeIamApiSiteAddRequest(String(p.address));
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+  iamApiSiteRemoveRequest(correlationId, p, sequence = 1) {
+    assertReady();
+    const body = requests.encodeIamApiSiteRemoveRequest(String(p.address));
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+  /** How long nobody has done anything on this page; the answer says after how long the server ends the session. */
+  iamSessionActivityRequest(correlationId, p, sequence = 1) {
+    assertReady();
+    const body = requests.encodeIamSessionActivityRequest(Math.round(Number(p.idleMs)));
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+  requestLogListRequest(correlationId, p, sequence = 1) {
+    assertReady();
+    const body = requests.encodeRequestLogListRequest(p ?? {});
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+  requestLogExportRequest(correlationId, p, sequence = 1) {
+    assertReady();
+    const body = requests.encodeRequestLogExportRequest(p ?? {});
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+  requestLogStoreRequest(correlationId, _payload, sequence = 1) {
+    assertReady();
+    const body = requests.encodeRequestLogStoreRequest();
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+  requestLogStoreSetRequest(correlationId, p, sequence = 1) {
+    assertReady();
+    const body = requests.encodeRequestLogStoreSetRequest(p);
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
   iamListPermsForSubjectRequest(correlationId, p, sequence = 1) {
     assertReady();
     const body = requests.encodeIamListPermsForSubjectRequest(String(p.subjectType), String(p.subjectId));

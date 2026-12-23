@@ -21,6 +21,7 @@ use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::WebSocketStream;
 use tracing::{debug, error, warn};
 
+use crate::auth::sessions;
 use crate::dispatch::{
     self, addon_perm_broadcast, audit_broadcast, meeting_live_broadcast, resume_token,
     subscription::{self, SubscriptionEvent},
@@ -69,6 +70,11 @@ const READ_IDLE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30
 /// Changes of rights come in bursts (a synchronization, an edited role); the
 /// page is told of one burst once.
 const RIGHTS_SETTLE: std::time::Duration = std::time::Duration::from_millis(100);
+
+/// The sign-in of the connection is over; the reason says whether nobody was at
+/// the computer. The page then goes to the login screen and does not come back
+/// with its token (`protocol/binary-ws-client.js`).
+const SESSION_OVER_CLOSE: u16 = 4011;
 
 /// How soon rights that could not be read are read again.
 const RIGHTS_RETRY: std::time::Duration = std::time::Duration::from_secs(1);
@@ -304,6 +310,25 @@ pub async fn handle_ws_connection<S>(
     ));
 
     debug!("binary-WS: nowe polaczenie");
+
+    // The sign-in may end while its pages are open: the person signs out in
+    // another tab, nobody is at the computer, the account loses it.
+    let _signed_in = login.map(|login| sessions::connected(connection_id, login));
+    if let Some(login) = login {
+        let (db, tx_end) = (app_state.db.clone(), control_tx.clone());
+        tokio::spawn(crate::audit::client::with_ip(client_ip.clone(), async move {
+            let end = tokio::select! {
+                () = tx_end.closed() => return,
+                end = sessions::over(db, login) => end,
+            };
+            let reason = match end {
+                sessions::End::Idle => "session_idle",
+                sessions::End::Ended => "session_over",
+            };
+            let close = Message::Close(Some(close_frame(SESSION_OVER_CLOSE, reason)));
+            let _ = tx_end.send(ControlFrame::Raw(close)).await;
+        }));
+    }
 
     // Unsolicited pumps are scoped to the connection's identity: the session
     // is fixed at upgrade time, so an anonymous (pre-login) socket never
@@ -626,6 +651,12 @@ pub async fn handle_ws_connection<S>(
                 break;
             }
         };
+
+        // Closed from this side: what still comes in is answered to nobody, and
+        // may come with a sign-in that is over.
+        if control_tx.is_closed() {
+            break;
+        }
 
         match msg {
             Message::Binary(bytes) => {

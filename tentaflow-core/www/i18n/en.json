@@ -2233,6 +2233,14 @@
     "tentagraf_build_error": "Could not start the TentaGraf build"
   },
   "title": "TentaFlow - Dashboard",
+  "idle": {
+    "title": "Are you still here?",
+    "nobody": "Nobody has done anything here for {count} {count|minute|minutes}.",
+    "left": "We will sign you out in {count} {count|second|seconds}.",
+    "unsaved": "Unsaved changes will be lost.",
+    "stay": "I am here",
+    "end": "Sign out now"
+  },
   "login": {
     "back_to_login": "Back to sign in",
     "current_password": "Current password",
@@ -2251,7 +2259,8 @@
     "error_credentials": "Wrong username or password. Check them and try again.",
     "error_current_password": "The current password does not match. Type it again.",
     "error_too_many": "Too many sign-in attempts. Wait a minute and try again.",
-    "error_account_off": "This account is turned off. Ask an administrator to turn it on."
+    "error_account_off": "This account is turned off. Ask an administrator to turn it on.",
+    "idle_end": "We signed you out because nobody did anything here for {count} {count|minute|minutes}. Sign in again."
   },
   "nav": {
     "home": "Home",
@@ -5116,7 +5125,7 @@
     "addon": "Application",
     "action": "Event code",
     "resource": "About",
-    "ip": "Address",
+    "ip": "IP address",
     "node": "Node",
     "page_of": "Page {page} of {pages}",
     "prev": "Previous",
@@ -5197,7 +5206,11 @@
       "s3_key_on": "S3 key switched on",
       "owner_change": "Owner changed",
       "file_described": "File description changed",
-      "file_fields": "Description fields of a bucket changed"
+      "file_fields": "Description fields of a bucket changed",
+      "site_add": "Website allowed to use the API",
+      "site_remove": "Website no longer allowed to use the API",
+      "requests_kept": "Change to how API requests are kept",
+      "idle_end": "Signed out after inactivity"
     },
     "reason": {
       "wrong_password": "wrong password",
@@ -5295,7 +5308,72 @@
     "number": "Entry number",
     "every_right": "all rights",
     "operation_view": "{place}: view",
-    "operation_change": "{place}: change"
+    "operation_change": "{place}: change",
+    "tab_requests": "API requests",
+    "requests": {
+      "subtitle": "{shown} {count|request|requests} from the last {days} days",
+      "search": "Search by request, person or key…",
+      "any_result": "Any result",
+      "only_ok": "Successful",
+      "only_refused": "Refusals",
+      "only_failed": "Errors",
+      "result": "Result",
+      "ok": "successful",
+      "refused": "refused",
+      "failed": "error",
+      "lasted": "Took",
+      "more": "Show older",
+      "none_yet": "Nobody has used the API yet. The first request will appear here shortly.",
+      "none_found": "No request matches this filter.",
+      "away": "Requests are missing from nodes that do not answer now: {names}.",
+      "nobody": "no key",
+      "key": "key \"{name}\"",
+      "key_of": "key \"{name}\", {who}",
+      "path": "Method and path",
+      "status": "Response code",
+      "keeping": "Retention",
+      "keeping_title": "Request retention",
+      "delete_older": "Delete requests older than",
+      "days": "{count} {count|day|days}",
+      "now": "Now: {shown} {count|request|requests}, {size}. Questions and answers are not kept.",
+      "lost": "{count} {count|entry is|entries are} missing since {since}, because the server could not write them in time. The requests themselves were served.",
+      "lost_do": "If the number grows, move them to a PostgreSQL database in \"More settings\".",
+      "lost_do_postgres": "If the number grows, check that the PostgreSQL database works and has free space.",
+      "more_settings": "More settings",
+      "place": "Where to keep them",
+      "place_node": "A separate file on each node",
+      "place_postgres": "PostgreSQL database: {name}",
+      "place_hint": "When you choose a PostgreSQL database, the requests recorded earlier are moved there too.",
+      "place_none": "To keep them in PostgreSQL, first add a connection to the database in TentaBus, in the journal bridges.",
+      "saved": "Saved.",
+      "name": {
+        "chat": "Conversation with a model",
+        "count_tokens": "Counting the length of a text",
+        "embeddings": "Turning text into vectors",
+        "rerank": "Ordering search results",
+        "read_image": "Reading an image",
+        "depth": "Depth map of an image",
+        "make_image": "Creating an image",
+        "speak": "Turning text into speech",
+        "transcribe": "Turning speech into text",
+        "models": "List of models",
+        "flow": "Running a flow",
+        "callback": "Result from another system",
+        "bus_send": "Sending messages to TentaBus",
+        "bus_read": "Reading messages from TentaBus",
+        "bus_done": "Confirming a read from TentaBus",
+        "bus_schemas": "TentaBus message schemas",
+        "metrics": "Reading measurements",
+        "health": "Checking that the server works",
+        "docs": "API description",
+        "sso": "Company sign-in (SSO)",
+        "console": "Console",
+        "model_files": "Downloading a model",
+        "exports": "Downloading an export"
+      },
+      "over": "over {count}",
+      "export_more": "The file has only the newest requests. To download older ones, choose a shorter period."
+    }
   },
   "mesh": {
     "title": "Mesh",
@@ -6643,6 +6721,18 @@
       "whole_module": "Whole module",
       "each_right": "All rights of the module ({n})",
       "follow_all": "Models and flows not shown here follow the “All” row. To see them, pick a kind or type a name."
+    },
+    "tab_signin": "Signing in",
+    "signin": {
+      "idle_title": "Sign-out after inactivity",
+      "idle_sub": "Protects an account when somebody walks away from a running computer.",
+      "idle_label": "Sign out when nobody does anything for",
+      "idle_hint": "A voice conversation, a meeting and waiting for the answer of a model do not count as inactivity.",
+      "never": "Never",
+      "minutes": "{count} {count|minute|minutes}",
+      "hours": "{count} {count|hour|hours}",
+      "save": "Save changes",
+      "saved": "Saved. The new time applies at once, on all nodes."
     }
   },
   "member_access": {
@@ -19317,7 +19407,7 @@
   },
   "access_keys": {
     "title": "Access & API keys",
-    "subtitle": "External /v1 - default-DENY, keys and permissions synced over the mesh",
+    "subtitle": "Who outside the console may use models and flows",
     "tab_keys": "Keys",
     "tab_matrix": "Access matrix",
     "tab_by_resource": "By resource",
@@ -19419,7 +19509,23 @@
     "bus_schema_pick_action": "Tick reading, writing or both.",
     "bus_schema_pending_incomplete": "The message schema choice is not finished: {reason} Or clear that choice.",
     "bus_schema_unknown_instance": "Removed TentaBus",
-    "bus_schema_unknown_org": "Removed organization"
+    "bus_schema_unknown_org": "Removed organization",
+    "tab_sites": "Websites",
+    "sites": {
+      "lead": "Only these websites may use the API straight from a browser. The list does not apply to programs and servers.",
+      "empty": "No website may use the API from a browser now. If your portal should, add its address.",
+      "col_site": "Website",
+      "col_added": "Added",
+      "col_by": "Added by",
+      "add": "Add website",
+      "add_submit": "Add",
+      "address": "Website address",
+      "address_hint": "Copy it from the address bar. Its subpages are covered at once.",
+      "address_wrong": "This is not the address of a website. Type for example https://portal.example.org.",
+      "added": "The website {site} may now use the API.",
+      "remove": "Remove website",
+      "remove_lead": "The website {site} will stop working where it uses the API from a browser."
+    }
   },
   "addon_disable": {
     "title": "Disable {name}",
