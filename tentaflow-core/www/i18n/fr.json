@@ -25165,6 +25165,7 @@
       "folder_path": "Entrez le chemin complet du dossier, par exemple /srv/tentaflow-s3.",
       "folder_is_file": "{folder} est un fichier, pas un dossier. Choisissez un autre endroit.",
       "folder_no_access": "Le programme ne peut pas écrire dans {folder}. Choisissez un autre dossier ou donnez le droit d’écriture au compte {account} sur ce nœud.",
+      "folder_read_only": "Le dossier {folder} se trouve sur un disque monté en lecture seule. Choisissez un autre dossier ou montez ce disque en écriture.",
       "folder_unreadable": "Impossible de vérifier le dossier {folder}. Choisissez-en un autre ou demandez à l’administrateur de ce nœud de vérifier le disque.",
       "folder_reserved": "Le programme lui-même utilise ce dossier ({folder}). Choisissez un dossier en dehors.",
       "folder_in_use": "Un autre stockage de ce nœud utilise déjà le dossier {folder}. Choisissez-en un autre.",

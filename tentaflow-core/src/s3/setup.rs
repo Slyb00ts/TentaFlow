@@ -178,6 +178,14 @@ pub(super) fn not_a_folder(path: &Path) -> anyhow::Error {
 }
 
 pub(super) fn no_access(folder: &Path, e: &std::io::Error) -> anyhow::Error {
+    // No right given to an account helps on a disk nobody may write to.
+    if e.kind() == std::io::ErrorKind::ReadOnlyFilesystem {
+        return refusal(
+            "folder_read_only",
+            [("folder", folder.display().to_string())],
+            format!("{} is on a disk mounted read only", folder.display()),
+        );
+    }
     refusal(
         "folder_no_access",
         [
@@ -406,6 +414,22 @@ pub fn switch(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The way out of a disk mounted read only is another one than of a folder
+    /// of somebody else.
+    #[cfg(unix)]
+    #[test]
+    fn a_disk_mounted_read_only_is_not_taken_for_a_missing_right() {
+        let code = |errno| {
+            let e = no_access(
+                Path::new("/mnt/files"),
+                &std::io::Error::from_raw_os_error(errno),
+            );
+            reason_of(&e).unwrap().code
+        };
+        assert_eq!(code(libc::EROFS), "folder_read_only");
+        assert_eq!(code(libc::EACCES), "folder_no_access");
+    }
 
     /// The folder is proposed on the disk with the most room, under a second
     /// name where another store has the first, and never where it could not

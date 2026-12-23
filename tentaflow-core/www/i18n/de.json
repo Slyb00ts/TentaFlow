@@ -25165,6 +25165,7 @@
       "folder_path": "Geben Sie den vollständigen Pfad des Ordners ein, zum Beispiel /srv/tentaflow-s3.",
       "folder_is_file": "{folder} ist eine Datei, kein Ordner. Wählen Sie einen anderen Ort.",
       "folder_no_access": "Das Programm darf in {folder} nicht schreiben. Wählen Sie einen anderen Ordner oder geben Sie dem Konto {account} auf diesem Knoten das Schreibrecht.",
+      "folder_read_only": "Der Ordner {folder} liegt auf einem Datenträger, der nur zum Lesen eingebunden ist. Wählen Sie einen anderen Ordner oder binden Sie den Datenträger zum Schreiben ein.",
       "folder_unreadable": "Der Ordner {folder} lässt sich nicht prüfen. Wählen Sie einen anderen oder bitten Sie den Administrator dieses Knotens, die Festplatte zu prüfen.",
       "folder_reserved": "Diesen Ordner nutzt das Programm selbst ({folder}). Wählen Sie einen Ordner außerhalb.",
       "folder_in_use": "Den Ordner {folder} nutzt schon ein anderer Speicher auf diesem Knoten. Wählen Sie einen anderen.",

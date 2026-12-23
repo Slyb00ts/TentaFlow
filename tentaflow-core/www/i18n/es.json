@@ -25165,6 +25165,7 @@
       "folder_path": "Escribe la ruta completa de la carpeta, por ejemplo /srv/tentaflow-s3.",
       "folder_is_file": "{folder} es un archivo, no una carpeta. Elige otro lugar.",
       "folder_no_access": "El programa no puede escribir en {folder}. Elige otra carpeta o da permiso de escritura a la cuenta {account} en este nodo.",
+      "folder_read_only": "La carpeta {folder} está en un disco montado solo para lectura. Elige otra carpeta o monta ese disco con escritura.",
       "folder_unreadable": "No se puede comprobar la carpeta {folder}. Elige otra o pide al administrador de este nodo que revise el disco.",
       "folder_reserved": "Esta carpeta la usa el propio programa ({folder}). Elige una carpeta fuera de ella.",
       "folder_in_use": "Otro almacén de este nodo ya usa la carpeta {folder}. Elige otra.",

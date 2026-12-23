@@ -25165,6 +25165,7 @@
       "folder_path": "Wpisz pełną ścieżkę do folderu, na przykład /srv/tentaflow-s3.",
       "folder_is_file": "{folder} to plik, a nie folder. Wybierz inne miejsce.",
       "folder_no_access": "Program nie może zapisywać w {folder}. Wybierz inny folder albo daj prawo zapisu kontu {account} na tym węźle.",
+      "folder_read_only": "Folder {folder} leży na dysku podłączonym tylko do odczytu. Wybierz inny folder albo podłącz ten dysk z zapisem.",
       "folder_unreadable": "Nie da się sprawdzić folderu {folder}. Wybierz inny albo poproś administratora tego węzła o sprawdzenie dysku.",
       "folder_reserved": "Tego folderu używa sam program ({folder}). Wybierz folder poza nim.",
       "folder_in_use": "Folder {folder} zajmuje już inny magazyn na tym węźle. Wybierz inny.",
