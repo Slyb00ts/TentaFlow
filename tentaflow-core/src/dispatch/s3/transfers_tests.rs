@@ -88,7 +88,7 @@ impl Live {
         };
         match self.ask(user, asked).unwrap() {
             S3Payload::BucketListResponse { buckets, .. } => {
-                buckets.iter().find(|b| b.bucket == B).unwrap().damaged
+                buckets.iter().find(|b| b.name == B).unwrap().damaged
             }
             other => panic!("{other:?}"),
         }
