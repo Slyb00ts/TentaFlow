@@ -79,7 +79,7 @@ export function renderEnvironmentTab() {
         <h3>${escapeHtml(t('bundle_title'))} <tf-chip variant="accent" size="sm">${escapeHtml(I18n.t('common.new_badge') || 'NOWE')}</tf-chip></h3>
         <p class="hint">${escapeHtml(t('bundle_hint'))}</p>
         <div class="toolbar-row">
-          <tf-button id="env-bundle-export" icon="download" variant="secondary" label="${escapeAttr(t('bundle_export'))}"></tf-button>
+          <tf-button data-write id="env-bundle-export" icon="download" variant="secondary" label="${escapeAttr(t('bundle_export'))}"></tf-button>
           <tf-file-input id="env-bundle-import-file" accept=".json" label="${escapeAttr(t('bundle_import'))}"></tf-file-input>
         </div>
         <div id="env-bundle-diff-host"></div>

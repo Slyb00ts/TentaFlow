@@ -287,7 +287,7 @@ test.describe('Konta agentów - administrator (A01, A03, A04)', () => {
     await loginAsAdmin(page);
     await api(page, 'iamCreateUserRequest', {
       username: MEMBER_USERNAME, password: MEMBER_INITIAL_PASSWORD, displayName: MEMBER_DISPLAY,
-      email: 'anna@e2e.local', role: 'user', groupIds: [],
+      email: 'anna@e2e.local', role: '', groupIds: [],
     });
     await api(page, 'iamCreateGroupRequest', { name: GROUP_NAME, description: 'e2e' });
     const accountId = dbAccountByName(RENAMED).account_id;

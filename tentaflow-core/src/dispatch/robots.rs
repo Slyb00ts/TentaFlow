@@ -320,6 +320,7 @@ pub fn robots_camera_share(
 
     let resp = share_local_robot_camera(
         db,
+        &local_node_id,
         ctx.state.addon_manager.as_deref(),
         &org.org_id,
         &payload.camera_id,
@@ -551,6 +552,7 @@ pub fn robots_geo_anchor_get(
 #[cfg(not(feature = "camera"))]
 fn share_local_robot_camera(
     _db: &crate::db::DbPool,
+    _node_id: &str,
     _addon_manager: Option<&crate::addon::AddonManager>,
     _org_id: &str,
     _camera_id: &str,
@@ -566,6 +568,7 @@ fn share_local_robot_camera(
 #[cfg(feature = "camera")]
 fn share_local_robot_camera(
     db: &crate::db::DbPool,
+    node_id: &str,
     addon_manager: Option<&crate::addon::AddonManager>,
     org_id: &str,
     camera_id: &str,
@@ -633,9 +636,22 @@ fn share_local_robot_camera(
         };
     }
 
+    use crate::db::repository::access_changes::{log_right, By, Right};
+    let by = By {
+        user_id: Some(created_by),
+        node_id: Some(node_id),
+        module: Some(TENTAVISION_PACKAGE_ID),
+    };
+    let about = format!("camera:{camera_id}");
     for grantee in &grantees {
+        let right = Right {
+            subject: ("addon", grantee),
+            from: None,
+            to: Some("read"),
+        };
         if let Err(e) =
             crate::db::repository::grant_camera(db, camera_id, grantee, "read", org_id, created_by)
+                .and_then(|_| log_right(db, by, "camera.share", &about, &right))
         {
             return RobotCameraShareResponse {
                 ok: false,

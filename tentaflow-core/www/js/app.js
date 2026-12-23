@@ -50,7 +50,8 @@ import AuditScreen from '/js/modules/audit.js';
 import EventsScreen from '/js/modules/events.js';
 import { ProtectionScreen, DataCatalogScreen, availableSections } from '/js/modules/governance/index.js';
 import { permission } from '/js/modules/governance/api.js';
-import { whileShown } from '/js/lib/session-rights.js';
+import { holds, whileShown } from '/js/lib/session-rights.js';
+import { sessionRole } from '/js/lib/ready-roles.js';
 import AddonsScreen from '/js/modules/addons.js';
 import AddonAppScreen from '/js/modules/addon-app.js';
 import MyAccountsScreen from '/js/modules/my-accounts.js';
@@ -129,7 +130,7 @@ const ADMIN_NAV = [
     headingKey: 'nav.section_core',
     icon: 'core',
     items: [
-      { id: 'mesh', labelKey: 'nav.mesh', icon: 'network' },
+      { id: 'mesh', labelKey: 'nav.mesh', icon: 'network', reads: 'system.read' },
       { id: 'clusters', labelKey: 'nav.clusters', icon: 'cluster' },
       { id: 'prompts', labelKey: 'nav.prompts', icon: 'prompt' },
     ],
@@ -158,14 +159,14 @@ const ADMIN_NAV = [
     headingKey: 'nav.section_management',
     icon: 'management',
     items: [
-      { id: 'services', labelKey: 'nav.services', icon: 'services' },
+      { id: 'services', labelKey: 'nav.services', icon: 'services', reads: 'system.read' },
       { id: 'catalog', labelKey: 'nav.catalog', icon: 'catalog' },
-      { id: 'settings', labelKey: 'nav.settings', icon: 'settings' },
+      { id: 'settings', labelKey: 'nav.settings', icon: 'settings', reads: 'system.read' },
       { id: 'addons', labelKey: 'nav.addons', icon: 'puzzle' },
-      { id: 'users', labelKey: 'nav.users', icon: 'users' },
+      { id: 'users', labelKey: 'nav.users', icon: 'users', reads: 'iam.read' },
       { id: 'organizations', labelKey: 'nav.organizations', icon: 'globe' },
-      { id: 'access-keys', labelKey: 'nav.access_keys', icon: 'key' },
-      { id: 'audit', labelKey: 'nav.audit', icon: 'audit' },
+      { id: 'access-keys', labelKey: 'nav.access_keys', icon: 'key', reads: 'iam.read' },
+      { id: 'audit', labelKey: 'nav.audit', icon: 'audit', reads: 'audit.read' },
       { id: 'data-protection', labelKey: 'governance.protection', icon: 'shield', userVisible: true, visible: (me) => availableSections(me).length > 0 },
       { id: 'data-catalog', labelKey: 'governance.catalog', icon: 'database', userVisible: true, visible: (me) => permission(me, 'catalog.read') },
       { id: 'events', labelKey: 'nav.events', icon: 'clock-glance', userVisible: true },
@@ -180,10 +181,11 @@ const ADMIN_NAV = [
 // counterpart of `requiresPowerUser`: the screen behind such an item narrows
 // itself to what the caller may see (Zdarzenia answers `scoped_to_self` when the
 // caller holds `events.read` but not `events.read_all`), so hiding the entry
-// would only hide the user's own data from them.
-function userVisibleAdminSections() {
+// would only hide the user's own data from them. `reads` names the right that lets
+// a person who is no administrator read the screen without changing anything.
+function userVisibleAdminSections(me) {
   return ADMIN_NAV
-    .map((section) => ({ ...section, items: section.items.filter((it) => it.userVisible) }))
+    .map((section) => ({ ...section, items: section.items.filter((it) => it.userVisible || (it.reads && holds(me, it.reads))) }))
     .filter((section) => section.items.length > 0);
 }
 
@@ -223,6 +225,7 @@ const USER_NAV = [
 // Refusals that speak about the account itself. Any other failure says nothing about the session.
 const SESSION_REFUSED = new Set(['AuthRequired', 'PolicyDenied', 'NotFound']);
 const RESUME_RETRY_MS = 2000;
+const LOGOUT_NOTICE_MS = 2000;
 
 // Another tab signed out or signed somebody else in.
 ApiBinary.onLifecycle((ev) => {
@@ -373,6 +376,11 @@ async function renderApp() {
   // Power User to rola posrednia miedzy `user` a `admin` (zob. users.js: role
   // moze byc 'admin' | 'power_user' | 'user'). Admin jest nadzbiorem Power Usera.
   const isPowerUser = isAdmin || role === 'power_user';
+  // An auditor reads and changes nothing: the screens leave out what is marked
+  // `data-write`, and no application is open to them.
+  const isAuditor = me?.readyRole === 'auditor';
+  const firstScreen = isAuditor ? 'audit' : 'apps-home';
+  document.body.toggleAttribute('data-read-only', isAuditor);
   const initials = (me?.username ?? '?').slice(0, 2).toUpperCase();
 
   // Palette entries for what the sidebar shows: screens come from the role's
@@ -396,6 +404,9 @@ async function renderApp() {
   async function logout() {
     const { confirmLogout } = await import('/js/lib/collab/logout-guard.js');
     if (!(await confirmLogout())) return;
+    // The server notes the logout in the audit log. A server that does not
+    // answer keeps nobody signed in here.
+    await ApiBinary.action('iamLogoutRequest', {}, { timeoutMs: LOGOUT_NOTICE_MS }).catch(() => {});
     ApiBinary.clearSession();
     startOver();
   }
@@ -404,15 +415,13 @@ async function renderApp() {
     // Admin is a superset of user: apps first, then admin sections, account last.
     const nav = (isAdmin
       ? [APPS_NAV, ...ADMIN_NAV, ...USER_NAV.slice(1)]
-      : [APPS_NAV, ...userVisibleAdminSections(), ...USER_NAV.slice(1)])
+      : [...(isAuditor ? [] : [APPS_NAV]), ...userVisibleAdminSections(me), ...USER_NAV.slice(1)])
       .map((section) => ({
         ...section,
         items: section.items.filter((it) => !it.requiresPowerUser || isPowerUser),
       }));
     const userClass = isAdmin ? 'admin' : isPowerUser ? 'power' : 'user';
-    const roleLabel = I18n.t(
-      isAdmin ? 'role.administrator' : isPowerUser ? 'users.role_power' : 'role.user',
-    );
+    const roleLabel = sessionRole(me);
     const logoutLabel = I18n.t('nav.logout');
 
     root.innerHTML = `
@@ -524,6 +533,8 @@ async function renderApp() {
     };
     showPermitted();
     whileShown(root.querySelector('.app'), me, null, (next) => {
+      // Another role is another set of screens; the page starts again with it.
+      if (next.role !== me?.role || next.readyRole !== me?.readyRole) startOver();
       me = next;
       showPermitted();
     });
@@ -800,11 +811,11 @@ async function renderApp() {
     // onto the same screen with no instance to show.
     const params = Router.currentParams();
     paint();
-    await Router.navigate(current ?? 'apps-home', params);
+    await Router.navigate(current ?? firstScreen, params);
     refreshEnvironmentBadge();
   });
 
-  Router.init('apps-home');
+  Router.init(firstScreen);
 
   // Liczniki w sidebar menu - pobieramy po zamontowaniu shellu i odswiezamy
   // co 30s. Gdy jakis endpoint nie odpowie, silently pomijamy (dedupe toastow
@@ -851,8 +862,9 @@ async function refreshEnvironmentBadge() {
 }
 
 async function refreshNavCounts() {
+  const badge = (id) => document.querySelector(`.nav-count[data-count-for="${id}"]`);
   const setCount = (id, n) => {
-    const el = document.querySelector(`.nav-count[data-count-for="${id}"]`);
+    const el = badge(id);
     if (!el) return;
     if (typeof n === 'number' && n > 0) {
       el.textContent = String(n);
@@ -864,26 +876,24 @@ async function refreshNavCounts() {
   };
   const len = (v) => Array.isArray(v) ? v.length : (v?.length ?? 0);
   // Wszystkie zapytania przez binary WS - zero REST w refreshNavCounts.
-  // Handler UsersListRequest wymaga policy Admin: dla zwyklych userow
-  // serwer odpowie bledem i catch zwroci null (badge nie pokaze sie).
+  // Pytamy tylko o to, co jest w menu tej osoby: pytanie o liste serwisow albo
+  // ludzi od kogos bez prawa do niej to odmowa w dzienniku audytu.
   // TentaBus's own DLQ-depth badge moved into its per-instance screen
   // header (W9, PLAN-APP-PLATFORM.md §3.6) - a cross-instance rollup here
   // would need one `busStatsSnapshotRequest` per installed instance and is
   // deliberately not built (no single "the bus" left to badge).
-  const [svc, mesh, clusters, addons, users, work] = await Promise.all([
-    ApiBinary.list('serviceListRequest', { arrayKey: 'services' }).catch(() => null),
-    ApiBinary.list('meshNodeListRequest', { arrayKey: 'nodes' }).catch(() => null),
-    ApiBinary.list('clusterListRequest', { arrayKey: 'clusters' }).catch(() => null),
-    ApiBinary.list('addonsListRequest', { arrayKey: 'addons' }).catch(() => null),
-    ApiBinary.list('usersListRequest', { arrayKey: 'users' }).catch(() => null),
-    ApiBinary.one('processTaskListRequest', { scope: 'Mine', offset: 0, limit: 1 }).catch(() => null),
-  ]);
-  if (work !== null) setCount('my-work', work.total);
-  if (svc !== null) setCount('services', len(svc));
-  if (mesh !== null) setCount('mesh', len(mesh));
-  if (clusters !== null) setCount('clusters', len(clusters));
-  if (addons !== null) setCount('addons', len(addons));
-  if (users !== null) setCount('users', len(users));
+  const work = badge('my-work')
+    && ApiBinary.one('processTaskListRequest', { scope: 'Mine', offset: 0, limit: 1 }).then((mine) => setCount('my-work', mine.total)).catch(() => null);
+  await Promise.all([work, ...[
+    ['services', 'serviceListRequest', 'services'],
+    ['mesh', 'meshNodeListRequest', 'nodes'],
+    ['clusters', 'clusterListRequest', 'clusters'],
+    ['addons', 'addonsListRequest', 'addons'],
+    ['users', 'usersListRequest', 'users'],
+  ].filter(([id]) => badge(id)).map(async ([id, kind, arrayKey]) => {
+    const list = await ApiBinary.list(kind, { arrayKey }).catch(() => null);
+    if (list !== null) setCount(id, len(list));
+  })]);
 }
 
 // Whitelista ikon w sprite (zob. www/index.html <symbol id="i-...">). Addon

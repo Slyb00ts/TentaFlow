@@ -23,7 +23,7 @@ use super::subscription::{
     push_chunk, push_chunk_async, push_end, push_end_async, StreamEndGuard, StreamHandlerMeta,
     Subscription,
 };
-use super::{HandlerContext, SessionAuthKind};
+use super::{model_rights, HandlerContext, SessionAuthKind};
 use crate::compliance::governance::attachments::{Attachments, Refusal};
 use crate::db::models::ConversationOwner;
 use crate::flow_engine::chat_turn::{RunningTurn, TurnRefusal, Wording};
@@ -205,7 +205,7 @@ fn chat_stream_handler(req: MessageBody, ctx: HandlerContext, sub: Arc<Subscript
     };
 
     let router = ctx.state.router.clone();
-    tokio::spawn(async move {
+    crate::audit::client::spawn(async move {
         // Documents the answer creates are found by conversation and time, so
         // the clock is read before anything can create one.
         let started = chrono::Utc::now().format("%Y-%m-%d %H:%M:%S").to_string();
@@ -501,6 +501,20 @@ fn flow_invoke_handler(req: MessageBody, ctx: HandlerContext, sub: Arc<Subscript
         }
     };
 
+    // Voices the caller names instead of those of the flow.
+    for model in [&invoke.stt_model, &invoke.tts_model].into_iter().flatten() {
+        if let Err(refusal) = model_rights::require_model(&ctx, model) {
+            let end = FlowInvokeEnd {
+                finish_reason: "error".into(),
+                error: Some(refusal.message),
+                text: None,
+                stored: false,
+            };
+            let _ = push_end(&sub, Some(MessageBody::FlowInvokeEndBody(end)));
+            return;
+        }
+    }
+
     // Only a run started by hand in the Flow Builder names the graph its
     // author agreed to; everything else here is the dashboard chat.
     let manual = invoke.graph_sha256.is_some();
@@ -555,7 +569,7 @@ fn flow_invoke_handler(req: MessageBody, ctx: HandlerContext, sub: Arc<Subscript
         },
     };
 
-    tokio::spawn(async move {
+    crate::audit::client::spawn(async move {
         let Some(fd) = router.flow_dispatcher().cloned() else {
             let _ = push_end(
                 &sub,
@@ -1517,7 +1531,9 @@ fn cluster_probe_stream_handler(req: MessageBody, ctx: HandlerContext, sub: Arc<
 inventory::submit! {
     StreamHandlerMeta {
         variant_name: "ClusterProbeStreamRequest",
-        required_auth: SessionAuthKind::UserSession,
+        // It loads the links between the nodes and writes down which ones the
+        // cluster uses, like the other changes of a cluster.
+        required_auth: SessionAuthKind::Admin,
         handler_fn: cluster_probe_stream_handler,
     }
 }
@@ -2365,7 +2381,7 @@ fn project_studio_chat_stream_handler(
     let db = ctx.state.db.clone();
 
     let ctx = Arc::new(ctx);
-    tokio::spawn(async move {
+    crate::audit::client::spawn(async move {
         let allowed = {
             let id = chat_id.clone();
             let session = chat.session_id.clone();
@@ -2458,6 +2474,8 @@ fn project_studio_chat_stream_handler(
         meta.session_id = Some(chat.session_id.clone());
         meta.user_id = Some(caller_id.clone());
         meta.user_role = user_role;
+        // The flow and the model stand in the settings of the project.
+        meta.from_settings = true;
         meta.org_id = Some(org_id);
         meta.knowledge = Some(knowledge);
         meta.cancel_token = cancel.clone();
@@ -3536,6 +3554,8 @@ fn project_studio_code_assist_stream_handler(
         .map(Arc::new);
         meta.user_id = Some(caller_id);
         meta.user_role = user_role;
+        // The model is that of the agent the project chose for this work.
+        meta.from_settings = true;
         meta.org_id = Some(org_id);
         meta.cancel_token = cancel.clone();
         meta.record_to_event_log();
@@ -5757,6 +5777,15 @@ mod tests {
             )
             .unwrap();
         }
+        crate::db::repository::resource_permissions::set(
+            &state.db,
+            "flow",
+            "f",
+            "user",
+            &uuid::Uuid::from_bytes([7u8; 16]).to_string(),
+            "allow",
+        )
+        .unwrap();
         let subscriptions = SubscriptionRegistry::new();
         let run = |key: u64, graph_sha256: Option<String>| {
             let (sub, mut rx) = subscriptions.create(SubscriptionKey::new(0, key), None);

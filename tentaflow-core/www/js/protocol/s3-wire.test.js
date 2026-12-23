@@ -83,7 +83,7 @@ const REQUESTS = {
   s3ObjectDescribeRequest: { ...file, versionId: 'v1', expectedEtag: 'e1', set: [{ name: 'platform', value: 'NovaSeq X' }, { name: 'operator', value: null }] },
   s3ObjectDescribedRequest: file,
   s3BucketRightsRequest: { ...inBucket, subjectType: 'me', subjectId: '' },
-  s3SharedBucketListRequest: { instanceId },
+  s3SharedBucketListRequest: { instanceId, person: 'u1' },
   s3BucketConfigGetRequest: inBucket,
   s3BucketVersioningSetRequest: { ...inBucket, enabled: true },
   s3BucketLockSetRequest: { ...inBucket, objectLock: true, defaultRetention: { mode: 'GOVERNANCE', days: null, years: 5 }, confirm: null },
@@ -98,6 +98,7 @@ const REQUESTS = {
   s3BucketAccessGetRequest: inBucket,
   s3BucketAccessSetRequest: { ...inBucket, revision: 'r1', grants: [{ subjectType: 'group', subjectId: 'g1', action: 'read', effect: 'allow' }], policy: null },
   s3SubjectFindRequest: { instanceId, text: 'an' },
+  s3AccessLogRequest: { filters: { fromMs: 1, toMs: null, person: 'anna', bucket: null, refused: true }, before: '1766491200000:r-1', limit: 100 },
 };
 
 test('every request of the console passes the schema encoder with all its fields', { skip }, () => {

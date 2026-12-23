@@ -129,6 +129,24 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   dopóki nie klikniesz „Aktualizuj” na jego karcie w „Addons”. Własny dodatek
   z pliku ZIP zbuduj najpierw jeszcze raz z SDK tej wersji.
 
+- Model, przepływ i topik TentaBus są dostępne tylko dla tego, kto ma do nich
+  prawo. Wcześniej brak wpisu znaczył „wolno”. Migracja v256 (`previous_access`)
+  zachowuje to, co działało: zakłada grupę „Dotychczasowy dostęp” z prawem do
+  wszystkich modeli, aliasów, przepływów i topików i dodaje do niej wszystkie
+  dotychczasowe konta. Nowe konto i nowy dodatek nie dostają żadnego z tych
+  praw, dopóki administrator ich nie nada, na przykład wybierając osobie gotową
+  rolę. Aby ograniczyć dostęp, nadaj osobom z tej grupy role albo usuń jej wpisy.
+- Migracja v258 (`ready_roles`) zakłada gotowe role: analityk, badacz, operator
+  biobanku i audytor. Dotychczasowe konta nie dostają roli i zachowują dostęp
+  przez grupę „Dotychczasowy dostęp”, także do modułów, które wcześniej
+  wpuszczały każdego (Projekty, ML Studio, Bot spotkań i inne). Moduł
+  zainstalowany później otwiera się tylko rolom ze swojego manifestu.
+- Dostawca logowania SSO bez grupy domyślnej zakłada konta dalej w grupie
+  „Dotychczasowy dostęp”. Nowy dostawca wymaga wyboru roli.
+- Tworzenie konta przez protokół (`IamCreateUserRequest`) przyjmuje w polu
+  `role` klucz gotowej roli albo pusty tekst. Dawne wartości `admin`,
+  `power_user` i `user` są odrzucane.
+
 ### Sieć i certyfikat
 
 - Własny certyfikat wgrany w „Ustawieniach” na karcie „TLS” obowiązuje od razu na
@@ -378,6 +396,40 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
 
 ### Bezpieczeństwo
 
+- Administrator zakłada konto i wybiera gotową rolę: administrator, analityk,
+  badacz, operator biobanku albo audytor. Każda ma jedno zdanie opisu
+  i najmniejsze potrzebne prawa. Konto bez roli nie może nic i widać to na
+  liście osób. Ostatniemu czynnemu administratorowi nie da się odebrać roli.
+- Audytor czyta dziennik, konta, uprawnienia, ustawienia, węzły i usługi.
+  Niczego nie zmienia i nie wchodzi do modułów. W dzienniku ma nową kartę
+  „Operacje na plikach (S3)”: kto, kiedy, skąd, jaka operacja, bucket i wynik.
+  Zamiast nazwy pliku widzi stały skrót z kluczem serwera; pełną nazwę widzi
+  tylko administrator.
+- Strona osoby i grupy ma zakładkę „Co może ta osoba” („Co może ta grupa”):
+  jedna lista modułów, modeli, aliasów, przepływów, topików i bucketów S3
+  z odpowiedzią i źródłem prawa (rola, grupa, wyjątek). Po kliknięciu
+  administrator zmienia prawo, także od razu do wszystkich modeli, przepływów
+  albo topików, albo do całego modułu jednym przełącznikiem. Lista pokazuje
+  wiersz „Wszystkie modele” i wyjątki od niego. Ostatnie odmowy i zmiany
+  uprawnień są w zakładce obok, „Odmowy i zmiany”.
+- Listy, które wcześniej czytał każdy zalogowany, pokazują teraz tylko to, do
+  czego osoba ma prawo: przepływy i ich uruchomienia, agenci, aliasy, modele
+  i prompty. Ustawienia węzła, usługi, węzły, parowania, kontenery i rejestry
+  obrazów czyta administrator i audytor.
+- Gdy praw nie da się odczytać z bazy, TentaFlow odmawia zamiast wpuszczać.
+  Prawa do modułów działają jeszcze 60 sekund od ostatniego udanego odczytu,
+  potem też jest odmowa. Model wywołany przez przepływ podlega tym samym prawom
+  co w czacie. Autor nowego przepływu dostaje do niego prawo od razu.
+- Dziennik audytu zapisuje udane i nieudane logowania (konsola, logowanie
+  firmowe, klucz API, klucz S3), wylogowanie, każdą zmianę konta, grupy, roli
+  i klucza, każdą zmianę prawa ze starą i nową wartością oraz odmowy, z adresem,
+  z którego przyszły. Powtórzone próby są jednym wpisem z liczbą. Ekran
+  „Dziennik audytu” mówi to zdaniami i filtruje po osobie, rodzaju, wadze
+  i dacie. Na początku nie pokazuje tego, co moduły robią same dla siebie, na
+  przykład zapytań do ich baz; filtr „Wszystkie, także techniczne” to włącza.
+  Zapis tego samego prawa drugi raz nie tworzy wpisu.
+- Pomiar łączy między węzłami klastra i PIN trwającego parowania są tylko dla
+  administratora. Wcześniej miał do nich dostęp każdy zalogowany.
 - Synteza mowy ukrywa dane osobowe, zanim usunie z tekstu znaki, których lektor
   nie czyta. Wcześniej najpierw znikał znak `@`, więc adres e-mail nie był
   rozpoznawany: trafiał do modelu mowy, a zadanie w „Zadaniach AI” pokazywało

@@ -9043,6 +9043,10 @@ pub(crate) mod test_support {
             &id,
         )
         .expect("grant actual organization membership");
+        for kind in ["flow", "model"] {
+            use db::repository::resource_permissions::{set, EVERY};
+            set(pool, kind, EVERY, "user", &id, "allow").expect("entry for every flow and model");
+        }
         super::super::repository::ProcessActor {
             org_id: crate::services::org::DEFAULT_ORG_ID.into(),
             user_id: id,

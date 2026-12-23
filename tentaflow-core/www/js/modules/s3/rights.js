@@ -76,7 +76,8 @@ export function fileButtons(rights, entry, { old = false, nowMs = Date.now() } =
   };
 }
 
-function groundText(reason) {
+/** Why, in words: "ma taki wpis na liście dostępu". */
+export function groundText(reason) {
   const code = reason?.code;
   const p = reason?.params || {};
   if (!GROUNDS.includes(code)) return '';

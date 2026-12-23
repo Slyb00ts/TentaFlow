@@ -2113,15 +2113,16 @@ mod tests {
             .unwrap();
             let resource_id = topic_acl_resource_id(self.instance.as_str(), ORG, topic);
             for action in actions {
-                assert!(crate::db::repository::resource_permissions::set_topic_rule(
+                crate::db::repository::resource_permissions::set_with_action(
                     &self.state.db,
+                    "topic",
                     &resource_id,
                     "api_key",
                     &uid,
                     action,
                     "allow",
                 )
-                .unwrap());
+                .unwrap();
             }
             uid
         }

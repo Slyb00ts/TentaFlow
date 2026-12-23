@@ -540,10 +540,11 @@ fn rerank_pages(
         documents,
         top_n: None,
     };
+    // The administrator chose the model behind the alias, not this person.
     let user = state
         .user_id
         .clone()
-        .map(|user_id| crate::auth::acl::UserContext::new(user_id, "user"));
+        .map(|id| crate::auth::acl::UserContext::new(id, "user").with_model_from_settings());
     let mut ctx = crate::services::runtime::context::ExecutionContext::new(
         user,
         state.provenance.origin,

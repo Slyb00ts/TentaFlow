@@ -393,6 +393,16 @@ async fn a_description_is_changed_and_its_changes_are_told() {
     );
     assert_eq!(l.look(&owner, "a.vcf").metadata, now);
     assert_eq!(l.described(&owner, "a.vcf").unwrap().len(), 2);
+    // The log names the file and the fields, once per change that was made.
+    let entries = l.audit("s3.object.describe");
+    let [(_, about, details)] = entries.as_slice() else {
+        panic!("{entries:?}");
+    };
+    assert_eq!(about, &format!("s3_object:{B}/a.vcf"));
+    let details: serde_json::Value = serde_json::from_str(details).unwrap();
+    let fields = serde_json::json!(["platform", "operator"]);
+    assert_eq!(details["fields"], fields, "{details}");
+    assert!(!details.to_string().contains("Żaneta"), "{details}");
     let stranger = l.user("stranger", &["s3.read"]);
     assert_eq!(why(l.described(&stranger, "a.vcf")), "access_denied");
 }
@@ -437,6 +447,8 @@ async fn the_fields_of_a_bucket_are_saved_by_who_manages_it() {
     }
     assert!(l.set_fields(&reader, usual, now).is_err());
     assert_eq!(l.fields_config(&owner).fields, wanted);
+    let entries = l.audit("s3.bucket.fields");
+    assert_eq!(entries.len(), 1, "{entries:?}");
 
     let key = l.key(&owner);
     let headers = [("x-amz-meta-platform", "HiSeq")];

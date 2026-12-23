@@ -126,13 +126,14 @@ pub(crate) fn stream_error_message(e: &anyhow::Error) -> String {
 fn error_type_of(err: &CoreError) -> &'static str {
     match err {
         CoreError::DataProtection { .. } => "data_protection_error",
-        CoreError::ModelNotFound { .. } => "model_not_found",
+        CoreError::ModelNotFound { .. } | CoreError::NoRight { .. } => "model_not_found",
         CoreError::InvalidRequest { .. } | CoreError::ToolsUnsupported => {
             "invalid_request_error"
         }
         CoreError::AllBackendsUnavailable { .. }
         | CoreError::BackendUnavailable { .. }
         | CoreError::SttServiceUnavailable
+        | CoreError::RightsUnreadable
         | CoreError::BackendBusy { .. } => "service_unavailable",
         CoreError::Timeout { .. } => "timeout_error",
         CoreError::Overloaded { .. } => "rate_limit_exceeded",
@@ -314,11 +315,19 @@ fn v1_authorize(
     let snapshot = router.catalog_snapshot();
     match authorize_model(&snapshot, db, principal, requested_model) {
         AuthDecision::Allow => Ok(()),
-        AuthDecision::ModelNotInCatalog | AuthDecision::Denied => Err(error_response(
-            StatusCode::NOT_FOUND,
-            "model_not_found",
-            format!("model '{}' not found", requested_model),
-        )),
+        refused => {
+            // The answer is the same for both; only the log knows that the
+            // model is there.
+            if refused == AuthDecision::Denied {
+                let what = format!("model:{requested_model}");
+                crate::audit::access::refused_to(db, principal, what, "no_right");
+            }
+            Err(error_response(
+                StatusCode::NOT_FOUND,
+                "model_not_found",
+                format!("model '{}' not found", requested_model),
+            ))
+        }
     }
 }
 
@@ -1391,7 +1400,7 @@ async fn handle_audio_tts_stream(
         };
 
     // Autorytatywna brama /v1 - egzekwuje default-DENY dla user/group/general
-    // (zastepuje dawny check_access_safe widoczny tylko dla UserContext).
+    // (`auth::acl::admit_model` zna tylko UserContext).
     if let Err(resp) = v1_authorize(&router, principal.as_ref(), &api_request.model) {
         return Ok(resp);
     }
@@ -1609,8 +1618,12 @@ async fn handle_audio_speech_flow_stream(
             let msg = e.to_string();
             let core_err = crate::routing::dispatch_error_to_core(e, &api_request.model);
             let (status, code) = match &core_err {
-                crate::error::CoreError::ModelNotFound { .. } => {
+                crate::error::CoreError::ModelNotFound { .. }
+                | crate::error::CoreError::NoRight { .. } => {
                     (StatusCode::NOT_FOUND, "model_not_found")
+                }
+                crate::error::CoreError::RightsUnreadable => {
+                    (StatusCode::SERVICE_UNAVAILABLE, "service_unavailable")
                 }
                 crate::error::CoreError::Overloaded { .. } => {
                     (StatusCode::TOO_MANY_REQUESTS, "rate_limit_exceeded")

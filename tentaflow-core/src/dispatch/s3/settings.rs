@@ -32,7 +32,7 @@ use tentaflow_s3::store::lock::{BucketConfig, DefaultRetention, LockMode, Versio
 use tentaflow_s3::store::meta::{self, ConfigChange};
 use tentaflow_s3::store::Engine;
 
-use super::objects::{refuse, subject_name};
+use super::objects::{audit, refuse, subject_name};
 use super::search::{field_from_wire, field_to_wire};
 use super::*;
 
@@ -487,8 +487,13 @@ pub(super) fn fields_set(
         .map(|(i, f)| field_from_wire(f).ok_or_else(|| invalid_at("fields", i)))
         .collect::<Result<Vec<_>, _>>()?;
     fields::validate(&fields).map_err(|e| invalid_by_engine("fields", e))?;
+    let names: Vec<_> = fields.iter().map(|f| f.name.clone()).collect();
     let change = ConfigChange::Fields(Some(fields));
     let config = save_seen(ctx, instance_id, &row, change, seen, "fields_changed")?;
+    // The fields stay on the volume, so the entry of the other settings
+    // (`s3.bucket.update`) does not speak of them.
+    let details = serde_json::json!({ "fields": names });
+    audit(ctx, instance_id, bucket, None, "s3.bucket.fields", details)?;
     Ok(S3Payload::BucketFieldsSetResponse {
         instance_id: instance_id.to_string(),
         bucket: bucket.to_string(),

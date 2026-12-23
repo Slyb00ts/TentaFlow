@@ -42,23 +42,7 @@ impl Router {
         dictation: bool,
         context: Option<crate::compliance::ai_gateway::AiGatewayContext>,
     ) -> Result<crate::routing::RouteResult<TranscriptionResponse>> {
-        if let Some(ref u) = user {
-            if let Some(ref db) = self.db {
-                if !crate::auth::acl::check_access_safe(
-                    db,
-                    "model",
-                    &request.model,
-                    &u.user_id,
-                    &u.role,
-                ) {
-                    tracing::warn!(user_id = %u.user_id, model = %request.model, "ACL denied STT model");
-                    return Err(crate::error::CoreError::ModelNotFound {
-                        model_name: request.model.clone(),
-                    }
-                    .into());
-                }
-            }
-        }
+        crate::auth::acl::admit_model(self.db.as_ref(), user.as_ref(), &request.model)?;
         // STT path zawsze przez FlowDispatcher: jawny flow gdy skonfigurowany,
         // inaczej model STT wykonywany bezpośrednio na executorze (NotFound →
         // direct execution wewnątrz dispatchera).

@@ -36,25 +36,9 @@ impl Router {
         origin: crate::flow_engine::dispatcher::FlowOrigin,
         actor: crate::flow_engine::dispatcher::FlowActor,
     ) -> Result<crate::routing::RouteResult<TtsBytes>> {
-        if let Some(ref u) = user {
-            if let Some(ref db) = self.db {
-                if !crate::auth::acl::check_access_safe(
-                    db,
-                    "model",
-                    &request.model,
-                    &u.user_id,
-                    &u.role,
-                ) {
-                    tracing::warn!(user_id = %u.user_id, model = %request.model, "ACL denied TTS model");
-                    return Err(crate::error::CoreError::ModelNotFound {
-                        model_name: request.model.clone(),
-                    }
-                    .into());
-                }
-            }
-        }
+        crate::auth::acl::admit_model(self.db.as_ref(), user.as_ref(), &request.model)?;
         // Propaguj user dalej - Etap 2 odblokował TTS-as-flow, więc
-        // FlowDispatcher::acl_allow musi widzieć rzeczywistego callera, a
+        // FlowDispatcher::admit_flow musi widzieć rzeczywistego callera, a
         // resolver/strategy w ModelRuntimeExecutor mogą gateować per-user.
         self.synthesize_speech(request, user, origin, actor).await
     }

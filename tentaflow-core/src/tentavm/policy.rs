@@ -31,6 +31,7 @@
 
 use anyhow::{anyhow, Result};
 
+use crate::db::repository::access_changes::{log_right_tx, By, Right};
 use crate::db::DbPool;
 use crate::sync::core_registry::CoreSyncResourceKind as Kind;
 
@@ -79,21 +80,37 @@ pub fn set_host_grants(
     // that never existed on this node.
     let tx = conn.transaction()?;
 
-    let existing: Vec<(String, String)> = {
+    let existing: Vec<(String, String, String)> = {
         let mut stmt = tx.prepare(
-            "SELECT subject_kind, subject_id FROM vm_host_grants \
+            "SELECT subject_kind, subject_id, role FROM vm_host_grants \
              WHERE instance_id = ?1 AND org_id = ?2 AND host_id = ?3",
         )?;
         let rows = stmt
             .query_map(rusqlite::params![instance_id, org_id, host_id], |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?))
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         rows
     };
+    let by = By {
+        user_id: Some(granted_by),
+        node_id: Some(local_node_id),
+        module: Some(instance_id),
+    };
+    let about = format!("vm_host:{host_id}");
+    let log = |kind: &str, id: &str, from: Option<&str>, to: Option<&str>| {
+        let subject = (kind, id);
+        log_right_tx(
+            &tx,
+            by,
+            "tentavm.host.grant",
+            &about,
+            &Right { subject, from, to },
+        )
+    };
 
     let mut changed = 0usize;
-    for (subject_kind, subject_id) in &existing {
+    for (subject_kind, subject_id, role) in &existing {
         if desired
             .iter()
             .any(|row| &row.subject_kind == subject_kind && &row.subject_id == subject_id)
@@ -113,6 +130,7 @@ pub fn set_host_grants(
                 Kind::VmHostGrant,
                 &[instance_id, host_id, subject_kind, subject_id],
             )?;
+            log(subject_kind, subject_id, Some(role), None)?;
         }
     }
 
@@ -151,6 +169,11 @@ pub fn set_host_grants(
                 Kind::VmHostGrant,
                 &[instance_id, host_id, &row.subject_kind, &row.subject_id],
             )?;
+            let was = existing
+                .iter()
+                .find(|(kind, id, _)| *kind == row.subject_kind && *id == row.subject_id)
+                .map(|(_, _, role)| role.as_str());
+            log(&row.subject_kind, &row.subject_id, was, Some(&row.role))?;
         }
     }
 

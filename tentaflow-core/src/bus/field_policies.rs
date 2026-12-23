@@ -31,7 +31,7 @@
 //
 // A topic with no matching `bus_field_policies` row is entirely unaffected
 // (opt-in feature) - `resolve` returning `None` is a plain indexed point
-// lookup, same uncached shape as `RbacBusAuthorizer::topic_acl_allows`
+// lookup, same uncached shape as `RbacBusAuthorizer::topic_acl`
 // (not `BusService::topic_config_cache`: caching risks a stale "no policy"
 // entry surviving after a policy is created, which isn't worth it here
 // without a measured need). This keeps the overwhelmingly common no-policy

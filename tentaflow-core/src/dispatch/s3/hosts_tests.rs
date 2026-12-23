@@ -238,6 +238,17 @@ async fn a_host_is_turned_off_and_on_again_with_its_buckets() {
         }
     };
     let port = l.settings.bind.clone();
+    // Whoever is told to ask for the list of nodes gets it.
+    let told = S3Payload::InstanceOverviewRequest {
+        instance_id: l.inst.clone(),
+    };
+    assert!(matches!(
+        send(&c, told).unwrap(),
+        S3Payload::InstanceOverviewResponse {
+            administers: true,
+            ..
+        }
+    ));
     assert_eq!(this_host(&c, &l.inst).buckets, ["wyniki"]);
     assert!(address(&l.inst));
 

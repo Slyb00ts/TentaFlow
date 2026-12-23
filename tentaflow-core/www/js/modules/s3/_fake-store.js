@@ -118,7 +118,7 @@ export function createStore({ admin = true, directory = true, users = [], groups
       Object.assign(hosts.find((h) => h.nodeId === targetNodeId), { enabled: on, running: on && !problem, problem });
       return { running: on && !problem, problem };
     },
-    s3InstanceOverviewRequest: () => ({ addresses: hosts.map((h, i) => ({ nodeId: h.nodeId, name: h.name, url: i ? `https://${h.name}.example:9000` : 'https://s3.example:9000', running: serves(h), region: 'us-east-1' })), pathStyle: true }),
+    s3InstanceOverviewRequest: () => ({ addresses: hosts.map((h, i) => ({ nodeId: h.nodeId, name: h.name, url: i ? `https://${h.name}.example:9000` : 'https://s3.example:9000', running: serves(h), region: 'us-east-1' })), pathStyle: true, administers: admin }),
     s3NodeStatusRequest: () => ({ unreadableSettings: [...buckets.values()].filter((b) => b.broken).map((b) => ({ bucket: b.name })) }),
     s3SpaceTemplateListRequest: () => ({ templates: templates || [{ id: 'other', quotaBytes: null }] }),
     s3SpaceCreateRequest({ spec }) { const b = store.bucket(spec.name); return { bucket: infoOf(b) }; },

@@ -14,12 +14,10 @@
 // that list is the organization's roster with membership as a FLAG on each row,
 // not a filter applied to it.
 //
-// Both halves are load-bearing. `quant.read` and `quant.run` are
-// `default = "allow"` (plan §10.2), so the matrix alone admits every active
-// user in the organization; what scopes a lab to its group is the Visibility
-// tab, and §10.2 says so explicitly: every group the Visibility tab shows the
-// tile to may enter and compute, and an instance created for one group gets
-// only that group there. Membership is therefore the INTERSECTION, and it is
+// Both halves are load-bearing. The matrix gives `quant.read` and `quant.run`
+// to every researcher of the organization (a ready role), and to whomever an
+// administrator adds; what scopes a lab to its group is the Visibility tab.
+// Membership is therefore the INTERSECTION, and it is
 // applied at every entry point of the app, not only where a list is rendered -
 // a tile that is merely hidden is not a gate.
 //
@@ -261,9 +259,8 @@ mod tests {
     use crate::dispatch::app_gate::test_support;
     use crate::tentaquant::PACKAGE_ID;
 
-    /// The half that makes `default = "allow"` safe (plan §10.2): with the
-    /// manifest defaults seeded the matrix admits the whole organization, and
-    /// what scopes the lab to its group is the Visibility tab. A user outside
+    /// With a matrix that admits the whole organization, what scopes the lab to
+    /// its group is the Visibility tab. A user outside
     /// it is not a member - not in the list, not in the headcount, not admitted
     /// by the predicate the gate uses.
     #[test]

@@ -12,6 +12,7 @@ import {
   fmtCompact, fmtExact, fmtCurrency, fmtPct, fmtMs, fmtDuration,
 } from '/js/utils.js';
 import { I18n } from '/js/i18n.js';
+import { groupName } from '/js/lib/ready-roles.js';
 import '/js/components/tf-button.js';
 import '/js/components/tf-tabs.js';
 import '/js/components/tf-table.js';
@@ -1472,7 +1473,7 @@ function heroChips(d, row, services = []) {
     const groupIds = Array.isArray(u?.groupIds) ? u.groupIds : [];
     for (const gid of groupIds) {
       const g = state.groups.find((x) => x.id === gid);
-      if (g) chips.push(tfChip('accent', T('chip_group', { name: g.name || gid })));
+      if (g) chips.push(tfChip('accent', T('chip_group', { name: groupName(g) || gid })));
     }
     if (u?.role) chips.push(tfChip('neutral', T('chip_role', { role: humanRole(u.role) })));
   } else if (d.kind === 'group') {
@@ -1948,7 +1949,7 @@ function renderSubjectControl(body, editor) {
   if (editor.scopeType === 'user') {
     options = state.users.map((u) => ({ value: u.id, label: `${u.displayName || u.username || u.email || u.id}${u.email ? ` · ${u.email}` : ''}` }));
   } else if (editor.scopeType === 'group') {
-    options = state.groups.map((g) => ({ value: g.id, label: g.name || g.id }));
+    options = state.groups.map((g) => ({ value: g.id, label: groupName(g) || g.id }));
   } else {
     options = state.models;
   }

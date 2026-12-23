@@ -104,7 +104,7 @@ fn run_assign_role(
     // this org keeps their existing role. Implement replace semantics by
     // removing first, then re-adding. The cache invalidation that
     // `remove_membership` triggers covers the swap.
-    if let Err(e) = repo::remove_membership(&pool, org_id, user_id) {
+    if let Err(e) = repo::remove_membership(&pool, org_id, user_id, Some(granted_by)) {
         eprintln!("Error: {e}");
         return ExitCode::from(1);
     }

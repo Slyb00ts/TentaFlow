@@ -18,6 +18,7 @@ use tracing::warn;
 use crate::auth::acl;
 use crate::auth::actor::ActorKind;
 use crate::db::{repository, DbPool};
+use crate::error::CoreError;
 use crate::flow_engine::blob_store::BlobStore;
 use crate::flow_engine::cache::{CachedFlow, CompiledFlow, FlowCache};
 use crate::flow_engine::dispatchers::clock::SystemClock;
@@ -105,6 +106,10 @@ pub enum DispatchError {
     Protection(&'static str),
     #[error("flow {flow_id} ACL denied for user")]
     Denied { flow_id: String },
+    /// The database did not say whether the person may run this, so nothing
+    /// was started. Not a refusal: the same request may pass later.
+    #[error("{}", crate::error::CoreError::RightsUnreadable)]
+    RightsUnreadable,
     #[error("flow {flow_id} compile failed: {msg}")]
     CompileFailed { flow_id: String, msg: String },
     /// The stored graph is not the one a person agreed to run, so nothing was
@@ -160,6 +165,7 @@ impl From<anyhow::Error> for DispatchError {
             Some(crate::error::CoreError::SttServiceUnavailable) => {
                 DispatchError::SttServiceUnavailable
             }
+            Some(crate::error::CoreError::RightsUnreadable) => DispatchError::RightsUnreadable,
             Some(crate::error::CoreError::RateLimitExceeded { message }) => {
                 DispatchError::QuotaExceeded(message.clone())
             }
@@ -643,6 +649,8 @@ pub struct FlowRequestMeta {
     pub session_id: Option<String>,
     pub user_id: Option<String>,
     pub user_role: Option<String>,
+    /// See `UserContext::from_settings`.
+    pub from_settings: bool,
     /// RAG E1.0 - tożsamość addona-callera (== instance_id) przeprowadzona z
     /// `CallerContext.addon_id` przez executor. `Some` tylko dla flow wyzwolonego
     /// przez addon JAKO MODEL; `None` dla /v1 user / kamera / agent. `make_context`
@@ -745,6 +753,7 @@ impl FlowRequestMeta {
             session_id: None,
             user_id: None,
             user_role: None,
+            from_settings: false,
             addon_id: None,
             knowledge: None,
             org_id: None,
@@ -765,6 +774,14 @@ impl FlowRequestMeta {
             progress_scope_override: None,
             run_recorded: None,
         }
+    }
+
+    /// The person the run is made for.
+    pub fn act_for(&mut self, user: crate::auth::acl::UserContext) {
+        self.user_id = Some(user.user_id);
+        self.user_role = Some(user.role);
+        self.org_id = user.org_id;
+        self.from_settings = user.from_settings;
     }
 
     /// Effective broadcast scope for progress events - the server-minted scope
@@ -1441,9 +1458,10 @@ impl FlowDispatcher {
             else {
                 return Err(BlockAccessError::ModelDenied);
             };
-            match acl::check_access(&self.db, "model", model, user_id, &account.role) {
-                Ok(true) => {}
-                Ok(false) => return Err(BlockAccessError::ModelDenied),
+            let asking = acl::UserContext::new(user_id, &account.role);
+            match acl::admit_model(Some(&self.db), Some(&asking), model) {
+                Ok(()) => {}
+                Err(CoreError::NoRight { .. }) => return Err(BlockAccessError::ModelDenied),
                 Err(_) => return Err(BlockAccessError::Unavailable),
             }
         }
@@ -1480,11 +1498,7 @@ impl FlowDispatcher {
             super::dispatchers_impl::gateway_node_id(&self.local_node_id),
             crate::compliance::ai_gateway::token_quota_enabled(),
         );
-        let user = crate::auth::acl::UserContext {
-            user_id: user_id.to_owned(),
-            role: String::new(),
-            org_id: None,
-        };
+        let user = crate::auth::acl::UserContext::new(user_id, "");
         let context = crate::compliance::ai_gateway::AiGatewayContext {
             org_id: Some(org_id.to_owned()),
             ..Default::default()
@@ -1670,11 +1684,7 @@ impl FlowDispatcher {
             .map_err(DispatchError::from)?
         {
             ResolvedFlow::Found(cached) => {
-                if !self.acl_allow(&cached.flow.id, &meta) {
-                    return Err(DispatchError::Denied {
-                        flow_id: cached.flow.id.clone(),
-                    });
-                }
+                self.admit_flow(&cached.flow.id, Some(model_name), &meta)?;
                 self.run_blocking(
                     cached.compiled.clone(),
                     initial,
@@ -1687,6 +1697,7 @@ impl FlowDispatcher {
             ResolvedFlow::NotFound => {
                 // Brak jawnego flow - model wykonywany BEZPOŚREDNIO na
                 // executorze (jedna capability, bez flow engine, bez pii_filter).
+                self.admit_direct(model_name, &meta)?;
                 self.run_direct_blocking(service_type, model_name, modality, initial, meta)
                     .await
             }
@@ -1720,11 +1731,7 @@ impl FlowDispatcher {
         else {
             return Err(failed("", format!("no usable ingest flow for '{model_name}'")));
         };
-        if !self.acl_allow(&cached.flow.id, &meta) {
-            return Err(DispatchError::Denied {
-                flow_id: cached.flow.id.clone(),
-            });
-        }
+        self.admit_flow(&cached.flow.id, Some(model_name), &meta)?;
         let branch = cached
             .compiled
             .graph_branch()
@@ -1796,9 +1803,7 @@ impl FlowDispatcher {
                 msg: format!("flow status='{}' (nie active)", cached.flow.status),
             });
         }
-        if !self.acl_allow(&flow_id, &meta) {
-            return Err(DispatchError::Denied { flow_id });
-        }
+        self.admit_flow(&flow_id, None, &meta)?;
         // The caller named a flow outright, so no model, service type or
         // modality was resolved for this run; `run_blocking` fills in the flow
         // that executes and the rest stays empty rather than guessed.
@@ -1848,11 +1853,6 @@ impl FlowDispatcher {
             .map_err(|e| DispatchError::Internal(e.to_string()))?
             .filter(|flow| flow.status == "active")
             .ok_or_else(denied)?;
-        if !acl::check_access(&self.db, "flow", &flow.id, user_id, &account.role)
-            .map_err(|e| DispatchError::Internal(e.to_string()))?
-        {
-            return Err(denied());
-        }
         let mut meta = FlowRequestMeta::new(
             uuid::Uuid::new_v4().to_string(),
             FlowOrigin::Dashboard,
@@ -1861,6 +1861,7 @@ impl FlowDispatcher {
         meta.user_id = Some(account.id);
         meta.user_role = Some(account.role);
         meta.org_id = Some(org_id.to_owned());
+        self.admit_flow(&flow.id, None, &meta)?;
         // A process step is an AI run like any other: it goes on the Events log
         // under its own run id and the process's organisation.
         crate::routing::start_recording(&mut meta, Some(&self.db), Some(org_id));
@@ -2175,9 +2176,7 @@ impl FlowDispatcher {
                 msg: format!("flow status='{}' (nie active)", flow.status),
             });
         }
-        if !self.acl_allow(&flow_id, &meta) {
-            return Err(DispatchError::Denied { flow_id });
-        }
+        self.admit_flow(&flow_id, None, &meta)?;
         if confirmed_graph.is_some_and(|confirmed| {
             confirmed != hex::encode(Sha256::digest(flow.flow_json.as_bytes()))
         }) {
@@ -2219,11 +2218,7 @@ impl FlowDispatcher {
             .map_err(DispatchError::from)?
         {
             ResolvedFlow::Found(cached) => {
-                if !self.acl_allow(&cached.flow.id, &meta) {
-                    return Err(DispatchError::Denied {
-                        flow_id: cached.flow.id.clone(),
-                    });
-                }
+                self.admit_flow(&cached.flow.id, Some(model_name), &meta)?;
                 if !cached.compiled.is_streaming {
                     // User-defined blocking-only flow - wykonaj blocking
                     // i opakuj outcome jako single-chunk stream.
@@ -2245,6 +2240,7 @@ impl FlowDispatcher {
                 // (chat text) streamuje natywnie; vision/tts/stt/embeddings są
                 // blocking-only, więc wykonują się blocking i opakowują w
                 // single-chunk stream (parytet z user-defined blocking flow).
+                self.admit_direct(model_name, &meta)?;
                 let node = direct_node(service_type, model_name, modality)?;
                 if node.node_type == "llm" {
                     // Direct capability streaming: no flow was resolved, so
@@ -2627,16 +2623,67 @@ impl FlowDispatcher {
         }
     }
 
-    fn acl_allow(&self, flow_id: &str, meta: &FlowRequestMeta) -> bool {
-        let Some(uid) = meta.user_id.as_deref() else {
-            return true;
+    /// The gate of every flow run. `asked` is the model whose request the flow
+    /// was resolved for. A run without a person is the node's own, or that of
+    /// an API key, whose rights the /v1 gate has checked. A flow that a block of
+    /// a running flow leads to was chosen by the author of that flow, who needed
+    /// the right to it (`dispatch::model_rights::require_named_in_flow`).
+    fn admit_flow(
+        &self,
+        flow_id: &str,
+        asked: Option<&str>,
+        meta: &FlowRequestMeta,
+    ) -> std::result::Result<(), DispatchError> {
+        let Some(user) = meta.user_id.as_deref() else {
+            return Ok(());
         };
-        let role = meta.user_role.clone().unwrap_or_else(|| "user".into());
-        let allowed = acl::check_access_safe(&self.db, "flow", flow_id, uid, &role);
-        if !allowed {
-            tracing::warn!(user_id = uid, flow_id, "ACL denied flow execution");
+        let answer = self
+            .db
+            .read()
+            .map_err(anyhow::Error::from)
+            .and_then(|conn| {
+                if meta.from_settings || meta.nested_in_run {
+                    acl::may_act(&conn, user)
+                } else {
+                    acl::may_use_flow(&conn, user, flow_id, asked)
+                }
+            });
+        match answer {
+            Ok(true) => Ok(()),
+            Ok(false) => {
+                let name = match crate::db::repository::get_flow(&self.db, flow_id) {
+                    Ok(Some(flow)) => flow.name,
+                    _ => String::new(),
+                };
+                let what = format!("flow:{flow_id}");
+                crate::audit::access::no_right(&self.db, user, what, name);
+                Err(DispatchError::Denied {
+                    flow_id: flow_id.to_string(),
+                })
+            }
+            Err(e) => {
+                tracing::error!(user, flow_id, "the right to a flow cannot be read: {e:#}");
+                Err(DispatchError::RightsUnreadable)
+            }
         }
-        allowed
+    }
+
+    /// The gate of a model that runs without a flow.
+    fn admit_direct(
+        &self,
+        model: &str,
+        meta: &FlowRequestMeta,
+    ) -> std::result::Result<(), DispatchError> {
+        let user = meta.user_id.as_deref().map(|id| acl::UserContext {
+            from_settings: meta.from_settings || meta.nested_in_run,
+            ..acl::UserContext::new(id, meta.user_role.as_deref().unwrap_or("user"))
+        });
+        acl::admit_model(Some(&self.db), user.as_ref(), model).map_err(|error| match error {
+            CoreError::NoRight { model_name } => DispatchError::Denied {
+                flow_id: model_name,
+            },
+            _ => DispatchError::RightsUnreadable,
+        })
     }
 
     async fn resolve_cached(

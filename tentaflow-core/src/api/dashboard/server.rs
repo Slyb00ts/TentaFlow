@@ -397,13 +397,13 @@ impl DashboardServer {
                     let pa = pa_clone.clone();
                     let msr = msr_clone.clone();
                     let ra = remote_addr_str.clone();
-                    async move {
+                    crate::audit::client::with_ip(
+                        crate::audit::client::host_of(&ra),
                         handle_request(
                             req, db, metrics, cipher, sc, sm, router, mps, qm, lni, msec, pc, am,
                             lic, mrh, pa, ra, msr,
-                        )
-                        .await
-                    }
+                        ),
+                    )
                 });
 
                 if let Err(e) = http1::Builder::new()
@@ -1110,10 +1110,7 @@ pub async fn handle_request(
     // not honour `X-Forwarded-For` here: F1b core is meant to terminate the
     // TLS connection itself, and a reverse-proxy deployment must explicitly
     // opt in to XFF (not implemented in F1b - documented in the audit notes).
-    let client_ip: String = remote_addr
-        .rsplit_once(':')
-        .map(|(host, _)| host.trim_matches(|c| c == '[' || c == ']').to_string())
-        .unwrap_or_else(|| remote_addr.clone());
+    let client_ip: String = crate::audit::client::host_of(&remote_addr);
     let user_agent: Option<String> = req
         .headers()
         .get(hyper::header::USER_AGENT)
@@ -1374,6 +1371,14 @@ pub async fn handle_request(
                 })
                 .unwrap_or_default();
             warn!("SSO callback blad: {} - {}", error, error_desc);
+            crate::audit::access::sso_refused(
+                &db,
+                &crate::auth::sso::SsoRefusal {
+                    reason: "provider_refused",
+                    provider: String::new(),
+                    account: None,
+                },
+            );
             return Ok(json_error_cors(
                 400,
                 &format!("Błąd SSO: {} - {}", error, error_desc),
@@ -1396,6 +1401,7 @@ pub async fn handle_request(
             }
             Err(e) => {
                 warn!("Blad SSO callback: {}", e);
+                crate::audit::access::sso_refused(&db, &crate::auth::sso::SsoRefusal::of(&e));
                 return Ok(json_error_cors(
                     500,
                     "Wewnętrzny błąd serwera",
@@ -3132,16 +3138,10 @@ fn extract_ws_user_session(
     if !account.is_active {
         return None;
     }
-    // is_admin wymusza "admin"; poza tym honorujemy kolumnę `role`
-    // (np. "power_user" przypisany w UI), z fallbackiem do "user".
     let role = if claims.password_change_only || account.must_change_password {
         "password_change_required".to_string()
-    } else if account.is_admin || account.role == "admin" {
-        "admin".to_string()
-    } else if account.role == "power_user" {
-        "power_user".to_string()
     } else {
-        "user".to_string()
+        account.session_role().to_string()
     };
 
     Some((claims.user_id, Some(role), claims.jti))

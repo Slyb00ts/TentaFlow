@@ -763,6 +763,9 @@ pub struct AuthMeResponse {
     pub must_change_password: bool,
     pub org_id: Option<String>,
     pub org_permissions: Vec<String>,
+    /// The key of the ready role (`UserInfo::ready_role`), to name the person by.
+    #[serde(default)]
+    pub ready_role: Option<String>,
 }
 
 // =============================================================================
@@ -1374,6 +1377,20 @@ pub struct AuditLogFilters {
     pub from_date: Option<String>,
     pub to_date: Option<String>,
     pub search: Option<String>,
+    /// `info`, `warn` or `err`.
+    #[serde(default)]
+    pub severity: Option<String>,
+    /// Part of a name, or an id: entries by this person and about them.
+    #[serde(default)]
+    pub person: Option<String>,
+    /// `logins`, `refusals`, `changes` (of accounts, keys and rights), `rights`
+    /// (the last two together) or `main` (all but what modules do inside).
+    #[serde(default)]
+    pub kind: Option<String>,
+    /// `user:<id>` or `group:<id>`: the changes of its rights and what it was
+    /// refused.
+    #[serde(default)]
+    pub subject: Option<String>,
 }
 
 /// Single audit log row as returned to the Admin screen.
@@ -1400,6 +1417,9 @@ pub struct AuditLogEntry {
     /// `correlation_id` it is not part of `AuditRowHashInput`.
     #[serde(default)]
     pub severity: Option<String>,
+    /// The login `user_id` has now, `None` once the account is gone.
+    #[serde(default)]
+    pub user_name: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
@@ -8118,6 +8138,10 @@ pub struct UserInfo {
     /// starego payloadu.
     pub role: String,
     pub group_ids: Vec<String>,
+    /// `administrator` | `analyst` | `researcher` | `biobank_operator` |
+    /// `auditor`; `None` for an account nobody picked a role for.
+    #[serde(default)]
+    pub ready_role: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
@@ -8333,6 +8357,59 @@ pub struct OrganizationErasureOnNode {
     pub databases: Vec<OrganizationDatabase>,
 }
 
+/// Everything a person or a group has rights to.
+#[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+pub struct SubjectRights {
+    /// An administrator of the server needs no entry, so nothing is listed.
+    pub administrator: bool,
+    /// False for an account that is switched off: it may do nothing.
+    pub active: bool,
+    pub things: Vec<SubjectThing>,
+}
+
+/// One module, model, alias, flow or topic.
+#[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+pub struct SubjectThing {
+    /// `module`, `model`, `alias`, `flow` or `topic`.
+    pub kind: String,
+    /// What an entry names it by; `*` for every thing of the kind, also those
+    /// that come later.
+    pub id: String,
+    pub name: String,
+    /// The TentaBus a topic is in, by its id and its name.
+    pub instance: String,
+    pub place: String,
+    pub rights: Vec<SubjectRight>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+pub struct SubjectRight {
+    /// The permission of a module, `read`, `write` or `admin` of a topic, `*`
+    /// for a thing with one right.
+    pub right: String,
+    /// What the module calls its permission.
+    pub name: String,
+    pub allowed: bool,
+    /// What decides: `own` (an entry of this person or group), `group` (of
+    /// `groups`), `default` (of the module), `module` (the person has or lacks
+    /// the right `needs` of the TentaBus), `target` (an alias leads to `needs`)
+    /// or `none` (no entry, which means no).
+    pub from: String,
+    pub groups: Vec<RightHolder>,
+    /// The entry that decides is the one for every thing of the kind.
+    pub every: bool,
+    /// The entry of this person or group about this very thing: `allow`,
+    /// `deny` or empty.
+    pub own: String,
+    pub needs: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+pub struct RightHolder {
+    pub id: String,
+    pub name: String,
+}
+
 /// Inner-enum pack dla calego Identity & Access Management -
 /// users + groups + resource permissions. Jeden slot w MessageBody (IamBody).
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
@@ -8353,6 +8430,8 @@ pub enum IamPayload {
         password: String,
         display_name: String,
         email: String,
+        /// The key of a ready role (`UserInfo::ready_role`); empty for an account
+        /// without one, which may do nothing until it is given a right.
         role: String,
         group_ids: Vec<String>,
     },
@@ -8364,6 +8443,8 @@ pub enum IamPayload {
         display_name: String,
         email: String,
         is_active: bool,
+        /// The key of the ready role to give instead of the one there is; empty
+        /// leaves the role as it is.
         role: String,
     },
     ReqDeleteUser {
@@ -8432,6 +8513,15 @@ pub enum IamPayload {
     },
     ResListPermissions {
         entries: Vec<PermissionEntry>,
+    },
+    /// What a person may do, or what the entries of a group say, and which entry
+    /// decides. subject_type: 'user' | 'group'
+    ReqSubjectRights {
+        subject_type: String,
+        subject_id: String,
+    },
+    ResSubjectRights {
+        rights: SubjectRights,
     },
 
     // Generic OK dla mutacji (delete/update/set) bez specyficznego response.
@@ -8506,6 +8596,8 @@ pub enum IamPayload {
         org_id: String,
         user_id: String,
     },
+    /// The signed-in person ends their session.
+    ReqLogout,
 }
 
 /// Jeden fragment pliku wgrywanego z panelu UI addona do JEGO document store.

@@ -299,6 +299,7 @@ const READ_ONLY_VARIANTS: &[&str] = &[
     "RoleCatalogGetRequest",
     "RoleCatalogListRequest",
     "RulesListRequest",
+    "S3AccessLogRequest",
     "S3AclListRequest",
     "S3BucketAccessGetRequest",
     "S3BucketConfigGetRequest",

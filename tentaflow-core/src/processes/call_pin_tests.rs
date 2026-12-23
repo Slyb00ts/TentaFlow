@@ -189,7 +189,8 @@ fn archived_or_revoked_target_denies_current_call_admission_without_writing_a_ve
     assert!(crate::services::org::repo::remove_membership(
         &fixture.db,
         &fixture.owner.org_id,
-        &fixture.owner.user_id
+        &fixture.owner.user_id,
+        None,
     )
     .unwrap());
     assert!(

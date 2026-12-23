@@ -78,9 +78,9 @@ test.beforeAll(async ({ browser }, testInfo) => {
       const created = await ApiBinary.action('iamCreateUserRequest', { username, password, displayName: username, email: '', role, groupIds: [] });
       return created.userId;
     };
-    const monitorId = await account('b4monitor', 'Monitor-pass-w0rd-1', 'admin');
-    const workerId = await account('b4worker', 'Worker-pass-w0rd-1', 'user');
-    await account('b4stranger', 'Stranger-pass-w0rd-1', 'user');
+    const monitorId = await account('b4monitor', 'Monitor-pass-w0rd-1', 'administrator');
+    const workerId = await account('b4worker', 'Worker-pass-w0rd-1', '');
+    await account('b4stranger', 'Stranger-pass-w0rd-1', '');
 
     const single = await create('B4 overlay user task', finish(build([user('Review', 'Review order')])));
 
