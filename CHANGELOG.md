@@ -463,6 +463,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   Klucz API potrzebuje prawa do przepływu; bez niego dostaje to samo co dla adresu,
   którego nie ma. Usługa podaje własny opis OpenAPI.
   Opis: `docs/PRZEPLYW_JAKO_USLUGA_REST.md`.
+- Przepływ można uruchomić krok po kroku. W oknie „Uruchom” zaznacza się „Krok po
+  kroku”, a przepływ staje przed każdym blokiem i pokazuje, co blok dostanie i co
+  naprawdę zrobi: wyśle wiadomość, utworzy plik, wywoła usługę. Po wykonaniu widać
+  też, co oddał. Próbą steruje tylko osoba, która ją zaczęła. Zamknięcie karty,
+  wyjście z edytora albo pół godziny bez kolejnego kroku kończy próbę, a dalsze
+  bloki się nie wykonują.
 - „Scheduler” uruchamia także przepływy, nie tylko akcje dodatków: codziennie,
   w wybrane dni tygodnia, w dniu miesiąca, co ile minut albo raz. Przed zapisem
   pokazuje najbliższe terminy. Dzień 29., 30. albo 31. w krótszym miesiącu oznacza

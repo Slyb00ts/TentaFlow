@@ -1,0 +1,17 @@
+/* ===== File: css/flow-trial.css - running a flow one block at a time: its blocks on the diagram, its panel ===== */
+
+/* The left edge of a block has the colour of its family, and that may be red. Over a run red means a failure
+   only, so a block the run has not been at is grey all round. */
+.fb-runtime .fb-block:not(.fb-node--token-active, .fb-node--token-waiting, .fb-node--token-incident, .fb-node--visited) { border-color: var(--tf-border-hover); }
+.fb-block[class*="fb-node--token-"] { border-color: var(--fb-token); box-shadow: 0 0 0 3px var(--fb-token), 0 0 22px color-mix(in srgb, var(--fb-token) 45%, transparent); }
+
+.fb-course li > .ft-step { display: flex; flex: 1; min-width: 0; }
+.ft-step > .tf-btn { width: 100%; min-height: 0; padding: 6px 8px 6px 0; justify-content: flex-start; font-weight: 400; text-align: left; white-space: normal; }
+.ft-step > .tf-btn > span { flex: 1; min-width: 0; display: flex; align-items: center; gap: 9px; }
+.ft-step[aria-pressed="true"] > .tf-btn { background: var(--tf-bg-3); }
+.fb-course li:has(> .ft-step) { padding: 0; }
+.ft-step .tf-btn > span > .icon { flex-shrink: 0; width: 13px; height: 13px; color: var(--tf-text-3); }
+
+[data-role="trial-step"] :is([data-side], [data-side] textarea) { max-height: 38vh; }
+.fb-trial-end.is-danger > .icon { color: var(--tf-danger); }
+.fb-trial-end.is-warning > .icon { color: var(--warning); }
