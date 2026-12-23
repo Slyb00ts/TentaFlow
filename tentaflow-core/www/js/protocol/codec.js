@@ -3829,17 +3829,12 @@ export const encode = {
   /**
    * MessageBody::AuditLogListRequest - Admin. Lista logow audytowych z
    * filtrami + paginacja. Wszystkie pola filter sa optional.
-   * payload: { userId?, addonId?, action?, fromDate?, toDate?, search?, offset?, limit? }
+   * payload: { person?, kind?, severity?, userId?, addonId?, action?, fromDate?, toDate?, search?, offset?, limit? }
    */
   auditLogListRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const body = requests.encodeAuditLogListRequest(
-      payload.userId == null ? null : String(payload.userId),
-      payload.addonId ?? null,
-      payload.action ?? null,
-      payload.fromDate ?? null,
-      payload.toDate ?? null,
-      payload.search ?? null,
+      payload,
       Number(payload.offset ?? 0),
       Number(payload.limit ?? 100) >>> 0,
     );
@@ -6681,18 +6676,11 @@ export const encode = {
 
   /**
    * MessageBody::AuditLogExportRequest - Admin. Eksport CSV z filtrami
-   * (max 100_000 wierszy). payload: { userId?, addonId?, action?, fromDate?, toDate?, search? }
+   * (max 100_000 wierszy). payload: { person?, kind?, severity?, userId?, addonId?, action?, fromDate?, toDate?, search? }
    */
   auditLogExportRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
-    const body = requests.encodeAuditLogExportRequest(
-      payload.userId == null ? null : String(payload.userId),
-      payload.addonId ?? null,
-      payload.action ?? null,
-      payload.fromDate ?? null,
-      payload.toDate ?? null,
-      payload.search ?? null,
-    );
+    const body = requests.encodeAuditLogExportRequest(payload);
     return _wasm.encodeEnvelopeDirect(
       BigInt(correlationId),
       BigInt(sequence),
@@ -7402,6 +7390,12 @@ export const encode = {
   iamSetOrganizationMemberRequest(correlationId, p, sequence = 1) {
     assertReady();
     const body = requests.encodeIamSetOrganizationMemberRequest(String(p.orgId), String(p.userId), String(p.role));
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+  /** MessageBody::IamBody(ReqLogout) - the signed-in person ends their session. */
+  iamLogoutRequest(correlationId, _p, sequence = 1) {
+    assertReady();
+    const body = requests.encodeIamLogoutRequest();
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
   /** MessageBody::IamBody(ReqRemoveOrganizationMember). */

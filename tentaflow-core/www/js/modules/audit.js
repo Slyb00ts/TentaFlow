@@ -1,7 +1,8 @@
 // =============================================================================
 // Plik: modules/audit.js
-// Opis: Ekran dziennika audytu (admin). Lista wpisow z filtrami (severity/
-//       akcja/user/data/search), paginacja, eksport CSV, cleanup starych.
+// Opis: Ekran dziennika audytu (admin). Lista wpisow z filtrami (rodzaj,
+//       osoba, waznosc, data, search - wszystkie liczy serwer), paginacja,
+//       eksport CSV, cleanup starych. Slowa wpisu: audit/words.js.
 //       Komunikacja wylacznie przez binary protocol (AuditLog*Request).
 //       Live update laczy server-push AuditEvent (prepend nowych zdarzen)
 //       z polling co 10s (fallback dla sync z baza po odlaczeniu WS).
@@ -16,6 +17,7 @@ import { I18n } from '/js/i18n.js';
 import { TfWindow } from '/js/components/tf-window.js';
 import { Router } from '/js/router.js';
 import { createRefresher } from '/js/lib/refresh.js';
+import { changeOf, detailsOf, reasonOf, whatAbout, whatHappened, whoDidIt } from '/js/modules/audit/words.js';
 import '/js/components/tf-button.js';
 
 // Stale modulu
@@ -26,14 +28,8 @@ const REFRESH_MS = 10_000;
 let entries = [];
 let totalCount = 0;
 let offset = 0;
-let filters = {
-  severity: '',
-  action: '',
-  userId: '',
-  search: '',
-  fromDate: '',
-  toDate: '',
-};
+const NO_FILTERS = { kind: '', severity: '', person: '', search: '', fromDate: '', toDate: '' };
+let filters = { ...NO_FILTERS };
 let refresher = null;
 let unsubscribePush = null;
 
@@ -64,15 +60,19 @@ const AuditScreen = {
       <div class="card" style="padding: 14px; margin-bottom: 14px;">
         <div class="audit-filters">
           <tf-searchbox id="audit-f-search" placeholder="${escapeAttr(I18n.t('audit.filter_search'))}" debounce="300"></tf-searchbox>
-          <tf-select id="audit-f-severity" value="">
-            <option value="">${escapeHtml(I18n.t('audit.severity'))}</option>
-            <option value="info">info</option>
-            <option value="ok">ok</option>
-            <option value="warn">warn</option>
-            <option value="err">err</option>
+          <tf-select id="audit-f-kind" value="">
+            <option value="">${escapeHtml(I18n.t('audit.kind_all'))}</option>
+            <option value="logins">${escapeHtml(I18n.t('audit.kind_logins'))}</option>
+            <option value="refusals">${escapeHtml(I18n.t('audit.kind_refusals'))}</option>
+            <option value="changes">${escapeHtml(I18n.t('audit.kind_changes'))}</option>
           </tf-select>
-          <tf-input id="audit-f-action" placeholder="${escapeAttr(I18n.t('audit.filter_action'))}"></tf-input>
-          <tf-input id="audit-f-user" type="number" placeholder="${escapeAttr(I18n.t('audit.filter_user'))}"></tf-input>
+          <tf-input id="audit-f-person" placeholder="${escapeAttr(I18n.t('audit.filter_person'))}"></tf-input>
+          <tf-select id="audit-f-severity" value="">
+            <option value="">${escapeHtml(I18n.t('audit.severity_all'))}</option>
+            <option value="info">${escapeHtml(I18n.t('audit.sev_info'))}</option>
+            <option value="warn">${escapeHtml(I18n.t('audit.sev_warn'))}</option>
+            <option value="err">${escapeHtml(I18n.t('audit.sev_err'))}</option>
+          </tf-select>
           <tf-input id="audit-f-from" type="datetime-local" placeholder="${escapeAttr(I18n.t('audit.filter_from'))}"></tf-input>
           <tf-input id="audit-f-to" type="datetime-local" placeholder="${escapeAttr(I18n.t('audit.filter_to'))}"></tf-input>
           <tf-button variant="ghost" id="audit-f-clear">${escapeHtml(I18n.t('audit.clear_filters'))}</tf-button>
@@ -85,7 +85,7 @@ const AuditScreen = {
           <span>${escapeHtml(I18n.t('audit.severity'))}</span>
           <span>${escapeHtml(I18n.t('audit.event'))}</span>
           <span>${escapeHtml(I18n.t('audit.actor'))}</span>
-          <span>${escapeHtml(I18n.t('audit.details'))}</span>
+          <span>${escapeHtml(I18n.t('audit.ip'))}</span>
         </div>
         <div id="audit-body"></div>
       </div>
@@ -128,7 +128,7 @@ const AuditScreen = {
     entries = [];
     totalCount = 0;
     offset = 0;
-    filters = { severity: '', action: '', userId: '', search: '', fromDate: '', toDate: '' };
+    filters = { ...NO_FILTERS };
   },
 };
 
@@ -143,12 +143,12 @@ function attachFilterHandlers() {
     filters.severity = e.detail?.value ?? '';
     apply();
   });
-  byId('audit-f-action')?.addEventListener('change', (e) => {
-    filters.action = e.detail?.value ?? '';
+  byId('audit-f-kind')?.addEventListener('change', (e) => {
+    filters.kind = e.detail?.value ?? '';
     apply();
   });
-  byId('audit-f-user')?.addEventListener('change', (e) => {
-    filters.userId = e.detail?.value ?? '';
+  byId('audit-f-person')?.addEventListener('change', (e) => {
+    filters.person = String(e.detail?.value ?? '').trim();
     apply();
   });
   byId('audit-f-from')?.addEventListener('change', (e) => {
@@ -160,8 +160,8 @@ function attachFilterHandlers() {
     apply();
   });
   byId('audit-f-clear')?.addEventListener('click', () => {
-    filters = { severity: '', action: '', userId: '', search: '', fromDate: '', toDate: '' };
-    for (const id of ['audit-f-search', 'audit-f-severity', 'audit-f-action', 'audit-f-user', 'audit-f-from', 'audit-f-to']) {
+    filters = { ...NO_FILTERS };
+    for (const id of ['audit-f-search', 'audit-f-severity', 'audit-f-kind', 'audit-f-person', 'audit-f-from', 'audit-f-to']) {
       const el = byId(id);
       if (el) el.setAttribute('value', '');
     }
@@ -170,32 +170,27 @@ function attachFilterHandlers() {
 }
 
 function filtersAreEmpty() {
-  return !filters.severity && !filters.action && !filters.userId && !filters.search && !filters.fromDate && !filters.toDate;
+  return Object.values(filters).every((value) => !value);
 }
 
 // Buduje payload dla binary requesta. Wartosci puste = null po stronie protokolu.
 function buildFilterPayload() {
-  const f = {
-    userId: filters.userId !== '' ? String(filters.userId) || null : null,
-    addonId: null,
-    action: filters.action || null,
+  return {
+    kind: filters.kind || null,
+    severity: filters.severity || null,
+    person: filters.person || null,
     fromDate: filters.fromDate ? new Date(filters.fromDate).toISOString() : null,
     toDate: filters.toDate ? new Date(filters.toDate).toISOString() : null,
     search: filters.search || null,
   };
-  return f;
 }
 
 async function loadEntries() {
   try {
     const payload = { ...buildFilterPayload(), offset, limit: PAGE_SIZE };
     const resp = await ApiBinary.one('auditLogListRequest', payload);
-    let rows = resp.entries || [];
-    if (filters.severity) {
-      rows = rows.filter(e => severityOf(e) === filters.severity);
-    }
-    entries = rows;
-    totalCount = Number(resp.totalCount ?? rows.length);
+    entries = resp.entries || [];
+    totalCount = Number(resp.totalCount ?? entries.length);
     renderBody();
     renderPagination();
     updateSubtitle();
@@ -255,16 +250,14 @@ function renderBody() {
   }
   host.innerHTML = entries.map((e, idx) => {
     const sev = severityOf(e);
-    const event = buildEventText(e);
-    const actor = buildActorText(e);
-    const details = buildDetailsText(e);
+    const about = whatAbout(e);
     return `
       <div class="audit-row" data-idx="${idx}" style="cursor: pointer;">
         <span class="ts">${escapeHtml(formatTimestamp(e.timestamp))}</span>
         <span class="audit-sev ${sev}">${escapeHtml(I18n.t('audit.sev_' + sev))}</span>
-        <span>${escapeHtml(event)}</span>
-        <span>${escapeHtml(actor)}</span>
-        <span style="color: var(--text-3);">${escapeHtml(details)}</span>
+        <span><strong>${escapeHtml(whatHappened(e))}</strong>${about ? `<br><span class="audit-about">${escapeHtml(about)}</span>` : ''}</span>
+        <span>${escapeHtml(whoDidIt(e))}</span>
+        <span class="ts">${escapeHtml(e.ipAddress ?? '-')}</span>
       </div>`;
   }).join('');
 
@@ -276,34 +269,11 @@ function renderBody() {
   });
 }
 
-function buildEventText(e) {
-  const parts = [e.action];
-  if (e.resource) parts.push(e.resource);
-  return parts.filter(Boolean).join(' · ');
-}
-
-function buildActorText(e) {
-  if (e.userId != null) return `user #${e.userId}`;
-  if (e.addonId) return `addon ${e.addonId}`;
-  if (e.nodeId) return `node ${String(e.nodeId).slice(0, 12)}`;
-  return 'system';
-}
-
-function buildDetailsText(e) {
-  const bits = [];
-  if (e.ipAddress) bits.push(`IP: ${e.ipAddress}`);
-  if (e.details) {
-    const compact = String(e.details).replace(/\s+/g, ' ').trim();
-    bits.push(compact.length > 80 ? compact.slice(0, 77) + '…' : compact);
-  }
-  return bits.join(' · ') || '-';
-}
-
 function formatTimestamp(ts) {
   if (!ts) return '-';
   const d = new Date(ts.includes('T') ? ts : ts.replace(' ', 'T') + 'Z');
   if (Number.isNaN(d.getTime())) return ts;
-  return d.toLocaleString('pl-PL', {
+  return d.toLocaleString(I18n.getLanguage(), {
     year: 'numeric', month: '2-digit', day: '2-digit',
     hour: '2-digit', minute: '2-digit', second: '2-digit',
   });
@@ -339,25 +309,34 @@ function renderPagination() {
 
 function updateSubtitle() {
   const sub = byId('audit-sub');
-  if (sub) sub.textContent = I18n.t('audit.subtitle', { total: totalCount });
+  if (sub) sub.textContent = I18n.t('audit.subtitle', { count: totalCount });
 }
 
 function openEntryDetail(entry) {
-  const prettyDetails = entry.details ? tryPrettyJson(entry.details) : '-';
   // Written by events/audit_outbox.rs for flow-run rows only; an entry from
   // another writer has none and the row says so rather than inventing a link.
   const correlationId = entry.correlationId ?? null;
+  const details = detailsOf(entry);
+  const change = changeOf(details);
   const rows = [
-    ['id', entry.id],
     [I18n.t('audit.timestamp'), formatTimestamp(entry.timestamp)],
+    [I18n.t('audit.event'), whatHappened(entry)],
+    [I18n.t('audit.reason_label'), reasonOf(details)],
+    [I18n.t('audit.change_from'), change?.from],
+    [I18n.t('audit.change_to'), change?.to],
+    [I18n.t('audit.repeats'), details.first_at && I18n.t('audit.repeats_between', {
+      count: details.count, from: formatTimestamp(details.first_at), to: formatTimestamp(details.last_at),
+    })],
+    [I18n.t('audit.actor'), whoDidIt(entry)],
+    [I18n.t('audit.with_key'), details.by],
+    [I18n.t('audit.ip'), entry.ipAddress],
+    [I18n.t('audit.addon'), entry.addonId],
     [I18n.t('audit.action'), entry.action],
-    [I18n.t('audit.user'), entry.userId ?? '-'],
-    [I18n.t('audit.addon'), entry.addonId ?? '-'],
-    [I18n.t('audit.resource'), entry.resource ?? '-'],
-    [I18n.t('audit.ip'), entry.ipAddress ?? '-'],
-    [I18n.t('audit.node'), entry.nodeId ?? '-'],
-    [I18n.t('audit.correlation'), correlationId ?? '-'],
-  ];
+    [I18n.t('audit.resource'), entry.resource],
+    [I18n.t('audit.user'), entry.userId],
+    [I18n.t('audit.node'), entry.nodeId],
+    [I18n.t('audit.correlation'), correlationId],
+  ].filter(([, value]) => value != null && value !== '');
   const html = `
     <div style="display: grid; grid-template-columns: 140px 1fr; gap: 8px 16px; font-size: 13px;">
       ${rows.map(([k, v]) => `
@@ -370,10 +349,10 @@ function openEntryDetail(entry) {
         ${escapeHtml(I18n.t('audit.open_events'))}
       </tf-button>
     </div>` : ''}
-    <div style="margin-top: 14px;">
+    ${entry.details ? `<div style="margin-top: 14px;">
       <div style="color: var(--text-3); font-size: 12px; margin-bottom: 6px;">${escapeHtml(I18n.t('audit.details'))}</div>
-      <pre style="background: var(--bg-2); padding: 10px; border-radius: 6px; overflow: auto; max-height: 320px; font-size: 12px; white-space: pre-wrap; word-break: break-all;">${escapeHtml(prettyDetails)}</pre>
-    </div>
+      <pre style="background: var(--bg-2); padding: 10px; border-radius: 6px; overflow: auto; max-height: 320px; font-size: 12px; white-space: pre-wrap; word-break: break-all;">${escapeHtml(tryPrettyJson(entry.details))}</pre>
+    </div>` : ''}
   `;
   // TfWindow.open takes `body` and accepts a Node; building the node here is
   // what lets the deep link be a real tf-button. The value column escapes every

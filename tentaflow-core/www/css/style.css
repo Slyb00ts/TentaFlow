@@ -1868,20 +1868,22 @@ input, textarea, select {
 
 /* Audit log styling */
 .audit-filters {
-  display: grid; grid-template-columns: 2fr 1fr 1fr 1fr 1fr 1fr auto;
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
   gap: 10px; align-items: center;
 }
+.audit-filters > tf-searchbox { grid-column: span 2; }
+.audit-filters > tf-button { justify-self: start; }
 @media (max-width: 720px) {
   .audit-filters { grid-template-columns: 1fr 1fr; }
-  .audit-filters > tf-searchbox { grid-column: 1 / -1; }
 }
 .audit-row {
-  display: grid; grid-template-columns: 140px 80px 1fr 140px 80px;
+  display: grid; grid-template-columns: 140px 96px minmax(0, 1fr) 160px 130px;
   gap: 12px; padding: 10px 14px; font-size: 12px; align-items: center;
   border-bottom: 1px solid var(--border);
 }
 .audit-row:last-child { border-bottom: none; }
 .audit-row:hover { background: var(--bg-card-hover); }
+.audit-row .audit-about { color: var(--text-3); overflow-wrap: anywhere; }
 .audit-row .ts { color: var(--text-3); font-family: 'SF Mono', monospace; font-size: 11px; }
 
 /* Mobile: sztywna siatka 5 kolumn (~440px) nie mieści się - reflow na kartę.

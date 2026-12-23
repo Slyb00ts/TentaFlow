@@ -222,6 +222,7 @@ const USER_NAV = [
 // Refusals that speak about the account itself. Any other failure says nothing about the session.
 const SESSION_REFUSED = new Set(['AuthRequired', 'PolicyDenied', 'NotFound']);
 const RESUME_RETRY_MS = 2000;
+const LOGOUT_NOTICE_MS = 2000;
 
 // Another tab signed out or signed somebody else in.
 ApiBinary.onLifecycle((ev) => {
@@ -395,6 +396,9 @@ async function renderApp() {
   async function logout() {
     const { confirmLogout } = await import('/js/lib/collab/logout-guard.js');
     if (!(await confirmLogout())) return;
+    // The server notes the logout in the audit log. A server that does not
+    // answer keeps nobody signed in here.
+    await ApiBinary.action('iamLogoutRequest', {}, { timeoutMs: LOGOUT_NOTICE_MS }).catch(() => {});
     ApiBinary.clearSession();
     startOver();
   }

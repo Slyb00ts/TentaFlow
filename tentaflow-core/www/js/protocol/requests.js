@@ -50,6 +50,18 @@ const csvList = (text) => text.split(',').map((item) => item.trim()).filter((ite
 /** Pairs travel as `[key, value]` arrays; a missing list is empty. */
 const pairs = (list) => (list == null ? [] : list);
 
+const auditFilters = (f) => ({
+  user_id: f.userId ?? null,
+  addon_id: f.addonId ?? null,
+  action: f.action ?? null,
+  from_date: f.fromDate ?? null,
+  to_date: f.toDate ?? null,
+  search: f.search ?? null,
+  severity: f.severity ?? null,
+  person: f.person ?? null,
+  kind: f.kind ?? null,
+});
+
 const SYNC_RESOLUTIONS = { keep_local: 'KeepLocal', ignore: 'Ignore', accept_remote: 'AcceptRemote' };
 
 /** The scope object of a profiling session in the wire's own enum form. */
@@ -395,7 +407,7 @@ export const requests = {
   encodeAgentRunStartRequest: (agentId, prompt) => encode('AgentsBody', 'RunStartRequest', { agent_id: agentId, prompt }),
   encodeAgentBuilderAssistRequest: (messagesJson) => encode('AgentsBody', 'BuilderAssistRequest', { messages_json: messagesJson }),
   encodeSyncStorageReportRequest: () => encode('SyncStorageBody', 'ReportRequest', {}),
-  encodeAuditLogExportRequest: (userId, addonId, action, fromDate, toDate, search) => encode('', 'AuditLogExportRequestBody', { filters: { user_id: userId, addon_id: addonId, action, from_date: fromDate, to_date: toDate, search } }),
+  encodeAuditLogExportRequest: (filters) => encode('', 'AuditLogExportRequestBody', { filters: auditFilters(filters) }),
   encodeAuditLogCleanupRequest: (keepDays) => encode('', 'AuditLogCleanupRequestBody', { keep_days: keepDays }),
   encodeSubscribeResumeRequest: (resumeToken) => encodeBlobs('', 'SubscribeResumeRequest', { resume_token: { $bytes: 0 } }, [resumeToken]),
   encodeModelDetailRequest: (modelId) => encode('', 'ModelDetailRequest', { model_id: modelId }),
@@ -511,6 +523,7 @@ export const requests = {
   encodeIamDeleteGroupRequest: (groupId) => encode('IamBody', 'ReqDeleteGroup', { group_id: groupId }),
   encodeIamGroupMembersRequest: (groupId) => encode('IamBody', 'ReqGroupMembers', { group_id: groupId }),
   encodeIamSetPermissionRequest: (resourceType, resourceId, subjectType, subjectId, accessLevel) => encode('IamBody', 'ReqSetPermission', { resource_type: resourceType, resource_id: resourceId, subject_type: subjectType, subject_id: subjectId, access_level: accessLevel }),
+  encodeIamLogoutRequest: () => encode('IamBody', 'ReqLogout', {}),
   encodeIamClearPermissionRequest: (resourceType, resourceId, subjectType, subjectId) => encode('IamBody', 'ReqClearPermission', { resource_type: resourceType, resource_id: resourceId, subject_type: subjectType, subject_id: subjectId }),
   encodeIamListPermsForResourceRequest: (resourceType, resourceId) => encode('IamBody', 'ReqListPermsForResource', { resource_type: resourceType, resource_id: resourceId }),
   encodeIamListPermsForSubjectRequest: (subjectType, subjectId) => encode('IamBody', 'ReqListPermsForSubject', { subject_type: subjectType, subject_id: subjectId }),
@@ -1156,8 +1169,8 @@ export const requests = {
   encodeAddonInstanceInstallStepRequest: (addonId, stepId, values) => encode('AddonInstanceBody', 'ReqInstallStep', {
     addon_id: addonId, step_id: stepId, values: pairs(values),
   }),
-  encodeAuditLogListRequest: (userId, addonId, action, fromDate, toDate, search, offset, limit) => encode('', 'AuditLogListRequestBody', {
-    filters: { user_id: userId, addon_id: addonId, action, from_date: fromDate, to_date: toDate, search },
+  encodeAuditLogListRequest: (filters, offset, limit) => encode('', 'AuditLogListRequestBody', {
+    filters: auditFilters(filters),
     offset: Math.trunc(Math.max(0, offset)),
     limit: Math.min(limit, 1000),
   }),
