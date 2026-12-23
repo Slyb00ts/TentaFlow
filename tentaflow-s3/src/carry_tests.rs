@@ -16,7 +16,7 @@ use crate::store::meta::{ConfigChange, ObjectMeta};
 use crate::store::quota::QuotaLimits;
 use crate::store::security::BucketEncryption;
 use crate::store::sse::CustomerKey;
-use crate::store::tests::{body, files_under, put};
+use crate::store::tests::{body, files_under, put, raw_db};
 
 fn sha(data: &[u8]) -> String {
     hex::encode(Sha256::digest(data))
@@ -40,6 +40,23 @@ struct Node {
     e: Arc<Engine>,
     service: S3Service,
     dir: tempfile::TempDir,
+}
+
+/// The same with a platform whose audit log is read.
+fn told() -> (Node, Arc<StaticPlatform>) {
+    let mut platform = None;
+    let node = Node::new(|dir| {
+        let p = Arc::new(keys(dir));
+        platform = Some(p.clone());
+        p
+    });
+    (node, platform.unwrap())
+}
+
+/// What the audit log says of files that went.
+fn went(p: &StaticPlatform) -> Vec<(String, serde_json::Value)> {
+    let of = |e: AuditEvent| (e.action == keeping::APPLIED).then_some((e.bucket, e.details));
+    p.audited().into_iter().filter_map(of).collect()
 }
 
 impl Node {
@@ -88,6 +105,71 @@ impl Node {
         self.set(bucket, Some(keep)).await.unwrap();
     }
 
+    /// Everything goes after 30 days, as somebody set ten days ago.
+    async fn set_long_ago(&self, bucket: &str, then: Then) -> Keeping {
+        let mut keep = Keeping::new(Term::parse("30").unwrap(), Vec::new(), then, &anna());
+        keep.since_ms -= 10 * DAY_MS;
+        self.set(bucket, Some(keep.clone())).await.unwrap();
+        keep
+    }
+
+    /// The files that may go now, as a pass sees them.
+    async fn due(&self, bucket: &str, keep: &Keeping) -> Vec<Due> {
+        let h = self.e.bucket(bucket).await.unwrap();
+        let k = keep.clone();
+        let page = h.db.read(move |c| keeping::due(c, &k, now_ms(), "")).await;
+        page.unwrap().files
+    }
+
+    /// A pass that broke off after it had proven the copies in "old".
+    async fn carried(&self, bucket: &str, keep: &Keeping) -> (Way, Vec<Leaving>) {
+        let way = Way::open(&self.e, &self.service, "k", "old").await;
+        let way = way.ok().unwrap();
+        let h = self.e.bucket(bucket).await.unwrap();
+        let mut ready = Vec::new();
+        for f in self.due(bucket, keep).await {
+            let copy = way.carry(&h, &f).await.ok();
+            let moving = Moving {
+                copy: copy.clone(),
+                problem: None,
+            };
+            h.db.moved(f.key.clone(), f.seq, moving).await.unwrap();
+            ready.push(leaving(f, copy));
+        }
+        (way, ready)
+    }
+
+    async fn db(&self, bucket: &str) -> rusqlite::Connection {
+        let id = self.e.head_bucket(bucket).await.unwrap().bucket_id;
+        raw_db(&self.e, &id)
+    }
+
+    /// Every version there is was written `days` ago.
+    async fn age(&self, bucket: &str, days: i64) {
+        let by = days * DAY_MS;
+        let sql = format!(
+            "UPDATE versions SET last_modified_ms = last_modified_ms - {by}; \
+             UPDATE current SET last_modified_ms = last_modified_ms - {by}"
+        );
+        self.db(bucket).await.execute_batch(&sql).unwrap();
+    }
+
+    async fn leave(&self, bucket: &str, keep: &Keeping, files: Vec<Leaving>) -> Option<Vec<Left>> {
+        let h = self.e.bucket(bucket).await.unwrap();
+        self.e.leave(&h, keep, files, now_ms()).await.unwrap()
+    }
+
+    async fn describe(&self, bucket: &str, key: &str, name: &str, value: &str) {
+        let set = vec![(name.to_string(), Some(value.to_string()))];
+        let done = self.e.describe_object(bucket, key, None, set, None, None);
+        done.await.unwrap();
+    }
+
+    async fn is_there(&self, bucket: &str, key: &str) -> bool {
+        let head = self.e.head_object(bucket, key, GetParams::default());
+        head.await.is_ok()
+    }
+
     async fn set(&self, bucket: &str, keep: Option<Keeping>) -> Result<BucketConfig> {
         let change = ConfigChange::Keeping(keep);
         self.e.change_config(bucket, change, None, None).await
@@ -96,7 +178,7 @@ impl Node {
     /// A pass `days` from now.
     async fn pass(&self, bucket: &str, days: i64) -> Option<Progress> {
         let then = now_ms() + days * DAY_MS;
-        archive_bucket(&self.e, &self.service, bucket, then)
+        super::pass(&self.e, &self.service, bucket, then)
             .await
             .unwrap()
     }
@@ -108,8 +190,11 @@ impl Node {
         assert_eq!(report.waiting > 0, report.problem.is_some(), "{report:?}");
         let why = report.problem.map(|p| p.why);
         let by = self.e.bucket_config(bucket).await.unwrap().keeping;
-        let by = by.unwrap().by;
-        let tried = try_archive(&self.e, &self.service, &by, bucket, &report.archive).await;
+        let by = by.unwrap();
+        let Then::Archive(archive) = by.then else {
+            panic!("the bucket has no archive");
+        };
+        let tried = try_archive(&self.e, &self.service, &by.by, bucket, &archive).await;
         let tried = tried.unwrap().map(|p| p.why);
         assert_eq!(tried, why.filter(|w| *w != Why::ArchiveFull));
         why
@@ -146,6 +231,14 @@ impl Node {
     }
 }
 
+fn leaving(f: Due, copy: Option<Copy>) -> Leaving {
+    Leaving {
+        key: f.key,
+        seq: f.seq,
+        copy,
+    }
+}
+
 fn described_as(data: &[u8], meta: &[(&str, &str)]) -> PutParams {
     let mut p = put(data);
     p.meta = ObjectMeta {
@@ -159,11 +252,11 @@ fn described_as(data: &[u8], meta: &[(&str, &str)]) -> PutParams {
     p
 }
 
-/// The files whose time is over get a copy that was compared with them, the
-/// others stay for the reason that is theirs, and no original goes away.
+/// The files whose time is over get a copy that was compared with them and go,
+/// the others stay for the reason that is theirs.
 #[tokio::test]
-async fn a_file_whose_time_is_over_gets_a_proven_copy_in_the_archive() {
-    let n = Node::new(|dir| Arc::new(keys(dir)));
+async fn a_file_whose_time_is_over_goes_to_the_archive() {
+    let (n, log) = told();
     n.e.create_bucket("scans", &anna(), true).await.unwrap();
     n.archive("old").await;
     let large: Vec<u8> = (0..700_000u32).map(|i| (i * 7 % 251) as u8).collect();
@@ -194,11 +287,12 @@ async fn a_file_whose_time_is_over_gets_a_proven_copy_in_the_archive() {
     n.keep("scans", "old").await;
     assert_eq!(n.pass("scans", 0).await, None, "sooner than a day after");
     let early = n.pass("scans", 29).await.unwrap();
-    assert_eq!((early.copied, early.waiting, early.staying), (0, 0, 0));
+    assert_eq!((early.gone, early.waiting, early.staying), (0, 0, 0));
     assert!(n.versions_of("old").await.is_empty());
 
+    let (original, _) = n.read("scans", "a/ręka 1+2.txt").await;
     let report = n.pass("scans", 31).await.unwrap();
-    assert_eq!((report.copied, report.waiting), (2, 0), "{report:?}");
+    assert_eq!((report.gone, report.waiting), (2, 0), "{report:?}");
     let staying = [("held", Why::Locked), ("sealed", Why::CustomerKey)];
     let staying = staying.map(|(k, why)| (k.to_string(), Problem::from(why)));
     assert_eq!(report.stay, staying);
@@ -208,14 +302,17 @@ async fn a_file_whose_time_is_over_gets_a_proven_copy_in_the_archive() {
         ["scans/empty", "scans/large"],
         "the file with 60 days of its own has another month"
     );
+    assert_eq!(
+        n.versions_of("scans").await,
+        ["a/ręka 1+2.txt", "forever", "held", "sealed"]
+    );
     let (copy, data) = n.read("old", "scans/large").await;
     assert!(data == large && copy.segments.is_some());
 
     let report = n.pass("scans", 61).await.unwrap();
-    assert_eq!((report.copied, report.staying), (3, 2), "{report:?}");
+    assert_eq!((report.gone, report.staying), (3, 2), "{report:?}");
     let (copy, data) = n.read("old", "scans/a/ręka 1+2.txt").await;
     assert_eq!(data, b"one");
-    let (original, _) = n.read("scans", "a/ręka 1+2.txt").await;
     assert_eq!(copy.tags, original.tags);
     assert_eq!(copy.meta.content_type, original.meta.content_type);
     let told = |name: &str| {
@@ -227,61 +324,340 @@ async fn a_file_whose_time_is_over_gets_a_proven_copy_in_the_archive() {
     assert_eq!(told(SOURCE_SHA256), Some(sha(b"one")));
     assert_eq!(told(KEEP_DAYS), None, "the archive has times of its own");
 
-    // Once is enough, and everything is where it was.
     let again = n.pass("scans", 62).await.unwrap();
-    assert_eq!((again.copied, again.waiting), (3, 0));
+    assert_eq!((again.gone, again.waiting), (3, 0));
     assert_eq!(n.versions_of("old").await.len(), 3);
-    assert_eq!(n.versions_of("scans").await.len(), 6);
     let said = n.e.keeping_progress("scans").await.unwrap().unwrap();
-    assert_eq!((said.copied, said.staying), (3, 2));
+    assert_eq!((said.gone, said.staying), (3, 2));
+    let said: Vec<_> = went(&log)
+        .into_iter()
+        .map(|(bucket, d)| (bucket, d["files"].clone(), d["bytes"].clone()))
+        .collect();
+    let of = |files: u64, bytes: u64| ("scans".to_string(), files.into(), bytes.into());
+    assert_eq!(said, [of(2, 700_000), of(1, 3)]);
+    let (_, last) = went(&log).pop().unwrap();
+    assert_eq!(
+        (&last["then"], &last["archive"]),
+        (&"archived".into(), &"old".into())
+    );
+    // Set anew, it counts anew.
+    n.keep("scans", "old").await;
+    assert_eq!(n.e.keeping_progress("scans").await.unwrap(), None);
 }
 
-/// A description changed after the copy was made reaches the archive before
-/// the copy counts again; a new file of the same name never takes the place
-/// of an earlier copy.
+/// A copy from a pass that broke off is no reason to delete anything: it is
+/// read once more, and described or written anew when it is not what it was.
 #[tokio::test]
-async fn what_changes_after_the_copy_reaches_the_archive_too() {
+async fn a_copy_made_earlier_is_proven_again() {
     let n = Node::new(|dir| Arc::new(keys(dir)));
     n.bucket("scans").await;
     n.archive("old").await;
-    n.write("scans", "a", b"first", put(b"first")).await;
-    n.keep("scans", "old").await;
-    n.pass("scans", 31).await;
-    let set = vec![("operator".to_string(), Some("Ewa".to_string()))];
-    n.e.describe_object("scans", "a", None, set, None, None)
+    for key in ["same", "described", "lost", "changed there"] {
+        n.write("scans", key, key.as_bytes(), put(key.as_bytes()))
+            .await;
+    }
+    n.age("scans", 40).await;
+    let to_old = Then::Archive("old".into());
+    let keep = n.set_long_ago("scans", to_old).await;
+    let forever = Keeping::new(Term::FOREVER, Vec::new(), Then::Remove, &anna());
+    n.set("old", Some(forever)).await.unwrap();
+    let (way, ready) = n.carried("scans", &keep).await;
+    assert_eq!(n.versions_of("scans").await.len(), 4);
+    let copies: Vec<Copy> = ready.into_iter().filter_map(|f| f.copy).collect();
+
+    n.describe("scans", "described", "operator", "Ewa").await;
+    n.describe("old", "scans/changed there", "operator", "Jan")
+        .await;
+    // How long the copy stays in the archive is the archive's own.
+    n.describe("old", "scans/same", KEEP_DAYS, "90").await;
+    let lost = Some(copies[2].version_id.clone());
+    n.e.delete_object("old", "scans/lost", lost, false, None)
         .await
         .unwrap();
-    let kept = || async {
-        let (rec, _) = n.read("scans", "a").await;
-        n.e.kept("scans", "a", &rec.version_id)
-            .await
-            .unwrap()
-            .unwrap()
+    let mut still = Vec::new();
+    for copy in &copies {
+        still.push(way.still_has(copy).await.ok().unwrap());
+    }
+    // In the order of the names: "changed there", "described", "lost", "same".
+    assert_eq!(still, [false, true, false, true]);
+
+    let report = n.pass("scans", 0).await.unwrap();
+    assert_eq!((report.gone, report.waiting, report.staying), (4, 0, 0));
+    assert!(n.versions_of("scans").await.is_empty());
+    let copy = n.read("old", "scans/described").await.0;
+    let ewa = ("operator".to_string(), "Ewa".to_string());
+    assert!(copy.meta.user_meta.contains(&ewa));
+    let copy = n.read("old", "scans/changed there").await.0;
+    assert!(copy.meta.user_meta.iter().all(|(n, _)| n != "operator"));
+    assert_eq!(n.read("old", "scans/lost").await.1, b"lost");
+    let same = n.versions_of("old").await;
+    assert_eq!(same.iter().filter(|k| *k == "scans/same").count(), 1);
+}
+
+/// The transaction that deletes sees what happened since the file was chosen.
+#[tokio::test]
+async fn what_changes_at_the_last_moment_keeps_the_file() {
+    let (n, log) = told();
+    n.e.create_bucket("scans", &anna(), true).await.unwrap();
+    let keys = ["described", "gone", "held", "kept", "new", "retimed"];
+    for key in keys {
+        n.write("scans", key, b"old", put(b"old")).await;
+    }
+    n.age("scans", 40).await;
+    let keep = n.set_long_ago("scans", Then::Remove).await;
+    let due = n.due("scans", &keep).await;
+    let due: Vec<_> = due.into_iter().map(|f| leaving(f, None)).collect();
+    assert_eq!(due.len(), keys.len());
+
+    // Another setting by now: nothing at all.
+    let mut other = keep.clone();
+    other.since_ms -= 1;
+    assert!(n.leave("scans", &other, due.clone()).await.is_none());
+    let e = &n.e;
+    e.put_object_legal_hold("scans", "held", None, true, None)
+        .await
+        .unwrap();
+    let until = Some(crate::store::lock::Retention {
+        mode: crate::store::lock::LockMode::Governance,
+        until_ms: now_ms() + DAY_MS,
+    });
+    e.put_object_retention("scans", "kept", None, until, false, None)
+        .await
+        .unwrap();
+    n.write("scans", "new", b"new", put(b"new")).await;
+    n.describe("scans", "retimed", KEEP_DAYS, "90").await;
+    n.describe("scans", "described", "operator", "Ewa").await;
+    let left = n.leave("scans", &keep, due).await.unwrap();
+    let left: Vec<_> = left
+        .iter()
+        .map(|l| match l {
+            Left::Gone { .. } => "gone",
+            Left::Locked => "locked",
+            Left::Changed => "changed",
+        })
+        .collect();
+    // What is only described anew is as old as before.
+    assert_eq!(
+        left,
+        ["gone", "gone", "locked", "locked", "changed", "changed"]
+    );
+    assert_eq!(n.read("scans", "new").await.1, b"new");
+    let said = went(&log);
+    assert_eq!(said.len(), 1);
+    assert_eq!(
+        (&said[0].1["files"], &said[0].1["then"]),
+        (&2.into(), &"deleted".into())
+    );
+}
+
+/// An original goes only with the very copy that was proven, described as it
+/// is now.
+#[tokio::test]
+async fn an_original_described_anew_waits_for_its_copy() {
+    let n = Node::new(|dir| Arc::new(keys(dir)));
+    n.bucket("scans").await;
+    n.archive("old").await;
+    n.write("scans", "a", b"scan", put(b"scan")).await;
+    n.age("scans", 40).await;
+    let to_old = Then::Archive("old".into());
+    let keep = n.set_long_ago("scans", to_old).await;
+    let changed = |left: Option<Vec<Left>>| matches!(left.unwrap()[..], [Left::Changed]);
+    let f = n.due("scans", &keep).await.remove(0);
+    let left = n.leave("scans", &keep, vec![leaving(f, None)]).await;
+    assert!(changed(left), "there is no copy");
+
+    let (_, mut ready) = n.carried("scans", &keep).await;
+    let ready = ready.remove(0);
+    let mut other = ready.clone();
+    other.copy.as_mut().unwrap().version_id = "another".into();
+    assert!(changed(n.leave("scans", &keep, vec![other]).await));
+    n.describe("scans", "a", "operator", "Ewa").await;
+    assert!(changed(n.leave("scans", &keep, vec![ready]).await));
+    assert!(n.is_there("scans", "a").await);
+}
+
+/// Where earlier versions are kept, the one that goes leaves a delete marker
+/// in the same transaction: whoever reads meanwhile finds the file or
+/// nothing, never what was there before it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_earlier_version_never_comes_back() {
+    let n = Node::new(|dir| Arc::new(keys(dir)));
+    n.bucket("scans").await;
+    n.write("scans", "null", b"before", put(b"before")).await;
+    n.archive("versioned").await;
+    n.versions("scans").await;
+    let files: Vec<String> = (0..150).map(|i| format!("f{i:03}")).collect();
+    for key in &files {
+        n.write("versioned", key, b"before", put(b"before")).await;
+        n.write("versioned", key, b"now", put(b"now")).await;
+    }
+    n.write("versioned", "one", b"now", put(b"now")).await;
+    n.write("scans", "null", b"now", put(b"now")).await;
+    // The current version is not the `null` one, which a marker of a bucket
+    // with suspended versioning would replace.
+    n.e.put_bucket_versioning("scans", Versioning::Suspended, None)
+        .await
+        .unwrap();
+    for bucket in ["scans", "versioned"] {
+        n.age(bucket, 40).await;
+        n.set_long_ago(bucket, Then::Remove).await;
+    }
+    let since = "SELECT MIN(noncurrent_since_ms), MAX(noncurrent_since_ms) FROM versions \
+                 WHERE is_delete_marker = 0 AND key <> 'one'";
+    let times = |c: rusqlite::Connection| {
+        let row = |r: &rusqlite::Row<'_>| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?));
+        c.query_row(since, [], row).unwrap()
     };
-    assert!(!kept().await.copied());
-    n.pass("scans", 31).await;
-    assert!(kept().await.copied());
-    let (copy, data) = n.read("old", "scans/a").await;
-    assert_eq!(data, b"first");
-    assert!(copy
-        .meta
-        .user_meta
-        .contains(&("operator".into(), "Ewa".into())));
-    assert_eq!(n.versions_of("old").await.len(), 2);
+    let before = times(n.db("versioned").await);
 
-    // How long the original stays is nothing the copy has to know.
-    let set = vec![(KEEP_DAYS.to_string(), Some("60".to_string()))];
-    n.e.describe_object("scans", "a", None, set, None, None)
+    let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let readers: Vec<_> = (0..3)
+        .map(|at| {
+            let (e, files, done) = (n.e.clone(), files.clone(), done.clone());
+            tokio::spawn(async move {
+                let mut seen = (0, 0);
+                while !done.load(SeqCst) {
+                    for key in files.iter().skip(at * 50) {
+                        match e.head_object("versioned", key, GetParams::default()).await {
+                            Ok(head) => {
+                                assert_eq!(head.record.size, 3, "an earlier version");
+                                seen.0 += 1;
+                            }
+                            Err(Error::DeleteMarker { .. }) => seen.1 += 1,
+                            Err(e) => panic!("{e}"),
+                        }
+                    }
+                }
+                seen
+            })
+        })
+        .collect();
+    let report = n.pass("versioned", 0).await.unwrap();
+    assert_eq!((report.gone, report.waiting), (151, 0));
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    done.store(true, SeqCst);
+    for r in readers {
+        assert!(r.await.unwrap().1 > 0);
+    }
+    assert_eq!(
+        times(n.db("versioned").await),
+        before,
+        "nor stays any longer"
+    );
+    assert!(!n.is_there("versioned", "one").await);
+    let left = n.versions_of("versioned").await;
+    assert_eq!(left.len(), 300, "a marker and the earlier version of each");
+    assert!(!left.contains(&"one".to_string()), "nothing to hide");
+
+    n.pass("scans", 0).await.unwrap();
+    assert!(!n.is_there("scans", "null").await);
+    let old = GetParams {
+        version_id: Some("null".into()),
+        ..Default::default()
+    };
+    let old = n.e.head_object("scans", "null", old).await.unwrap();
+    assert_eq!(old.record.size, 6);
+}
+
+/// Files go in portions. Each is one transaction with one entry, which waits
+/// in the bucket while the audit log does not take it, over a restart too.
+#[tokio::test]
+async fn no_file_goes_without_an_entry_and_no_entry_is_without_its_files() {
+    let (n, log) = told();
+    n.bucket("scans").await;
+    for i in 0..205 {
+        n.write("scans", &format!("f{i:03}"), b"scan", put(b"scan"))
+            .await;
+    }
+    n.age("scans", 40).await;
+    let keep = n.set_long_ago("scans", Then::Remove).await;
+
+    // The store breaks in the middle of a portion.
+    let db = n.db("scans").await;
+    db.execute_batch(
+        "CREATE TRIGGER broken BEFORE DELETE ON versions WHEN OLD.key = 'f150' \
+         BEGIN SELECT RAISE(ABORT, 'broken'); END",
+    )
+    .unwrap();
+    log.fail_audit(true);
+    let then = now_ms();
+    let r = super::pass(&n.e, &n.service, "scans", then).await;
+    assert!(r.is_err(), "{r:?}");
+    let count = |sql: &str| -> i64 { db.query_row(sql, [], |r| r.get(0)).unwrap() };
+    let files = "SELECT count(*) FROM versions";
+    let entries = "SELECT count(*) FROM audit_outbox";
+    assert_eq!(
+        (count(files), count(entries)),
+        (105, 1),
+        "the first portion"
+    );
+    let said = n.e.keeping_progress("scans").await.unwrap().unwrap();
+    assert_eq!(said.gone, 100);
+
+    db.execute_batch("DROP TRIGGER broken").unwrap();
+    let report = n.pass("scans", 0).await.unwrap();
+    assert_eq!((report.gone, report.waiting), (205, 0));
+    assert_eq!((count(files), count(entries)), (0, 3));
+    assert!(went(&log).is_empty());
+    drop(db);
+    n.e.close();
+
+    // The node starts again, and the log takes entries.
+    let mut cfg = EngineConfig::new(n.dir.path().join("vol"));
+    cfg.min_part_size = PART;
+    let log = Arc::new(keys(n.dir.path()));
+    let e = Engine::open(cfg, log.clone()).unwrap();
+    let h = e.bucket("scans").await.unwrap();
+    e.deliver_audit(&h).await.unwrap();
+    let said = went(&log);
+    let files: Vec<_> = said.iter().map(|(_, d)| d["files"].clone()).collect();
+    assert_eq!(files, [100, 100, 5].map(serde_json::Value::from));
+    assert!(said
+        .iter()
+        .all(|(b, d)| b == "scans" && d["then"] == "deleted"));
+    assert_eq!(e.bucket_config("scans").await.unwrap().keeping, Some(keep));
+    e.close();
+}
+
+/// Nothing happens sooner than a day after a time was saved, of a single file
+/// too.
+#[tokio::test]
+async fn a_new_time_of_one_file_waits_for_a_day_too() {
+    let n = Node::new(|dir| Arc::new(keys(dir)));
+    n.bucket("scans").await;
+    let mut p = put(b"scan");
+    p.meta.user_meta = vec![(KEEP_DAYS.into(), "forever".into())];
+    n.write("scans", "a", b"scan", p).await;
+    n.age("scans", 40).await;
+    n.set_long_ago("scans", Then::Remove).await;
+    n.describe("scans", "a", KEEP_DAYS, "30").await;
+    let (rec, _) = n.read("scans", "a").await;
+    let kept = n.e.kept("scans", "a", &rec.version_id).await;
+    let kept = kept.unwrap().unwrap();
+    let due = kept.due_ms.unwrap();
+    assert!(due > now_ms() + DAY_MS && due <= kept.starts_ms);
+    assert_eq!(n.pass("scans", 0).await.unwrap().gone, 0);
+    assert_eq!(n.pass("scans", 2).await.unwrap().gone, 1);
+}
+
+/// Somebody deleted an old file and thought better of it: it does not go
+/// again within the hour.
+#[tokio::test]
+async fn a_file_brought_back_stays_a_day_at_least() {
+    let n = Node::new(|dir| Arc::new(keys(dir)));
+    n.archive("scans").await;
+    n.write("scans", "a", b"scan", put(b"scan")).await;
+    n.age("scans", 40).await;
+    n.set_long_ago("scans", Then::Remove).await;
+    let gone = n.e.delete_object("scans", "a", None, false, None).await;
+    let marker = gone.unwrap().version_id;
+    assert_eq!(n.pass("scans", 0).await.unwrap().gone, 0);
+    n.e.delete_object("scans", "a", marker, false, None)
         .await
         .unwrap();
-    let now = kept().await;
-    assert!(now.copied() && now.term == Term::parse("60").unwrap());
-
-    n.write("scans", "a", b"second", put(b"second")).await;
-    assert!(!kept().await.copied());
-    n.pass("scans", 31).await;
-    assert_eq!(n.versions_of("old").await.len(), 3);
-    assert_eq!(n.read("old", "scans/a").await.1, b"second");
+    assert_eq!(n.pass("scans", 0).await.unwrap().gone, 0);
+    assert!(n.is_there("scans", "a").await);
+    assert_eq!(n.pass("scans", 2).await.unwrap().gone, 1);
 }
 
 /// Trouble with the archive keeps every file waiting and is named; the next
@@ -322,6 +698,7 @@ async fn an_archive_in_trouble_keeps_the_files_waiting() {
     n.keep("scans", "old").await;
     assert_eq!(n.problem("scans").await, None);
     assert_eq!(n.versions_of("old").await, ["scans/a"]);
+    assert!(n.versions_of("scans").await.is_empty());
 }
 
 /// The archive is on another node: the files go there through the nodes'
@@ -350,7 +727,7 @@ async fn an_archive_on_another_node_is_waited_for() {
     assert_eq!(near.problem("scans").await, None);
     assert_eq!(far.versions_of("old").await, ["scans/large", "scans/small"]);
     assert!(far.read("old", "scans/large").await.1 == large);
-    assert_eq!(near.versions_of("scans").await.len(), 2);
+    assert!(near.versions_of("scans").await.is_empty());
 }
 
 fn spoil(node: &Node, bucket_id: &str, data: &[u8]) {
@@ -380,33 +757,24 @@ async fn a_damaged_file_and_a_copy_that_differs_are_found_out() {
     };
     n.write("scans", "good", b"a good one", put(b"a good one"))
         .await;
+    n.age("scans", 40).await;
+    let to_old = Then::Archive("old".into());
+    let keep = n.set_long_ago("scans", to_old).await;
+    n.carried("scans", &keep).await;
+    spoil(&n, &id("old").await, b"a good one");
     n.write("scans", "spoiled", b"a bad one", put(b"a bad one"))
         .await;
+    n.age("scans", 40).await;
     spoil(&n, &id("scans").await, b"a bad one");
-    n.keep("scans", "old").await;
-    let report = n.pass("scans", 31).await.unwrap();
-    assert_eq!(report.stay, [("spoiled".into(), Why::Damaged.into())]);
-    assert_eq!(n.versions_of("old").await, ["scans/good"]);
-
-    // The copy was sent, and this node stopped before it was read back.
-    let h = n.e.bucket("scans").await.unwrap();
-    let (rec, _) = n.read("scans", "good").await;
-    let of_good = || async {
-        let kept = n.e.kept("scans", "good", &rec.version_id).await;
-        kept.unwrap().unwrap().moving
-    };
-    let mut moving = of_good().await;
-    moving.problem = Some(Why::CopyDiffers.into());
-    h.db.moved("good".into(), rec.seq, moving).await.unwrap();
-    spoil(&n, &id("old").await, b"a good one");
     for _ in 0..2 {
-        let report = n.pass("scans", 31).await.unwrap();
-        assert_eq!((report.copied, report.staying), (0, 2));
-        assert_eq!(report.stay[0], ("good".into(), Why::CopyDiffers.into()));
-        assert!(!of_good().await.is_in("old"));
+        let report = n.pass("scans", 0).await.unwrap();
+        assert_eq!((report.gone, report.waiting), (0, 0), "{report:?}");
+        let stay = [("good", Why::CopyDiffers), ("spoiled", Why::Damaged)];
+        let stay = stay.map(|(k, why)| (k.to_string(), Problem::from(why)));
+        assert_eq!(report.stay, stay);
     }
     assert_eq!(n.versions_of("old").await, ["scans/good"]);
-    assert_eq!(n.read("scans", "good").await.1, b"a good one");
+    assert_eq!(n.versions_of("scans").await, ["good", "spoiled"]);
 }
 
 /// Two buckets that are each other's archive do not send a file round.
@@ -422,8 +790,8 @@ async fn a_file_from_the_archive_does_not_come_back() {
         n.pass("scans", 31).await;
         n.pass("older", 31).await;
     }
-    assert_eq!(n.versions_of("scans").await, ["older/scans/x", "x"]);
-    assert_eq!(n.versions_of("older").await, ["scans/x"]);
+    assert_eq!(n.versions_of("scans").await, ["older/scans/x"]);
+    assert!(n.versions_of("older").await.is_empty());
     let report = n.pass("scans", 31).await.unwrap();
     assert_eq!(
         report.stay,

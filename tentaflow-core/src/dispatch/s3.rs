@@ -1159,8 +1159,7 @@ fn in_organization(
                 Ok(repository::get_group_by_id(db, subject_id)?.is_some()
                     && repository::list_group_members(db, subject_id)?.is_empty())
             };
-            theirs.iter().any(|g| g.id == subject_id)
-                || (makes_groups && new().map_err(db_err)?)
+            theirs.iter().any(|g| g.id == subject_id) || (makes_groups && new().map_err(db_err)?)
         }
         _ => true,
     })

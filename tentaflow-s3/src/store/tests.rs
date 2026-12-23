@@ -2103,6 +2103,7 @@ async fn etag_of(e: &Engine, key: &str) -> String {
 const BACK_TO_V9: &str = "
     DROP TABLE keeping_run;
     DROP TABLE moving;
+    ALTER TABLE versions DROP COLUMN keep_set_ms;
     ALTER TABLE versions DROP COLUMN keep_days;
     ALTER TABLE bucket_config DROP COLUMN keeping;
     ALTER TABLE bucket_config DROP COLUMN naming;

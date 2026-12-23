@@ -1,9 +1,9 @@
-// ===== File: modules/s3/keep-window.js - "Czas przechowywania": of a bucket, of one file, and the files that did not go to the archive =====
+// ===== File: modules/s3/keep-window.js - "Czas przechowywania": of a bucket, of one file, and the files that stay although their time is over =====
 
-import { T, fmtDay, fmtNumber } from '/js/modules/s3/format.js';
+import { T, fmtNumber } from '/js/modules/s3/format.js';
 import { errorText, reasonCode } from '/js/modules/s3/errors.js';
 import { FILE_KINDS, kindName, termText } from '/js/modules/s3/describe-model.js';
-import { archivesFor, fileGoes, formOf, goesAny, keepText, keepingOf, kindsLeft, kindsText, stopsCleanup, termOptions, whatGoes, whenText } from '/js/modules/s3/keep-model.js';
+import { archivesFor, fileText, formOf, goesAny, keepText, keepingOf, kindsLeft, kindsText, newTermText, stopsCleanup, termOptions, whatGoes, whenText } from '/js/modules/s3/keep-model.js';
 import { btn, cancelBtn, check, closeBtn, common, esc, field, hint, ico, item, list, meetingBox, note, openWindow, radios, seg, select, text } from '/js/modules/s3/ui.js';
 
 /** What will be deleted, in yellow; nothing is saved until the person has said yes to it. */
@@ -146,23 +146,17 @@ const USUAL = 'usual';
 export function openFileTerm({ subtitle, keeping, writtenMs, save }) {
   const was = keeping.ownDays == null ? USUAL : String(keeping.ownDays);
   const chosen = (w) => w.role('term').value;
-  const goes = (w) => { const v = chosen(w); return fileGoes(keeping, writtenMs, v === USUAL ? keeping.usualDays : Number(v)); };
-  const over = (w) => !keeping.archive && goes(w)?.over === true;
-  function goesText(at) {
-    if (!at) return hint(T('keep.file_stays'));
-    if (!at.over) return hint(T(keeping.archive ? 'keep.file_archive' : 'keep.file_delete', { day: fmtDay(at.at) }));
-    return keeping.archive ? note(esc(T('keep.over_archive'))) : deletes(`<b>${esc(T('keep.over_delete'))}</b>`, T('keep.sure_file'));
-  }
+  const goes = (v) => (v === was ? fileText(keeping) : newTermText(keeping, writtenMs, v === USUAL ? keeping.usualDays : Number(v)));
   openWindow({
     title: T('keep.title'), subtitle, icon: 'clock', width: 460,
     body: `${radios('term', T('keep.how_long_file'), was, [[USUAL, T('keep.as_bucket', { term: termText(keeping.usualDays) })], ...termOptions()])}<div data-role="goes" aria-live="polite"></div>`,
     footer: cancelBtn() + btn(common('save'), { variant: 'primary', act: 'save', main: true }),
     wire(w) {
-      const show = () => { w.role('goes').innerHTML = goesText(goes(w)); w.sync(); };
+      const show = () => { w.role('goes').innerHTML = hint(goes(chosen(w))); w.sync(); };
       w.role('term').addEventListener('change', show);
       show();
     },
-    ready: (w) => chosen(w) !== was && (!over(w) || w.role('sure')?.checked === true),
+    ready: (w) => chosen(w) !== was,
     on: {
       async save(w) {
         const v = chosen(w);
@@ -173,7 +167,7 @@ export function openFileTerm({ subtitle, keeping, writtenMs, save }) {
   });
 }
 
-/** The files whose time is over and that did not go to the archive, each with the reason. */
+/** The files whose time is over and that stay, each with the reason. */
 export function openStaying({ name, stay, staying, hrefOf }) {
   const more = staying - stay.length;
   openWindow({

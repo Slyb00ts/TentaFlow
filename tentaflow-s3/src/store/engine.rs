@@ -54,6 +54,7 @@ const OUTBOX_ACTIONS: &[&str] = &[
     "s3.volume.adopt.public_access_block",
     "s3.volume.adopt.policy_set_aside",
     TRANSFER_REFUSED,
+    super::keeping::APPLIED,
 ];
 
 /// A file that did not arrive as its sender has it.
@@ -1616,7 +1617,7 @@ impl Engine {
 
     /// [`Engine::deliver_audit`] after a change that already committed with
     /// its entry: a failure leaves the entry in the outbox and is logged.
-    async fn deliver_audit_logged(&self, h: &BucketHandle) {
+    pub(super) async fn deliver_audit_logged(&self, h: &BucketHandle) {
         if let Err(e) = self.deliver_audit(h).await {
             tracing::warn!(
                 bucket = %h.record.name,
@@ -2061,7 +2062,13 @@ impl Engine {
         Ok(true)
     }
 
-    fn lifecycle_record(&self, h: &BucketHandle, operation: &str, key: &str, bytes: u64) {
+    pub(super) fn lifecycle_record(
+        &self,
+        h: &BucketHandle,
+        operation: &str,
+        key: &str,
+        bytes: u64,
+    ) {
         self.platform.record_access(AccessRecord {
             time_ms: now_ms(),
             request_id: random_hex(8).to_uppercase(),
@@ -2699,7 +2706,7 @@ impl Engine {
         }
     }
 
-    fn remove_data(&self, h: &BucketHandle, old: &DataRef) {
+    pub(super) fn remove_data(&self, h: &BucketHandle, old: &DataRef) {
         match self
             .vol
             .data_path(&h.record.bucket_id, &old.data_id, old.multipart)

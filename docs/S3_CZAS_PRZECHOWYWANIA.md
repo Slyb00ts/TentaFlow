@@ -14,9 +14,11 @@ wiadomo i co dzieje się z nim potem.
 - potem plik jest usuwany albo trafia do archiwum.
 
 Czas liczy się od zapisania pliku. Ustawienie obejmuje także pliki, które już są
-w buckecie. Okno mówi, ile ich jest i kiedy pierwszy z nich przestanie tu być. Nic
-nie dzieje się wcześniej niż dobę po zapisaniu ustawienia, także gdy pliki są dużo
-starsze. Usuwanie plików, które już tu są, trzeba w oknie potwierdzić.
+w buckecie. Okno mówi, ile ich jest i kiedy pierwszy z nich przestanie tu być.
+Usuwanie plików, które już tu są, trzeba w oknie potwierdzić.
+
+**Nic nie dzieje się wcześniej niż dobę po zapisaniu ustawienia**, także gdy pliki są
+dużo starsze. Każda następna zmiana ustawienia liczy tę dobę od nowa.
 
 Buckety sprzed aktualizacji i nowe nie mają ustawionego czasu: pliki zostają bez
 terminu.
@@ -35,22 +37,45 @@ aws s3 cp seria-0419.dcm s3://tomografia/2026/seria-0419.dcm --metadata keep-day
 ```
 
 Obowiązuje pierwszy, który jest podany: własny czas pliku, czas jego rodzaju, czas
-bucketu. Plik bez własnego czasu nie jest więc plikiem bez reguły. Inna wartość tego
+bucketu. Plik bez własnego czasu nie jest więc plikiem bez reguły. Plik, którego
+zawartości magazyn jeszcze nie sprawdził albo nie może przeczytać (SSE-C), może być
+każdego rodzaju, więc zostaje tak długo, jak najdłuższy z ustawionych czasów. Zmiana
+czasu jednego pliku też działa dopiero po dobie, a przywrócony plik zostaje co
+najmniej dobę, nawet gdy jego czas dawno minął. Inna wartość tego
 nagłówka jest odrzucana (`InvalidArgument`), żeby nadawca dowiedział się o pomyłce
 od razu. W buckecie, w którym nie ustawiono czasu przechowywania, nagłówek jest
 zwykłym opisem pliku i niczego nie zmienia.
 
+## Usuwanie
+
+Magazyn sprawdza pliki co godzinę, o pełnej godzinie, i usuwa je porcjami, najwyżej
+po 100. Każda porcja to jedna operacja razem z wpisem w dzienniku audytu: awaria
+w jej trakcie nie zostawia pliku bez wpisu ani wpisu bez pliku, a pliki następnych
+porcji czekają na kolejne przejście.
+
+Tuż przed usunięciem magazyn jeszcze raz sprawdza, czy ustawienie się nie zmieniło,
+czy plik jest nadal bieżący, czy jego czas nadal minął i czy nie ma zakazu usuwania.
+Gdy coś się nie zgadza, plik zostaje.
+
+Usunięty plik znika na stałe, także z bucketu z poprzednimi wersjami. Jego
+wcześniejsze wersje zostają w historii, ale żadna z nich nie staje się plikiem
+bieżącym: na liście pliku nie ma, a w **Ochronie** i na stronie pliku widać go jako
+usunięty.
+
 ## Archiwum
 
 Archiwum to inny bucket tego samego magazynu, na tym albo innym serwerze. Musi mieć
-włączone poprzednie wersje. Co godzinę, o pełnej godzinie, magazyn:
+włączone poprzednie wersje. Plik, którego czas minął, magazyn:
 
-1. zapisuje w archiwum kopię każdego pliku, którego czas minął, pod nazwą
-   `<bucket>/<nazwa pliku>`, z tym samym opisem i etykietami,
-2. czyta kopię z powrotem i porównuje jej SHA-256 z SHA-256 oryginału.
+1. zapisuje w archiwum pod nazwą `<bucket>/<nazwa pliku>`, z tym samym opisem
+   i etykietami,
+2. czyta z archiwum i porównuje SHA-256 tego, co przeczytał, z SHA-256 oryginału,
+3. tuż przed usunięciem sprawdza, czy ta sama wersja kopii nadal tam jest, i dopiero
+   wtedy usuwa oryginał.
 
-Dopiero zgodna suma oznacza, że kopia jest. Sama odpowiedź „zapisano” nie wystarcza.
-Gdy ktoś potem zmieni opis pliku, kopia dostaje nowy opis przy następnym przejściu.
+Sama odpowiedź „zapisano” nie wystarcza. Kopia zrobiona wcześniej też jest czytana
+i porównywana w tym samym przejściu, w którym znika oryginał. Gdy ktoś w tym czasie
+zmieni opis pliku, plik zostaje do następnego przejścia, a kopia dostaje nowy opis.
 
 Pliki trafiają do archiwum w imieniu osoby, która je ustawiła. Ta osoba musi móc
 w nim zapisywać i czytać, a okno sprawdza to przed zapisaniem ustawienia. W archiwum
@@ -58,8 +83,8 @@ działa jego własny limit miejsca, nazwy plików i czas przechowywania.
 
 ### Gdy plik nie może trafić do archiwum
 
-Oryginał zostaje na miejscu. Wiersz „Archiwum” w ustawieniach mówi, ile plików ma
-kopię, ile czeka i na co, a „Zobacz które” wymienia pliki, które zostają:
+Oryginał zostaje na miejscu. Wiersz „Archiwum” w ustawieniach mówi, ile plików
+przeniesiono, ile czeka i na co, a „Zobacz które” wymienia pliki, które zostają:
 
 | Powód | Co dalej |
 | --- | --- |
@@ -79,5 +104,12 @@ kopię, ile czeka i na co, a „Zobacz które” wymienia pliki, które zostają
 - **Poprzednie wersje** nie mają czasu przechowywania. Jak długo zostają, mówi
   zakładka **Ochrona**.
 
-Dziennik audytu platformy ma wpis `s3.keeping.archive` po każdym przejściu, które coś
-przeniosło albo na coś trafiło, i wpis o każdej zmianie ustawienia.
+## Co zostaje zapisane
+
+| Gdzie | Co |
+| --- | --- |
+| Dziennik audytu platformy, `s3.keeping.apply` | Każda porcja: bucket, ile plików i bajtów, usunięte (`deleted`) czy przeniesione (`archived`) i do którego archiwum. Bez nazw plików, bo czytają go też osoby, które nie mają prawa do bucketu. |
+| Dziennik audytu platformy, `s3.keeping.waits` | Archiwum nie przyjmuje plików: powód i ile czeka. Raz na początku kłopotu, nie co godzinę. |
+| Dziennik dostępu bucketu | Każdy plik z nazwą i wielkością, jako `LifecycleExpiration` (usunięty) albo `LifecycleTransition` (przeniesiony). |
+
+Każda zmiana ustawienia też ma wpis w dzienniku audytu.

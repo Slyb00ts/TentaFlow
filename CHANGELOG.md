@@ -312,8 +312,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   odrzucany z przykładem dobrej nazwy, a konsola pozwala wybrać części z list.
 - „Czas przechowywania” w ustawieniach bucketu S3: 30, 60, 90 dni albo bez terminu,
   z innym czasem dla wybranych rodzajów plików i dla pojedynczego pliku. Po tym czasie
-  plik trafia do archiwum, także na innym serwerze. Liczy się dopiero kopia
-  przeczytana z powrotem i zgodna z oryginałem (`docs/S3_CZAS_PRZECHOWYWANIA.md`).
+  plik jest usuwany albo przenoszony do archiwum, także na innym serwerze. Oryginał
+  znika dopiero po przeczytaniu kopii i porównaniu sum, a zakaz usuwania zawsze
+  wygrywa. Nic nie dzieje się wcześniej niż dobę po zapisaniu ustawienia
+  (`docs/S3_CZAS_PRZECHOWYWANIA.md`).
 - Wartości `x-amz-meta-*` z polskimi literami konsola pokazuje normalnie. Wcześniej
   pokazywała je w postaci zakodowanej (`=?UTF-8?...`).
 - Pliki o tej samej nazwie można odróżnić w Katalogu danych, na karcie zasobu,

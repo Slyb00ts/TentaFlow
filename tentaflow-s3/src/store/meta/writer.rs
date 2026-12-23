@@ -12,12 +12,12 @@ use super::{
     UPLOAD_COLS,
 };
 use crate::error::{Error, Result};
-use crate::platform::AuditEvent;
+use crate::platform::{AuditEvent, Principal};
 use crate::policy::StoredPolicy;
 use crate::store::cors::CorsConfig;
 use crate::store::events::{EventsConfig, Origin, Via};
 use crate::store::fields::{self, Field};
-use crate::store::keeping::{self, Keeping, Moving, Progress};
+use crate::store::keeping::{self, Keeping, Leaving, Left, Moving, Progress, Then};
 use crate::store::lifecycle::{started_by, LifecycleConfig, LifecycleRule};
 use crate::store::lock::{
     lock_from_columns, BucketConfig, DefaultRetention, LockMode, LockRequest, Retention, Tags,
@@ -215,6 +215,14 @@ pub(super) enum Op {
         moving: Moving,
     },
     KeepingRan(Progress),
+    /// Takes away files whose time is over at `at`, with the entry of the
+    /// audit log about them; the bucket is named in it.
+    Leave {
+        bucket: String,
+        keeping: Keeping,
+        files: Vec<Leaving>,
+        at: i64,
+    },
     /// Begins to write down what changes, for the one who holds the token.
     /// Changes written down before are dropped.
     Follow(String),
@@ -275,6 +283,7 @@ pub(super) enum OpResult {
     Upload(UploadRecord, Vec<PartRecord>),
     Parts(Vec<PartRecord>),
     Lifecycle(Option<DeleteResult>),
+    Left(Option<Vec<Left>>),
     Count(u64),
     Done,
 }
@@ -680,16 +689,19 @@ fn apply(tx: &Transaction<'_>, op: Op, seq: &mut i64) -> Result<OpResult> {
             let fields = load_config(tx)?.settable();
             let old = user_meta(tx, &key, s)?;
             let new = fields::describe(&fields, &old, &set)?;
+            let changed = fields::changed(&fields, &old, &new);
+            let retimed = changed.iter().any(|(name, ..)| name == keeping::KEEP_DAYS);
             tx.execute(
-                "UPDATE versions SET user_meta = ?3, keep_days = ?4 WHERE key = ?1 AND seq = ?2",
+                "UPDATE versions SET user_meta = ?3, keep_days = ?4, \
+                 keep_set_ms = COALESCE(?5, keep_set_ms) WHERE key = ?1 AND seq = ?2",
                 params![
                     key,
                     s,
                     (!new.is_empty()).then(|| cbor_ser(&new)),
-                    keeping::own_term(&new).map(u32::from)
+                    keeping::own_term(&new).map(u32::from),
+                    retimed.then_some(now)
                 ],
             )?;
-            let changed = fields::changed(&fields, &old, &new);
             // How long the original stays is not part of its copy.
             if changed.iter().any(|(name, ..)| name != keeping::KEEP_DAYS) {
                 keeping::described_anew(tx, &key, s)?;
@@ -764,6 +776,12 @@ fn apply(tx: &Transaction<'_>, op: Op, seq: &mut i64) -> Result<OpResult> {
             keeping::write_progress(tx, &progress)?;
             Ok(OpResult::Done)
         }
+        Op::Leave {
+            bucket,
+            keeping,
+            files,
+            at,
+        } => leave(tx, bucket, &keeping, files, at, seq, now).map(OpResult::Left),
         Op::Follow(token) => {
             tx.execute("DELETE FROM changed", [])?;
             tx.execute(
@@ -1607,10 +1625,13 @@ fn refresh_latest(tx: &Transaction<'_>, key: &str, now: i64) -> Result<()> {
     if top.is_some() {
         let new = tx
             .prepare_cached(
-                "UPDATE versions SET is_latest = 1, noncurrent_since_ms = NULL \
+                // Brought back by somebody who took away what was newer, it
+                // does not go by its age at once.
+                "UPDATE versions SET is_latest = 1, noncurrent_since_ms = NULL, \
+                 keep_set_ms = iif(noncurrent_since_ms IS NULL, keep_set_ms, ?3) \
                  WHERE key = ?1 AND seq = ?2 AND is_latest = 0",
             )?
-            .execute(params![key, top_seq])?;
+            .execute(params![key, top_seq, now])?;
         if new > 0 {
             touch(key, top_seq);
         }
@@ -1836,13 +1857,33 @@ fn delete(
         });
     }
     *seq += 1;
+    let id = match cfg.versioning {
+        Versioning::Enabled => new_version_id(*seq),
+        _ => "null".into(),
+    };
+    let version_id = insert_marker(tx, key, id, origin, *seq, now)?;
+    Ok(DeleteResult {
+        version_id: Some(version_id),
+        delete_marker: true,
+        removed: null.data,
+        bypassed: null.bypassed,
+        bytes: null.bytes,
+    })
+}
+
+/// Hides the versions of `key` behind a delete marker. Returns its id.
+fn insert_marker(
+    tx: &Transaction<'_>,
+    key: &str,
+    version_id: String,
+    origin: &Origin,
+    seq: i64,
+    now: i64,
+) -> Result<String> {
     let marker = ObjectRecord {
         key: key.to_string(),
-        seq: *seq,
-        version_id: match cfg.versioning {
-            Versioning::Enabled => new_version_id(*seq),
-            _ => "null".into(),
-        },
+        seq,
+        version_id,
         size: 0,
         etag: String::new(),
         last_modified_ms: now,
@@ -1872,12 +1913,106 @@ fn delete(
         origin,
         now,
     )?;
-    Ok(DeleteResult {
-        version_id: Some(marker.version_id),
-        delete_marker: true,
-        removed: null.data,
-        bypassed: null.bypassed,
-        bytes: null.bytes,
+    Ok(marker.version_id)
+}
+
+// -------------------------------------------------- files whose time is over
+
+/// `None`: the bucket keeps its files in another way by now, and nothing was
+/// done. Otherwise what came of each of `files`, in their order; those that
+/// went and the entry about them are one transaction.
+fn leave(
+    tx: &Transaction<'_>,
+    bucket: String,
+    keeping: &Keeping,
+    files: Vec<Leaving>,
+    at: i64,
+    seq: &mut i64,
+    now: i64,
+) -> Result<Option<Vec<Left>>> {
+    if load_config(tx)?.keeping.as_ref() != Some(keeping) {
+        return Ok(None);
+    }
+    let origin = Origin::new(Via::Lifecycle, None);
+    let mut out = Vec::with_capacity(files.len());
+    let (mut gone, mut size) = (0u64, 0u64);
+    for f in files {
+        let left = leave_one(tx, keeping, f, at, &origin, seq, now)?;
+        if let Left::Gone { bytes, .. } = &left {
+            gone += 1;
+            size += bytes;
+        }
+        out.push(left);
+    }
+    if gone > 0 {
+        keeping::note_gone(tx, keeping, gone)?;
+        let archive = match &keeping.then {
+            Then::Remove => None,
+            Then::Archive(archive) => Some(archive),
+        };
+        let ev = AuditEvent {
+            action: keeping::APPLIED.into(),
+            principal: Some(Principal {
+                owner_id: keeping.by.clone(),
+                ..Default::default()
+            }),
+            bucket,
+            key: None,
+            version_id: None,
+            details: serde_json::json!({
+                "files": gone,
+                "bytes": size,
+                "then": if archive.is_some() { "archived" } else { "deleted" },
+                "archive": archive,
+            }),
+        };
+        write_audit(tx, &ev, now)?;
+    }
+    Ok(Some(out))
+}
+
+fn leave_one(
+    tx: &Transaction<'_>,
+    keeping: &Keeping,
+    f: Leaving,
+    at: i64,
+    origin: &Origin,
+    seq: &mut i64,
+    now: i64,
+) -> Result<Left> {
+    let Some(version_id) = keeping::may_leave(tx, keeping, &f, at)? else {
+        return Ok(Left::Changed);
+    };
+    match ensure_removable(tx, &f.key, f.seq, false, now) {
+        Ok(_) => {}
+        Err(Error::AccessDenied(_)) => return Ok(Left::Locked),
+        Err(e) => return Err(e),
+    }
+    let earlier: Option<bool> = tx
+        .prepare_cached(
+            "SELECT is_delete_marker FROM versions WHERE key = ?1 AND seq < ?2 \
+             ORDER BY seq DESC LIMIT 1",
+        )?
+        .query_row(params![f.key, f.seq], |r| r.get(0))
+        .optional()?;
+    if earlier == Some(false) {
+        // The marker comes first, so the earlier version is not the current
+        // one at any time and stays as long as it would have. Its id is one
+        // of its own also while versioning is suspended: a `null` one would
+        // take the place of an earlier version.
+        *seq += 1;
+        insert_marker(tx, &f.key, new_version_id(*seq), origin, *seq, now)?;
+    }
+    let item = Deletion {
+        key: f.key,
+        version_id: Some(version_id),
+        bypass: false,
+        expects: Some(Expects::Write(f.seq)),
+    };
+    let done = delete(tx, item, origin, seq, now)?;
+    Ok(Left::Gone {
+        data: done.removed,
+        bytes: done.bytes,
     })
 }
 

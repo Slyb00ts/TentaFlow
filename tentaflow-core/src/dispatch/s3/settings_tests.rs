@@ -1172,7 +1172,7 @@ async fn files_stay_as_long_as_the_bucket_says_and_go_to_the_archive() {
         "keeping_changed"
     );
 
-    let about = || -> S3FileKeeping {
+    let head = || {
         let asked = S3Payload::ObjectHeadRequest {
             instance_id: l.inst.clone(),
             bucket: B.into(),
@@ -1180,12 +1180,15 @@ async fn files_stay_as_long_as_the_bucket_says_and_go_to_the_archive() {
             version_id: None,
             source_version: None,
         };
-        match l.ask(&owner, asked).unwrap() {
+        l.ask(&owner, asked)
+    };
+    let about = || -> S3FileKeeping {
+        match head().unwrap() {
             S3Payload::ObjectHeadResponse { object, .. } => object.keeping.unwrap(),
             other => panic!("{other:?}"),
         }
     };
-    assert!(about().due_ms.is_some() && !about().copied);
+    assert!(about().due_ms.is_some());
     let own = |value: Option<&str>| {
         l.ask(
             &owner,
@@ -1215,13 +1218,13 @@ async fn files_stay_as_long_as_the_bucket_says_and_go_to_the_archive() {
     let run = app::running(&l.inst).unwrap();
     let pass = |days: i64| {
         let then = chrono::Utc::now().timestamp_millis() + days * DAY_MS;
-        tentaflow_s3::carry::archive_bucket(&run.engine, &run.service, B, then)
+        tentaflow_s3::carry::pass(&run.engine, &run.service, B, then)
     };
     let report = pass(31).await.unwrap().unwrap();
-    assert_eq!((report.copied, report.problem), (1, None));
-    assert!(about().copied);
+    assert_eq!((report.gone, report.problem), (1, None));
+    assert_eq!(why(head()), "no_such_key");
     let (_, progress) = get(&owner).unwrap();
-    assert_eq!(progress.unwrap().copied, 1);
+    assert_eq!(progress.unwrap().gone, 1);
 
     // Whoever set it is gone: the files wait until somebody else does.
     let link = l.link(&owner, "b.txt", "upload", |_| {}).unwrap();
@@ -1229,7 +1232,7 @@ async fn files_stay_as_long_as_the_bucket_says_and_go_to_the_archive() {
     let off = "UPDATE user_accounts SET is_active = 0 WHERE id = ?1";
     l.state.db.write().unwrap().execute(off, [&owner]).unwrap();
     let report = pass(31).await.unwrap().unwrap();
-    assert_eq!((report.copied, report.waiting), (1, 1));
+    assert_eq!((report.gone, report.waiting), (1, 1));
     let admin = l.user("root", &["s3.admin"]);
     let (_, progress) = get(&admin).unwrap();
     assert_eq!(progress.unwrap().problem.unwrap().code, "archive_nobody");
@@ -1238,5 +1241,6 @@ async fn files_stay_as_long_as_the_bucket_says_and_go_to_the_archive() {
     }
     set(&admin, archive, false, None).unwrap();
     let report = pass(31).await.unwrap().unwrap();
-    assert_eq!((report.copied, report.problem), (2, None));
+    // Counted from the new setting on.
+    assert_eq!((report.gone, report.problem), (1, None));
 }

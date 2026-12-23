@@ -1,8 +1,8 @@
 // =============================================================================
 // File: dispatch/s3/keeping.rs - how long the files of a bucket stay and what
 //       comes then (ST-O 10, GEN 20): the setting with what a person has to
-//       know before it is saved, how the last files went to the archive, and
-//       the same about one file.
+//       know before it is saved, how the last files went, and the same about
+//       one file.
 //
 //       The bucket's home node runs them, for whoever administers the bucket.
 //       The archive may be on any node. The files are written there with the
@@ -46,8 +46,7 @@ pub(super) fn file_to_wire(k: &Kept) -> S3FileKeeping {
         starts_ms: k.starts_ms,
         archive: matches!(k.then, Then::Archive(_)),
         locked: k.locked,
-        copied: k.copied(),
-        problem: k.moving.problem.as_ref().map(why_to_wire),
+        problem: k.problem.as_ref().map(why_to_wire),
     }
 }
 
@@ -74,7 +73,7 @@ fn progress_to_wire(p: Progress) -> S3KeepingProgress {
     S3KeepingProgress {
         ran_ms: p.ran_ms,
         problem: p.problem.as_ref().map(why_to_wire),
-        copied: p.copied,
+        gone: p.gone,
         waiting: p.waiting,
         staying: p.staying,
         stay: p

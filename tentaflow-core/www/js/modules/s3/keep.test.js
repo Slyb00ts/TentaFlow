@@ -4,7 +4,7 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { button, choose, click, closeScreen, createStore, go, openScreen, page, refuse, role, said, toasts, top } from './_fake-store.js';
 
-const { fileGoes, whatGoes } = await import('./keep-model.js');
+const { whatGoes } = await import('./keep-model.js');
 after(closeScreen);
 
 const DAY = 86_400_000;
@@ -23,15 +23,15 @@ function setUp(options) {
 test('a file goes by its own time, then by that of its kind, and what cannot go is counted apart', () => {
   const starts = 1000 * DAY;
   const some = (o) => ({ kind: null, days: null, locked: false, sealed: false, files: 1, bytes: 1, oldestMs: 0, ...o });
-  const files = [some({ files: 5, oldestMs: 990 * DAY + 1 }), some({ kind: 'dicom', files: 7 }), some({ kind: 'dicom', days: 60, files: 2, oldestMs: 10 * DAY }),
-    some({ locked: true, files: 3 }), some({ sealed: true, files: 4, oldestMs: 995 * DAY })];
+  const files = [some({ kind: 'vcf', files: 5, oldestMs: 990 * DAY + 1 }), some({ kind: 'dicom', files: 7 }), some({ kind: 'dicom', days: 60, files: 2, oldestMs: 10 * DAY }),
+    some({ kind: 'vcf', locked: true, files: 3 }), some({ kind: 'vcf', sealed: true, files: 4, oldestMs: 995 * DAY })];
   const form = { days: 30, kinds: [{ kind: 'dicom', days: 0 }], then: 'archive', archive: 'a' };
   assert.deepEqual(whatGoes(form, files, starts), { files: 7, first: starts, locked: 3, sealed: 4 });
   assert.deepEqual(whatGoes({ ...form, then: 'remove' }, files.filter((f) => !f.days), starts), { files: 9, first: 1020 * DAY + HOUR, locked: 3, sealed: 0 }, 'a deletion needs no copy, and comes at a full hour');
   assert.deepEqual(whatGoes({ ...form, days: 0 }, files.slice(0, 2), starts), { files: 0, first: null, locked: 0, sealed: 0 });
-  assert.equal(fileGoes({ startsMs: 0 }, 0, 0), null);
-  assert.deepEqual(fileGoes({ startsMs: 0 }, 5 * DAY, 30, 34 * DAY), { at: 35 * DAY, over: false });
-  assert.equal(fileGoes({ startsMs: 0 }, 5 * DAY, 30, 36 * DAY).over, true);
+  const unseen = [some({ files: 9 })];
+  assert.equal(whatGoes(form, unseen, starts).files, 0, 'nobody has looked into them: they may be of the kind that stays');
+  assert.equal(whatGoes({ ...form, kinds: [{ kind: 'dicom', days: 60 }] }, unseen, starts).files, 9);
 });
 
 test('a bucket says how long files stay, and its files go to an archive after a word about those that are here', async () => {
@@ -60,7 +60,7 @@ test('a bucket says how long files stay, and its files go to an archive after a 
   assert.equal(top(), null);
   assert.deepEqual({ ...b.config.keeping, startsMs: 0 }, { days: 90, kinds: [{ kind: 'dicom', days: 0 }], archive: 'daleko', startsMs: 0 });
   assert.match(page(), /90 dni, potem do archiwum: daleko Inny czas: DICOM bez terminu/);
-  assert.match(page(), /Archiwum Pierwsze przeniesienie: jutro o/);
+  assert.match(page(), /Archiwum Pierwsze sprawdzenie: jutro o/);
 
   // Somebody else changes it while the window is open: theirs is told, and the second press is for this one.
   await click('keep');
@@ -98,7 +98,7 @@ test('nothing that is here is deleted without a yes to the number that is true n
   await click('save');
   assert.deepEqual([b.config.keeping.days, b.config.keeping.archive], [60, null]);
   assert.equal(store.asked('s3BucketKeepingSetRequest').at(-1).understood, true);
-  assert.match(page(), /60 dni, potem usuwane/);
+  assert.match(page(), /60 dni, potem usuwane.*Usuwanie plików Pierwsze sprawdzenie: jutro o/);
   assert.doesNotMatch(page(), /Zobacz które/);
 });
 
@@ -120,15 +120,23 @@ test('a term of the cleanup is told as the storage time, and the time takes its 
   assert.ok(role('abortUploadsDays'));
 });
 
-test('an archive that takes no files says why, and the files that stay are named', async () => {
+test('a bucket says how many files went, why the others wait, and which ones stay', async () => {
   const { b } = setUp();
   b.config.keeping = { days: 30, kinds: [], archive: 'archiwum-obrazow', startsMs: 1 };
-  b.progress = { ranMs: Date.now(), problem: { code: 'archive_silent', params: {} }, copied: 40, waiting: 5, staying: 120, stay: [{ key: '2026/a.dcm', why: { code: 'file_sealed', params: {} } }, { key: 'b.dcm', why: { code: 'copy_differs', params: {} } }] };
+  b.progress = { ranMs: Date.now(), problem: { code: 'archive_silent', params: {} }, gone: 40, waiting: 5, staying: 120, stay: [{ key: '2026/a.dcm', why: { code: 'file_sealed', params: {} } }, { key: 'b.dcm', why: { code: 'copy_differs', params: {} } }] };
   await openScreen({ bucket: 'tomografia', section: 'settings' });
-  assert.match(page(), /40 plików ma tam kopię, 5 plików czeka, 120 plików zostaje tutaj Serwer z archiwum teraz nie odpowiada.*Ostatnio sprawdzone dziś o/);
+  assert.match(page(), /Archiwum 40 plików przeniesionych, 5 plików czeka, 120 plików zostaje tutaj Serwer z archiwum teraz nie odpowiada.*Ostatnio sprawdzone dziś o/);
   await click('staying');
   assert.match(said(), /2026\/a\.dcm Program zaszyfrował go swoim kluczem.*b\.dcm Kopia w archiwum nie jest taka sama.*I jeszcze 118 plików/);
   assert.match(top().querySelector('a').getAttribute('href'), /key=2026%2Fa\.dcm/);
+  await click('cancel');
+  b.config.keeping = { days: 0, kinds: [], archive: null, startsMs: 1 };
+  b.progress = { ranMs: Date.now(), problem: null, gone: 3, waiting: 0, staying: 0, stay: [] };
+  await openScreen({ bucket: 'tomografia', section: 'settings' });
+  assert.match(page(), /Usuwanie plików 3 pliki usunięte Ostatnio sprawdzone/, 'files with a time of their own went');
+  b.progress.gone = 0;
+  await openScreen({ bucket: 'tomografia', section: 'settings' });
+  assert.doesNotMatch(page(), /Usuwanie plików/, 'nothing goes from a bucket without a time');
 });
 
 test('the page of a file says how long it stays, and gives it a time of its own', async () => {
@@ -146,8 +154,9 @@ test('the page of a file says how long it stays, and gives it a time of its own'
   await click('keep');
   assert.match(said(), /tak jak inne w tym buckecie: 90 dni/);
   await choose('term', '30');
-  assert.match(said(), /Ten czas już minął\. Plik zostanie usunięty w ciągu godziny/);
-  assert.equal(canSave(), false);
+  const day = new Date(Date.now() + DAY + HOUR);
+  assert.ok(said().includes(`Zostaje tu do ${day.getDate()}.`), 'also when that time is over the file has a day yet');
+  assert.equal(canSave(), true);
   await choose('term', '0');
   await click('save');
   assert.deepEqual(v.meta, { 'keep-days': 'forever' });
@@ -165,10 +174,9 @@ test('a file whose time is over says what it waits for', async () => {
   const { store, b } = setUp();
   b.config.keeping = { days: 30, kinds: [], archive: 'archiwum-obrazow', startsMs: 1 };
   const old = { at: Date.now() - 40 * DAY };
-  store.put('tomografia', 'copied', 'x', { ...old, kept: { copied: true } });
   store.put('tomografia', 'waits', 'x', { ...old, kept: { problem: { code: 'copy_refused', params: { code: 'NameRefused' } } } });
   store.put('tomografia', 'locked', 'x', { ...old, hold: true });
-  for (const [key, says] of [['copied', /Sprawdzona kopia jest już w archiwum/], ['waits', /Czeka tu na przeniesienie do archiwum\. Archiwum nie przyjęło tego pliku/], ['locked', /zostaje tu, dopóki ma zakaz usuwania/]]) {
+  for (const [key, says] of [['waits', /Czeka tu na przeniesienie do archiwum\. Archiwum nie przyjęło tego pliku/], ['locked', /zostaje tu, dopóki ma zakaz usuwania/]]) {
     await openScreen({ bucket: 'tomografia', key });
     assert.match(page(), says);
   }

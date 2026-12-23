@@ -1,23 +1,27 @@
 //! How long the current files of a bucket stay in it, and where they go then:
 //! away, or to the archive, which is another bucket of the instance on any of
-//! its nodes ([`crate::carry`] takes them there).
+//! its nodes. [`crate::carry`] takes them there and lets them go.
 //!
 //! A file's time is its own (`x-amz-meta-keep-days`, given by the sender or
 //! by a person at the console), else that of its kind, else the bucket's. So
 //! every file has one, and a new time of the bucket holds for the files that
 //! are there already. Because of them nothing happens sooner than a day after
-//! the setting was saved.
+//! a time was saved, of the bucket or of a single file.
 //!
 //! A bucket nobody set this in goes by its lifecycle rules alone. In any
 //! other the time of a file decides, and no rule takes a current file away.
 //! A lock always wins over both.
 
+use std::sync::Arc;
+
 use rusqlite::{params, Connection, OptionalExtension, Row, Transaction};
 use serde::{Deserialize, Serialize};
 
+use super::engine::BucketHandle;
 use super::fields::{Field, Holds};
 use super::kind::Kind;
 use super::lock::DAY_MS;
+use super::meta::DataRef;
 use super::volume::now_ms;
 use super::Engine;
 use crate::error::{Error, Result};
@@ -31,10 +35,26 @@ const FOREVER: &str = "forever";
 
 const HOUR_MS: i64 = 3_600_000;
 
-/// How long: one of [`TERMS`] or, as 0, forever.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+/// The entry of the audit log about files that went together.
+pub const APPLIED: &str = "s3.keeping.apply";
+
+/// How long: one of [`TERMS`] or, as 0, forever, which is the longest.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(into = "u32", try_from = "u32")]
 pub struct Term(u32);
+
+impl Ord for Term {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        let of = |t: &Self| t.days().unwrap_or(u32::MAX);
+        of(self).cmp(&of(other))
+    }
+}
+
+impl PartialOrd for Term {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
 
 impl Term {
     pub const FOREVER: Term = Term(0);
@@ -128,14 +148,17 @@ impl Keeping {
         }
     }
 
+    /// A file nobody has looked at yet (`kind` is `None`) may be of any kind,
+    /// so it has the longest of the times.
     pub fn term_of(&self, kind: Option<&str>, own: Option<Term>) -> Term {
-        let of_kind = || {
-            let mut kinds = self.kinds.iter();
-            kinds
-                .find(|(k, _)| Some(k.as_str()) == kind)
-                .map(|(_, t)| *t)
-        };
-        own.or_else(of_kind).unwrap_or(self.term)
+        let mut kinds = self.kinds.iter();
+        own.unwrap_or_else(|| match kind {
+            Some(kind) => {
+                let of_kind = kinds.find(|(k, _)| k.as_str() == kind);
+                of_kind.map_or(self.term, |(_, t)| *t)
+            }
+            None => kinds.fold(self.term, |longest, (_, t)| longest.max(*t)),
+        })
     }
 
     /// The full hour at which the first file may go.
@@ -148,12 +171,36 @@ impl Keeping {
         (since_ms.saturating_add(DAY_MS)).div_euclid(HOUR_MS) * HOUR_MS + HOUR_MS
     }
 
-    /// When a file written then goes; `None` = never.
-    pub fn due_ms(&self, kind: Option<&str>, own: Option<Term>, written_ms: i64) -> Option<i64> {
-        let days = self.term_of(kind, own).days()?;
-        let due = written_ms.saturating_add(i64::from(days) * DAY_MS);
-        Some(due.max(self.starts_ms()))
+    /// When a file goes; `None` = never.
+    pub(crate) fn due_ms(&self, of: &Timed) -> Option<i64> {
+        let days = self.term_of(of.kind.as_deref(), of.own).days()?;
+        let due = of.written_ms.saturating_add(i64::from(days) * DAY_MS);
+        let set = of.touched_ms.map_or(i64::MIN, Self::starts_after);
+        Some(due.max(self.starts_ms()).max(set))
     }
+}
+
+/// What the time of a file goes by.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Timed {
+    pub kind: Option<String>,
+    pub own: Option<Term>,
+    /// When a person last gave it its own time, took it away or brought the
+    /// file back. `None`: it is there as it was written.
+    pub touched_ms: Option<i64>,
+    pub written_ms: i64,
+}
+
+/// The columns [`timed_from`] reads.
+const TIMED_COLS: &str = "v.kind, v.keep_days, v.keep_set_ms, v.last_modified_ms";
+
+fn timed_from(r: &Row<'_>, at: usize) -> rusqlite::Result<Timed> {
+    Ok(Timed {
+        kind: r.get(at)?,
+        own: term_from(r.get(at + 1)?),
+        touched_ms: r.get(at + 2)?,
+        written_ms: r.get(at + 3)?,
+    })
 }
 
 /// The file's own time, when it was given one. One that does not read is
@@ -233,7 +280,7 @@ fn alike(c: &Connection, now: i64) -> Result<Vec<Alike>> {
 
 // ------------------------------------------------- files whose time is over
 
-/// Why a file, or every file of a bucket, is not in the archive yet.
+/// Why a file, or every file of a bucket, is still there.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Why {
@@ -296,6 +343,8 @@ pub struct Copy {
     /// Of the headers it was described with ([`crate::carry`]). `None`: the
     /// file is described differently since.
     pub told: Option<String>,
+    /// Of the description the archive gave it out with then.
+    pub seen: String,
 }
 
 /// What came of taking a file to the archive.
@@ -314,18 +363,19 @@ impl Moving {
     }
 }
 
-const MOVING_COLS: &str = "m.bucket, m.copy_key, m.copy_version, m.told, m.problem";
+const MOVING_COLS: &str = "m.bucket, m.copy_key, m.copy_version, m.told, m.seen, m.problem";
 
 /// Columns [`MOVING_COLS`] from `at` on.
 fn moving_from(r: &Row<'_>, at: usize) -> rusqlite::Result<Moving> {
-    let problem: Option<String> = r.get(at + 4)?;
+    let problem: Option<String> = r.get(at + 5)?;
     Ok(Moving {
-        copy: match (r.get(at)?, r.get(at + 1)?, r.get(at + 2)?) {
-            (Some(bucket), Some(key), Some(version_id)) => Some(Copy {
+        copy: match (r.get(at)?, r.get(at + 1)?, r.get(at + 2)?, r.get(at + 4)?) {
+            (Some(bucket), Some(key), Some(version_id), Some(seen)) => Some(Copy {
                 bucket,
                 key,
                 version_id,
                 told: r.get(at + 3)?,
+                seen,
             }),
             _ => None,
         },
@@ -364,8 +414,7 @@ pub(crate) fn due(c: &Connection, keeping: &Keeping, now: i64, after: &str) -> R
     // No time is shorter than this one.
     let youngest = now - i64::from(TERMS[0]) * DAY_MS;
     let mut st = c.prepare_cached(&format!(
-        "SELECT v.key, v.seq, v.kind, v.keep_days, v.last_modified_ms, {LOCKED}, \
-         v.sse_mode IS 'sse-c', {MOVING_COLS} \
+        "SELECT v.key, v.seq, {LOCKED}, v.sse_mode IS 'sse-c', {TIMED_COLS}, {MOVING_COLS} \
          FROM current c JOIN versions v ON v.key = c.key AND v.seq = c.seq \
          LEFT JOIN moving m ON m.key = v.key AND m.seq = v.seq \
          WHERE c.key > ?2 AND c.last_modified_ms <= ?3 ORDER BY c.key LIMIT ?4"
@@ -377,15 +426,13 @@ pub(crate) fn due(c: &Connection, keeping: &Keeping, now: i64, after: &str) -> R
         seen += 1;
         let key: String = r.get(0)?;
         page.next = Some(key.clone());
-        let kind: Option<String> = r.get(2)?;
-        let due = keeping.due_ms(kind.as_deref(), term_from(r.get(3)?), r.get(4)?);
-        if due.is_some_and(|d| d <= now) {
+        if keeping.due_ms(&timed_from(r, 4)?).is_some_and(|d| d <= now) {
             page.files.push(Due {
                 key,
                 seq: r.get(1)?,
-                locked: r.get(5)?,
-                sealed: r.get(6)?,
-                moving: moving_from(r, 7)?,
+                locked: r.get(2)?,
+                sealed: r.get(3)?,
+                moving: moving_from(r, 8)?,
             });
         }
     }
@@ -395,17 +442,67 @@ pub(crate) fn due(c: &Connection, keeping: &Keeping, now: i64, after: &str) -> R
     Ok(page)
 }
 
-/// How the files of a bucket went to its archive, the last time it was tried.
+/// A file on its way out.
+#[derive(Debug, Clone)]
+pub(crate) struct Leaving {
+    pub key: String,
+    pub seq: i64,
+    /// The copy of it that was just proven.
+    pub copy: Option<Copy>,
+}
+
+/// What came of a file on its way out.
+#[derive(Debug)]
+pub(crate) enum Left {
+    Gone {
+        data: Option<DataRef>,
+        bytes: u64,
+    },
+    /// Somebody put a lock on it meanwhile.
+    Locked,
+    /// It was replaced, described anew or given another time meanwhile.
+    Changed,
+}
+
+/// Whether the file may still go at `at`, by all that is written about it now
+/// but its lock. Its version id.
+pub(super) fn may_leave(
+    tx: &Transaction<'_>,
+    keeping: &Keeping,
+    f: &Leaving,
+    at: i64,
+) -> Result<Option<String>> {
+    let mut st = tx.prepare_cached(&format!(
+        "SELECT v.version_id, {TIMED_COLS}, {MOVING_COLS} \
+         FROM versions v LEFT JOIN moving m ON m.key = v.key AND m.seq = v.seq \
+         WHERE v.key = ?1 AND v.seq = ?2 AND v.is_latest = 1 AND v.is_delete_marker = 0"
+    ))?;
+    let mut rows = st.query(params![f.key, f.seq])?;
+    let Some(r) = rows.next()? else {
+        return Ok(None);
+    };
+    let due = keeping.due_ms(&timed_from(r, 1)?).is_some_and(|d| d <= at);
+    let copied = match &keeping.then {
+        Then::Remove => true,
+        Then::Archive(archive) => {
+            let moving = moving_from(r, 5)?;
+            moving.is_in(archive) && moving.copy == f.copy
+        }
+    };
+    Ok((due && copied).then_some(r.get(0)?))
+}
+
+/// How the files of a bucket went, the last time any were due.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Progress {
+    /// [`Keeping::since_ms`] of the setting they went by.
+    pub since_ms: i64,
     pub ran_ms: i64,
-    pub archive: String,
     /// What keeps every file from going.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub problem: Option<Problem>,
-    /// Files whose time is over: with a copy in the archive, and those that
-    /// go there next.
-    pub copied: u64,
+    /// Files that went since it was set, and those that go next.
+    pub gone: u64,
     pub waiting: u64,
     /// Files that stay for a reason of their own; the first of them.
     pub staying: u64,
@@ -434,23 +531,17 @@ pub struct Kept {
     pub term: Term,
     /// When it goes; `None` = never.
     pub due_ms: Option<i64>,
-    /// [`Keeping::starts_ms`].
+    /// It does not go sooner by any other time it is given now.
     pub starts_ms: i64,
     pub then: Then,
     pub locked: bool,
-    pub moving: Moving,
-}
-
-impl Kept {
-    /// A proven copy is in the archive.
-    pub fn copied(&self) -> bool {
-        matches!(&self.then, Then::Archive(archive) if self.moving.is_in(archive))
-    }
+    /// Why it is still there although it was tried.
+    pub problem: Option<Problem>,
 }
 
 fn kept(c: &Connection, keeping: &Keeping, key: &str, version: &str) -> Result<Option<Kept>> {
     let mut st = c.prepare_cached(&format!(
-        "SELECT v.kind, v.keep_days, v.last_modified_ms, {LOCKED}, {MOVING_COLS} \
+        "SELECT {LOCKED}, {TIMED_COLS}, {MOVING_COLS} \
          FROM versions v LEFT JOIN moving m ON m.key = v.key AND m.seq = v.seq \
          WHERE v.key = ?2 AND v.version_id = ?3 AND v.is_latest = 1 AND v.is_delete_marker = 0"
     ))?;
@@ -458,17 +549,16 @@ fn kept(c: &Connection, keeping: &Keeping, key: &str, version: &str) -> Result<O
     let Some(r) = rows.next()? else {
         return Ok(None);
     };
-    let kind: Option<String> = r.get(0)?;
-    let own = term_from(r.get(1)?);
+    let of = timed_from(r, 1)?;
     Ok(Some(Kept {
-        own,
-        usual: keeping.term_of(kind.as_deref(), None),
-        term: keeping.term_of(kind.as_deref(), own),
-        due_ms: keeping.due_ms(kind.as_deref(), own, r.get(2)?),
-        starts_ms: keeping.starts_ms(),
+        own: of.own,
+        usual: keeping.term_of(of.kind.as_deref(), None),
+        term: keeping.term_of(of.kind.as_deref(), of.own),
+        due_ms: keeping.due_ms(&of),
+        starts_ms: Keeping::starts_after(now_ms()),
         then: keeping.then.clone(),
-        locked: r.get(3)?,
-        moving: moving_from(r, 4)?,
+        locked: r.get(0)?,
+        problem: moving_from(r, 5)?.problem,
     }))
 }
 
@@ -488,12 +578,14 @@ pub(super) fn write_moving(
 ) -> Result<()> {
     let copy = moving.copy.as_ref();
     tx.prepare_cached(
-        "INSERT INTO moving (key, seq, time_ms, bucket, copy_key, copy_version, told, problem) \
-         SELECT key, seq, ?3, ?4, ?5, ?6, ?7, ?8 FROM versions \
+        "INSERT INTO moving \
+         (key, seq, time_ms, bucket, copy_key, copy_version, told, seen, problem) \
+         SELECT key, seq, ?3, ?4, ?5, ?6, ?7, ?8, ?9 FROM versions \
          WHERE key = ?1 AND seq = ?2 AND is_latest = 1 \
          ON CONFLICT (key, seq) DO UPDATE SET time_ms = excluded.time_ms, \
          bucket = excluded.bucket, copy_key = excluded.copy_key, \
-         copy_version = excluded.copy_version, told = excluded.told, problem = excluded.problem",
+         copy_version = excluded.copy_version, told = excluded.told, seen = excluded.seen, \
+         problem = excluded.problem",
     )?
     .execute(params![
         key,
@@ -503,6 +595,7 @@ pub(super) fn write_moving(
         copy.map(|c| &c.key),
         copy.map(|c| &c.version_id),
         copy.and_then(|c| c.told.as_ref()),
+        copy.map(|c| &c.seen),
         moving.problem.as_ref().map(json).transpose()?,
     ])?;
     Ok(())
@@ -530,35 +623,73 @@ pub(super) fn write_progress(tx: &Transaction<'_>, progress: &Progress) -> Resul
     Ok(())
 }
 
-fn progress(c: &Connection) -> Result<Option<Progress>> {
+/// So many more files went by this setting.
+pub(super) fn note_gone(tx: &Transaction<'_>, keeping: &Keeping, files: u64) -> Result<()> {
+    let mut all = progress(tx, keeping)?.unwrap_or(Progress {
+        since_ms: keeping.since_ms,
+        ..Default::default()
+    });
+    all.gone += files;
+    write_progress(tx, &all)
+}
+
+/// How the files went by this setting.
+pub(crate) fn progress(c: &Connection, keeping: &Keeping) -> Result<Option<Progress>> {
     let report: Option<String> = c
         .query_row("SELECT report FROM keeping_run WHERE id = 1", [], |r| {
             r.get(0)
         })
         .optional()?;
-    Ok(report.and_then(|r| serde_json::from_str(&r).ok()))
+    let report = report.and_then(|r| serde_json::from_str::<Progress>(&r).ok());
+    Ok(report.filter(|p| p.since_ms == keeping.since_ms))
 }
 
 // ------------------------------------------------------------- the engine's
 
 impl Engine {
+    /// Takes away files whose time is over at `at` (see `MetaDb::leave`),
+    /// each with its access-log record.
+    pub(crate) async fn leave(
+        &self,
+        h: &Arc<BucketHandle>,
+        keeping: &Keeping,
+        files: Vec<Leaving>,
+        at: i64,
+    ) -> Result<Option<Vec<Left>>> {
+        let keys: Vec<String> = files.iter().map(|f| f.key.clone()).collect();
+        let bucket = h.record.name.clone();
+        let Some(left) = h.db.leave(bucket, keeping.clone(), files, at).await? else {
+            return Ok(None);
+        };
+        let operation = match keeping.then {
+            Then::Remove => "LifecycleExpiration",
+            Then::Archive(_) => "LifecycleTransition",
+        };
+        for (key, left) in keys.iter().zip(&left) {
+            if let Left::Gone { data, bytes } = left {
+                if let Some(data) = data {
+                    self.remove_data(h, data);
+                }
+                self.lifecycle_record(h, operation, key, *bytes);
+            }
+        }
+        self.deliver_audit_logged(h).await;
+        Ok(Some(left))
+    }
+
     /// What the bucket holds, grouped by what decides how long it stays.
     pub async fn files_alike(&self, bucket: &str) -> Result<Vec<Alike>> {
         let h = self.bucket(bucket).await?;
         h.db.read(|c| alike(c, now_ms())).await
     }
 
-    /// `None`: nothing was taken to an archive yet, or not since it was set.
+    /// `None`: no file was looked for since it was set.
     pub async fn keeping_progress(&self, bucket: &str) -> Result<Option<Progress>> {
         let h = self.bucket(bucket).await?;
         let Some(keeping) = h.db.config().await?.keeping else {
             return Ok(None);
         };
-        let Then::Archive(archive) = keeping.then else {
-            return Ok(None);
-        };
-        let last = h.db.read(progress).await?;
-        Ok(last.filter(|p| p.archive == archive && p.ran_ms >= keeping.since_ms))
+        h.db.read(move |c| progress(c, &keeping)).await
     }
 
     /// How long a current file stays; `None` when it is not one, or the
@@ -593,25 +724,53 @@ mod tests {
         }
     }
 
+    fn file(kind: Option<&str>, own: Option<Term>, written_ms: i64) -> Timed {
+        Timed {
+            kind: kind.map(str::to_string),
+            own,
+            touched_ms: None,
+            written_ms,
+        }
+    }
+
     #[test]
     fn a_file_goes_by_its_own_time_then_its_kinds_then_the_buckets() {
         let k = keeping();
-        let long_ago = 100 * DAY;
-        let due = |kind, own| k.due_ms(kind, own, long_ago);
-        assert_eq!(due(None, None), Some(130 * DAY));
+        let due = |kind, own| k.due_ms(&file(kind, own, 100 * DAY));
+        let other = Some("unrecognised");
+        assert_eq!(due(other, None), Some(130 * DAY));
         assert_eq!(due(Some("vcf"), None), Some(130 * DAY));
         assert_eq!(due(Some("png"), None), Some(190 * DAY));
         assert_eq!(due(Some("dicom"), None), None);
         assert_eq!(due(Some("dicom"), Some(term(60))), Some(160 * DAY));
-        assert_eq!(due(None, Some(Term::FOREVER)), None);
+        assert_eq!(due(other, Some(Term::FOREVER)), None);
+    }
+
+    /// Files from before an update are looked at in the background: until
+    /// then one of them may be of the kind that stays longest.
+    #[test]
+    fn a_file_nobody_looked_at_has_the_longest_time() {
+        let mut k = keeping();
+        assert_eq!(k.term_of(None, None), Term::FOREVER);
+        assert_eq!(k.term_of(None, Some(term(30))), term(30));
+        k.kinds = vec![(Kind::Png, term(90)), (Kind::Vcf, term(30))];
+        k.term = term(60);
+        assert_eq!(k.term_of(None, None), term(90));
+        k.kinds.clear();
+        assert_eq!(k.term_of(None, None), term(60));
     }
 
     #[test]
-    fn nothing_goes_within_a_day_of_the_setting() {
+    fn nothing_goes_within_a_day_of_a_setting() {
         let mut k = keeping();
         k.since_ms = 400 * DAY + 90 * 60_000;
         assert_eq!(k.starts_ms(), 401 * DAY + 2 * HOUR_MS);
-        assert_eq!(k.due_ms(None, None, 0), Some(k.starts_ms()));
+        let mut old = file(Some("vcf"), None, 0);
+        assert_eq!(k.due_ms(&old), Some(k.starts_ms()));
+        // The same holds for the time of one file.
+        old.own = Some(term(30));
+        old.touched_ms = Some(500 * DAY);
+        assert_eq!(k.due_ms(&old), Some(501 * DAY + HOUR_MS));
         // Set at the full hour it still waits for more than a day.
         k.since_ms = 400 * DAY;
         assert_eq!(k.starts_ms(), 401 * DAY + HOUR_MS);

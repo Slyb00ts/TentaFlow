@@ -13,7 +13,7 @@ import { openFields } from '/js/modules/s3/fields-window.js';
 import { checksText, openChecks, openSums } from '/js/modules/s3/checks-window.js';
 import { IMAGE_KINDS, namesText } from '/js/modules/s3/names-model.js';
 import { openNames } from '/js/modules/s3/names-window.js';
-import { keepText, kindsText, whenText } from '/js/modules/s3/keep-model.js';
+import { goesAny, keepText, kindsText, whenText } from '/js/modules/s3/keep-model.js';
 import { openKeeping, openStaying } from '/js/modules/s3/keep-window.js';
 import { bar, btn, cancelBtn, choicesIn, common, copyText, dangerZone, disclosure, dzRow, esc, field, input, mark, meetingBox, mono, openWindow, resultHtml, retype, retyped, select, tag, text, vrow, vrows, warning } from '/js/modules/s3/ui.js';
 import '/js/components/tf-tag-input.js';
@@ -67,7 +67,7 @@ export function settingsSection(ctx, view, first, page) {
     const rows = [
       vrow(T('limit.room'), `${esc(room)}${share != null ? bar(Math.min(100, share * 100), share >= 0.9 ? 'warning' : 'accent') : ''}`, { hint: overFree(limit, used, free) ? T('limit.free_left', { size: fmtSize(free) }) : '', action: bucket.admin ? change('limit', T('limit.room')) : '' }),
       vrow(T('keep.title'), esc(keepText(config)), { hint: kindsText(config) || T('keep.hint'), action: change('keep', T('keep.title')) }),
-      archiveRow(),
+      goneRow(),
       vrow(T('cleanup.title'), esc(cleanupText(config)), { hint: config.keeping ? T('cleanup.files_keep') : cleanupOf(config.cleanup).expireDays == null ? T('cleanup.files_stay') : '', action: change('cleanup', T('cleanup.title')) }),
       vrow(T('tags.title'), config.tags.length ? config.tags.map((t) => tag(`${t.name}: ${t.value}`)).join('') : none, { action: change('tags', T('tags.title')) }),
       vrow(T('fields.title'), config.fields.length ? config.fields.map((f) => tag(fieldLabel(f))).join('') : none, { hint: T('fields.what'), action: change('fields', T('fields.title')) }),
@@ -93,16 +93,19 @@ export function settingsSection(ctx, view, first, page) {
     ctx.draw(`settings:${rows.join('')}${advanced.join('')}${danger}`, () => `<div class="section-card">${vrows(...rows)}${disclosure(T('settings.advanced'), vrows(...advanced), { role: 'advanced', open })}</div>${danger}`);
   }
 
-  /** How the last files went to the archive, and what the others wait for. */
-  function archiveRow() {
+  /** How many files went when their time was over, and what the others wait for. */
+  function goneRow() {
     const { keeping } = config;
-    if (!keeping?.archive) return '';
+    if (!keeping) return '';
     const p = extra.keeping?.progress;
-    if (!p) return vrow(T('keep.archive_name'), esc(Number(keeping.startsMs) > Date.now() ? T('keep.first_moved', { when: whenText(Number(keeping.startsMs)) }) : T('keep.not_yet')));
-    const said = ['copied', 'waiting', 'staying'].filter((k) => Number(p[k])).map((k) => T(`keep.p_${k}`, { n: Number(p[k]), count: fmtNumber(Number(p[k])) }));
-    const trouble = p.problem ? `<div class="s3p-hint is-warn">${esc(errorText({ reason: p.problem }))}</div>` : '';
-    return vrow(T('keep.archive_name'), esc(said.join(', ') || T('keep.nothing_due')) + trouble, {
-      hint: T('keep.checked', { when: fmtWhenIn(Number(p.ranMs)) }), action: Number(p.staying) ? btn(T('keep.see'), { size: 'sm', act: 'staying' }) : '',
+    const [title, none, gone] = keeping.archive ? ['keep.archive_name', 'keep.none_moved', 'keep.p_moved'] : ['keep.removal', 'keep.none_deleted', 'keep.p_deleted'];
+    const said = p ? [[gone, p.gone], ['keep.p_waiting', p.waiting], ['keep.p_staying', p.staying]].filter(([, n]) => Number(n)).map(([key, n]) => T(key, { n: Number(n), count: fmtNumber(Number(n)) })) : [];
+    // One file may have a time in a bucket where the others have none.
+    if (!goesAny(keeping, []) && !said.length) return '';
+    if (!p && Number(keeping.startsMs) > Date.now()) return vrow(T(title), esc(T('keep.first_check', { when: whenText(Number(keeping.startsMs)) })));
+    const trouble = p?.problem ? `<div class="s3p-hint is-warn">${esc(errorText({ reason: p.problem }))}</div>` : '';
+    return vrow(T(title), esc(said.join(', ') || T(none)) + trouble, {
+      hint: p ? T('keep.checked', { when: fmtWhenIn(Number(p.ranMs)) }) : '', action: Number(p?.staying) ? btn(T('keep.see'), { size: 'sm', act: 'staying' }) : '',
     });
   }
 

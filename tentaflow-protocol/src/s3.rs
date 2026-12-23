@@ -1118,15 +1118,15 @@ pub struct S3FilesAlike {
     pub oldest_ms: i64,
 }
 
-/// How the files of a bucket went to its archive the last time.
+/// How the files of a bucket went whose time was over, the last time any were.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct S3KeepingProgress {
     pub ran_ms: i64,
     /// Why none of them goes.
     pub problem: Option<ErrorReason>,
-    /// Files whose time is over: with a proven copy in the archive, those
-    /// that go next, and those that stay for a reason of their own.
-    pub copied: u64,
+    /// Files that went since it was set, and of those whose time is over the
+    /// ones that go next and the ones that stay for a reason of their own.
+    pub gone: u64,
     pub waiting: u64,
     pub staying: u64,
     /// The first of the last.
@@ -1149,14 +1149,12 @@ pub struct S3FileKeeping {
     pub days: u32,
     /// When it goes; `None` = never.
     pub due_ms: Option<i64>,
-    /// `S3Keeping::starts_ms`: whatever its time, it does not go sooner.
+    /// It does not go sooner by any other time it is given now.
     pub starts_ms: i64,
     /// To the archive; otherwise it is deleted.
     pub archive: bool,
     pub locked: bool,
-    /// A proven copy is in the archive.
-    pub copied: bool,
-    /// Why there is none although it was tried.
+    /// Why it is still there although it was tried.
     pub problem: Option<ErrorReason>,
 }
 

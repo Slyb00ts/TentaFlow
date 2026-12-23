@@ -44,7 +44,10 @@ export function formOf({ keeping, cleanup }) {
 /** `S3Keeping` as it is sent. */
 export const keepingOf = (form) => ({ days: form.days, kinds: form.kinds, archive: form.then === 'archive' && form.archive ? form.archive : null });
 
-const termOf = (form, file) => file.days ?? form.kinds.find((k) => k.kind === file.kind)?.days ?? form.days;
+/** The longest of some times: 0 has no end. */
+const longest = (all) => (all.includes(0) ? 0 : Math.max(...all));
+/** A file nobody has looked into yet may be of any kind, so it stays as long as the one that stays longest. */
+const termOf = (form, file) => file.days ?? (file.kind ? form.kinds.find((k) => k.kind === file.kind)?.days ?? form.days : longest([form.days, ...form.kinds.map((k) => k.days)]));
 /** Whether any file goes: only then a person has to say where. */
 export const goesAny = (form, files) => Boolean(form.days || form.kinds.some((k) => k.days) || files.some((f) => f.days));
 
@@ -83,11 +86,10 @@ export function kindsLeft(form, files, all) {
 
 // ---- one file ----
 
-/** When a file goes with `days`: `{ at, over }`, `null` = never; `over`: its time has passed, so it goes within the hour. */
-export function fileGoes(keeping, writtenMs, days, nowMs = Date.now()) {
-  if (!days) return null;
-  const at = goesAt(writtenMs, days, Number(keeping.startsMs));
-  return { at, over: at <= nowMs + HOUR_MS };
+/** What a person reads of a file that gets the time `days` now: also when that is over, nothing happens to it sooner than a day from now. */
+export function newTermText(keeping, writtenMs, days) {
+  if (!days) return T('keep.file_stays');
+  return T(keeping.archive ? 'keep.file_archive' : 'keep.file_delete', { day: fmtDay(goesAt(writtenMs, days, Number(keeping.startsMs))) });
 }
 
 /** What the page of a file says of its time. */
@@ -96,6 +98,5 @@ export function fileText(keeping, nowMs = Date.now()) {
   const due = Number(keeping.dueMs);
   if (due > nowMs) return T(keeping.archive ? 'keep.file_archive' : 'keep.file_delete', { day: fmtDay(due) });
   if (keeping.locked) return T('keep.file_locked');
-  if (!keeping.archive) return T('keep.file_deleting');
-  return T(keeping.copied ? 'keep.file_copied' : 'keep.file_waits');
+  return T(keeping.archive ? 'keep.file_waits' : 'keep.file_deleting');
 }

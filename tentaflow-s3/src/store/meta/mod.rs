@@ -22,7 +22,7 @@ use tokio::sync::oneshot;
 use super::cors::CorsConfig;
 use super::events::{EventsConfig, ObjectEvent, Origin};
 use super::fields::{Described, Field};
-use super::keeping::{Keeping, Moving, Progress};
+use super::keeping::{Keeping, Leaving, Left, Moving, Progress};
 use super::kind::{Class, Doubt, Kind, Packing, UNRECOGNISED};
 use super::lifecycle::LifecycleConfig;
 use super::lock::{
@@ -969,6 +969,28 @@ impl MetaDb {
 
     pub(crate) async fn keeping_ran(&self, progress: Progress) -> Result<()> {
         self.submit(Op::KeepingRan(progress)).await.map(|_| ())
+    }
+
+    /// Takes away files whose time is over at `at` and queues the audit entry
+    /// about them, all in one transaction. Each is looked at once more in it.
+    /// `None`: `keeping` is not what the bucket says any more.
+    pub(crate) async fn leave(
+        &self,
+        bucket: String,
+        keeping: Keeping,
+        files: Vec<Leaving>,
+        at: i64,
+    ) -> Result<Option<Vec<Left>>> {
+        let op = Op::Leave {
+            bucket,
+            keeping,
+            files,
+            at,
+        };
+        match self.submit(op).await? {
+            OpResult::Left(r) => Ok(r),
+            _ => unreachable!(),
+        }
     }
 
     pub async fn follow(&self, token: String) -> Result<()> {

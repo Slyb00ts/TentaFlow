@@ -43,7 +43,6 @@ test('every text the screens ask for is there, and none is left that they do not
     key: ['folder_rw', 'folder_r'], rotate: ['after_day', 'after_week', 'after_now'], unsaved: ['rotated_day', 'rotated_week', 'rotated_now'],
     ground: [...GROUNDS, 'acl_group', 'acl_deny_group'], error: [...REASONS, ...LOCAL_REASONS, 'role_read', 'role_write', 'role_admin', 'role_keys'],
     field: ['name', 'buckets', 'prefixes', 'source_ips', 'tags', 'origins', 'methods', 'rules', 'days', 'subject', 'grant', 'date', 'project', 'owner', 'fields', 'naming', 'kinds', 'archive'],
-    keep: ['p_copied', 'p_waiting', 'p_staying'],
     what: DOUBTS, usual: STANDARD.map((n) => n.replace('-', '_')), describe: ['not_list', 'not_number', 'not_date'],
     sent: [...['file', 'result', 'why', 'time', 'size', 'sender', 'source', 'algorithm', 'claimed', 'computed', 'part'].map((c) => `r_${c}`), 'damaged_title', 'damaged_text', 'damaged_open'],
     fields: ['text', 'list', 'number', 'date'],

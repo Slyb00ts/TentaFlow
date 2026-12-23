@@ -75,14 +75,16 @@ export function createStore({ admin = true, directory = true, users = [], groups
 
   // ---- how long files stay ----
   const ownDays = (v) => (v.meta?.['keep-days'] == null ? null : Number(v.meta['keep-days']) || 0);
+  /** Of a file without one of its own. */
+  const KIND = 'unrecognised';
   const termOf = (keeping, kind, own) => own ?? keeping.kinds.find((k) => k.kind === kind)?.days ?? keeping.days;
-  const alikeIn = (b) => [...b.files.values()].map(([top]) => top).filter((v) => !v.marker).map((v) => ({ kind: v.kind?.kind || null, days: ownDays(v), locked: v.hold === true || v.until > Date.now(), sealed: v.sealed === true, files: v.many || 1, bytes: v.size, oldestMs: v.at }));
+  const alikeIn = (b) => [...b.files.values()].map(([top]) => top).filter((v) => !v.marker).map((v) => ({ kind: v.kind?.kind || KIND, days: ownDays(v), locked: v.hold === true || v.until > Date.now(), sealed: v.sealed === true, files: v.many || 1, bytes: v.size, oldestMs: v.at }));
   function keptOf({ config: { keeping } }, v) {
     if (!keeping || v.marker) return null;
     const own = ownDays(v);
-    const kind = v.kind?.kind;
+    const kind = v.kind?.kind || KIND;
     const days = termOf(keeping, kind, own);
-    return { ownDays: own, usualDays: termOf(keeping, kind, null), days, dueMs: days ? Math.max(v.at + days * 86_400_000, keeping.startsMs) : null, startsMs: keeping.startsMs, archive: Boolean(keeping.archive), locked: v.hold === true, copied: false, problem: null, ...v.kept };
+    return { ownDays: own, usualDays: termOf(keeping, kind, null), days, dueMs: days ? Math.max(v.at + days * 86_400_000, keeping.startsMs) : null, startsMs: store.startsMs(), archive: Boolean(keeping.archive), locked: v.hold === true, problem: null, ...v.kept };
   }
 
   function purge(b, { key, versionIds, bypassGovernance, dryRun, confirm, plan }) {
