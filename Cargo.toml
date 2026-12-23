@@ -71,6 +71,7 @@ members = [
     "tentaflow-sdk-gen",
     "tentaflow-sdk-spec",
     "tentaflow-slam",
+    "tentaflow-soap",
     "tentaflow-transport",
     "tentaflow-ui",
     "tentaflow-ui-validate-wasm",

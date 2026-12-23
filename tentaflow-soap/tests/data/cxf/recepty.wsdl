@@ -1,0 +1,67 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<!-- The shape Apache CXF publishes: local elements without a namespace, answers
+     in `return`, a signed and encrypted binding, one operation in rpc style and
+     one with the encoding of the first SOAP services. Made up. -->
+<wsdl:definitions xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/" xmlns:tns="urn:recepty:v1" xmlns:soap="http://schemas.xmlsoap.org/wsdl/soap/" xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:wsp="http://www.w3.org/ns/ws-policy" xmlns:sp="http://docs.oasis-open.org/ws-sx/ws-securitypolicy/200702" xmlns:wsam="http://www.w3.org/2007/05/addressing/metadata" xmlns:wsu="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-utility-1.0.xsd" name="ReceptyService" targetNamespace="urn:recepty:v1">
+  <wsdl:types>
+    <xsd:schema><xsd:import namespace="urn:recepty:v1" schemaLocation="typy/recepty.xsd"/></xsd:schema>
+  </wsdl:types>
+  <wsdl:message name="wystaw"><wsdl:part element="tns:wystaw" name="parameters"/></wsdl:message>
+  <wsdl:message name="wystawResponse"><wsdl:part element="tns:wystawResponse" name="parameters"/></wsdl:message>
+  <wsdl:message name="BladRecepty"><wsdl:part element="tns:BladRecepty" name="BladRecepty"/></wsdl:message>
+  <wsdl:message name="stan"><wsdl:part name="numer" type="xsd:string"/><wsdl:part name="szczegoly" type="xsd:boolean"/></wsdl:message>
+  <wsdl:message name="stanResponse"><wsdl:part name="wynik" type="tns:recepta"/></wsdl:message>
+  <wsdl:portType name="Recepty">
+    <wsdl:operation name="wystaw">
+      <wsdl:input message="tns:wystaw" name="wystaw"/>
+      <wsdl:output message="tns:wystawResponse" name="wystawResponse"/>
+      <wsdl:fault message="tns:BladRecepty" name="BladRecepty"/>
+    </wsdl:operation>
+    <wsdl:operation name="stan">
+      <wsdl:input message="tns:stan"/>
+      <wsdl:output message="tns:stanResponse"/>
+    </wsdl:operation>
+    <wsdl:operation name="stary">
+      <wsdl:input message="tns:stan"/>
+      <wsdl:output message="tns:stanResponse"/>
+    </wsdl:operation>
+  </wsdl:portType>
+  <wsdl:binding name="ReceptySoapBinding" type="tns:Recepty">
+    <wsp:PolicyReference URI="#Podpis"/>
+    <soap:binding style="document" transport="http://schemas.xmlsoap.org/soap/http"/>
+    <wsdl:operation name="wystaw">
+      <soap:operation soapAction="" style="document"/>
+      <wsdl:input name="wystaw"><soap:body use="literal"/></wsdl:input>
+      <wsdl:output name="wystawResponse"><soap:body use="literal"/></wsdl:output>
+      <wsdl:fault name="BladRecepty"><soap:fault name="BladRecepty" use="literal"/></wsdl:fault>
+    </wsdl:operation>
+    <wsdl:operation name="stan">
+      <soap:operation soapAction="" style="rpc"/>
+      <wsdl:input><soap:body namespace="urn:recepty:rpc" use="literal"/></wsdl:input>
+      <wsdl:output><soap:body namespace="urn:recepty:rpc" use="literal"/></wsdl:output>
+    </wsdl:operation>
+    <wsdl:operation name="stary">
+      <soap:operation soapAction="" style="rpc"/>
+      <wsdl:input><soap:body namespace="urn:recepty:rpc" use="encoded" encodingStyle="http://schemas.xmlsoap.org/soap/encoding/"/></wsdl:input>
+      <wsdl:output><soap:body namespace="urn:recepty:rpc" use="encoded" encodingStyle="http://schemas.xmlsoap.org/soap/encoding/"/></wsdl:output>
+    </wsdl:operation>
+  </wsdl:binding>
+  <wsdl:service name="ReceptyService">
+    <wsdl:port binding="tns:ReceptySoapBinding" name="ReceptyPort">
+      <soap:address location="http://recepty.example:8080/recepty"/>
+    </wsdl:port>
+  </wsdl:service>
+  <wsp:Policy wsu:Id="Podpis">
+    <wsp:ExactlyOne><wsp:All>
+      <wsam:Addressing wsp:Optional="true"><wsp:Policy/></wsam:Addressing>
+      <sp:AsymmetricBinding><wsp:Policy>
+        <sp:InitiatorToken><wsp:Policy><sp:X509Token sp:IncludeToken="http://docs.oasis-open.org/ws-sx/ws-securitypolicy/200702/IncludeToken/AlwaysToRecipient"><wsp:Policy><sp:WssX509V3Token10/></wsp:Policy></sp:X509Token></wsp:Policy></sp:InitiatorToken>
+        <sp:RecipientToken><wsp:Policy><sp:X509Token sp:IncludeToken="http://docs.oasis-open.org/ws-sx/ws-securitypolicy/200702/IncludeToken/Never"><wsp:Policy><sp:WssX509V3Token10/></wsp:Policy></sp:X509Token></wsp:Policy></sp:RecipientToken>
+        <sp:AlgorithmSuite><wsp:Policy><sp:Basic256Sha256Rsa15/></wsp:Policy></sp:AlgorithmSuite>
+        <sp:IncludeTimestamp/>
+      </wsp:Policy></sp:AsymmetricBinding>
+      <sp:SignedParts><sp:Body/></sp:SignedParts>
+      <sp:EncryptedParts><sp:Body/></sp:EncryptedParts>
+    </wsp:All></wsp:ExactlyOne>
+  </wsp:Policy>
+</wsdl:definitions>

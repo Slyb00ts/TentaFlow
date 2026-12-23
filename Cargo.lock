@@ -16435,6 +16435,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "tentaflow-soap"
+version = "0.6.0-beta"
+dependencies = [
+ "base64 0.22.1",
+ "chrono",
+ "encoding_rs",
+ "getrandom 0.4.3",
+ "quick-xml 0.41.0",
+ "roxmltree",
+ "serde_json",
+ "sha1 0.11.0",
+ "thiserror 2.0.18",
+ "url",
+ "uuid",
+ "zip 8.6.0",
+]
+
+[[package]]
 name = "tentaflow-teams-bot"
 version = "0.1.0"
 dependencies = [

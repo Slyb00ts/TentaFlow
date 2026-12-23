@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<wsdl:definitions targetNamespace="http://lab.example/badania" xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/" xmlns:tns="http://lab.example/badania" xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:wsaw="http://www.w3.org/2006/05/addressing/wsdl" xmlns:dane="http://schemas.example/Lab.Dane">
+  <wsdl:types>
+    <xsd:schema targetNamespace="http://lab.example/badania/Imports">
+      <xsd:import schemaLocation="usluga.xsd" namespace="http://lab.example/badania"/>
+      <xsd:import schemaLocation="dane.xsd" namespace="http://schemas.example/Lab.Dane"/>
+    </xsd:schema>
+  </wsdl:types>
+  <wsdl:message name="IBadania_Zlec_InputMessage"><wsdl:part name="parameters" element="tns:Zlec"/></wsdl:message>
+  <wsdl:message name="IBadania_Zlec_OutputMessage"><wsdl:part name="parameters" element="tns:ZlecResponse"/></wsdl:message>
+  <wsdl:message name="IBadania_Zlec_Odmowa_FaultMessage"><wsdl:part name="detail" element="dane:Odmowa"/></wsdl:message>
+  <wsdl:message name="IBadania_Zapomnij_InputMessage"><wsdl:part name="parameters" element="tns:Zapomnij"/></wsdl:message>
+  <wsdl:portType name="IBadania">
+    <wsdl:operation name="Zlec">
+      <wsdl:input wsaw:Action="http://lab.example/badania/IBadania/Zlec" message="tns:IBadania_Zlec_InputMessage"/>
+      <wsdl:output wsaw:Action="http://lab.example/badania/IBadania/ZlecResponse" message="tns:IBadania_Zlec_OutputMessage"/>
+      <wsdl:fault wsaw:Action="http://lab.example/badania/IBadania/ZlecOdmowaFault" name="Odmowa" message="tns:IBadania_Zlec_Odmowa_FaultMessage"/>
+    </wsdl:operation>
+    <wsdl:operation name="Zapomnij">
+      <wsdl:input wsaw:Action="http://lab.example/badania/IBadania/Zapomnij" message="tns:IBadania_Zapomnij_InputMessage"/>
+    </wsdl:operation>
+  </wsdl:portType>
+</wsdl:definitions>
