@@ -10,9 +10,22 @@ const EVERYWHERE = '0.0.0.0';
 const HERE = '127.0.0.1';
 /** How long somebody types on before the folder is looked at. */
 const TYPING_MS = 600;
+/** A further node gets the keys of the store within a second or so: how often and how many times the list is asked about it. */
+const ASK_MS = 1000;
+const ASKS = 10;
 /** Most buckets the question before turning off names one by one. */
 const NAMED = 12;
 export const bucketsOf = (host) => (host.buckets || []).filter((name) => !isJournal(name)).sort((a, b) => a.localeCompare(b));
+
+/** Waits until a node just turned on keeps files; a further one gets the keys from the others first. Answers whether it does. */
+async function starts(api, nodeId) {
+  for (let i = 0; i < ASKS; i += 1) {
+    if (i) await new Promise((resolve) => { setTimeout(resolve, ASK_MS); });
+    const { hosts = [] } = await api.hosts().catch(() => null) || {};
+    if (hosts.some((h) => h.nodeId === nodeId && h.running)) return true;
+  }
+  return false;
+}
 
 /**
  * "Włącz magazyn": which node, which folder, one button. `nodes` are
@@ -129,11 +142,15 @@ export function openNodeWindow(ctx, { nodes, host = null, first = false, onDone 
       again(win) { if (settings) lookAtTyped(win); else look(win, null); },
       async 'turn-on'(win) {
         const answer = await ctx.api.nodeSet(nodeId, typed(win));
-        onDone();
         // It waits for the keys of the first node and starts by itself: that is no failure.
-        const waits = answer.problem?.code === 'keys_pending';
+        const pending = answer.problem?.code === 'keys_pending';
         const off = settings.enabled === false;
-        if (!answer.running && !waits && !off) throw localError(answer.problem?.code || 'start_failed', answer.problem?.params || {}, answer.error || '');
+        if (!answer.running && !pending && !off) {
+          onDone();
+          throw localError(answer.problem?.code || 'start_failed', answer.problem?.params || {}, answer.error || '');
+        }
+        const waits = host ? pending : !(await starts(ctx.api, nodeId)) && pending;
+        onDone();
         win.close();
         ctx.said(waits ? problemText(answer.problem) : host ? T('settings.saved') : T('node.turned_on', { name: nameOf(nodeId) }));
       },

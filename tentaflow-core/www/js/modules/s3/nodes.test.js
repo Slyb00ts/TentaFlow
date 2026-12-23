@@ -88,6 +88,29 @@ test('turning a node off names the buckets that go with it, and it comes back wi
   assert.equal(store.asked('s3HostSwitchRequest').length, 0, 'nothing happens before the answer');
   await click('turn-off');
   assert.deepEqual([store.asked('s3HostSwitchRequest')[0].on, ...store.askedOf('s3HostSwitchRequest')], [false, 'n2']);
+test('a further node that takes a moment to start is waited for, and is there when the window goes', async () => {
+  const store = createStore({ nodes: [host('n1', 'serwer-1')], candidates: [NODES[1]] });
+  store.slowStart = 2;
+  await openScreen({ tab: 'nodes' });
+  await click('add-node');
+  await click('turn-on');
+  await quiet(40);
+  assert.equal(Boolean(top()), false);
+  assert.match(toasts.at(-1), /Magazyn działa na węźle serwer-2/, 'no word of keys it waits for');
+  assert.match(page(), /serwer-2 działa/, 'without waiting for the next reading of the page');
+});
+
+test('a further node that does not start by itself says what it waits for', async () => {
+  const store = createStore({ nodes: [host('n1', 'serwer-1')], candidates: [NODES[1]] });
+  store.slowStart = Infinity;
+  await openScreen({ tab: 'nodes' });
+  await click('add-node');
+  await click('turn-on');
+  await quiet(200);
+  assert.equal(Boolean(top()), false);
+  assert.match(toasts.at(-1), /czeka na klucze/);
+});
+
   assert.match(page(), /serwer-2 wyłączony/);
   assert.match(page(), /na 1 węźle/, 'its room is not promised any more');
   await go('tab=buckets');
