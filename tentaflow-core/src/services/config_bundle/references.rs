@@ -76,6 +76,24 @@ pub struct Named {
     pub content: String,
 }
 
+/// What a setting of any block names, by the name of the setting alone.
+pub fn source_by_name(key: &str) -> Option<&'static str> {
+    if usage::version_key(key).is_some() {
+        return Some(PROMPTS);
+    }
+    if usage::is_version_key(key) {
+        return Some(PROMPT_VERSIONS);
+    }
+    let ends = |name: &str| {
+        key.strip_suffix(name)
+            .is_some_and(|rest| rest.is_empty() || rest.ends_with('_'))
+    };
+    let mut names = NAMES.iter();
+    names
+        .find(|(name, _)| ends(name))
+        .map(|(_, source)| *source)
+}
+
 /// Which settings of which blocks point at something.
 pub struct Settings(HashMap<(String, String), &'static str>);
 
@@ -96,23 +114,8 @@ impl Settings {
     }
 
     pub fn source(&self, block_kind: &str, key: &str) -> Option<&'static str> {
-        if usage::version_key(key).is_some() {
-            return Some(PROMPTS);
-        }
-        if usage::is_version_key(key) {
-            return Some(PROMPT_VERSIONS);
-        }
         let declared = self.0.get(&(block_kind.to_string(), key.to_string()));
-        declared.copied().or_else(|| {
-            let ends = |name: &str| {
-                key.strip_suffix(name)
-                    .is_some_and(|rest| rest.is_empty() || rest.ends_with('_'))
-            };
-            NAMES
-                .iter()
-                .find(|(name, _)| ends(name))
-                .map(|(_, source)| *source)
-        })
+        declared.copied().or_else(|| source_by_name(key))
     }
 
     /// What the settings of one block name.

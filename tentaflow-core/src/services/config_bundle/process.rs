@@ -14,11 +14,12 @@ use tentaflow_protocol::processes::{
 };
 
 use super::compare::Change;
-use super::items::Item;
+use super::items::{Item, Need};
 use super::references::{
     Reference, Settings, ADDONS, AGENTS, FLOWS, FORMS, PROCESSES, PROCESS_VERSIONS, ROLES, UNITS,
     UNIT_TYPES, USERS,
 };
+use super::secrets;
 use crate::processes::model::all_nodes;
 
 const PEOPLE: &str = "people";
@@ -225,6 +226,23 @@ pub fn references(model: &ProcessModel, settings: &Settings) -> Vec<Reference> {
         }
     }
     found
+}
+
+/// The secrets the steps wait for, and the values the process starts with.
+pub fn missing_secrets(model: &ProcessModel) -> Vec<Need> {
+    let bodies = model
+        .additional_processes
+        .iter()
+        .map(|body| &body.variables);
+    let starts = std::iter::once(&model.variables).chain(bodies);
+    let mut needs: Vec<Need> = starts
+        .flat_map(|values| secrets::missing_in(&json!(values), "", ""))
+        .collect();
+    for node in all_nodes(model) {
+        let settings = json!(grouped(node));
+        needs.extend(secrets::missing_in(&settings, &node.name, &kind_of(node)));
+    }
+    needs
 }
 
 /// The settings of a step by group; the steps inside it are compared on their own.

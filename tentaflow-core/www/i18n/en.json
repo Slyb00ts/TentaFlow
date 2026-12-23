@@ -8523,6 +8523,9 @@
       "other": "Enter the secret kept there ({name})"
     },
     "need": {
+      "typed": "Enter the value of the field {name}, the package does not hold it",
+      "typed_command": "Enter the arguments of the command, the package does not hold them",
+      "typed_part": "Enter the password or key that the package does not hold",
       "publish_process": "Open the process, check it and publish it",
       "publish_process_owner": "The new version waits as a draft. The owner of the process publishes it: {name}",
       "form_binding": "Choose this process for the form it should steer",

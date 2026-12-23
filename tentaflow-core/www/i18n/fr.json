@@ -8490,6 +8490,9 @@
       "other": "Saisir le secret qui y est enregistré ({name})"
     },
     "need": {
+      "typed": "Saisir la valeur du champ {name}, le paquet ne la contient pas",
+      "typed_command": "Saisir les arguments de la commande, le paquet ne les contient pas",
+      "typed_part": "Saisir le mot de passe ou la clé que le paquet ne contient pas",
       "publish_process": "Ouvrir le processus, le vérifier et le publier",
       "publish_process_owner": "La nouvelle version attend comme brouillon. Le propriétaire du processus la publie : {name}",
       "form_binding": "Choisir ce processus dans le formulaire qu’il doit piloter",
