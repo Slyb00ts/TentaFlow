@@ -673,26 +673,10 @@ impl Router {
         let stream_start = std::time::Instant::now();
         let stream_node_name = crate::mesh::node_info_collector::local_hostname();
 
-        if let Some(ref u) = user {
-            if let Some(ref db) = self.db {
-                if !crate::auth::acl::check_access_safe(
-                    db,
-                    "model",
-                    &request.model,
-                    &u.user_id,
-                    &u.role,
-                ) {
-                    tracing::warn!(
-                        user_id = %u.user_id,
-                        model = %request.model,
-                        "ACL denied chat-stream model"
-                    );
-                    return Err(crate::error::CoreError::ModelNotFound {
-                        model_name: request.model.clone(),
-                    }
-                    .into());
-                }
-            }
+        // The console's chat names a flow and no model: the right to that flow,
+        // asked for where it starts, is then all there is to ask.
+        if !(request.model.is_empty() && matches!(flow_selector, ChatFlowSelector::FlowId(_))) {
+            crate::auth::acl::admit_model(self.db.as_ref(), user.as_ref(), &request.model)?;
         }
 
         // Audio capability guard - mirror of the non-streaming path. Without

@@ -24,8 +24,11 @@ use tentaflow_protocol::s3::S3NodeSettings;
 use tentaflow_s3::authz::Question;
 use tentaflow_s3::local::{Answer, Expected, LocalClient};
 use tentaflow_s3::policy::Facts;
+use tentaflow_s3::search::{self, Query};
 use tentaflow_s3::sign::{Unsigned, MAX_LINK_SECS};
+use tentaflow_s3::store::fields::Described;
 use tentaflow_s3::store::lock::BucketConfig;
+use tentaflow_s3::store::meta::Expects;
 use tentaflow_s3::store::states::VersionState;
 use zeroize::Zeroizing;
 
@@ -273,6 +276,49 @@ impl Person {
         let engine = &self.client.engine;
         let read = engine.versions_written(bucket, key, vec![write_id.to_string()]);
         Ok(self.client.bound(read).await?.pop().flatten())
+    }
+
+    /// The request that searches the buckets of this node.
+    pub async fn search_call(&self, query: &Query) -> tentaflow_s3::Result<Unsigned<'static>> {
+        let mut params = query.to_params();
+        if let Some(place) = query.after {
+            let sealed = search::seal(&self.client.engine, place).await?;
+            params.push(("after".into(), sealed));
+        }
+        Ok(Unsigned {
+            method: "GET",
+            bucket: search::PATH.trim_start_matches('/'),
+            query: params,
+            ..Default::default()
+        })
+    }
+
+    /// Changes the description of a version, for whoever may write the file
+    /// ([`Self::may`]); the id of the version it was.
+    pub async fn describe(
+        &self,
+        bucket: &str,
+        key: &str,
+        version_id: Option<&str>,
+        set: Vec<(String, Option<String>)>,
+        who: String,
+        expects: Option<Expects>,
+    ) -> tentaflow_s3::Result<String> {
+        let version_id = version_id.map(str::to_string);
+        let engine = &self.client.engine;
+        let write = engine.describe_object(bucket, key, version_id, set, Some(who), expects);
+        self.client.bound(write).await
+    }
+
+    /// How the description of a file changed, the newest first.
+    pub async fn described(
+        &self,
+        bucket: &str,
+        key: &str,
+        limit: usize,
+    ) -> tentaflow_s3::Result<Vec<Described>> {
+        let read = self.client.engine.object_described(bucket, key, limit);
+        self.client.bound(read).await
     }
 
     /// A link that makes this request for whoever has it.

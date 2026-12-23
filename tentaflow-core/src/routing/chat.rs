@@ -116,27 +116,7 @@ impl Router {
         crate::routing::RouteResult<ChatCompletionResponse>,
         Option<FlowValue>,
     )> {
-        if let Some(ref u) = user {
-            if let Some(ref db) = self.db {
-                if !crate::auth::acl::check_access_safe(
-                    db,
-                    "model",
-                    &request.model,
-                    &u.user_id,
-                    &u.role,
-                ) {
-                    tracing::warn!(
-                        user_id = %u.user_id,
-                        model = %request.model,
-                        "ACL denied chat model"
-                    );
-                    return Err(crate::error::CoreError::ModelNotFound {
-                        model_name: request.model.clone(),
-                    }
-                    .into());
-                }
-            }
-        }
+        crate::auth::acl::admit_model(self.db.as_ref(), user.as_ref(), &request.model)?;
 
         // Audio capability guard. Chat does not silently transcribe audio
         // for the model - if the request carries `audio_input` the

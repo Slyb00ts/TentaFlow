@@ -145,21 +145,32 @@ impl AccessSlot {
     }
 }
 
+/// What tells who sent a request; s3s verified the signature.
+pub(crate) struct Signed<'a> {
+    pub credentials: Option<&'a s3s::auth::Credentials>,
+    pub headers: &'a http::HeaderMap,
+    pub query: Option<&'a str>,
+    pub conn: ConnInfo,
+    pub slot: Option<&'a AccessSlot>,
+}
+
 /// Held in the request extensions until s3s drops the request.
 #[derive(Clone)]
-struct KeyPermit {
+pub(crate) struct KeyPermit {
     _held: Arc<OwnedSemaphorePermit>,
 }
 
+/// The clones of one share its limits.
+#[derive(Clone)]
 pub struct PlatformAccess {
     engine: Arc<Engine>,
     platform: Arc<dyn Platform>,
     /// Per-key in-flight limit (plan §7.2): entries for known keys and, for
     /// unsigned requests, per client address (`anon:<ip>`).
-    per_key: Mutex<HashMap<String, Arc<Semaphore>>>,
+    per_key: Arc<Mutex<HashMap<String, Arc<Semaphore>>>>,
     /// Parsed session policies by the SHA-256 of their text: a session
     /// sends the same policy with every request.
-    session_policies: Mutex<HashMap<[u8; 32], Arc<Policy>>>,
+    session_policies: Arc<Mutex<HashMap<[u8; 32], Arc<Policy>>>>,
 }
 
 /// Idle entries of `per_key` are dropped once it holds this many.
@@ -172,8 +183,8 @@ impl PlatformAccess {
         Self {
             platform: engine.platform().clone(),
             engine,
-            per_key: Mutex::new(HashMap::new()),
-            session_policies: Mutex::new(HashMap::new()),
+            per_key: Default::default(),
+            session_policies: Default::default(),
         }
     }
 
@@ -198,6 +209,72 @@ impl PlatformAccess {
                 s3s::S3ErrorCode::SlowDown,
                 "Too many concurrent requests for this access key.",
             )),
+        })
+    }
+
+    /// The caller's place under the limit of requests in flight; unsigned
+    /// requests (a public bucket) are limited per client address.
+    pub(crate) fn permit(&self, caller: &Caller) -> S3Result<Option<KeyPermit>> {
+        let key = match (&caller.principal, caller.conn.ip) {
+            (Some(p), _) => p.access_key.clone(),
+            (None, Some(ip)) => anonymous_permit_key(ip),
+            (None, None) => return Ok(None),
+        };
+        self.key_permit(&key).transpose()
+    }
+
+    /// Who sent the request: a key, an STS session or nobody. Notes them in
+    /// the request's access record.
+    pub(crate) async fn caller(&self, req: Signed<'_>) -> S3Result<Caller> {
+        let token = security_token(req.headers, req.query);
+        let mut session_policy = None;
+        let principal = match req.credentials {
+            None => {
+                reject_ambiguous_anonymous(req.headers, req.query)?;
+                None
+            }
+            Some(cred) if sts::is_session_key(&cred.access_key) => {
+                let (principal, claims) = verify_session(
+                    &*self.platform,
+                    &cred.access_key,
+                    token.as_deref(),
+                    crate::store::volume::now_ms(),
+                )
+                .await?;
+                if let Some(text) = &claims.policy {
+                    let policy = self.session_policy(text);
+                    let policy =
+                        policy.ok_or_else(|| invalid_token("The session policy is not valid."))?;
+                    session_policy = Some(policy);
+                }
+                if let Some(slot) = req.slot {
+                    slot.set_session(Some(claims.parent), claims.session_name, None);
+                }
+                Some(principal)
+            }
+            Some(cred) => {
+                if token.as_deref().is_some_and(|t| !t.is_empty()) {
+                    return Err(invalid_token(
+                        "A security token is only valid with session credentials.",
+                    ));
+                }
+                match self.platform.lookup_key(&cred.access_key).await {
+                    Ok(Some(e)) => Some(e.principal),
+                    Ok(None) => return Err(s3_error!(InvalidAccessKeyId)),
+                    Err(e) => {
+                        tracing::warn!("s3 key lookup failed: {e}");
+                        return Err(s3_error!(InternalError));
+                    }
+                }
+            }
+        };
+        if let (Some(slot), Some(p)) = (req.slot, &principal) {
+            slot.inner.lock().owner_id = Some(p.owner_id.clone());
+        }
+        Ok(Caller {
+            principal,
+            session_policy,
+            conn: req.conn,
         })
     }
 
@@ -406,7 +483,7 @@ pub fn is_signed_link(query: Option<&str>) -> bool {
     })
 }
 
-fn query_pairs(query: Option<&str>) -> impl Iterator<Item = (String, String)> + '_ {
+pub(crate) fn query_pairs(query: Option<&str>) -> impl Iterator<Item = (String, String)> + '_ {
     query
         .unwrap_or("")
         .split('&')
@@ -489,70 +566,15 @@ impl S3Access for PlatformAccess {
         let unserved = cx.extensions_mut().get::<Unserved>().copied();
         let query = cx.uri().query().map(str::to_string);
         let facts = request_facts(&op, cx.headers(), query.as_deref());
-        let token = security_token(cx.headers(), query.as_deref());
-        let caller = match cx.credentials() {
-            None => {
-                reject_ambiguous_anonymous(cx.headers(), query.as_deref())?;
-                Caller {
-                    principal: None,
-                    session_policy: None,
-                    conn,
-                }
-            }
-            Some(cred) if sts::is_session_key(&cred.access_key) => {
-                let ak = cred.access_key.clone();
-                let (principal, claims) = verify_session(
-                    &*self.platform,
-                    &ak,
-                    token.as_deref(),
-                    crate::store::volume::now_ms(),
-                )
-                .await?;
-                let session_policy = match &claims.policy {
-                    None => None,
-                    Some(text) => Some(
-                        self.session_policy(text)
-                            .ok_or_else(|| invalid_token("The session policy is not valid."))?,
-                    ),
-                };
-                if let Some(slot) = &slot {
-                    slot.set_session(
-                        Some(claims.parent.clone()),
-                        claims.session_name.clone(),
-                        None,
-                    );
-                }
-                Caller {
-                    principal: Some(principal),
-                    session_policy,
-                    conn,
-                }
-            }
-            Some(cred) => {
-                if token.as_deref().is_some_and(|t| !t.is_empty()) {
-                    return Err(s3s::S3Error::with_message(
-                        s3s::S3ErrorCode::InvalidToken,
-                        "A security token is only valid with session credentials.",
-                    ));
-                }
-                let principal = match self.platform.lookup_key(&cred.access_key).await {
-                    Ok(Some(e)) => e.principal,
-                    Ok(None) => return Err(s3_error!(InvalidAccessKeyId)),
-                    Err(e) => {
-                        tracing::warn!("s3 key lookup failed: {e}");
-                        return Err(s3_error!(InternalError));
-                    }
-                };
-                Caller {
-                    principal: Some(principal),
-                    session_policy: None,
-                    conn,
-                }
-            }
-        };
-        if let (Some(slot), Some(p)) = (&slot, &caller.principal) {
-            slot.inner.lock().owner_id = Some(p.owner_id.clone());
-        }
+        let caller = self
+            .caller(Signed {
+                credentials: cx.credentials(),
+                headers: cx.headers(),
+                query: query.as_deref(),
+                conn,
+                slot: slot.as_deref(),
+            })
+            .await?;
         let prefix = list_prefix(&op, query.as_deref());
         let q = Question {
             operation: &op,
@@ -586,16 +608,8 @@ impl S3Access for PlatformAccess {
         if let Some(u) = unserved {
             return Err(u.answer());
         }
-        // Unsigned requests (a public bucket) are limited per client address.
-        let permit_key = match (&caller.principal, caller.conn.ip) {
-            (Some(p), _) => Some(p.access_key.clone()),
-            (None, Some(ip)) => Some(anonymous_permit_key(ip)),
-            (None, None) => None,
-        };
-        if let Some(k) = &permit_key {
-            if let Some(permit) = self.key_permit(k) {
-                cx.extensions_mut().insert(permit?);
-            }
+        if let Some(permit) = self.permit(&caller)? {
+            cx.extensions_mut().insert(permit);
         }
         // An upload passed on by another node, in the share of its owner.
         if let Some(places) = cx.extensions_mut().get::<UploadPlaces>().cloned() {

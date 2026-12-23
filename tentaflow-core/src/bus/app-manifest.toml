@@ -57,8 +57,10 @@ risk = "medium"
 # message preview and the field-policy list - wider than the RBAC this replaces,
 # which reached only org_admin/org_operator/org_viewer and never `dpo` or
 # `supervisor`. That is exactly the data the F0-F3 field-policy work exists to
-# control, so the default is closed and an admin opens it per instance.
+# control, so the default is closed and an admin opens it per instance. The
+# roles below read only the topics they are given an entry for.
 default = "deny"
+roles = ["analyst", "biobank_operator"]
 
 [[permission]]
 id = "bus.write"

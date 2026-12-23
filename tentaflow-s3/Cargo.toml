@@ -33,6 +33,7 @@ md-5 = { workspace = true }
 sha1 = { workspace = true }
 sha2 = { workspace = true }
 crc-fast = { workspace = true }
+flate2 = { workspace = true, default-features = true }
 # `zeroize`: the key schedules of SSE and STS keys are wiped when dropped
 # (audit D6). aes-gcm 0.10 runs on aes 0.8, which needs the feature itself
 # (the workspace `aes` is 0.9); the entry exists only to switch it on.

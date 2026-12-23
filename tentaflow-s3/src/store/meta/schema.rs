@@ -164,6 +164,54 @@ pub const MIGRATIONS: &[&str] = &[
     r#"
     ALTER TABLE versions ADD COLUMN object_id TEXT;
     "#,
+    // v10: what a file is by its content (`kind::Class`: the kind or
+    // 'unrecognised' with the doubt as JSON, and how it is packed) and its
+    // SHA-256 in hex. NULL in `kind`: nobody has looked at the file, which is
+    // what the index finds.
+    r#"
+    ALTER TABLE versions ADD COLUMN kind TEXT;
+    ALTER TABLE versions ADD COLUMN packing TEXT;
+    ALTER TABLE versions ADD COLUMN doubt TEXT;
+    ALTER TABLE versions ADD COLUMN sha256 TEXT;
+    CREATE INDEX versions_unseen ON versions(key, seq) WHERE kind IS NULL AND is_delete_marker = 0;
+    "#,
+    // v11: the versions that changed and that the host's index has not taken
+    // over, each once with the number of its last change, and the one who
+    // follows them (`feed.rs`). `token` NULL: nobody does, and no change is
+    // written down.
+    r#"
+    CREATE TABLE changed (
+      key  TEXT NOT NULL COLLATE BINARY,
+      seq  INTEGER NOT NULL,
+      mark INTEGER NOT NULL,
+      PRIMARY KEY (key, seq)
+    ) WITHOUT ROWID;
+    CREATE INDEX changed_mark ON changed(mark);
+    CREATE TABLE follower (
+      id    INTEGER PRIMARY KEY CHECK (id = 1),
+      token TEXT,
+      mark  INTEGER NOT NULL DEFAULT 0,
+      taken INTEGER NOT NULL DEFAULT 0
+    );
+    INSERT INTO follower (id) VALUES (1);
+    "#,
+    // v12: what the files are described with (`fields::Field` as JSON) and
+    // how the descriptions changed. The values are part of the version
+    // (`user_meta`).
+    r#"
+    ALTER TABLE bucket_config ADD COLUMN fields TEXT;
+    CREATE TABLE described (
+      id         INTEGER PRIMARY KEY AUTOINCREMENT,
+      key        TEXT NOT NULL COLLATE BINARY,
+      version_id TEXT,
+      time_ms    INTEGER NOT NULL,
+      actor      TEXT,
+      name       TEXT NOT NULL,
+      old        TEXT,
+      new        TEXT
+    );
+    CREATE INDEX described_key ON described(key, id);
+    "#,
 ];
 
 pub fn head() -> i64 {

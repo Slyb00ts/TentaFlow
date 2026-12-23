@@ -284,6 +284,27 @@ pub async fn authorize(engine: &Engine, caller: &Caller, q: Question<'_>) -> Res
     judge(engine, caller, q, None).await?.result()
 }
 
+/// Whether the bucket certainly holds nothing the caller could open or list:
+/// their own rights refuse every reading of it, or leave it to a policy it
+/// does not have. A search then need not look at its files one by one.
+pub(crate) async fn closed_to(engine: &Engine, caller: &Caller, bucket: &str) -> Result<bool> {
+    let q = Question {
+        operation: "HeadBucket",
+        bucket: Some(bucket),
+        ..Default::default()
+    };
+    match judge(engine, caller, q, None).await {
+        Ok(Answer::Refused(Refusal::Own(_))) => Ok(true),
+        Ok(Answer::Refused(Refusal::Nothing)) => {
+            let settings = engine.bucket_settings(bucket).await?;
+            Ok(settings.is_none_or(|(_, c)| c.policy.is_none()))
+        }
+        Ok(_) => Ok(false),
+        Err(Error::NoSuchBucket) => Ok(true),
+        Err(e) => Err(e),
+    }
+}
+
 /// What [`authorize`] would answer a caller whose own rights are `own`, and
 /// why, without a request of theirs.
 pub async fn explain(

@@ -43,7 +43,8 @@ id = "project_studio.read"
 display_name = "View projects"
 description = "Open Projekty and read projects the caller is a member of."
 risk = "low"
-default = "allow"
+default = "deny"
+roles = ["analyst", "researcher"]
 
 [[permission]]
 id = "project_studio.admin"

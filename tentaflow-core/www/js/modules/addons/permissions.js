@@ -9,6 +9,7 @@
 import { ApiBinary } from '/js/protocol/api-binary-shim.js';
 import { escapeHtml, escapeAttr, toast, createEchoGuard } from '/js/utils.js';
 import { I18n } from '/js/i18n.js';
+import { groupName } from '/js/lib/ready-roles.js';
 import { personName } from '/js/lib/user-names.js';
 import '/js/components/tf-button.js';
 import '/js/components/tf-select.js';
@@ -178,7 +179,7 @@ async function refreshMatrixFromRemote() {
 function toGroup(r) {
   return {
     groupId: String(r.groupId),
-    groupName: r.groupName || I18n.t('references.unavailable.groups'),
+    groupName: groupName({ id: String(r.groupId), name: r.groupName }) || I18n.t('references.unavailable.groups'),
     visible: Boolean(r.visible),
     userCount: Number(r.userCount ?? 0),
   };

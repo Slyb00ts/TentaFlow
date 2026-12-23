@@ -3070,14 +3070,14 @@ pub(super) fn require_source_current(
     flow_id: &str,
     expected: Option<&PinnedServiceSnapshot>,
 ) -> Result<()> {
-    let role: String = conn
-        .query_row(
-            "SELECT role FROM user_accounts WHERE id=?1 AND is_active=1",
-            [&actor.user_id],
-            |row| row.get(0),
-        )
-        .optional()?
-        .ok_or(ProcessAuthorityDenied("process actor is inactive"))?;
+    let active: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM user_accounts WHERE id=?1 AND is_active=1)",
+        [&actor.user_id],
+        |row| row.get(0),
+    )?;
+    if !active {
+        return Err(ProcessAuthorityDenied("process actor is inactive").into());
+    }
     if let Some(node_type) = tentaflow_protocol::processes::parse_block_source_ref(flow_id) {
         // A block has no row to look up: it is current while it is still on the
         // allow-list, and (at publication) while the pin is exactly the graph
@@ -3142,13 +3142,7 @@ pub(super) fn require_source_current(
         )
         .optional()?
         .ok_or(ProcessAuthorityDenied("source flow is no longer active"))?;
-    if !crate::db::repository::resource_permissions::check_default_allow(
-            conn,
-            "flow",
-            flow_id,
-            &actor.user_id,
-            &role
-        )? {
+    if !crate::auth::acl::may_use_flow(conn, &actor.user_id, flow_id, None)? {
         return Err(ProcessAuthorityDenied(
             "process actor no longer has source flow access",
         ).into());

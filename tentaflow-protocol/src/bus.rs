@@ -1706,13 +1706,17 @@ pub enum BusPayload {
     },
     AclListResponse {
         entries: Vec<BusAclEntryWire>,
+        /// The entries for every topic at once: they open this one too, unless
+        /// an entry of the topic says otherwise. They are not changed here.
+        #[serde(default)]
+        every_topic: Vec<BusAclEntryWire>,
     },
     AclSetRequest {
         topic: String,
         subject_type: String,
         subject_id: String,
-        /// 'allow' | 'deny' | 'clear' ('clear' removes the row entirely,
-        /// reverting the subject to default-allow).
+        /// 'allow' | 'deny' | 'clear' ('clear' removes the row entirely:
+        /// without one the topic is closed to the subject).
         access_level: String,
         /// 'read' | 'write' | 'admin' | '*' (matches every action).
         /// Defaults to `'*'` for a pre-168 caller - see

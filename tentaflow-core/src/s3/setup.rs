@@ -84,7 +84,8 @@ pub fn check(
     let root = super::check_volume_location(db, instance_id, node_id, data_dir, &s.volume_path)?;
     check_folder(&root, instance_id, keeps_buckets(db, instance_id, node_id)?)?;
     check_ports(instance_id, s)?;
-    check_certificate(s)
+    check_certificate(s)?;
+    super::index::check(db, instance_id, s.index_db.as_ref())
 }
 
 pub(super) fn keeps_buckets(db: &DbPool, instance_id: &str, node_id: &str) -> Result<bool> {
@@ -136,6 +137,9 @@ fn check_folder(root: &Path, instance_id: &str, keeps_buckets: bool) -> Result<(
                 ),
             ))
         }
+        _ if volume::in_use(root) && !super::runs_in(instance_id, root) => {
+            return Err(folder_held(instance_id, root))
+        }
         // The store's own files are there already: a full disk is no reason
         // to keep it from serving them.
         Some(_) => return Ok(()),
@@ -168,6 +172,18 @@ fn check_folder(root: &Path, instance_id: &str, keeps_buckets: bool) -> Result<(
         )),
         _ => Ok(()),
     }
+}
+
+/// For a folder whose lock is taken: by the work of this very store that did
+/// not end with it, or by a store that runs elsewhere, as another node of the
+/// instance with the same network disk does.
+pub(super) fn folder_held(instance_id: &str, folder: &Path) -> anyhow::Error {
+    let at = folder.display().to_string();
+    let text = format!("the volume at {at} is in use by a running store");
+    if super::finishing(instance_id, folder) {
+        return refusal("busy", [], text);
+    }
+    refusal("folder_held", [("folder", at)], text)
 }
 
 /// For a path that is a file or leads through one: names the file.

@@ -3865,10 +3865,8 @@ pub(crate) fn embeddings_request_to_initial_envelope(
         origin,
         actor,
     );
-    if let Some(u) = user {
-        meta.org_id = u.org_id;
-        meta.user_id = Some(u.user_id);
-        meta.user_role = Some(u.role);
+    if let Some(user) = user {
+        meta.act_for(user);
     }
     (env, meta)
 }
@@ -3920,10 +3918,8 @@ pub(crate) fn tts_request_to_initial_envelope(
         origin,
         actor,
     );
-    if let Some(u) = user {
-        meta.org_id = u.org_id;
-        meta.user_id = Some(u.user_id);
-        meta.user_role = Some(u.role);
+    if let Some(user) = user {
+        meta.act_for(user);
     }
     (env, meta)
 }
@@ -4299,10 +4295,8 @@ pub(crate) fn rerank_request_to_initial_envelope(
         origin,
         actor,
     );
-    if let Some(u) = user {
-        meta.org_id = u.org_id;
-        meta.user_id = Some(u.user_id);
-        meta.user_role = Some(u.role);
+    if let Some(user) = user {
+        meta.act_for(user);
     }
     (env, meta)
 }
@@ -4420,10 +4414,8 @@ fn ingest_run_meta(
     if let Some(token) = cancel_token {
         meta.cancel_token = token;
     }
-    if let Some(u) = user {
-        meta.org_id = u.org_id;
-        meta.user_id = Some(u.user_id);
-        meta.user_role = Some(u.role);
+    if let Some(user) = user {
+        meta.act_for(user);
     }
     meta
 }
@@ -4569,10 +4561,8 @@ pub(crate) async fn stt_request_to_initial_envelope(
         origin,
         actor,
     );
-    if let Some(u) = user {
-        meta.org_id = u.org_id;
-        meta.user_id = Some(u.user_id);
-        meta.user_role = Some(u.role);
+    if let Some(user) = user {
+        meta.act_for(user);
     }
     Ok((env, meta))
 }

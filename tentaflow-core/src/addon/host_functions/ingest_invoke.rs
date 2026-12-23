@@ -164,9 +164,10 @@ pub fn ingest_invoke_v1(
     // Tożsamość callera trafia do `ctx.user` (flow-meta bierze user z `ctx.user`)
     // oraz `ctx.addon_id`/`org_id` (przestrzeń instancji). `AddonState` nie nosi
     // roli - addon-caller dostaje domyślną rolę `user` (brak admin-bypassu).
+    // The addon names the model, and an administrator let the addon use it.
     let caller_user = user_id
         .filter(|id| !id.is_empty())
-        .map(|id| crate::auth::acl::UserContext::new(id, "user"));
+        .map(|id| crate::auth::acl::UserContext::new(id, "user").with_model_from_settings());
     // §2.5 - the per-call stamp on the worker, NOT a hardcoded `Addon`: the
     // Admin Scheduler lends the same worker with a `Scheduler` provenance.
     let mut ctx = ExecutionContext::new(

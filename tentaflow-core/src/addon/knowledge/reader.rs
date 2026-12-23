@@ -323,9 +323,7 @@ impl Viewer {
         let mut grants = self.permissions(manager, federate)?;
         let router = manager.router.read().clone();
         if let Some(router) = router {
-            let alias = |name: &str| {
-                super::query::model(&router, &manager.db, &self.user, &grants.role, name)
-            };
+            let alias = |name: &str| super::query::model(&router, name);
             grants.embeddings = alias(project_studio::ingest::EMBEDDINGS_ALIAS);
             grants.generation = alias("rag-llm");
         }

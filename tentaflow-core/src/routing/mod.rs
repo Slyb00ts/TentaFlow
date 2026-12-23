@@ -35,7 +35,7 @@ pub(crate) fn dispatch_error_to_core(
     use crate::flow_engine::dispatcher::DispatchError;
     match err {
         DispatchError::Protection(reason) => crate::error::CoreError::DataProtection { reason },
-        DispatchError::Denied { .. } => crate::error::CoreError::ModelNotFound {
+        DispatchError::Denied { .. } => crate::error::CoreError::NoRight {
             model_name: model.to_string(),
         },
         DispatchError::CompileFailed { flow_id, msg } => crate::error::CoreError::InternalError {
@@ -60,6 +60,7 @@ pub(crate) fn dispatch_error_to_core(
             source: None,
         },
         DispatchError::SttServiceUnavailable => crate::error::CoreError::SttServiceUnavailable,
+        DispatchError::RightsUnreadable => crate::error::CoreError::RightsUnreadable,
         DispatchError::QuotaExceeded(message) => {
             crate::error::CoreError::RateLimitExceeded { message }
         }
@@ -302,10 +303,8 @@ pub(crate) async fn build_initial_envelope_for_user(
 ) -> Result<(FlowEnvelope, FlowRequestMeta)> {
     let (envelope, mut meta) =
         build_initial_envelope_inner(request, origin, actor, blobs.as_ref()).await?;
-    if let Some(u) = user {
-        meta.user_id = Some(u.user_id);
-        meta.user_role = Some(u.role);
-        meta.org_id = u.org_id;
+    if let Some(user) = user {
+        meta.act_for(user);
     }
     if meta.origin == FlowOrigin::Api {
         let caller_session = meta.session_id.take();

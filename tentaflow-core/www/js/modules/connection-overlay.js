@@ -24,6 +24,7 @@
 
 import { ApiBinary } from '/js/protocol/api-binary-shim.js';
 import { I18n } from '/js/i18n.js';
+import { hardReload } from '/js/lib/hard-reload.js';
 import '/js/components/tf-button.js';
 
 const MAX_LOG_ENTRIES = 30;
@@ -350,7 +351,8 @@ function storeNodeName(name) {
  * does instead of quoting the address bar back at the user.
  */
 async function learnNodeName() {
-  if (learnedNode || learningNode || nameAttemptsLeft <= 0) return;
+  // The node tells its name only to somebody signed in.
+  if (learnedNode || learningNode || nameAttemptsLeft <= 0 || !ApiBinary.hasJwt()) return;
   learningNode = true;
   nameAttemptsLeft -= 1;
   try {
@@ -479,8 +481,13 @@ function buildBar() {
   retry.textContent = I18n.t('connection.btn_retry_now');
   reload.textContent = I18n.t('connection.btn_reload');
   // A tab can be stale (a restarted node ships a new front), and reloading is
-  // the one exit that does not depend on the retry loop.
-  reload.addEventListener('click', () => window.location.reload());
+  // the one exit that does not depend on the retry loop. It asks the node for
+  // the page, so a certificate the browser refuses shows up as such. Without a
+  // network there is only the copy in the service worker.
+  reload.addEventListener('click', () => {
+    if (navigator.onLine) hardReload();
+    else window.location.reload();
+  });
   retry.addEventListener('click', () => ApiBinary.reconnectNow());
   document.body.prepend(el);
   return {

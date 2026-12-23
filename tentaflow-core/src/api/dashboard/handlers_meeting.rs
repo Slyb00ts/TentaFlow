@@ -200,6 +200,24 @@ pub async fn meeting_session_start(
                     .flatten()
                     .is_some()
             });
+    // Left empty, these are the aliases an administrator set for meetings.
+    let named = [
+        (&r.stt_alias, "teams-stt"),
+        (&r.tts_alias, "teams-tts"),
+        (&r.llm_alias, "teams-llm"),
+    ];
+    for (model, _) in named
+        .into_iter()
+        .filter(|(model, set)| !model.is_empty() && model != set)
+    {
+        crate::dispatch::model_rights::require_model(ctx, model)?;
+    }
+    if let Some(flow) = configured_flow
+        .as_deref()
+        .filter(|flow| *flow != crate::db::seed::MEETING_BOT_FLOW_ID)
+    {
+        crate::dispatch::model_rights::require_flow(ctx, flow)?;
+    }
     let start = StartSessionRequest {
         org_id: ctx.org_context.as_ref().ok_or_else(|| bad_request("org context required"))?.org_id.clone(),
         meeting_url: r.meeting_url.clone(),

@@ -1549,6 +1549,26 @@ fn get_migrations() -> Vec<(i64, &'static str, MigrationStep)> {
                  DELETE FROM settings WHERE key IN ('tls_cert_pem', 'tls_key_pem');",
             ),
         ),
+        (
+            253,
+            "previous_access",
+            MigrationStep::Rust(super::repository::previous_access::keep),
+        ),
+        (
+            254,
+            "audit_log_logins",
+            // `signed_in_from` is asked at every login while somebody tries
+            // passwords, so it may not read the whole log of an account.
+            MigrationStep::Sql(
+                "CREATE INDEX idx_audit_log_logins ON audit_log(user_id, ip_address, timestamp) \
+                 WHERE action IN ('user.login', 'sso.login');",
+            ),
+        ),
+        (
+            255,
+            "ready_roles",
+            MigrationStep::Rust(super::repository::ready_roles::create),
+        ),
         (260, "external_services", MigrationStep::Sql(EXTERNAL_SERVICES)),
         (261, "external_service_releases", MigrationStep::Sql(EXTERNAL_SERVICE_RELEASES)),
         (262, "scheduled_jobs_node", MigrationStep::Sql(SCHEDULED_JOBS_NODE)),
@@ -16072,6 +16092,14 @@ pub(crate) fn normalize_legacy_bus_topics_validation(conn: &Connection) -> Resul
     Ok(reset)
 }
 
+/// Every version of a ladder that ends at `head`. Numbers 256-259 were set aside
+/// for work that did not need them. They stay unused: a database that has a
+/// later step would skip one added there.
+#[cfg(test)]
+fn versions_up_to(head: i64) -> Vec<i64> {
+    (1..=head).filter(|version| !(256..=259).contains(version)).collect()
+}
+
 /// Walks the real ladder to `version` so an upgrade fixture runs each rung once.
 #[cfg(test)]
 pub(crate) fn run_ladder_up_to(conn: &Connection, version: i64) {
@@ -16872,16 +16900,11 @@ mod tests {
             versions, sorted,
             "get_migrations() must be listed in version order"
         );
-        for pair in sorted.windows(2) {
-            assert_eq!(
-                pair[1],
-                pair[0] + 1,
-                "migration ladder has a gap or duplicate between {} and {}",
-                pair[0],
-                pair[1]
-            );
-        }
-        assert_eq!(*sorted.first().unwrap(), 1);
+        assert_eq!(
+            sorted,
+            versions_up_to(migration_ladder_head()),
+            "migration ladder has a gap or a duplicate"
+        );
         // A literal here would be a second place the head is written down, and
         // the first one to go stale when a rung is added - the ladder itself is
         // the source, and `migration_ladder_head` reads the same list.
@@ -17153,6 +17176,9 @@ mod tests {
                 (250, "agent_result_sources".into()),
                 (251, "relay_from_config_file".into()),
                 (252, "drop_unused_tls_settings".into()),
+                (253, "previous_access".into()),
+                (254, "audit_log_logins".into()),
+                (255, "ready_roles".into()),
                 (260, "external_services".into()),
                 (261, "external_service_releases".into()),
                 (262, "scheduled_jobs_node".into()),
@@ -17317,11 +17343,9 @@ mod tests {
     /// applying exactly the org-structure and BPMN rungs after it.
     #[test]
     fn ladder_is_contiguous_and_upgrades_from_v179_to_the_head() {
-        let ladder = get_migrations();
-        for (index, (version, _, _)) in ladder.iter().enumerate() {
-            assert_eq!(*version, index as i64 + 1, "the ladder must stay contiguous");
-        }
-        let head = ladder.last().unwrap().0;
+        let ladder: Vec<i64> = get_migrations().iter().map(|(version, _, _)| *version).collect();
+        let head = *ladder.last().unwrap();
+        assert_eq!(ladder, versions_up_to(head), "the ladder must stay contiguous");
         assert_eq!(head, 262);
 
         let fresh = Connection::open_in_memory().unwrap();
@@ -17343,7 +17367,7 @@ mod tests {
             .unwrap();
         // Rung 216 (`bus_bridges`) comes from parallel work; the rungs of the
         // knowledge rewrite follow it.
-        assert_eq!(applied_after_179.len(), 76);
+        assert_eq!(applied_after_179.len(), 79);
         assert_eq!(applied_after_179[0], "org_structure");
         assert_eq!(applied_after_179[19], "bpmn_activity_io_witnesses");
         assert_eq!(applied_after_179[20], "org_absences_drop_reason");
@@ -17408,9 +17432,12 @@ mod tests {
         assert_eq!(applied_after_179[70], "agent_result_sources");
         assert_eq!(applied_after_179[71], "relay_from_config_file");
         assert_eq!(applied_after_179[72], "drop_unused_tls_settings");
-        assert_eq!(applied_after_179[73], "external_services");
-        assert_eq!(applied_after_179[74], "external_service_releases");
-        assert_eq!(applied_after_179[75], "scheduled_jobs_node");
+        assert_eq!(applied_after_179[73], "previous_access");
+        assert_eq!(applied_after_179[74], "audit_log_logins");
+        assert_eq!(applied_after_179[75], "ready_roles");
+        assert_eq!(applied_after_179[76], "external_services");
+        assert_eq!(applied_after_179[77], "external_service_releases");
+        assert_eq!(applied_after_179[78], "scheduled_jobs_node");
         let tables = |conn: &Connection| -> Vec<String> {
             conn.prepare("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")
                 .unwrap()

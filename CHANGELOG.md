@@ -49,9 +49,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   których obowiązkowych danych w nich brakuje. W nowej regule celu i przy zadaniu
   można wskazać tylko aktywną i uzupełnioną czynność; dotychczasowe odwołania
   zostają.
-- Baza każdego bucketu S3 przechodzi do schematu v9, gdy uruchomiona instancja
+- Baza każdego bucketu S3 przechodzi do schematu v12, gdy uruchomiona instancja
   pierwszy raz otworzy wolumen. Starsza wersja TentaFlow już jej nie otworzy,
-  więc przed aktualizacją zrób migawkę wolumenu.
+  więc przed aktualizacją zrób migawkę wolumenu. Rodzaj plików, które już są
+  w bucketach, ustala się potem w tle. Do końca tej pracy szukanie może je
+  pomijać i mówi o tym.
 - Organizacja bez własnych zasad synchronizacji replikuje rdzeń według zasad
   organizacji domyślnej, czyli na każdy zaufany węzeł tego samego środowiska.
   Wcześniej organizacja utworzona na jednym węźle zostawała tylko na nim.
@@ -131,6 +133,24 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
 - Paczka konfiguracji ma nowy format. Plik ze starszej wersji TentaFlow da się tu
   wczytać, ale starsza wersja nie przyjmie pliku zapisanego przez tę.
 
+- Model, przepływ i topik TentaBus są dostępne tylko dla tego, kto ma do nich
+  prawo. Wcześniej brak wpisu znaczył „wolno”. Migracja v253 (`previous_access`)
+  zachowuje to, co działało: zakłada grupę „Dotychczasowy dostęp” z prawem do
+  wszystkich modeli, aliasów, przepływów i topików i dodaje do niej wszystkie
+  dotychczasowe konta. Nowe konto i nowy dodatek nie dostają żadnego z tych
+  praw, dopóki administrator ich nie nada, na przykład wybierając osobie gotową
+  rolę. Aby ograniczyć dostęp, nadaj osobom z tej grupy role albo usuń jej wpisy.
+- Migracja v255 (`ready_roles`) zakłada gotowe role: analityk, badacz, operator
+  biobanku i audytor. Dotychczasowe konta nie dostają roli i zachowują dostęp
+  przez grupę „Dotychczasowy dostęp”, także do modułów, które wcześniej
+  wpuszczały każdego (Projekty, ML Studio, Bot spotkań i inne). Moduł
+  zainstalowany później otwiera się tylko rolom ze swojego manifestu.
+- Dostawca logowania SSO bez grupy domyślnej zakłada konta dalej w grupie
+  „Dotychczasowy dostęp”. Nowy dostawca wymaga wyboru roli.
+- Tworzenie konta przez protokół (`IamCreateUserRequest`) przyjmuje w polu
+  `role` klucz gotowej roli albo pusty tekst. Dawne wartości `admin`,
+  `power_user` i `user` są odrzucane.
+
 ### Sieć i certyfikat
 
 - Własny certyfikat wgrany w „Ustawieniach” na karcie „TLS” obowiązuje od razu na
@@ -141,6 +161,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
 - Serwer nie nadpisuje certyfikatu, którego sam nie utworzył, także
   podłożonego w plikach. S3 nie podaje już starego certyfikatu po zmianie
   adresu serwera.
+- Przeglądarka pamięta, że serwer ma zaufany certyfikat, najwyżej do końca jego
+  ważności (nagłówek `Strict-Transport-Security`, wcześniej zawsze dwa lata).
+  Po wygaśnięciu certyfikatu ostrzega, ale daje wejść po nazwie. Przed powrotem
+  do automatycznego okno mówi, do kiedy nazwa nie zadziała i pod jakim adresem
+  IP wchodzić. „Przeładuj” na pasku utraconego połączenia pobiera stronę
+  z serwera, więc widać ostrzeżenie o certyfikacie zamiast pustej strony.
 - `[mesh] static_peers` działa: sparowane serwery odnajdują się pod stałymi
   adresami bez mDNS, DHT i przekaźnika, także po ponownym uruchomieniu. Stały
   adres nie zastępuje parowania.
@@ -149,6 +175,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   uruchomienie, a bez mDNS i przekaźnika mógł go nie znaleźć.
 - Karta „Mesh i Sieć” pokazuje, czy przekaźnik jest używany i jaki, i pozwala go
   wyłączyć. Bez przekaźnika serwer nie używa też DHT ani mapowania portów.
+- Dziennik audytu mówi, co zmieniono w ustawieniach sieci: przekaźnik i każde
+  inne ustawienie ze starą i nową wartością. Wcześniej wpis nie mówił, co się
+  zmieniło.
 - Serwer nie pobiera już przy starcie pliku z github.com, z którego nic nie
   korzystało. Bot spotkań dostaje swój model wykrywania mowy przy wdrożeniu.
 
@@ -215,10 +244,28 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   program sam proponuje miejsce i sprawdza folder, port i certyfikat, zanim
   cokolwiek zapisze. Tak samo dodaje się kolejne sparowane węzły, z konsoli
   dowolnego z nich.
+  Gdy w folderze pracuje już inny działający magazyn, na przykład drugi węzeł
+  na tym samym dysku sieciowym, okno mówi to wprost. Dotyczy to też folderu,
+  który jeden z tych węzłów sam udostępnia przez NFS: wcześniej oba magazyny
+  ruszały wtedy na tych samych plikach.
 - Zakładka „Węzły”: które węzły trzymają pliki, czy działają, ile mają miejsca
   i ile jest go razem. Węzeł można wyłączyć i włączyć; przed wyłączeniem okno
   wymienia buckety, które przestaną być dostępne. Tak samo pyta przełącznik
   w Addons.
+- Magazyn rozpoznaje przy zapisie, czym jest plik: FASTQ, BAM, CRAM, VCF i BCF,
+  także spakowane, DICOM i popularne obrazy. Decyduje zawartość, a nie nazwa.
+  Plik uszkodzony albo udający inny też się zapisuje, jako „nierozpoznany”,
+  z podanym powodem.
+- Pliki można opisywać: typ analizy, źródło materiału, platforma, operator
+  i własne pola bucketu, w konsoli i nagłówkami `x-amz-meta-*`. Strona pliku
+  pokazuje historię zmian opisu.
+- Zakładka „Szukaj” znajduje pliki we wszystkich bucketach po nazwie, rodzaju,
+  dacie, rozmiarze i opisie. Programy szukają tak samo przez `GET /_search` pod
+  adresem magazynu, swoim kluczem S3 (`docs/S3_SZUKANIE_PLIKOW.md`). Każdy widzi
+  tylko pliki, które może otworzyć. Spis do wyszukiwania jest osobnym plikiem na
+  węźle albo bazą PostgreSQL, do wyboru w zakładce „Węzły”.
+- Wartości `x-amz-meta-*` z polskimi literami konsola pokazuje normalnie. Wcześniej
+  pokazywała je w postaci zakodowanej (`=?UTF-8?...`).
 - Pliki o tej samej nazwie można odróżnić w Katalogu danych, na karcie zasobu,
   przy powiązaniach w rejestrach oraz na liście, w filtrze i w danych wejściowych
   „Zadań AI”. Pod nazwą stoi projekt, źródło i folder, a dla innych zasobów projekt
@@ -284,6 +331,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
 - Zmiana ustawień celu iSCSI albo NVMe-oF nie odpina już dysku klientom,
   którzy z niego korzystają. Cel ma stan „aktywny” dopiero wtedy, gdy da się
   do niego zalogować. Okno nowego celu proponuje pulę, która jest na węźle.
+- Lista celów mówi prawdę zaraz po założeniu, zmianie i wznowieniu celu.
+  Wcześniej nowy cel, który już działał, miał jeszcze do 20 sekund „czeka na
+  zastosowanie”.
 
 ### TentaBus
 
@@ -385,6 +435,40 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
 
 ### Bezpieczeństwo
 
+- Administrator zakłada konto i wybiera gotową rolę: administrator, analityk,
+  badacz, operator biobanku albo audytor. Każda ma jedno zdanie opisu
+  i najmniejsze potrzebne prawa. Konto bez roli nie może nic i widać to na
+  liście osób. Ostatniemu czynnemu administratorowi nie da się odebrać roli.
+- Audytor czyta dziennik, konta, uprawnienia, ustawienia, węzły i usługi.
+  Niczego nie zmienia i nie wchodzi do modułów. W dzienniku ma nową kartę
+  „Operacje na plikach (S3)”: kto, kiedy, skąd, jaka operacja, bucket i wynik.
+  Zamiast nazwy pliku widzi stały skrót z kluczem serwera; pełną nazwę widzi
+  tylko administrator.
+- Strona osoby i grupy ma zakładkę „Co może ta osoba” („Co może ta grupa”):
+  jedna lista modułów, modeli, aliasów, przepływów, topików i bucketów S3
+  z odpowiedzią i źródłem prawa (rola, grupa, wyjątek). Po kliknięciu
+  administrator zmienia prawo, także od razu do wszystkich modeli, przepływów
+  albo topików, albo do całego modułu jednym przełącznikiem. Lista pokazuje
+  wiersz „Wszystkie modele” i wyjątki od niego. Ostatnie odmowy i zmiany
+  uprawnień są w zakładce obok, „Odmowy i zmiany”.
+- Listy, które wcześniej czytał każdy zalogowany, pokazują teraz tylko to, do
+  czego osoba ma prawo: przepływy i ich uruchomienia, agenci, aliasy, modele
+  i prompty. Ustawienia węzła, usługi, węzły, parowania, kontenery i rejestry
+  obrazów czyta administrator i audytor.
+- Gdy praw nie da się odczytać z bazy, TentaFlow odmawia zamiast wpuszczać.
+  Prawa do modułów działają jeszcze 60 sekund od ostatniego udanego odczytu,
+  potem też jest odmowa. Model wywołany przez przepływ podlega tym samym prawom
+  co w czacie. Autor nowego przepływu dostaje do niego prawo od razu.
+- Dziennik audytu zapisuje udane i nieudane logowania (konsola, logowanie
+  firmowe, klucz API, klucz S3), wylogowanie, każdą zmianę konta, grupy, roli
+  i klucza, każdą zmianę prawa ze starą i nową wartością oraz odmowy, z adresem,
+  z którego przyszły. Powtórzone próby są jednym wpisem z liczbą. Ekran
+  „Dziennik audytu” mówi to zdaniami i filtruje po osobie, rodzaju, wadze
+  i dacie. Na początku nie pokazuje tego, co moduły robią same dla siebie, na
+  przykład zapytań do ich baz; filtr „Wszystkie, także techniczne” to włącza.
+  Zapis tego samego prawa drugi raz nie tworzy wpisu.
+- Pomiar łączy między węzłami klastra i PIN trwającego parowania są tylko dla
+  administratora. Wcześniej miał do nich dostęp każdy zalogowany.
 - Synteza mowy ukrywa dane osobowe, zanim usunie z tekstu znaki, których lektor
   nie czyta. Wcześniej najpierw znikał znak `@`, więc adres e-mail nie był
   rozpoznawany: trafiał do modelu mowy, a zadanie w „Zadaniach AI” pokazywało

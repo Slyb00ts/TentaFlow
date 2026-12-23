@@ -25,6 +25,7 @@ import { filePage } from '/js/modules/s3/file-page.js';
 import { keysPage } from '/js/modules/s3/keys.js';
 import { keyPage } from '/js/modules/s3/key-page.js';
 import { nodesPage } from '/js/modules/s3/nodes.js';
+import { searchPage } from '/js/modules/s3/search.js';
 import '/js/components/tf-breadcrumb.js';
 import '/js/components/tf-select.js';
 import '/js/components/tf-tabs.js';
@@ -35,7 +36,7 @@ const REFRESH_MS = 15_000;
 /** Several changes of rights made one after another are followed by one reading. */
 const SETTLE_MS = 300;
 /** What a page does to the screen. A page that was left does none of it: its late answers belong to nobody. */
-const ON_SCREEN = new Set(['frame', 'mainFrame', 'draw', 'redraw', 'busy', 'notice', 'refused', 'failed', 'lost', 'closeWindows', 'reload', 'go']);
+const ON_SCREEN = new Set(['frame', 'mainFrame', 'draw', 'redraw', 'busy', 'notice', 'refused', 'failed', 'lost', 'closeWindows', 'reload', 'go', 'address']);
 
 const uploads = createUploads({
   presign: async (item, fields) => (await createApi(item.instanceId).presign(item.bucket, item.key, fields)).links,
@@ -145,7 +146,9 @@ function createShell(root, instance, all) {
     async store(fresh = false) {
       if (fresh) shared.delete('store');
       return once('store', async () => {
-        const [mine, overview, me] = await Promise.all([api.hosts(), api.overview(), ctx.me().catch(() => null)]);
+        const [overview, me] = await Promise.all([api.overview(), ctx.me().catch(() => null)]);
+        // A list the server refuses is not asked for: a refusal is a line in the log.
+        const mine = overview.administers ? await api.hosts() : null;
         self.admin = mine !== null;
         viewerIsAdmin(self.admin);
         viewerRunsPlatform(Boolean(me?.platform));
@@ -159,7 +162,7 @@ function createShell(root, instance, all) {
       // An administrator of the platform also opens Mesh, where a silent node is looked at.
       return { id: uuidFromBytes(me.userId), login: me.username, platform: String(me.role || '').toLowerCase() === 'admin' };
     }),
-    directory: () => once('directory', readDirectory),
+    directory: () => once('directory', async () => readDirectory((await ctx.me().catch(() => null))?.platform)),
     projects: () => once('projects', readProjects),
     /** Buckets opened before, so that a move between their tabs draws at once. */
     buckets: new Map(),
@@ -186,6 +189,11 @@ function createShell(root, instance, all) {
         ? `<tf-select data-role="instance" aria-label="${escapeAttr(T('instance.label'))}" value="${escapeAttr(instance.id)}">${open.map((a) => `<option value="${escapeAttr(a.id)}"${a.id === instance.id ? ' selected' : ''}>${escapeHtml(a.title)}</option>`).join('')}</tf-select>`
         : instance.title === T('title') ? '' : escapeHtml(instance.title);
       ctx.frame({ title: titleHtml(), sub: name, actions, tabs: TABS.filter((id) => id !== 'nodes' || self.admin || tab === id).map((id) => [id, T(`tab.${id}`)]), active: tab });
+    },
+    /** Writes the address of what the open view shows by now; the view stays as it is. */
+    address(next) {
+      self.view = parseRoute(routeParams({ instance: instance.id, ...next }));
+      Router.replaceParams(routeParams(self.view));
     },
     /** Draws the open view from the start, as after a reload. */
     reload() { show(self.view); },
@@ -274,7 +282,7 @@ function createShell(root, instance, all) {
     self.view = view;
     self.drawn = null;
     ctx.notice('');
-    const make = view.access ? keyPage : view.tab === 'keys' ? keysPage : view.tab === 'nodes' ? nodesPage : !view.bucket ? bucketsPage : view.key ? filePage : bucketPage;
+    const make = view.access ? keyPage : view.tab === 'keys' ? keysPage : view.tab === 'nodes' ? nodesPage : view.tab === 'search' ? searchPage : !view.bucket ? bucketsPage : view.key ? filePage : bucketPage;
     self.shown += 1;
     const mine = self.shown;
     self.page = make(contextOf(() => self.alive && mine === self.shown), view);

@@ -18,6 +18,8 @@ export function personName(name, userId) {
 
 /** Map account id -> name; empty when the caller may not read the roster. */
 export async function loadUserNames() {
+  const me = await ApiBinary.one('authMeRequest').catch(() => null);
+  if (me?.role !== 'admin') return new Map();
   const resp = await ApiBinary.action('iamListUsersRequest').catch(() => null);
   return new Map((resp?.users ?? [])
     .map((user) => [user.id, user.displayName || user.username || user.email])

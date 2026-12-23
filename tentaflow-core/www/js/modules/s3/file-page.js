@@ -9,6 +9,8 @@ import { readBucket, readRights } from '/js/modules/s3/bucket-page.js';
 import { linkToShown, openDelete, openLink, openProtection, openPurge } from '/js/modules/s3/file-windows.js';
 import { createReadings, snapshot } from '/js/modules/s3/snapshot.js';
 import { openTags } from '/js/modules/s3/tags-window.js';
+import { fieldLabel, fits, kindText, kindWhy, valueOf, valueText } from '/js/modules/s3/describe-model.js';
+import { openDescription, openHistory } from '/js/modules/s3/describe-window.js';
 import { btn, card, chip, common, copyText, disclosure, esc, hint, ico, item, list, mono, tag, text, textHtml, vrow, vrows, warning, whyOff } from '/js/modules/s3/ui.js';
 
 const OBJECT_TAGS_MAX = 10;
@@ -136,6 +138,21 @@ export function filePage(ctx, view) {
     return card('shield', T('protect.card'), body, canChange ? btn(T('common.change'), { size: 'sm', act: 'protect', aria: T('protect.title') }) : '');
   }
 
+  /** What the file is, told from its content, and what people and programs say about it. */
+  function describeCard() {
+    const { kind } = entry();
+    const filled = file.fields.map((f) => [f, valueOf(file.metadata, f)]).filter(([, v]) => v);
+    const can = buttons().describe;
+    const rows = [
+      kind ? vrow(T('what.kind'), esc(kindText(kind)), { hint: kindWhy(kind) }) : '',
+      ...filled.map(([f, v]) => vrow(fieldLabel(f), esc(valueText(f, v)), { hint: fits(f, v) ? '' : T('describe.odd') })),
+    ].filter(Boolean);
+    const none = file.fields.length && !filled.length ? text(T('describe.none')) : '';
+    if (!rows.length && !none) return '';
+    return card('tag', T('describe.card'), `${rows.length ? vrows(...rows) : ''}${none}${file.fields.length ? `<div class="s3p-act">${btn(T('describe.history'), { size: 'sm', variant: 'ghost', act: 'history' })}</div>` : ''}`,
+      can && file.fields.length ? btn(T('common.change'), { size: 'sm', act: 'describe', aria: T('describe.title') }) : '');
+  }
+
   function versionsCard() {
     if (!versions) return '';
     const kept = versions.versions.filter((v) => !v.deleted);
@@ -179,7 +196,8 @@ export function filePage(ctx, view) {
       vrow(T('tech.type'), esc(file.contentType || T('common.none'))),
       file.tags ? vrow(T('tech.tags'), file.tags.length ? pairs(file.tags).map(tag).join('') : esc(T('common.none')), { action: canTag ? btn(T('common.change'), { size: 'sm', act: 'tags', aria: T('tags.title') }) : '' }) : '',
       file.metadata.length ? vrow(T('tech.metadata'), file.metadata.map((m) => `<div>${mono(`x-amz-meta-${m.name}: ${m.value}`)}</div>`).join('')) : '',
-      file.checksumHex ? vrow(T('tech.checksum', { name: file.checksumAlgorithm }), mono(file.checksumHex)) : '',
+      file.sha256 ? vrow(T('tech.checksum', { name: 'SHA-256' }), mono(file.sha256)) : '',
+      file.checksumHex && file.checksumHex !== file.sha256 ? vrow(T('tech.checksum', { name: file.checksumAlgorithm }), mono(file.checksumHex)) : '',
       file.encryption ? vrow(T('tech.encryption'), esc(T('tech.encrypted'))) : '',
       file.expiresAtMs ? vrow(T('tech.expires'), esc(fmtDay(Number(file.expiresAtMs)))) : '',
       vrow(T('tech.version'), mono(e.versionId)),
@@ -194,7 +212,7 @@ export function filePage(ctx, view) {
     if (look?.of !== contentOf(e)) look = null;
     const drawn = ctx.draw(JSON.stringify([file, versions, buttons(), bucket.manage, bucket.info.objectLock, !e.deleted && assessed()]), () => (e.deleted ? deletedCard()
       : `<div class="s3p-two is-file"><div class="section-card"><div class="s3-preview" data-role="preview"></div>${details()}</div>
-        <div class="tb-overview">${protectionCard()}${assessmentCard()}${isOld() ? '' : versionsCard()}</div></div>`));
+        <div class="tb-overview">${describeCard()}${protectionCard()}${assessmentCard()}${isOld() ? '' : versionsCard()}</div></div>`));
     if (!e.deleted) showAssessment();
     if (!drawn) return;
     if (open) ctx.body.querySelector('[data-role="details"]')?.setAttribute('open', '');
@@ -381,6 +399,28 @@ export function filePage(ctx, view) {
         },
         kept: () => { ctx.said(T('met.kept_theirs')); act(load); },
       });
+    },
+    describe() {
+      const seen = what();
+      const { fields } = seen.file;
+      const filled = (f) => new Map(fields.map((x) => [x.name, valueOf(f.metadata, x)]).filter(([, v]) => v));
+      let was = filled(seen.file);
+      openDescription({
+        subtitle: name, fields, values: was,
+        async save(set) {
+          const now = await readFile();
+          if (now.entry.versionId !== seen.entry.versionId || now.entry.etag !== seen.entry.etag) { act(load); throw localError('object_changed'); }
+          const there = filled(now);
+          if (JSON.stringify([...there]) !== JSON.stringify([...was])) { was = there; return was; }
+          await ctx.api.slow('ObjectDescribe', { bucket: bucketName, key, versionId: seen.entry.versionId, set, expectedEtag: seen.entry.etag });
+          act(load);
+          return null;
+        },
+        kept: () => { ctx.said(T('met.kept_theirs')); act(load); },
+      });
+    },
+    async history() {
+      openHistory({ subtitle: name, fields: file.fields, changes: await ctx.api.described(bucketName, key) });
     },
     'copy-address': () => copyText(`s3://${bucketName}/${key}`),
     'more-versions': () => readings.read(() => ctx.api.versions(bucketName, key, versions.nextCursor), (next) => {

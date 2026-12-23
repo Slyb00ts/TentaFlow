@@ -11,9 +11,9 @@
 //
 //       Two independent layers of access, and both always apply:
 //         * membership of the lab - the instance matrix (Addons) INTERSECTED
-//           with the instance's Visibility. `quant.read`/`quant.run` are
-//           `default = "allow"` (§10.2), so the matrix alone admits the whole
-//           organization; Visibility is what scopes an instance to the group it
+//           with the instance's Visibility. The matrix gives `quant.read` and
+//           `quant.run` to every researcher of the organization (a ready role);
+//           Visibility is what scopes an instance to the group it
 //           was created for, and this family enforces it on every request
 //           rather than only hiding a tile;
 //         * project ownership (ML Studio model, §18 decision 15) decides who
@@ -764,6 +764,9 @@ fn project_update(
     writable_role(&g, project_id)?;
     let name = validate_name(name)?;
     validate_visibility(ctx, &g.instance_id, visibility)?;
+    let before = store::project(&g.db, project_id)
+        .map_err(|e| internal("project", e))?
+        .ok_or_else(not_found)?;
     store::update_project(
         &g.db,
         project_id,
@@ -773,6 +776,8 @@ fn project_update(
         linked_project_id,
     )
     .map_err(|e| internal("project update", e))?;
+    let (from, to) = (Some(before.visibility.as_str()), Some(visibility));
+    log_right(ctx, &g, project_id, ("lab", &g.instance_id), from, to)?;
     project_answer(ctx, &g, project_id)
 }
 
@@ -811,6 +816,16 @@ fn project_transfer(
     }
     store::transfer_project(&g.db, project_id, new_owner_user_id)
         .map_err(|e| internal("project transfer", e))?;
+    let owner = Some("owner");
+    log_right(ctx, &g, project_id, ("user", &g.user_id), owner, None)?;
+    log_right(
+        ctx,
+        &g,
+        project_id,
+        ("user", new_owner_user_id),
+        None,
+        owner,
+    )?;
     let record = store::project(&g.db, project_id)
         .map_err(|e| internal("project", e))?
         .ok_or_else(not_found)?;
@@ -842,6 +857,39 @@ fn project_delete(
     }))
 }
 
+/// Writes in the audit log that a right to a project changed: a person's, or
+/// that of everybody in the laboratory.
+fn log_right(
+    ctx: &HandlerContext,
+    g: &Lab,
+    project_id: &str,
+    subject: (&str, &str),
+    from: Option<&str>,
+    to: Option<&str>,
+) -> Result<(), ProtocolError> {
+    use crate::db::repository::access_changes::{log_right, By, Right};
+    let by = By {
+        user_id: Some(&g.user_id),
+        node_id: Some(&ctx.state.local_node_id),
+        module: Some(&g.instance_id),
+    };
+    let right = Right { subject, from, to };
+    let about = format!("quant_project:{project_id}");
+    log_right(&ctx.state.db, by, "tentaquant.share", &about, &right)
+        .map_err(|e| internal("share entry", e))
+}
+
+/// The role a person was given in a project, `None` when it is not shared with
+/// them.
+fn shared_role(g: &Lab, project_id: &str, user_id: &str) -> Result<Option<String>, ProtocolError> {
+    let shares =
+        store::list_shares(&g.db, project_id).map_err(|e| internal("project shares", e))?;
+    Ok(shares
+        .into_iter()
+        .find(|share| share.user_id == user_id)
+        .map(|share| share.role))
+}
+
 fn share_set(
     ctx: &HandlerContext,
     instance_id: &str,
@@ -862,8 +910,11 @@ fn share_set(
     // A share to somebody outside the lab is ACCEPTED and stored dormant: the
     // administrator may grant them `quant.read` later, and refusing here would
     // force the owner to redo the sharing after that.
+    let was = shared_role(&g, project_id, user_id)?;
     store::set_share(&g.db, project_id, user_id, role_name, &g.user_id)
         .map_err(|e| internal("share set", e))?;
+    let role = Some(role_name);
+    log_right(ctx, &g, project_id, ("user", user_id), was.as_deref(), role)?;
     Ok(tq(P::ProjectSharesResponse {
         shares: shares_of(ctx, &g, project_id)?,
         instance_id: g.instance_id,
@@ -879,7 +930,9 @@ fn share_remove(
 ) -> Result<MessageBody, ProtocolError> {
     let g = lab(ctx, instance_id, PERM_RUN)?;
     owner_only(&g, project_id)?;
+    let was = shared_role(&g, project_id, user_id)?;
     store::remove_share(&g.db, project_id, user_id).map_err(|e| internal("share remove", e))?;
+    log_right(ctx, &g, project_id, ("user", user_id), was.as_deref(), None)?;
     Ok(tq(P::ProjectSharesResponse {
         shares: shares_of(ctx, &g, project_id)?,
         instance_id: g.instance_id,
@@ -2980,11 +3033,8 @@ mod tests {
     }
 
     /// Installs one ENABLED lab the way a real install does: the REAL manifest
-    /// (so `app_db::open` finds `[native] db_file`) AND the permission defaults
-    /// `lifecycle::install_native_instance` seeds from it, then the extra
-    /// `permissions` for `user_id`. Seeding the defaults matters: `quant.read`
-    /// and `quant.run` are `default = "allow"`, so a fixture without them would
-    /// test an access configuration production never has.
+    /// (so `app_db::open` finds `[native] db_file`), what its researchers may do
+    /// allowed to everybody here, then the extra `permissions` for `user_id`.
     fn install_lab(fx: &mut Fixture, name: &str, user_id: &str, permissions: &[&str]) -> String {
         let manifest = crate::addon::native_apps::hooks_for(PACKAGE_ID)
             .expect("compiled app")
@@ -2993,7 +3043,7 @@ mod tests {
             .expect("manifest parses")
             .declared_permissions
             .iter()
-            .filter(|p| p.default_grant == "allow")
+            .filter(|p| !p.roles.is_empty())
             .map(|p| {
                 PERMISSION_IDS
                     .iter()

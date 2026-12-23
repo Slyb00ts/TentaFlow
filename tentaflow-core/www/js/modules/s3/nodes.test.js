@@ -88,6 +88,16 @@ test('a further node is added from the console of the first, and the room of bot
   assert.match(page(), /serwer-2 działa/);
 });
 
+test('a further node is told that the folder on a network disk already works for another one', async () => {
+  const store = createStore({ nodes: [host('n1', 'serwer-1')], candidates: [NODES[1]] });
+  store.wrongWith = ({ volumePath }) => (volumePath === '/mnt/siec' ? { code: 'folder_held', params: { folder: '/mnt/siec' } } : null);
+  await openScreen({ tab: 'nodes' });
+  await click('add-node');
+  await typed('folder', '/mnt/siec');
+  assert.match(role('folder').getAttribute('error'), /\/mnt\/siec zajmuje już inny działający magazyn/);
+  assert.equal(off('turn-on'), true);
+});
+
 test('a further node that takes a moment to start is waited for, and is there when the window goes', async () => {
   const store = createStore({ nodes: [host('n1', 'serwer-1')], candidates: [NODES[1]] });
   store.slowStart = 2;
@@ -202,4 +212,27 @@ test('who stops being an administrator loses the nodes and the open question wit
   assert.equal(Boolean(top()), false, 'a question whose buckets are not theirs to see any more does not wait on the screen');
   assert.match(page(), /tylko administrator magazynu/);
   assert.doesNotMatch(page(), /serwer-1|wyniki/);
+});
+
+test('the list of files for the search moves to a database of the organization, with the script its administrator needs', async () => {
+  const db = { instanceId: 'tentabus-1', orgId: 'org-1', bridgeId: 'b1' };
+  const store = createStore({ nodes: [host('n1', 'serwer-1', { index: { building: 2, problem: null } })] });
+  store.indexDbs = [{ db, name: 'Baza kliniczna', address: 'db.example:5432', database: 'dane', schema: 's', script: 'CREATE TABLE s.files ();' }];
+  await openScreen({ tab: 'nodes' });
+  assert.match(page(), /Spis plików do wyszukiwania jeszcze powstaje \(2 buckety\)/);
+  await click('node-settings');
+  assert.equal(role('script').hidden, true, 'a file needs no script');
+  await choose('index', JSON.stringify(['tentabus-1', 'org-1', 'b1']));
+  await quiet();
+  assert.equal(role('script').hidden, false);
+  assert.match(said(), /CREATE TABLE s\.files/);
+  await click('turn-on');
+  assert.deepEqual(store.asked('s3NodeSettingsSetRequest')[0].settings.indexDb, db);
+  assert.doesNotMatch(page(), /CREATE TABLE/);
+});
+
+test('a list of files that cannot be written is a warning at its node', async () => {
+  createStore({ nodes: [host('n1', 'serwer-1', { index: { building: 0, problem: { code: 'index_db_failed', params: {} } } })] });
+  await openScreen({ tab: 'nodes' });
+  assert.match(page(), /Baza PostgreSQL ze spisem plików nie odpowiada/);
 });

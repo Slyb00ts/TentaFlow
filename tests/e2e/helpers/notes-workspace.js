@@ -394,7 +394,7 @@ async function createNotesUser(page, u) {
   const created = await page.evaluate(async (user) => {
     const { ApiBinary } = await import('/js/protocol/api-binary-shim.js');
     return ApiBinary.action('iamCreateUserRequest', {
-      username: user.username, password: user.password, displayName: user.displayName, email: '', role: user.role ?? 'user', groupIds: [],
+      username: user.username, password: user.password, displayName: user.displayName, email: '', role: user.role ?? '', groupIds: [],
     });
   }, u);
   if (!created?.userId) throw new Error(`user ${u.username} not created: ${JSON.stringify(created)}`);

@@ -18,7 +18,7 @@ impl Router {
     /// Routuje embeddings request przez flow_engine.
     ///
     /// Wariant z user context - sprawdza ACL ('model', request.model) zanim
-    /// uderzymy w backend. ACL deny mapuje na ModelNotFound (404) - nie
+    /// uderzymy w backend. ACL deny mapuje na NoRight (404) - nie
     /// ujawniamy istnienia modelu klientom bez dostępu (parytet z 4
     /// pozostałymi default HTTP paths).
     pub async fn route_embeddings_for_user(
@@ -46,23 +46,7 @@ impl Router {
         actor: crate::flow_engine::dispatcher::FlowActor,
         context: Option<crate::compliance::ai_gateway::AiGatewayContext>,
     ) -> Result<crate::routing::RouteResult<EmbeddingResponse>> {
-        if let Some(ref u) = user {
-            if let Some(ref db) = self.db {
-                if !crate::auth::acl::check_access_safe(
-                    db,
-                    "model",
-                    &request.model,
-                    &u.user_id,
-                    &u.role,
-                ) {
-                    tracing::warn!(user_id = %u.user_id, model = %request.model, "ACL denied embedding model");
-                    return Err(crate::error::CoreError::ModelNotFound {
-                        model_name: request.model.clone(),
-                    }
-                    .into());
-                }
-            }
-        }
+        crate::auth::acl::admit_model(self.db.as_ref(), user.as_ref(), &request.model)?;
         let run = crate::routing::direct_run::DirectRun::begin_embeddings(
             &request,
             origin,

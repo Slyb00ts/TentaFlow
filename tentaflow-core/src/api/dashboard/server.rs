@@ -403,13 +403,13 @@ impl DashboardServer {
                     let pa = pa_clone.clone();
                     let msr = msr_clone.clone();
                     let ra = remote_addr_str.clone();
-                    async move {
+                    crate::audit::client::with_ip(
+                        crate::audit::client::host_of(&ra),
                         handle_request(
                             req, db, metrics, cipher, sc, sm, router, mps, qm, lni, msec, pc, am,
                             lic, mrh, pa, ra, msr,
-                        )
-                        .await
-                    }
+                        ),
+                    )
                 });
 
                 if let Err(e) = http1::Builder::new()
@@ -480,10 +480,16 @@ fn make_static_response_with_origin(
     asset: static_files::StaticAsset,
     origin: Option<&str>,
     if_none_match: Option<&str>,
+    certificate_trusted: bool,
 ) -> Response<DashboardBody> {
     let static_files::StaticAsset { status, content_type, body, etag, gzipped } = asset;
     // A compressed representation is a different entity, so it gets its own validator.
     let etag = if gzipped { format!("{etag}-gzip") } else { etag };
+    // Chrome keeps no copy of what comes with a certificate it does not trust, not
+    // even when 304 tells it to use the one it has: the page gets the empty 304
+    // and stays white. What was cached while the certificate was good must not
+    // match once it ran out.
+    let etag = if certificate_trusted { etag } else { format!("{etag}-untrusted") };
     let etag = etag.as_str();
     // Tylko sw.js + jego importScripts (sw-version.js) sa no-store - to one
     // napedzaja wykrywanie update'u SW i musza byc zawsze swieze. Reszta (w tym
@@ -1110,10 +1116,7 @@ pub async fn handle_request(
     // not honour `X-Forwarded-For` here: F1b core is meant to terminate the
     // TLS connection itself, and a reverse-proxy deployment must explicitly
     // opt in to XFF (not implemented in F1b - documented in the audit notes).
-    let client_ip: String = remote_addr
-        .rsplit_once(':')
-        .map(|(host, _)| host.trim_matches(|c| c == '[' || c == ']').to_string())
-        .unwrap_or_else(|| remote_addr.clone());
+    let client_ip: String = crate::audit::client::host_of(&remote_addr);
     let user_agent: Option<String> = req
         .headers()
         .get(hyper::header::USER_AGENT)
@@ -1374,6 +1377,14 @@ pub async fn handle_request(
                 })
                 .unwrap_or_default();
             warn!("SSO callback blad: {} - {}", error, error_desc);
+            crate::audit::access::sso_refused(
+                &db,
+                &crate::auth::sso::SsoRefusal {
+                    reason: "provider_refused",
+                    provider: String::new(),
+                    account: None,
+                },
+            );
             return Ok(json_error_cors(
                 400,
                 &format!("Błąd SSO: {} - {}", error, error_desc),
@@ -1396,6 +1407,7 @@ pub async fn handle_request(
             }
             Err(e) => {
                 warn!("Blad SSO callback: {}", e);
+                crate::audit::access::sso_refused(&db, &crate::auth::sso::SsoRefusal::of(&e));
                 return Ok(json_error_cors(
                     500,
                     "Wewnętrzny błąd serwera",
@@ -2828,6 +2840,7 @@ pub async fn handle_request(
             asset,
             cors_origin.as_deref(),
             if_none_match,
+            !crate::api::tls_store::node().trusted_for().is_zero(),
         ));
     }
 
@@ -3131,16 +3144,10 @@ fn extract_ws_user_session(
     if !account.is_active {
         return None;
     }
-    // is_admin wymusza "admin"; poza tym honorujemy kolumnę `role`
-    // (np. "power_user" przypisany w UI), z fallbackiem do "user".
     let role = if claims.password_change_only || account.must_change_password {
         "password_change_required".to_string()
-    } else if account.is_admin || account.role == "admin" {
-        "admin".to_string()
-    } else if account.role == "power_user" {
-        "power_user".to_string()
     } else {
-        "user".to_string()
+        account.session_role().to_string()
     };
 
     Some((claims.user_id, Some(role), claims.jti))
@@ -3363,6 +3370,28 @@ mod tests {
             format!("bearer.{token}").parse().expect("header value"),
         );
         headers
+    }
+
+    #[test]
+    fn a_copy_from_the_time_of_a_good_certificate_is_not_confirmed_later() {
+        let ask = |known: Option<&str>, trusted: bool| {
+            let asset = static_files::StaticAsset {
+                status: 200,
+                content_type: "text/css",
+                body: Bytes::from_static(b"body {}"),
+                etag: "1a2b".into(),
+                gzipped: false,
+            };
+            let answer = make_static_response_with_origin("/x.css", asset, None, known, trusted);
+            let etag = answer.headers()["etag"].to_str().unwrap().to_string();
+            (answer.status().as_u16(), etag)
+        };
+        let (_, cached) = ask(None, true);
+        assert_eq!(ask(Some(&cached), true).0, 304);
+        let (status, fresh) = ask(Some(&cached), false);
+        assert_eq!(status, 200, "the browser would show an empty page");
+        assert_eq!(ask(Some(&fresh), false).0, 304);
+        assert_eq!(ask(Some(&fresh), true).0, 200);
     }
 
     #[test]

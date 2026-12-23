@@ -711,10 +711,15 @@ pub struct AddonDeclaredPermission {
     #[serde(default)]
     pub description_key: Option<String>,
     /// Grant seeded into `addon_permission_defaults` at install: "allow"|"deny".
-    /// Deny-by-default keeps the addon behavior unchanged; native apps seed
-    /// `<app>.read = allow` so a retrofit never locks existing users out.
+    /// `allow` is for everybody with an account; a module names the `roles`
+    /// instead.
     #[serde(rename = "default", default = "default_perm_grant")]
     pub default_grant: String,
+    /// The ready roles that have this permission from the start, by their keys
+    /// (`auth::ready_roles`). An administrator changes it like any other entry
+    /// of a group.
+    #[serde(default)]
+    pub roles: Vec<String>,
 }
 
 fn default_perm_grant() -> String {
@@ -1876,6 +1881,8 @@ impl AddonManager {
         // emit events to subscribed addons without threading the bus through.
         event_bus::set_global_event_bus(event_bus.clone());
         let permission_checker = Arc::new(PermissionChecker::new(db.clone()));
+
+        lifecycle::seed_installed_modules(&db)?;
 
         // Warm-up cache uprawnien - zaladuj wszystko z DB do cache
         permission_checker.refresh_all();

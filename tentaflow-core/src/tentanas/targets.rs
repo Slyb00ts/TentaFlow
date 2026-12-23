@@ -1848,6 +1848,8 @@ fn evaluate_rows(
     db: &DbPool,
     targets: &mut [TargetRow],
     installed: &dyn Fn(&str) -> bool,
+    // Whether clients can log in to a target now (`served`).
+    serving: &dyn Fn(&TargetRow) -> bool,
     // Injected for the same reason `installed` is, and for one more: this
     // function SWEEPS the retry memory on every judgement, so with a global
     // one any test that judged rows quietly emptied the set another test was
@@ -1879,7 +1881,7 @@ fn evaluate_rows(
         let (state, detail, verdict) = super::sharing::target_state_while(
             stopped,
             target,
-            target_state(target, volume_exists, installed, &addresses, served(target)),
+            target_state(target, volume_exists, installed, &addresses, serving(target)),
         );
         let (state, mut detail) = judge_listeners(db, target, state, detail, lost, log);
         // The drift alert (§5.5, owner decision 2026-09-04). The admin who
@@ -2196,6 +2198,7 @@ pub fn evaluate(db: &DbPool) -> Result<Evaluation> {
         db,
         &mut targets,
         &kernel_can_serve,
+        &served,
         RetryMemory::global(),
         LostListeners::global(),
         &mut log,
@@ -2791,6 +2794,15 @@ impl Executor {
         }
     }
 
+    /// Whether clients can log in to the target now - what its state says.
+    fn serves(&self, target: &TargetRow) -> bool {
+        match self {
+            Executor::Helper => served(target),
+            #[cfg(test)]
+            Executor::Rendering(k) => k.in_kernel(target),
+        }
+    }
+
     /// The objects under this app's WWN authority with no row behind them.
     fn orphans(&self, rows: &[TargetRow]) -> Vec<(String, String)> {
         match self {
@@ -2878,6 +2890,7 @@ async fn apply_report(
         db,
         &mut targets,
         &|protocol: &str| executor.can_serve(protocol),
+        &|target: &TargetRow| executor.serves(target),
         RetryMemory::global(),
         LostListeners::global(),
         &mut judged,
@@ -2885,20 +2898,12 @@ async fn apply_report(
     // Every judging line is `"{name}: …"`. An organisation's job keeps the
     // lines of ITS rows by that prefix - an allowlist, which a name it does
     // not know cannot slip through (a name holds no ':' or ' ', `name_valid`).
-    let mut log: Vec<String> = match reach {
-        Reach::Org { .. } => {
-            let prefixes: Vec<String> = targets
-                .iter()
-                .filter(|t| own(t))
-                .map(|t| format!("{}: ", t.name))
-                .collect();
-            judged
-                .into_iter()
-                .filter(|line| prefixes.iter().any(|p| line.starts_with(p.as_str())))
-                .collect()
-        }
-        _ => judged,
+    let prefixes: Option<Vec<String>> = matches!(reach, Reach::Org { .. })
+        .then(|| targets.iter().filter(|t| own(t)).map(|t| format!("{}: ", t.name)).collect());
+    let told = |line: &String| {
+        prefixes.as_ref().is_none_or(|names| names.iter().any(|p| line.starts_with(p.as_str())))
     };
+    let mut log: Vec<String> = judged.into_iter().filter(told).collect();
     let mut report = Report::default();
 
     // A frozen target is left ALONE - not removed, not re-applied - so both
@@ -2911,6 +2916,16 @@ async fn apply_report(
             .copied()
             .unwrap_or(Disposition::Remove)
     };
+
+    // "Not exported yet, the next reconcile applies it" is not true in the log
+    // of the very run that applies it. The judgement after the applies says
+    // what came of the row, a failed apply says why.
+    let applied_now: Vec<String> = targets
+        .iter()
+        .filter(|t| in_reach(t) && t.state == "pending" && verdict_of(t) == Disposition::Apply)
+        .map(|t| format!("{}: {}", t.name, t.state_detail))
+        .collect();
+    log.retain(|line| !applied_now.contains(line));
 
     let mut failed: Vec<TargetFailure> = Vec::new();
 
@@ -2993,10 +3008,12 @@ async fn apply_report(
     // mutation path: re-rendering a target that IS live is precisely what a
     // wizard save has to do, and is measured to be safe. One condition, two
     // legitimately different answers.
+    let mut applied = false;
     for target in targets
         .iter()
         .filter(|t| in_reach(t) && verdict_of(t) == Disposition::Apply)
     {
+        applied = true;
         let outcome = executor.apply(db, cipher, target, explicit, &mut log).await;
         // Remembered either way - see `RetryMemory`. A plan that died
         // halfway leaves the target's configfs directory behind, so the
@@ -3008,9 +3025,35 @@ async fn apply_report(
             failed.push(TargetFailure::of(target, &e));
         }
     }
+    if applied {
+        let mut judged = Vec::new();
+        judged_again(store::list_targets(db).and_then(|mut now| {
+            evaluate_rows(
+                db,
+                &mut now,
+                &|protocol: &str| executor.can_serve(protocol),
+                &|target: &TargetRow| executor.serves(target),
+                RetryMemory::global(),
+                LostListeners::global(),
+                &mut judged,
+            )
+        }));
+        log.extend(judged.into_iter().filter(told));
+    }
     report.log = log;
     report.failed = failed;
     Ok(report)
+}
+
+/// The judgement after the kernel changed. The one before it decided what to
+/// do and stored "not exported yet"; without this one the list went on saying
+/// so of a target that already took logins, until the next tick. Its failure
+/// is not the reconcile's: the kernel is as it should be, and the tick judges
+/// the rows again.
+fn judged_again<T>(outcome: Result<T>) {
+    if let Err(e) = outcome {
+        tracing::warn!("tentanas targets: the states after the apply were not stored: {e}");
+    }
 }
 
 /// Every row of this node and its judgement (`evaluate_rows` with the
@@ -3026,6 +3069,7 @@ async fn judge_off_runtime(db: &DbPool) -> Result<(Vec<TargetRow>, BTreeMap<Stri
             &db,
             &mut targets,
             &kernel_can_serve,
+            &served,
             RetryMemory::global(),
             LostListeners::global(),
             &mut log,
@@ -3214,6 +3258,9 @@ pub async fn sweep_applies(
             out.push(format!("{}: {e}", target.name));
             failed.push(TargetFailure::of(target, &e));
         }
+    }
+    if !out.is_empty() {
+        judged_again(judge_off_runtime(db).await);
     }
     Ok(Sweep { log: out, failed })
 }
@@ -6415,6 +6462,8 @@ mod tests {
         /// Every removal refuses, with the helper's own kind of sentence -
         /// which names the object and its backstore.
         pub(super) fail_removals: bool,
+        /// Every apply stops half way: nobody can log in to the target.
+        pub(super) fail_applies: bool,
         /// `"apply <wwn>"` / `"remove <wwn>"`, in the order they happened.
         pub(super) touched: std::sync::Mutex<Vec<String>>,
     }
@@ -6425,6 +6474,7 @@ mod tests {
                 in_kernel: Default::default(),
                 orphans,
                 fail_removals: false,
+                fail_applies: false,
                 touched: std::sync::Mutex::new(Vec::new()),
             }
         }
@@ -6433,8 +6483,15 @@ mod tests {
             true
         }
 
+        /// What the last apply or removal left, or what was there at first.
         pub(super) fn in_kernel(&self, target: &TargetRow) -> bool {
-            self.in_kernel.contains(&target.wwn)
+            let touched = self.touched.lock().expect("touched");
+            let last = touched.iter().rev().find_map(|line| line.strip_suffix(target.wwn.as_str()));
+            match last {
+                Some("apply ") => !self.fail_applies,
+                Some(_) => self.fail_removals,
+                None => self.in_kernel.contains(&target.wwn),
+            }
         }
 
         pub(super) fn orphans(&self, rows: &[TargetRow]) -> Vec<(String, String)> {
@@ -6450,6 +6507,9 @@ mod tests {
                 .lock()
                 .expect("touched")
                 .push(format!("apply {}", target.wwn));
+            if self.fail_applies {
+                return Err(anyhow!("iSCSI target {}: step 26 of 29 failed", target.wwn));
+            }
             let nowhere = Path::new("/nonexistent/tentanas-rendering-kernel");
             // The judge needs a volume that exists on the host running the
             // suite (`/dev/null`, see `crowded_node`); the helper's catalog
@@ -6628,6 +6688,44 @@ mod tests {
             *kernel.touched.lock().expect("touched"),
             vec![format!("apply {}", wwn_for("iscsi", "helios", "vm-a"))]
         );
+    }
+
+    /// The list and the job log say what the node serves as soon as the job
+    /// that changed it ends: a new target is active and not "not exported
+    /// yet", one whose apply stopped half way is not active any more, a
+    /// stopped one that is turned on again is active at once.
+    #[tokio::test]
+    async fn a_target_has_its_true_state_when_its_job_ends() {
+        let cipher = SettingsCipher::new(&[7u8; 32]);
+        let ours = "0191f2c0-0000-7000-8000-00000000a001";
+        let (db, kernel) = crowded_node();
+        let state = |db: &DbPool| store::target(db, "org-a", ours).expect("read").expect("row").state;
+        let mut executor = Executor::Rendering(kernel);
+        let set = |executor: &mut Executor, fail: bool| {
+            let Executor::Rendering(kernel) = executor else { unreachable!() };
+            kernel.fail_applies = fail;
+        };
+        let save = |enabled: bool| {
+            let mut row = store::target(&db, "org-a", ours).expect("read").expect("row");
+            row.enabled = enabled;
+            store::upsert_target(&db, "org-a", &row).expect("save");
+        };
+
+        let log = apply_for_org_with(&db, &cipher, None, Some(ours), "org-a", &executor).await.expect("created");
+        assert_eq!(state(&db), "active");
+        assert!(!log.iter().any(|line| line.contains("not exporting it yet")), "{log:?}");
+
+        set(&mut executor, true);
+        apply_for_org_with(&db, &cipher, None, Some(ours), "org-a", &executor).await.expect_err("half way");
+        assert_eq!(state(&db), "pending");
+
+        set(&mut executor, false);
+        save(false);
+        apply_for_org_with(&db, &cipher, None, Some(ours), "org-a", &executor).await.expect("stopped");
+        assert_eq!(state(&db), "disabled");
+        save(true);
+        apply_for_org_with(&db, &cipher, None, Some(ours), "org-a", &executor).await.expect("resumed");
+        assert_eq!(state(&db), "active");
     }
 
     // ----- wave 12 (MAJOR 27): sessions, sampler, Nasłuch, F2, Opis, Rozłącz -----

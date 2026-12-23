@@ -1,7 +1,8 @@
 // =============================================================================
 // File: dispatch/s3/settings.rs - the settings of a bucket in the console
 //       (S3-7): versions, the deletion lock, the automatic cleanup, web pages
-//       (CORS), tags, and who may use the bucket.
+//       (CORS), tags, what files are described with, and who may use the
+//       bucket.
 //
 //       The bucket's home node runs them, for whoever administers the bucket
 //       (`require_bucket_admin`). Each part is saved by itself with the same
@@ -19,10 +20,11 @@
 use std::sync::Arc;
 
 use tentaflow_protocol::s3::{
-    S3BucketAccess, S3BucketConfig, S3CleanupRule, S3CorsRule, S3DefaultRetention, S3Pair,
+    S3BucketAccess, S3BucketConfig, S3CleanupRule, S3CorsRule, S3DefaultRetention, S3Field, S3Pair,
     S3SubjectName,
 };
 use tentaflow_s3::store::cors::{CorsConfig, CorsRule};
+use tentaflow_s3::store::fields;
 use tentaflow_s3::store::lifecycle::{
     AndFilter, Expiration, LifecycleConfig, LifecycleRule, NoncurrentExpiration, RuleFilter,
 };
@@ -30,7 +32,8 @@ use tentaflow_s3::store::lock::{BucketConfig, DefaultRetention, LockMode, Versio
 use tentaflow_s3::store::meta::{self, ConfigChange};
 use tentaflow_s3::store::Engine;
 
-use super::objects::{refuse, subject_name};
+use super::objects::{audit, refuse, subject_name};
+use super::search::{field_from_wire, field_to_wire};
 use super::*;
 
 /// Tags the platform gives a bucket (its template and zone).
@@ -96,6 +99,8 @@ fn to_wire(cfg: &BucketConfig, compliance_archive: bool) -> S3BucketConfig {
         cleanup_revision: meta::revision(&cfg.lifecycle),
         cors_revision: meta::revision(&cfg.cors),
         tags_revision: meta::revision(&cfg.tags),
+        fields: cfg.fields().iter().map(field_to_wire).collect(),
+        fields_revision: meta::revision(&cfg.fields),
     }
 }
 
@@ -463,6 +468,33 @@ pub(super) fn tags_set(
     let change = ConfigChange::Tags(all);
     let config = save_seen(ctx, instance_id, &row, change, seen, "tags_changed")?;
     Ok(S3Payload::BucketTagsSetResponse {
+        instance_id: instance_id.to_string(),
+        bucket: bucket.to_string(),
+        config,
+    })
+}
+
+pub(super) fn fields_set(
+    ctx: &HandlerContext,
+    instance_id: &str,
+    bucket: &str,
+    fields: &[S3Field],
+    seen: Option<&str>,
+) -> Result<S3Payload, ProtocolError> {
+    let row = require_bucket_admin(ctx, instance_id, bucket)?;
+    let read = fields.iter().enumerate();
+    let fields = read
+        .map(|(i, f)| field_from_wire(f).ok_or_else(|| invalid_at("fields", i)))
+        .collect::<Result<Vec<_>, _>>()?;
+    fields::validate(&fields).map_err(|e| invalid_by_engine("fields", e))?;
+    let names: Vec<_> = fields.iter().map(|f| f.name.clone()).collect();
+    let change = ConfigChange::Fields(Some(fields));
+    let config = save_seen(ctx, instance_id, &row, change, seen, "fields_changed")?;
+    // The fields stay on the volume, so the entry of the other settings
+    // (`s3.bucket.update`) does not speak of them.
+    let details = serde_json::json!({ "fields": names });
+    audit(ctx, instance_id, bucket, None, "s3.bucket.fields", details)?;
+    Ok(S3Payload::BucketFieldsSetResponse {
         instance_id: instance_id.to_string(),
         bucket: bucket.to_string(),
         config,

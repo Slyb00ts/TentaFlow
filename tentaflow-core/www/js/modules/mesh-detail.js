@@ -687,10 +687,10 @@ function renderProfilingWrap(n) {
       <div class="nd-profiling-hint">
         <p>${escapeHtml(I18n.t('mesh.profiling_hint') || 'Capture multi-source profiling sessions for this node and review reports in the dedicated screen.')}</p>
         <div class="nd-row-actions">
-          <tf-button size="sm" variant="primary" data-action="profile-node-open">
+          <tf-button data-write size="sm" variant="primary" data-action="profile-node-open">
             ${escapeHtml(I18n.t('mesh.profile_start') || 'Start profiling…')}
           </tf-button>
-          <tf-button size="sm" variant="ghost" data-action="profile-view-sessions">
+          <tf-button data-write size="sm" variant="ghost" data-action="profile-view-sessions">
             ${escapeHtml(I18n.t('mesh.profile_view_sessions') || 'View sessions')}
           </tf-button>
         </div>
@@ -853,9 +853,9 @@ function renderContainers(n) {
       : formatMb(c.memoryMb || 0);
 
     const actions = running
-      ? `<tf-button variant="ghost" size="sm" data-container-action="stop" data-container-name="${escapeAttr(c.name)}">${escapeHtml(I18n.t('mesh.stop'))}</tf-button>
-         <tf-button variant="ghost" size="sm" data-container-action="restart" data-container-name="${escapeAttr(c.name)}">${escapeHtml(I18n.t('mesh.restart'))}</tf-button>`
-      : `<tf-button variant="primary" size="sm" data-container-action="start" data-container-name="${escapeAttr(c.name)}">${escapeHtml(I18n.t('mesh.start'))}</tf-button>`;
+      ? `<tf-button data-write variant="ghost" size="sm" data-container-action="stop" data-container-name="${escapeAttr(c.name)}">${escapeHtml(I18n.t('mesh.stop'))}</tf-button>
+         <tf-button data-write variant="ghost" size="sm" data-container-action="restart" data-container-name="${escapeAttr(c.name)}">${escapeHtml(I18n.t('mesh.restart'))}</tf-button>`
+      : `<tf-button data-write variant="primary" size="sm" data-container-action="start" data-container-name="${escapeAttr(c.name)}">${escapeHtml(I18n.t('mesh.start'))}</tf-button>`;
 
     return `
       <tr data-key="ct-${escapeAttr(c.name || '')}">
@@ -930,7 +930,7 @@ function buildLaunchSources(node) {
 function gpuProfileButtonHtml(node, _gpu, idx) {
   if (!hasProfilingCapability(node)) return '';
   return `
-    <tf-button size="sm" variant="ghost" data-action="profile-gpu-card" data-gpu-idx="${idx}" title="${escapeAttr(I18n.t('mesh.profile_gpu_btn') || 'Profile this GPU')}">
+    <tf-button data-write size="sm" variant="ghost" data-action="profile-gpu-card" data-gpu-idx="${idx}" title="${escapeAttr(I18n.t('mesh.profile_gpu_btn') || 'Profile this GPU')}">
       <svg width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-record"/></svg>
       <span>${escapeHtml(I18n.t('mesh.profile_gpu_btn') || 'Profile')}</span>
     </tf-button>
@@ -945,11 +945,11 @@ function profileTopbarHtml(node) {
   if (!hasProfilingCapability(node)) return '';
   return `
     <span class="rec-pill-host" data-rec-pill-host></span>
-    <tf-button size="sm" variant="ghost" data-action="profile-node-open" title="${escapeAttr(I18n.t('mesh.profile_node_btn') || 'Profile this node')}">
+    <tf-button data-write size="sm" variant="ghost" data-action="profile-node-open" title="${escapeAttr(I18n.t('mesh.profile_node_btn') || 'Profile this node')}">
       <svg width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-record"/></svg>
       <span>${escapeHtml(I18n.t('mesh.profile_node_btn') || 'Profile')}</span>
     </tf-button>
-    <tf-button size="sm" variant="ghost" data-action="profile-view-sessions" title="${escapeAttr(I18n.t('mesh.profile_view_sessions') || 'View profiling sessions')}">
+    <tf-button data-write size="sm" variant="ghost" data-action="profile-view-sessions" title="${escapeAttr(I18n.t('mesh.profile_view_sessions') || 'View profiling sessions')}">
       <svg width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-trend"/></svg>
       <span>${escapeHtml(I18n.t('mesh.profile_view_sessions') || 'Sessions')}</span>
     </tf-button>

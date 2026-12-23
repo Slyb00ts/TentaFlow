@@ -8113,6 +8113,202 @@ mod tests {
         pushes
     }
 
+    /// Migration 253 as a node's update runs it.
+    fn keep_previous_access(node: &SyncRuntime) {
+        let conn = node.db.write().expect("db");
+        let tx = conn.unchecked_transaction().expect("transaction");
+        repository::previous_access::keep(&tx).expect("migration 253");
+        tx.commit().expect("commit");
+    }
+
+    fn new_account(node: &SyncRuntime, name: &str) -> String {
+        repository::create_user_account(&node.db, name, "hash", name, "").expect("account")
+    }
+
+    /// Of `accounts`, by name, those who may use a model nobody wrote an entry
+    /// for.
+    fn who_may_use_any_model<'a>(
+        node: &SyncRuntime,
+        accounts: &[(&'a str, &String)],
+    ) -> Vec<&'a str> {
+        let conn = node.db.read().expect("db");
+        accounts
+            .iter()
+            .filter(|(_, id)| {
+                crate::auth::acl::may_use_model(&conn, id, "any-model").expect("rights")
+            })
+            .map(|(name, _)| *name)
+            .collect()
+    }
+
+    /// Two nodes updated one after the other to the build that closes what has
+    /// no access entry. An account made on the node still waiting for its
+    /// update gets the previous access with that update, on both nodes. What an
+    /// administrator took away in the meantime does not come back, and an
+    /// account made under the new rules gets nothing.
+    #[test]
+    fn the_previous_access_heals_on_nodes_updated_one_after_the_other() {
+        with_tmp_home(|| {
+            let (first, second) = two_sync_nodes((243, 242));
+            let (first, second) = (&first.runtime, &second.runtime);
+            let ada = new_account(first, "ada");
+            let olaf = new_account(second, "olaf");
+            let ewa = new_account(second, "ewa");
+            ship_captures(first, second);
+            ship_captures(second, first);
+
+            keep_previous_access(first);
+            ship_captures(first, second);
+            let group = repository::previous_access::GROUP_ID;
+            repository::remove_user_from_group(&first.db, group, &olaf).expect("remove");
+            ship_captures(first, second);
+            // Not known to the second node before its own update.
+            repository::remove_user_from_group(&first.db, group, &ewa).expect("remove");
+
+            let between = new_account(second, "between");
+            ship_captures(second, first);
+            let everybody = [
+                ("ada", &ada),
+                ("olaf", &olaf),
+                ("ewa", &ewa),
+                ("between", &between),
+            ];
+            assert_eq!(who_may_use_any_model(first, &everybody), ["ada"]);
+
+            let under_new_rules = new_account(first, "new");
+            let everybody = [&everybody[..], &[("new", &under_new_rules)]].concat();
+
+            keep_previous_access(second);
+            ship_captures(second, first);
+            ship_captures(first, second);
+            for node in [first, second] {
+                assert_eq!(
+                    who_may_use_any_model(node, &everybody),
+                    ["ada", "between"],
+                    "node {}",
+                    node.local_node_id
+                );
+            }
+        });
+    }
+
+    /// The same update with the nodes out of touch: both write the group, and
+    /// the removal made on one of them holds on both once they meet.
+    #[test]
+    fn the_previous_access_written_on_two_nodes_apart_is_one_group() {
+        with_tmp_home(|| {
+            let (first, second) = two_sync_nodes((241, 240));
+            let (first, second) = (&first.runtime, &second.runtime);
+            let ada = new_account(first, "ada");
+            let olaf = new_account(second, "olaf");
+            ship_captures(first, second);
+            ship_captures(second, first);
+
+            keep_previous_access(first);
+            keep_previous_access(second);
+            let group = repository::previous_access::GROUP_ID;
+            repository::remove_user_from_group(&first.db, group, &olaf).expect("remove");
+            ship_captures(second, first);
+            ship_captures(first, second);
+            for node in [first, second] {
+                assert_eq!(
+                    who_may_use_any_model(node, &[("ada", &ada), ("olaf", &olaf)]),
+                    ["ada"],
+                    "node {}",
+                    node.local_node_id
+                );
+                let groups: i64 = node
+                    .db
+                    .read()
+                    .expect("db")
+                    .query_row(
+                        "SELECT COUNT(*) FROM user_groups WHERE name LIKE 'Dotychczasowy%'",
+                        [],
+                        |row| row.get(0),
+                    )
+                    .expect("groups");
+                assert_eq!(groups, 1);
+            }
+        });
+    }
+
+    /// Migration 255 as a node's update runs it.
+    fn write_ready_roles(node: &SyncRuntime) {
+        let conn = node.db.write().expect("db");
+        let tx = conn.unchecked_transaction().expect("transaction");
+        repository::ready_roles::create(&tx).expect("migration 255");
+        tx.commit().expect("commit");
+    }
+
+    /// A ready role given on one node is the same role on the other: its group,
+    /// its role in the organization, and the end of the access from before the
+    /// roles. The other node is updated later, and its migration changes none
+    /// of it.
+    #[test]
+    fn a_ready_role_given_on_one_node_holds_on_the_other() {
+        use crate::auth::ready_roles;
+        use repository::access_changes::{update_user, By, UserChange};
+
+        with_tmp_home(|| {
+            let (first, second) = two_sync_nodes((239, 238));
+            let (first, second) = (&first.runtime, &second.runtime);
+            let ada = new_account(first, "ada");
+            let olaf = new_account(first, "olaf");
+            let everybody = [("ada", &ada), ("olaf", &olaf)];
+            ship_captures(first, second);
+            for node in [first, second] {
+                keep_previous_access(node);
+            }
+            ship_captures(first, second);
+            ship_captures(second, first);
+            assert_eq!(who_may_use_any_model(second, &everybody), ["ada", "olaf"]);
+
+            write_ready_roles(first);
+            let by = By {
+                user_id: None,
+                node_id: None,
+                module: None,
+            };
+            let change = UserChange {
+                display_name: "ada",
+                email: "",
+                is_active: true,
+                role: ready_roles::by_key("biobank_operator"),
+            };
+            update_user(&first.db, by, &ada, &change).expect("role");
+            ship_captures(first, second);
+            write_ready_roles(second);
+            ship_captures(second, first);
+            ship_captures(first, second);
+
+            for node in [first, second] {
+                let of = |id: &str| {
+                    let groups: Vec<String> = repository::get_user_groups(&node.db, id)
+                        .expect("groups")
+                        .into_iter()
+                        .map(|group| group.id)
+                        .collect();
+                    ready_roles::of("user", false, &groups).map(|role| role.key)
+                };
+                assert_eq!(of(&ada), Some("biobank_operator"), "node {}", node.local_node_id);
+                assert_eq!(of(&olaf), None);
+                assert_eq!(who_may_use_any_model(node, &everybody), ["olaf"]);
+                let org_role: String = node
+                    .db
+                    .read()
+                    .expect("db")
+                    .query_row(
+                        "SELECT role_id FROM org_memberships WHERE user_id = ?1",
+                        [&ada],
+                        |row| row.get(0),
+                    )
+                    .expect("membership");
+                let expected = ready_roles::by_key("biobank_operator").expect("role");
+                assert_eq!(org_role, expected.org_role.id);
+            }
+        });
+    }
+
     /// Regression (TB-08 review, W1): with the nodes updated one at a time, a
     /// receiver still on a build without the fallback to the default
     /// organization's core policies kept the operations of another organization

@@ -251,11 +251,11 @@ function renderConsumerTable(scope, id, consumers) {
 }
 
 function renderConsumerActions(scope, id, addonId, state) {
-  const grantBtn = `<tf-button variant="primary" size="sm" icon="check"
+  const grantBtn = `<tf-button data-write variant="primary" size="sm" icon="check"
       data-access-grant="${escapeAttr(addonId)}"
       data-access-scope="${escapeAttr(scope)}"
       data-access-id="${escapeAttr(String(id))}">${escapeHtml(I18n.t('services.access_grant'))}</tf-button>`;
-  const revokeBtn = `<tf-button variant="danger" size="sm" icon="x"
+  const revokeBtn = `<tf-button data-write variant="danger" size="sm" icon="x"
       data-access-revoke="${escapeAttr(addonId)}"
       data-access-scope="${escapeAttr(scope)}"
       data-access-id="${escapeAttr(String(id))}">${escapeHtml(I18n.t('services.access_revoke'))}</tf-button>`;

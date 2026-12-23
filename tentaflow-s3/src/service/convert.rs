@@ -69,7 +69,9 @@ pub(crate) fn s3err(e: Error) -> S3Error {
         Error::NoSuchTagSet => (C::NoSuchTagSet, Some("The TagSet does not exist".into())),
         Error::NotImplemented(m) => (C::NotImplemented, Some(m)),
         Error::BodyStream(src) => return body_error(src),
-        Error::Stopped | Error::VolumeIdentity(_) => (C::ServiceUnavailable, None),
+        Error::Stopped | Error::VolumeIdentity(_) | Error::VolumeInUse(_) => {
+            (C::ServiceUnavailable, None)
+        }
         Error::QuotaExceeded(m) => {
             let mut e = S3Error::with_message(C::Custom("QuotaExceeded".into()), m);
             e.set_status_code(http::StatusCode::FORBIDDEN);

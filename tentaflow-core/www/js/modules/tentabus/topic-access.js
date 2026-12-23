@@ -217,7 +217,7 @@ export function grantImpact({ subject, next, topic }) {
     }
   }
   if (denied.length) lines.push(T('access.grant.impact_deny', { name, rights: listFormat(denied.map((a) => T(`access.right.${a}`))) }));
-  if (unset.length) lines.push(T('access.grant.impact_unset', { rights: listFormat(unset.map((a) => T(`access.about.${a}`))) }));
+  if (unset.length) lines.push(T('access.grant.impact_unset', { rights: listFormat(unset.map((a) => T(`access.right.${a}`))) }));
   return lines;
 }
 
@@ -229,7 +229,7 @@ export function changeImpact({ name, current, next }) {
   const changed = ACL_ACTIONS.filter((a) => (current[a] || '') !== (next[a] || ''));
   for (const a of changed) {
     lines.push(T('access.change.impact_line', { right: T(`access.right_title.${a}`), name, from: levelWord(current[a]), to: levelWord(next[a]) }));
-    if (!next[a]) lines.push(T(`access.change.impact_role.${a}`));
+    if (!next[a]) lines.push(T('access.change.impact_unset'));
     else lines.push(T(`access.change.impact_${next[a] === 'allow' ? 'allow' : 'deny'}`, { doing: T(`access.can.${a}`) }));
   }
   if (changed.length && changed.length < ACL_ACTIONS.length) lines.push(T('access.change.impact_rest'));
@@ -485,6 +485,12 @@ export function bridgeTableRow(row) {
   };
 }
 
+/** Who may use this topic because they may use every one. Those entries belong to the person or group, not to the topic. */
+export function everyTopicText(entries) {
+  const names = subjectRows(entries.filter((e) => e.accessLevel === 'allow')).map(subjectTitle);
+  return names.length ? T('access.every_topic', { names: names.join(', ') }) : '';
+}
+
 function skeleton(siteAdmin) {
   return `
     <div data-role="notice"></div>
@@ -502,6 +508,7 @@ function skeleton(siteAdmin) {
         <tf-column key="admin" label="${escapeAttr(T('access.right_title.admin'))}" renderer="html"></tf-column>
       </tf-table>
       <div class="tb-table-footer" data-role="subjects-foot"><span>${escapeHtml(T('access.legend'))}</span></div>
+      <div class="section-sub" data-role="every-topic"></div>
     </div>
     <div class="section-card" data-role="bridges-card" hidden>
       <div class="section-card-head">
@@ -598,6 +605,7 @@ export function paintAccessSection(host, view, ctx) {
   subjectsTable.hidden = rows.length === 0;
   host.querySelector('[data-role="subjects-foot"]').hidden = rows.length === 0;
   chipCount(host.querySelector('[data-role="subjects-count"]'), data.acl ? rows.length : null);
+  patchHtml(host.querySelector('[data-role="every-topic"]'), escapeHtml(everyTopicText(data.everyTopic || [])));
   if (!subjectsTable.__tbWired) {
     subjectsTable.__tbWired = true;
     subjectsTable.rowActionsKey = (row) => row._key;

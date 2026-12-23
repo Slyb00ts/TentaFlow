@@ -25,8 +25,8 @@ test('the entry that names a place most closely decides about it', () => {
 test('a reader sees only what reading allows; a protected file keeps its delete button, switched off with the reason', () => {
   const file = { key: 'a.jpg', protection: { known: true } };
   assert.deepEqual(shown(R.fileButtons(may('read'), file, { nowMs: NOW })), ['download', 'link']);
-  assert.deepEqual(shown(R.fileButtons(may('read', 'write', 'delete'), file, { nowMs: NOW })), ['download', 'link', 'remove', 'tags']);
-  assert.deepEqual(shown(R.fileButtons(may('read', 'write', 'delete', 'protect'), file, { nowMs: NOW })), ['download', 'link', 'remove', 'protect', 'tags']);
+  assert.deepEqual(shown(R.fileButtons(may('read', 'write', 'delete'), file, { nowMs: NOW })), ['download', 'link', 'remove', 'tags', 'describe']);
+  assert.deepEqual(shown(R.fileButtons(may('read', 'write', 'delete', 'protect'), file, { nowMs: NOW })), ['download', 'link', 'remove', 'protect', 'tags', 'describe']);
   const locked = { key: 'a.jpg', protection: { known: true, untilMs: NOW + YEAR, mode: 'GOVERNANCE' } };
   assert.equal(R.fileButtons(may('read', 'write', 'delete'), locked, { nowMs: NOW }).remove.off, 'Nie można usunąć, dopóki działa ochrona');
   const passed = { key: 'a.jpg', protection: { known: true, untilMs: NOW - 1, mode: 'GOVERNANCE' } };
@@ -39,8 +39,8 @@ test('a deleted file is brought back only when something is left of it', () => {
   assert.deepEqual(shown(R.fileButtons(may('read', 'write', 'delete'), gone)), ['restore'], 'deleting for good is a right of its own');
   assert.deepEqual(shown(R.fileButtons(may('read'), gone)), []);
   assert.deepEqual(shown(R.fileButtons(may('read', 'write', 'delete', 'purge'), { key: 'a.jpg', deleted: { lastVersionId: null } })), ['purge']);
-  assert.deepEqual(shown(R.fileButtons(may('read', 'write', 'delete', 'purge', 'protect'), { key: 'a.jpg' }, { old: true })), ['download', 'remove', 'restore', 'protect', 'tags']);
-  assert.deepEqual(shown(R.fileButtons(may('read', 'write', 'delete'), { key: 'a.jpg' }, { old: true })), ['download', 'restore', 'tags']);
+  assert.deepEqual(shown(R.fileButtons(may('read', 'write', 'delete', 'purge', 'protect'), { key: 'a.jpg' }, { old: true })), ['download', 'remove', 'restore', 'protect', 'tags', 'describe']);
+  assert.deepEqual(shown(R.fileButtons(may('read', 'write', 'delete'), { key: 'a.jpg' }, { old: true })), ['download', 'restore', 'tags', 'describe']);
 });
 
 test('protection that could not be read is not the same as none', () => {

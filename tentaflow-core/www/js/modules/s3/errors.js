@@ -16,9 +16,11 @@ export const REASONS = [
   'settings_unreadable', 'policy_invalid', 'invalid', 'bucket_name_taken', 'bucket_name_invalid', 'bucket_not_empty',
   'bucket_state', 'refused_by_settings', 'past_project_end', 'not_in_project', 'key_inactive', 'key_changed',
   'writes_paused', 'busy', 'not_running', 'node_unreachable', 'bucket_unreachable', 'internal',
-  'folder_path', 'folder_is_file', 'folder_no_access', 'folder_read_only', 'folder_unreadable', 'folder_reserved', 'folder_in_use', 'folder_other_store',
+  'folder_path', 'folder_is_file', 'folder_no_access', 'folder_read_only', 'folder_unreadable', 'folder_reserved', 'folder_in_use', 'folder_held', 'folder_other_store',
   'folder_without_store', 'folder_full', 'port_taken', 'port_forbidden', 'address_wrong', 'public_address', 'certificate_pair',
   'certificate_unreadable', 'keys_pending', 'start_failed',
+  'search_stale', 'index_unavailable', 'index_file_failed', 'index_db_failed', 'index_db_missing', 'index_db_unusable',
+  'field_unknown', 'field_value', 'description_too_long', 'fields_changed',
 ];
 
 /** What the browser itself meets on the way: no answer, or the storage's own refusal of a transfer. */
@@ -26,7 +28,7 @@ export const LOCAL_REASONS = ['offline', 'storage_unreachable', 'storage_refused
 
 const PERMISSIONS = ['read', 'write', 'admin', 'keys'];
 /** The fields a form names; the server's other spellings of them are in `FIELD_OF`. */
-const FIELDS = ['name', 'buckets', 'prefixes', 'source_ips', 'tags', 'origins', 'methods', 'rules', 'days', 'subject', 'grant', 'date', 'project', 'owner'];
+const FIELDS = ['name', 'buckets', 'prefixes', 'source_ips', 'tags', 'origins', 'methods', 'rules', 'days', 'subject', 'grant', 'date', 'project', 'owner', 'fields'];
 const FIELD_OF = {
   expire_days: 'days', noncurrent_days: 'days', abort_uploads_days: 'days', max_age_secs: 'days', default_retention: 'days', mode: 'days',
   rule: 'rules', id: 'rules', grants: 'buckets', actions: 'buckets', until_ms: 'date', project_id: 'project', owner_access_key_id: 'owner',

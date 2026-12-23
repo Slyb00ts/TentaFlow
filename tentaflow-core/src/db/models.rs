@@ -1123,6 +1123,18 @@ fn default_role() -> String {
     "user".to_string()
 }
 
+impl UserAccount {
+    /// The role a session of this account has.
+    pub fn session_role(&self) -> &'static str {
+        match self.role.as_str() {
+            _ if self.is_admin => "admin",
+            "admin" => "admin",
+            "power_user" => "power_user",
+            _ => "user",
+        }
+    }
+}
+
 /// Grupa uzytkownikow
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UserGroup {
@@ -1160,6 +1172,8 @@ pub struct AuditLogEntry {
     pub correlation_id: Option<String>,
     /// Severity stored with the row (kolumna `audit_log.severity`).
     pub severity: Option<String>,
+    /// The login `user_id` has now, `None` once the account is gone.
+    pub user_name: Option<String>,
 }
 
 /// Zainstalowany addon
@@ -1419,8 +1433,21 @@ pub struct AuditLogFilters {
     pub user_id: Option<String>,
     pub addon_id: Option<String>,
     pub action: Option<String>,
+    /// `YYYY-MM-DD HH:MM:SS` in UTC, like the column.
     pub from_date: Option<String>,
     pub to_date: Option<String>,
+    /// `info`, `warn` or `err`, as the screen groups them.
+    pub severity: Option<String>,
+    /// Part of a name, or an id: entries by this person and about them.
+    pub person: Option<String>,
+    /// `user:<id>` or `group:<id>`: entries about the rights of one.
+    pub subject: Option<String>,
+    /// Text in the action, the resource, the details or the address.
+    pub search: Option<String>,
+    pub kind: Option<crate::audit::access::Kind>,
+    /// For who may not read the names of S3 objects: `search` does not look
+    /// into them, or it would confirm a guess.
+    pub object_names_hidden: bool,
 }
 
 /// Podsumowanie sesji wygenerowane przez LLM po zakończonym meetingu. Jedna

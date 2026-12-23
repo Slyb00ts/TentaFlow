@@ -43,6 +43,7 @@ export function fieldOf(code) {
   if (code.startsWith('folder_')) return 'folder';
   if (code.startsWith('port_')) return 'port';
   if (code.startsWith('certificate_')) return 'cert';
+  if (code.startsWith('index_db_')) return 'index';
   return { address_wrong: 'reach', public_address: 'address' }[code] || '';
 }
 
@@ -53,7 +54,7 @@ export function splitBind(bind) {
 }
 
 /** The settings with what the window's fields say. */
-export function withFields(settings, { folder, port, ip, address, cert, key }) {
+export function withFields(settings, { folder, port, ip, address, cert, key, index }) {
   const text = (v) => String(v ?? '').trim();
   return {
     ...settings,
@@ -62,7 +63,16 @@ export function withFields(settings, { folder, port, ip, address, cert, key }) {
     publicUrl: text(address) || null,
     tlsCertPath: text(cert) || null,
     tlsKeyPath: text(key) || null,
+    indexDb: index || null,
   };
+}
+
+/** Where the list of files for the search is kept, as the value of a choice; empty for a file on the node. */
+export const indexValue = (db) => (db ? JSON.stringify([db.instanceId, db.orgId, db.bridgeId]) : '');
+export function indexOf(value) {
+  if (!value) return null;
+  const [instanceId, orgId, bridgeId] = JSON.parse(value);
+  return { instanceId, orgId, bridgeId };
 }
 
 export const isPort = (text) => /^\d{1,5}$/.test(String(text).trim()) && Number(text) >= 1 && Number(text) <= 65535;

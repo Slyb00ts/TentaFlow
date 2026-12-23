@@ -167,7 +167,7 @@ fn throttle(org: &OrgContext) -> Result<(), ProtocolError> {
 async fn blocking<T: Send + 'static>(
     work: impl FnOnce() -> Result<T, E> + Send + 'static,
 ) -> Result<T, E> {
-    tokio::task::spawn_blocking(work)
+    tokio::task::spawn_blocking(crate::audit::client::carry(work))
         .await
         .map_err(|e| E::Db(format!("handover task: {e}")))?
 }

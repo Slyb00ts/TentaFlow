@@ -3853,17 +3853,12 @@ export const encode = {
   /**
    * MessageBody::AuditLogListRequest - Admin. Lista logow audytowych z
    * filtrami + paginacja. Wszystkie pola filter sa optional.
-   * payload: { userId?, addonId?, action?, fromDate?, toDate?, search?, offset?, limit? }
+   * payload: { person?, kind?, severity?, userId?, addonId?, action?, fromDate?, toDate?, search?, offset?, limit? }
    */
   auditLogListRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const body = requests.encodeAuditLogListRequest(
-      payload.userId == null ? null : String(payload.userId),
-      payload.addonId ?? null,
-      payload.action ?? null,
-      payload.fromDate ?? null,
-      payload.toDate ?? null,
-      payload.search ?? null,
+      payload,
       Number(payload.offset ?? 0),
       Number(payload.limit ?? 100) >>> 0,
     );
@@ -6718,18 +6713,11 @@ export const encode = {
 
   /**
    * MessageBody::AuditLogExportRequest - Admin. Eksport CSV z filtrami
-   * (max 100_000 wierszy). payload: { userId?, addonId?, action?, fromDate?, toDate?, search? }
+   * (max 100_000 wierszy). payload: { person?, kind?, severity?, userId?, addonId?, action?, fromDate?, toDate?, search? }
    */
   auditLogExportRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
-    const body = requests.encodeAuditLogExportRequest(
-      payload.userId == null ? null : String(payload.userId),
-      payload.addonId ?? null,
-      payload.action ?? null,
-      payload.fromDate ?? null,
-      payload.toDate ?? null,
-      payload.search ?? null,
-    );
+    const body = requests.encodeAuditLogExportRequest(payload);
     return _wasm.encodeEnvelopeDirect(
       BigInt(correlationId),
       BigInt(sequence),
@@ -7354,7 +7342,7 @@ export const encode = {
     const csv = Array.isArray(p.groupIds) ? p.groupIds.join(',') : String(p.groupIds ?? '');
     const body = requests.encodeIamCreateUserRequest(
       String(p.username ?? ''), String(p.password ?? ''), String(p.displayName ?? ''),
-      String(p.email ?? ''), String(p.role ?? 'user'), csv,
+      String(p.email ?? ''), String(p.role ?? ''), csv,
     );
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
@@ -7362,7 +7350,7 @@ export const encode = {
     assertReady();
     const body = requests.encodeIamUpdateUserRequest(
       String(p.userId), String(p.displayName ?? ''), String(p.email ?? ''),
-      !!p.isActive, String(p.role ?? 'user'),
+      !!p.isActive, String(p.role ?? ''),
     );
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
@@ -7441,6 +7429,12 @@ export const encode = {
     const body = requests.encodeIamSetOrganizationMemberRequest(String(p.orgId), String(p.userId), String(p.role));
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
+  /** MessageBody::IamBody(ReqLogout) - the signed-in person ends their session. */
+  iamLogoutRequest(correlationId, _p, sequence = 1) {
+    assertReady();
+    const body = requests.encodeIamLogoutRequest();
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
   /** MessageBody::IamBody(ReqRemoveOrganizationMember). */
   iamRemoveOrganizationMemberRequest(correlationId, p, sequence = 1) {
     assertReady();
@@ -7486,6 +7480,11 @@ export const encode = {
   iamListPermsForResourceRequest(correlationId, p, sequence = 1) {
     assertReady();
     const body = requests.encodeIamListPermsForResourceRequest(String(p.resourceType), String(p.resourceId));
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+  iamSubjectRightsRequest(correlationId, p, sequence = 1) {
+    assertReady();
+    const body = requests.encodeIamSubjectRightsRequest(String(p.subjectType), String(p.subjectId));
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
   iamListPermsForSubjectRequest(correlationId, p, sequence = 1) {
@@ -11823,6 +11822,18 @@ export const encode = {
   s3ObjectTagsSetRequest(correlationId, payload = {}, sequence = 1) {
     return s3Frame(requests.encodeS3ObjectTagsSetRequest, payload, correlationId, sequence);
   },
+  // wire: S3Body::ObjectSearchRequest
+  s3ObjectSearchRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeS3ObjectSearchRequest, payload, correlationId, sequence);
+  },
+  // wire: S3Body::ObjectDescribeRequest
+  s3ObjectDescribeRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeS3ObjectDescribeRequest, payload, correlationId, sequence);
+  },
+  // wire: S3Body::ObjectDescribedRequest
+  s3ObjectDescribedRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeS3ObjectDescribedRequest, payload, correlationId, sequence);
+  },
 
   // ----- Rights and the settings of a bucket -----
   // wire: S3Body::BucketRightsRequest
@@ -11857,6 +11868,10 @@ export const encode = {
   s3BucketTagsSetRequest(correlationId, payload = {}, sequence = 1) {
     return s3Frame(requests.encodeS3BucketTagsSetRequest, payload, correlationId, sequence);
   },
+  // wire: S3Body::BucketFieldsSetRequest
+  s3BucketFieldsSetRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeS3BucketFieldsSetRequest, payload, correlationId, sequence);
+  },
   // wire: S3Body::BucketAccessGetRequest
   s3BucketAccessGetRequest(correlationId, payload = {}, sequence = 1) {
     return s3Frame(requests.encodeS3BucketAccessGetRequest, payload, correlationId, sequence);
@@ -11864,6 +11879,10 @@ export const encode = {
   // wire: S3Body::BucketAccessSetRequest
   s3BucketAccessSetRequest(correlationId, payload = {}, sequence = 1) {
     return s3Frame(requests.encodeS3BucketAccessSetRequest, payload, correlationId, sequence);
+  },
+  // wire: S3Body::AccessLogRequest - of every instance of the organization, so it names none
+  s3AccessLogRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeS3AccessLogRequest, payload, correlationId, sequence);
   },
   // wire: S3Body::SubjectFindRequest
   s3SubjectFindRequest(correlationId, payload = {}, sequence = 1) {

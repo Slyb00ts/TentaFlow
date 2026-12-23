@@ -35,7 +35,8 @@ id = "mlstudio.read"
 display_name = "View ML Studio"
 description = "Browse projects, datasets, models and training runs."
 risk = "low"
-default = "allow"
+default = "deny"
+roles = ["analyst", "researcher"]
 
 [[permission]]
 id = "mlstudio.write"
@@ -43,3 +44,4 @@ display_name = "Work in ML Studio"
 description = "Create projects, annotate, train, export and deploy models."
 risk = "medium"
 default = "deny"
+roles = ["analyst", "researcher"]

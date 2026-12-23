@@ -541,7 +541,8 @@ pub fn start_unified_server_with_permissions(
                         let msr = msr.clone();
                         let lic = license.clone();
                         let ra = remote_addr_str.clone();
-                        async move {
+                        let client_ip = crate::audit::client::host_of(&ra);
+                        crate::audit::client::with_ip(client_ip, async move {
                             let path = req.uri().path().to_string();
 
                             // Zabbix metrics/template routes. Handled BEFORE
@@ -626,6 +627,7 @@ pub fn start_unified_server_with_permissions(
                                     .unwrap();
                                 crate::api::mtls::apply_universal_security_headers(
                                     resp.headers_mut(),
+                                    &crate::api::tls_store::node(),
                                 );
                                 return Ok::<_, hyper::Error>(resp);
                             }
@@ -694,21 +696,44 @@ pub fn start_unified_server_with_permissions(
                                                             owner_user_ctx = identity.user_ctx;
                                                             flow_actor = Some(identity.actor);
                                                             principal = Some(identity.principal);
+                                                            crate::audit::access::key_used(&db, &api_key_row);
                                                             None
                                                         }
-                                                        Err(body) => Some(body),
+                                                        Err(body) => {
+                                                            crate::audit::access::key_refused(
+                                                                &db,
+                                                                Some(&api_key_row),
+                                                                "owner_off",
+                                                            );
+                                                            Some(body)
+                                                        }
                                                     }
                                                 }
-                                                _ => Some(
-                                                    r#"{"error":{"type":"authentication_error","message":"Niepoprawny API key","code":"invalid_api_key"}}"#,
-                                                ),
+                                                Err(_) => {
+                                                    crate::audit::access::key_refused(&db, None, "check_failed");
+                                                    Some(INVALID_API_KEY_BODY)
+                                                }
+                                                Ok(None) => {
+                                                    let off = crate::api::dashboard::auth::disabled_api_key(
+                                                        &db, &sc, key, &pepper,
+                                                    );
+                                                    crate::audit::access::key_refused(
+                                                        &db,
+                                                        off.as_ref(),
+                                                        if off.is_some() { "key_off" } else { "unknown_key" },
+                                                    );
+                                                    Some(INVALID_API_KEY_BODY)
+                                                }
                                             }
                                                 }
                                             }
                                         }
-                                        None => Some(
+                                        None => {
+                                            crate::audit::access::key_refused(&db, None, "no_key");
+                                            Some(
                                             r#"{"error":{"type":"authentication_error","message":"Brak API key. Użyj nagłówka Authorization: Bearer <key> lub x-api-key","code":"missing_api_key"}}"#,
-                                        ),
+                                        )
+                                        }
                                     };
 
                                     if let Some(err_body) = auth_error_msg {
@@ -728,6 +753,7 @@ pub fn start_unified_server_with_permissions(
                                         // same unconditional security headers (HSTS etc.).
                                         crate::api::mtls::apply_universal_security_headers(
                                             resp.headers_mut(),
+                                            &crate::api::tls_store::node(),
                                         );
                                         return Ok(resp);
                                     }
@@ -759,6 +785,7 @@ pub fn start_unified_server_with_permissions(
                                             // tional) that every other response gets.
                                             crate::api::mtls::apply_universal_security_headers(
                                                 resp.headers_mut(),
+                                                &crate::api::tls_store::node(),
                                             );
                                             return Ok(resp);
                                         }
@@ -800,6 +827,7 @@ pub fn start_unified_server_with_permissions(
                                 });
                                 crate::api::mtls::apply_universal_security_headers(
                                     resp.headers_mut(),
+                                    &crate::api::tls_store::node(),
                                 );
                                 Ok::<_, hyper::Error>(resp)
                             } else {
@@ -817,10 +845,11 @@ pub fn start_unified_server_with_permissions(
                                 });
                                 crate::api::mtls::apply_universal_security_headers(
                                     resp.headers_mut(),
+                                    &crate::api::tls_store::node(),
                                 );
                                 Ok::<_, hyper::Error>(resp)
                             }
-                        }
+                        })
                     });
 
                     let conn = http1::Builder::new()

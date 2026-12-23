@@ -12,6 +12,7 @@
 import '/js/components/tf-disclosure.js';
 import { ApiBinary } from '/js/protocol/api-binary-shim.js';
 import { I18n } from '/js/i18n.js';
+import { groupName as nameOf } from '/js/lib/ready-roles.js';
 import { escapeAttr, escapeHtml, toast } from '/js/utils.js';
 
 /** i18n shorthand for the `agent_accounts.*` namespace. */
@@ -459,7 +460,7 @@ export function osLabel(os) {
  * holds no name for: a peer's grant arrives before the account it speaks of.
  */
 export const userName = (user) => user?.displayName || user?.username || user?.email || T('subject_user_unavailable');
-export const groupName = (group) => group?.name || T('subject_group_unavailable');
+export const groupName = (group) => (group && nameOf(group)) || T('subject_group_unavailable');
 
 /** What runs a session: an id without a name is an agent or a workspace this node cannot name. */
 export const sessionAgent = ({ agentId, agentName }) => agentName || T(agentId ? 'agent_unavailable' : 'value_none');

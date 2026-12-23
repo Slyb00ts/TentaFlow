@@ -91,6 +91,9 @@ use crate::s3::{self as app, keys, PACKAGE_ID};
 mod hosts;
 #[cfg(test)]
 mod hosts_tests;
+mod journal;
+#[cfg(test)]
+mod journal_tests;
 #[cfg(test)]
 mod keys_tests;
 #[cfg(test)]
@@ -102,6 +105,9 @@ mod rights;
 pub(crate) use rights::known_files;
 #[cfg(test)]
 mod rights_tests;
+mod search;
+#[cfg(test)]
+mod search_tests;
 mod settings;
 #[cfg(test)]
 mod settings_tests;
@@ -997,8 +1003,10 @@ fn administers_by_acl(
     row: &repo::DbS3Bucket,
 ) -> Result<bool, ProtocolError> {
     let me = user_id(ctx)?;
-    let acl = |default_allow| bucket_acl_admin(ctx, instance_id, row, me, default_allow);
-    Ok(acl(false)? || (row.owner_subject() == format!("user:{me}") && acl(true)?))
+    Ok(match bucket_acl(ctx, instance_id, row, "admin", me)? {
+        Some(said) => said,
+        None => row.owner_subject() == format!("user:{me}"),
+    })
 }
 
 /// [`require_bucket_admin`] as an answer, for a bucket of the caller's
@@ -1012,23 +1020,23 @@ fn administers(
         || (has(ctx, instance_id, "s3.keys") && administers_by_acl(ctx, instance_id, row)?))
 }
 
-/// What the access list says about a user administering the bucket;
-/// `default_allow` when it says nothing.
-fn bucket_acl_admin(
+/// What the access list says about a user doing `action` to the bucket;
+/// `None` when it says nothing.
+fn bucket_acl(
     ctx: &HandlerContext,
     instance_id: &str,
     row: &repo::DbS3Bucket,
+    action: &str,
     user: &str,
-    default_allow: bool,
-) -> Result<bool, ProtocolError> {
-    repository::resource_permissions::check_action(
-        &ctx.state.db,
+) -> Result<Option<bool>, ProtocolError> {
+    let conn = ctx.state.db.read().map_err(|e| db_err(e.into()))?;
+    repository::resource_permissions::rule(
+        &conn,
         repo::S3_BUCKET_ACL_TYPE,
         &repo::acl_resource_id(instance_id, &row.bucket_id),
-        "admin",
+        action,
         crate::auth::actor::ActorKind::User,
         user,
-        default_allow,
     )
     .map_err(db_err)
 }
@@ -1151,31 +1159,49 @@ fn acl_set(
         )
         .because("invalid", [("field", "subject_id")]));
     }
-    repository::resource_permissions::set_with_action(
-        &ctx.state.db,
-        repo::S3_BUCKET_ACL_TYPE,
-        &repo::acl_resource_id(instance_id, &row.bucket_id),
-        stype,
-        &sid,
-        &grant.action,
-        &grant.effect,
-    )
-    .map_err(db_err)?;
-    repo::bump_s3_generation();
-    repository::log_audit(
-        &ctx.state.db,
-        Some(user_id(ctx)?),
-        Some(instance_id),
+    let effect = Some(grant.effect.as_str());
+    change_acl(
+        ctx,
+        instance_id,
+        &row,
         "s3.acl.set",
-        Some(&format!("s3_bucket:{bucket}")),
-        Some(&format!("{stype}:{sid} {} {}", grant.action, grant.effect)),
-        None,
-        Some(&app::local_node_id()),
-    )
-    .map_err(db_err)?;
+        (stype, &sid),
+        &grant.action,
+        effect,
+    )?;
     Ok(S3Payload::AclSetResponse {
         instance_id: instance_id.to_string(),
     })
+}
+
+/// Sets, or removes for `None`, one entry of a bucket's access list.
+fn change_acl(
+    ctx: &HandlerContext,
+    instance_id: &str,
+    bucket: &repo::DbS3Bucket,
+    entry: &str,
+    (subject_type, subject_id): (&str, &str),
+    action: &str,
+    effect: Option<&str>,
+) -> Result<(), ProtocolError> {
+    use repository::access_changes::{change_rule, By, Rule};
+    let node_id = app::local_node_id();
+    let by = By {
+        user_id: Some(user_id(ctx)?),
+        node_id: Some(&node_id),
+        module: Some(instance_id),
+    };
+    let rule = Rule {
+        resource_type: repo::S3_BUCKET_ACL_TYPE,
+        resource_id: &repo::acl_resource_id(instance_id, &bucket.bucket_id),
+        subject_type,
+        subject_id,
+        action: Some(action),
+    };
+    let about = format!("s3_bucket:{}", bucket.bucket);
+    change_rule(&ctx.state.db, by, &[(entry, &about)], &rule, effect).map_err(db_err)?;
+    repo::bump_s3_generation();
+    Ok(())
 }
 
 fn acl_clear(
@@ -1188,27 +1214,15 @@ fn acl_clear(
 ) -> Result<S3Payload, ProtocolError> {
     let row = require_bucket_admin(ctx, instance_id, bucket)?;
     let (stype, sid) = acl_subject(ctx, instance_id, subject_type, subject_id)?;
-    repository::resource_permissions::clear_with_action(
-        &ctx.state.db,
-        repo::S3_BUCKET_ACL_TYPE,
-        &repo::acl_resource_id(instance_id, &row.bucket_id),
-        stype,
-        &sid,
-        action,
-    )
-    .map_err(db_err)?;
-    repo::bump_s3_generation();
-    repository::log_audit(
-        &ctx.state.db,
-        Some(user_id(ctx)?),
-        Some(instance_id),
+    change_acl(
+        ctx,
+        instance_id,
+        &row,
         "s3.acl.clear",
-        Some(&format!("s3_bucket:{bucket}")),
-        Some(&format!("{stype}:{sid} {action}")),
+        (stype, &sid),
+        action,
         None,
-        Some(&app::local_node_id()),
-    )
-    .map_err(db_err)?;
+    )?;
     Ok(S3Payload::AclClearResponse {
         instance_id: instance_id.to_string(),
     })
@@ -2805,6 +2819,21 @@ fn home_request(payload: &S3Payload) -> Option<(&str, &str)> {
             bucket,
             ..
         }
+        | P::ObjectDescribeRequest {
+            instance_id,
+            bucket,
+            ..
+        }
+        | P::ObjectDescribedRequest {
+            instance_id,
+            bucket,
+            ..
+        }
+        | P::BucketFieldsSetRequest {
+            instance_id,
+            bucket,
+            ..
+        }
         | P::BucketRightsRequest {
             instance_id,
             bucket,
@@ -2878,6 +2907,7 @@ fn require_home_request(ctx: &HandlerContext, payload: &S3Payload) -> Result<(),
         | P::BucketCleanupSetRequest { .. }
         | P::BucketCorsSetRequest { .. }
         | P::BucketTagsSetRequest { .. }
+        | P::BucketFieldsSetRequest { .. }
         | P::BucketAccessGetRequest { .. }
         | P::BucketAccessSetRequest { .. } => {
             require_bucket_admin(ctx, instance_id, bucket).map(|_| ())
@@ -2892,7 +2922,9 @@ fn require_home_request(ctx: &HandlerContext, payload: &S3Payload) -> Result<(),
         | P::ObjectPurgeStatusRequest { .. }
         | P::ObjectRetentionSetRequest { .. }
         | P::ObjectLegalHoldSetRequest { .. }
-        | P::ObjectTagsSetRequest { .. } => objects::require_files(ctx, instance_id),
+        | P::ObjectTagsSetRequest { .. }
+        | P::ObjectDescribeRequest { .. }
+        | P::ObjectDescribedRequest { .. } => objects::require_files(ctx, instance_id),
         P::BucketRightsRequest {
             subject_type,
             subject_id,
@@ -3006,17 +3038,7 @@ fn may_know_home(
         return Ok(true);
     }
     for action in ["read", "write", "admin"] {
-        if repository::resource_permissions::check_action(
-            &ctx.state.db,
-            repo::S3_BUCKET_ACL_TYPE,
-            &repo::acl_resource_id(instance_id, &row.bucket_id),
-            action,
-            crate::auth::actor::ActorKind::User,
-            me,
-            false,
-        )
-        .map_err(db_err)?
-        {
+        if bucket_acl(ctx, instance_id, row, action, me)? == Some(true) {
             return Ok(true);
         }
     }
@@ -3121,6 +3143,8 @@ enum RequestScope<'a> {
     /// A bucket by its id: the handler finds its instance, and tells another
     /// organization no more than of a bucket that is not there.
     CataloguedBucket,
+    /// Every instance of the caller's organization, which the handler finds.
+    Organization,
     Reply,
 }
 
@@ -3184,6 +3208,11 @@ fn request_scope(payload: &S3Payload) -> RequestScope<'_> {
         | P::ObjectRetentionSetRequest { instance_id, .. }
         | P::ObjectLegalHoldSetRequest { instance_id, .. }
         | P::ObjectTagsSetRequest { instance_id, .. }
+        | P::ObjectSearchRequest { instance_id, .. }
+        | P::ObjectSearchPartRequest { instance_id, .. }
+        | P::ObjectDescribeRequest { instance_id, .. }
+        | P::ObjectDescribedRequest { instance_id, .. }
+        | P::BucketFieldsSetRequest { instance_id, .. }
         | P::BucketRightsRequest { instance_id, .. }
         | P::SharedBucketListRequest { instance_id, .. }
         | P::KeyRightsRequest { instance_id, .. }
@@ -3204,9 +3233,11 @@ fn request_scope(payload: &S3Payload) -> RequestScope<'_> {
         | P::RemovedInstanceKeysPurgeRequest { .. }
         | P::RemovedInstanceKeysPurgeStopRequest { .. } => RequestScope::RemovedInstances,
         P::ObjectOpenableRequest { .. } => RequestScope::CataloguedBucket,
+        P::AccessLogRequest { .. } => RequestScope::Organization,
         P::NodeStatusResponse { .. }
         | P::NodeSettingsSetResponse { .. }
         | P::AccessLogVerifyResponse { .. }
+        | P::AccessLogResponse { .. }
         | P::BucketListResponse { .. }
         | P::BucketCreateResponse { .. }
         | P::BucketDeleteResponse { .. }
@@ -3263,6 +3294,11 @@ fn request_scope(payload: &S3Payload) -> RequestScope<'_> {
         | P::ObjectRetentionSetResponse { .. }
         | P::ObjectLegalHoldSetResponse { .. }
         | P::ObjectTagsSetResponse { .. }
+        | P::ObjectSearchResponse { .. }
+        | P::ObjectSearchPartResponse { .. }
+        | P::ObjectDescribeResponse { .. }
+        | P::ObjectDescribedResponse { .. }
+        | P::BucketFieldsSetResponse { .. }
         | P::BucketRightsResponse { .. }
         | P::SharedBucketListResponse { .. }
         | P::KeyRightsResponse { .. }
@@ -3371,6 +3407,11 @@ fn serve(ctx: &HandlerContext, payload: &S3Payload) -> Result<MessageBody, Proto
         } => hosts::node_check(ctx, instance_id, settings.as_ref())?,
         P::HostSwitchRequest { instance_id, on } => hosts::host_switch(ctx, instance_id, *on)?,
         P::AccessLogVerifyRequest { instance_id } => access_log_verify(ctx, instance_id)?,
+        P::AccessLogRequest {
+            filters,
+            before,
+            limit,
+        } => journal::list(ctx, filters, before.as_deref(), *limit)?,
         P::BucketListRequest { instance_id } => bucket_list(ctx, instance_id)?,
         P::BucketCreateRequest {
             instance_id,
@@ -3719,13 +3760,52 @@ fn serve(ctx: &HandlerContext, payload: &S3Payload) -> Result<MessageBody, Proto
             tags,
             expected_etag.as_deref(),
         )?,
+        P::ObjectSearchRequest {
+            instance_id,
+            query,
+            limit,
+            after,
+        } => search::find(ctx, instance_id, query, *limit, after.as_deref())?,
+        P::ObjectSearchPartRequest { instance_id, query } => {
+            search::find_part(ctx, instance_id, query)?
+        }
+        P::ObjectDescribeRequest {
+            instance_id,
+            bucket,
+            key,
+            version_id,
+            set,
+            expected_etag,
+        } => search::describe(
+            ctx,
+            instance_id,
+            bucket,
+            key,
+            version_id.as_deref(),
+            set,
+            expected_etag.as_deref(),
+        )?,
+        P::ObjectDescribedRequest {
+            instance_id,
+            bucket,
+            key,
+        } => search::described(ctx, instance_id, bucket, key)?,
+        P::BucketFieldsSetRequest {
+            instance_id,
+            bucket,
+            fields,
+            revision,
+        } => settings::fields_set(ctx, instance_id, bucket, fields, revision.as_deref())?,
         P::BucketRightsRequest {
             instance_id,
             bucket,
             subject_type,
             subject_id,
         } => rights::of_bucket(ctx, instance_id, bucket, subject_type, subject_id)?,
-        P::SharedBucketListRequest { instance_id } => rights::shared_buckets(ctx, instance_id)?,
+        P::SharedBucketListRequest {
+            instance_id,
+            person,
+        } => rights::shared_buckets(ctx, instance_id, person.as_deref())?,
         P::ObjectOpenableRequest {
             bucket_id,
             key,
@@ -3802,6 +3882,7 @@ fn serve(ctx: &HandlerContext, payload: &S3Payload) -> Result<MessageBody, Proto
         P::NodeStatusResponse { .. }
         | P::NodeSettingsSetResponse { .. }
         | P::AccessLogVerifyResponse { .. }
+        | P::AccessLogResponse { .. }
         | P::BucketListResponse { .. }
         | P::BucketCreateResponse { .. }
         | P::BucketDeleteResponse { .. }
@@ -3858,6 +3939,11 @@ fn serve(ctx: &HandlerContext, payload: &S3Payload) -> Result<MessageBody, Proto
         | P::ObjectRetentionSetResponse { .. }
         | P::ObjectLegalHoldSetResponse { .. }
         | P::ObjectTagsSetResponse { .. }
+        | P::ObjectSearchResponse { .. }
+        | P::ObjectSearchPartResponse { .. }
+        | P::ObjectDescribeResponse { .. }
+        | P::ObjectDescribedResponse { .. }
+        | P::BucketFieldsSetResponse { .. }
         | P::BucketRightsResponse { .. }
         | P::SharedBucketListResponse { .. }
         | P::KeyRightsResponse { .. }
@@ -3915,6 +4001,7 @@ s3_handler_entry!(
     "S3AccessLogVerifyRequest",
     "tentaflow_ws_handler_s3_access_log_verify"
 );
+s3_handler_entry!("S3AccessLogRequest", "tentaflow_ws_handler_s3_access_log");
 s3_handler_entry!("S3BucketListRequest", "tentaflow_ws_handler_s3_bucket_list");
 s3_handler_entry!(
     "S3BucketCreateRequest",
@@ -4075,6 +4162,26 @@ s3_handler_entry!(
 s3_handler_entry!(
     "S3ObjectTagsSetRequest",
     "tentaflow_ws_handler_s3_object_tags_set"
+);
+s3_handler_entry!(
+    "S3ObjectSearchRequest",
+    "tentaflow_ws_handler_s3_object_search"
+);
+s3_handler_entry!(
+    "S3ObjectSearchPartRequest",
+    "tentaflow_ws_handler_s3_object_search_part"
+);
+s3_handler_entry!(
+    "S3ObjectDescribeRequest",
+    "tentaflow_ws_handler_s3_object_describe"
+);
+s3_handler_entry!(
+    "S3ObjectDescribedRequest",
+    "tentaflow_ws_handler_s3_object_described"
+);
+s3_handler_entry!(
+    "S3BucketFieldsSetRequest",
+    "tentaflow_ws_handler_s3_bucket_fields_set"
 );
 s3_handler_entry!(
     "S3BucketRightsRequest",
@@ -5163,6 +5270,7 @@ mod tests {
             access_log_retention_days: 30,
             access_log_archive_days: 365,
             enabled: true,
+            index_db: None,
         };
         repository::upsert_addon_config_value(
             &state.db,

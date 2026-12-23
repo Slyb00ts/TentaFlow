@@ -25,6 +25,8 @@ use tentaflow_s3::policy::Facts;
 
 use super::objects::{reason, refuse, require_files, subject_name};
 use super::*;
+use crate::auth::ready_roles::right;
+use crate::dispatch::read_rights;
 use crate::s3::platform::Ground;
 
 /// Most folders of one bucket whose rights are told apart.
@@ -310,18 +312,13 @@ impl<'a> Asked<'a> {
             let need = [("permission", "s3.keys".to_string())];
             return Ok(plain("settings", false, reason("role", need)));
         }
-        let acl = |default_allow| {
-            bucket_acl_admin(self.ctx, self.instance_id, self.bucket, user, default_allow)
-        };
         let owner = self.bucket.owner_subject() == format!("user:{user}");
-        Ok(if acl(false)? {
-            plain("settings", true, self.by_acl("acl", "admin", "allow")?)
-        } else if !acl(true)? {
-            plain("settings", false, self.by_acl("acl_deny", "admin", "deny")?)
-        } else if owner {
-            plain("settings", true, reason("owner", []))
-        } else {
-            plain("settings", false, reason("not_administrator", []))
+        let acl = bucket_acl(self.ctx, self.instance_id, self.bucket, "admin", user)?;
+        Ok(match acl {
+            Some(true) => plain("settings", true, self.by_acl("acl", "admin", "allow")?),
+            Some(false) => plain("settings", false, self.by_acl("acl_deny", "admin", "deny")?),
+            None if owner => plain("settings", true, reason("owner", [])),
+            None => plain("settings", false, reason("not_administrator", [])),
         })
     }
 }
@@ -564,7 +561,7 @@ pub(super) struct Everywhere<T> {
     pub away: Vec<S3NodeRef>,
     /// The buckets of the nodes that did not answer.
     pub silent: Vec<repo::DbS3Bucket>,
-    incomplete: bool,
+    pub incomplete: bool,
 }
 
 /// Every bucket of the caller's organization.
@@ -657,9 +654,21 @@ pub(super) fn everywhere<T: Send>(
 pub(super) fn shared_buckets(
     ctx: &HandlerContext,
     instance_id: &str,
+    person: Option<&str>,
 ) -> Result<S3Payload, ProtocolError> {
-    require_files(ctx, instance_id)?;
-    let me = user_id(ctx)?;
+    let me = match person {
+        Some(person) if person != user_id(ctx)? => {
+            read_rights::require(ctx, right::IAM_READ)?;
+            if !in_organization(ctx, org_of(ctx)?, "user", person)? {
+                return Err(refuse("no_such_user", []));
+            }
+            person
+        }
+        _ => {
+            require_files(ctx, instance_id)?;
+            user_id(ctx)?
+        }
+    };
     let here = |run: &app::Running, rows: Vec<repo::DbS3Bucket>| {
         let who = Who::person(run, instance_id, org_of(ctx)?, me)?;
         let mut out = Vec::new();
@@ -698,6 +707,7 @@ pub(super) fn shared_buckets(
         org_buckets(ctx, instance_id)?,
         S3Payload::SharedBucketListRequest {
             instance_id: instance_id.to_string(),
+            person: person.map(str::to_string),
         },
         here,
         |p| match p {
@@ -954,6 +964,7 @@ pub(super) fn overview(
         instance_id: instance_id.to_string(),
         addresses,
         path_style: true,
+        administers: super::hosts::administers_hosts(ctx, instance_id),
     })
 }
 

@@ -321,7 +321,7 @@ The phone's camera, depth sensor, IMU and GPS can also feed the mesh as a roamin
 - **Argon2id** password hashing, JWT for the dashboard, scoped API keys for the `/v1` API,
   ACL precedence user-deny > user-allow > group-deny > group-allow > default.
 - Per-IP + global rate limiting, tamper-evident audit chain, path-traversal containment,
-  unconditional HSTS, SSRF guards on all outbound fetching, signed TTL-bounded download URLs.
+  HSTS on every response for as long as the certificate is trusted, SSRF guards on all outbound fetching, signed TTL-bounded download URLs.
 
 ---
 

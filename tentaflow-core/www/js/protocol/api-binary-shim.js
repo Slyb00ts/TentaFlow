@@ -13,6 +13,7 @@ import { BinaryWsClient } from './binary-ws-client.js';
 import {
   SESSION_STORAGE_KEY, dropSessionToken, followStoredToken, keepSessionToken, sessionToken, tokenExpired, tokenSubject,
 } from './session-token.js';
+import { inWords } from './missing-right.js';
 import { I18n } from '../i18n.js';
 
 // Deadline for a whole call through the shim, not just for its round trip. The
@@ -208,7 +209,7 @@ function dispatch(kind, ...args) {
   const timeoutMs = requestedTimeout(args);
   const call = (async () => {
     const client = await getClient();
-    const result = await client.request(kind, ...args);
+    const result = await client.request(kind, ...args).catch((err) => { throw inWords(err, I18n.t); });
     if (result.envelope.isError || result.body._variant === 'Error') {
       const err = new Error(result.body.message ?? `protocol error in ${kind}`);
       err.code = result.body.code;

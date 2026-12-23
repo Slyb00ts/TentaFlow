@@ -56,7 +56,7 @@ fn version_of(key: &str, version: &str, bypass: bool) -> Deletion {
     }
 }
 
-fn body(data: &[u8]) -> BodyStream {
+pub(crate) fn body(data: &[u8]) -> BodyStream {
     // Several chunks, so the batching path is exercised as well.
     let chunks: Vec<Result<Bytes, Box<dyn std::error::Error + Send + Sync>>> = data
         .chunks(4096)
@@ -65,7 +65,7 @@ fn body(data: &[u8]) -> BodyStream {
     Box::pin(futures::stream::iter(chunks))
 }
 
-fn put(data: &[u8]) -> PutParams {
+pub(crate) fn put(data: &[u8]) -> PutParams {
     PutParams {
         content_length: Some(data.len() as u64),
         content_md5: None,
@@ -1735,7 +1735,7 @@ async fn rewrap_skips_a_damaged_row_and_moves_the_others() {
 
 /// The bucket database of `bucket`, opened beside the engine's writer (to
 /// break or inspect what the engine wrote).
-fn raw_db(e: &Engine, bucket_id: &str) -> rusqlite::Connection {
+pub(crate) fn raw_db(e: &Engine, bucket_id: &str) -> rusqlite::Connection {
     let c =
         rusqlite::Connection::open(e.volume().meta_dir().join(format!("{bucket_id}.db"))).unwrap();
     c.busy_timeout(Duration::from_secs(5)).unwrap();
@@ -2086,6 +2086,18 @@ async fn etag_of(e: &Engine, key: &str) -> String {
         .etag
 }
 
+/// Takes back what the schema got after v9.
+const BACK_TO_V9: &str = "
+    DROP INDEX versions_unseen;
+    ALTER TABLE versions DROP COLUMN kind;
+    ALTER TABLE versions DROP COLUMN packing;
+    ALTER TABLE versions DROP COLUMN doubt;
+    ALTER TABLE versions DROP COLUMN sha256;
+    DROP TABLE changed;
+    DROP TABLE follower;
+    DROP TABLE described;
+    ALTER TABLE bucket_config DROP COLUMN fields;";
+
 /// The tables, indexes and columns of a database, for comparing schemas.
 fn schema_shape(c: &rusqlite::Connection) -> Vec<String> {
     let mut out = Vec::new();
@@ -2193,6 +2205,7 @@ async fn a_v4_bucket_reads_the_same_after_the_v5_migration() {
              PRAGMA user_version = 4;",
         )
         .unwrap();
+        c.execute_batch(BACK_TO_V9).unwrap();
         let fresh = rusqlite::Connection::open_in_memory().unwrap();
         for step in &schema::MIGRATIONS[..4] {
             fresh.execute_batch(step).unwrap();
@@ -3610,6 +3623,7 @@ async fn an_adoption_registers_only_what_the_database_kept() {
             "policy TEXT",
             "public_access_block TEXT",
             "policy_principals TEXT",
+            "fields TEXT",
         ]
         .map(|d| match ignored {
             Some(c) if d.split(' ').next() == Some(c) => format!("{d} NOT NULL ON CONFLICT IGNORE"),
@@ -3821,9 +3835,10 @@ async fn one_engine_at_a_time_holds_a_volume() {
     let a = Engine::open(cfg(&vol, "s3-a"), platform()).unwrap();
     std::os::unix::fs::symlink(&vol, &alias).unwrap();
     for p in [&vol, &alias] {
+        assert!(super::volume::in_use(p));
         assert!(matches!(
             Engine::open(cfg(p, "s3-a"), platform()),
-            Err(Error::VolumeIdentity(_))
+            Err(Error::VolumeInUse(_))
         ));
     }
     assert!(super::volume::claim(&alias, "s3-a", ("s3-b".into(), "node-2".into())).is_err());
@@ -3832,8 +3847,48 @@ async fn one_engine_at_a_time_holds_a_volume() {
         "s3-a"
     );
     a.close();
+    assert!(!super::volume::in_use(&vol));
     super::volume::claim(&alias, "s3-a", ("s3-b".into(), "node-2".into())).unwrap();
     Engine::open(cfg(&vol, "s3-b"), platform()).unwrap().close();
+}
+
+/// A folder this machine shares over NFS: the lock of an engine on another
+/// machine is a record lock here, and the two engines still see each other.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn an_engine_on_a_machine_that_mounts_this_folder_holds_the_volume() {
+    use std::os::fd::AsRawFd;
+    let dir = tempfile::tempdir().unwrap();
+    let vol = dir.path().join("vol");
+    let open = || {
+        let mut c = EngineConfig::new(&vol);
+        c.ids = Some(("s3-a".into(), "node-1".into()));
+        let platform = StaticPlatform::new([("ak".to_string(), "sk".to_string())], None).unwrap();
+        Engine::open(c, Arc::new(platform))
+    };
+    open().unwrap().close();
+    let other = || {
+        let f = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(vol.join(".tfs3").join("lock"))
+            .unwrap();
+        let mut whole: libc::flock = unsafe { std::mem::zeroed() };
+        whole.l_type = libc::F_WRLCK as libc::c_short;
+        let taken = unsafe { libc::fcntl(f.as_raw_fd(), libc::F_OFD_SETLK, &whole) } == 0;
+        (f, taken)
+    };
+
+    let (theirs, taken) = other();
+    assert!(taken && super::volume::in_use(&vol));
+    assert!(matches!(open(), Err(Error::VolumeInUse(_))));
+    drop(theirs);
+    assert!(!super::volume::in_use(&vol));
+
+    let ours = open().unwrap();
+    assert!(!other().1);
+    ours.close();
+    assert!(other().1);
 }
 
 /// Review S3-6-4: the identity of a new volume is written only under the
@@ -3858,7 +3913,7 @@ fn a_new_volume_gets_its_identity_only_under_the_lock() {
     cfg.ids = Some(("s3-a".into(), "node-1".into()));
     assert!(matches!(
         Engine::open(cfg, platform),
-        Err(Error::VolumeIdentity(_))
+        Err(Error::VolumeInUse(_))
     ));
     assert!(!vol.join(".tfs3").join("format.json").exists());
 }
@@ -4258,6 +4313,7 @@ async fn a_v5_orphan_is_registered_under_a_name_given_by_hand() {
              PRAGMA user_version = 5;",
         )
         .unwrap();
+        c.execute_batch(BACK_TO_V9).unwrap();
     }
     let (e, platform) = open_platform(dir.path(), min);
     let o = e.orphans().await.unwrap().pop().unwrap();
@@ -4695,4 +4751,438 @@ async fn an_object_keeps_its_identity_until_it_is_deleted() {
     e.close();
     let stopped = read(sealed.write_id.clone(), 100).await;
     assert!(matches!(stopped, Err(Error::Stopped)));
+}
+
+/// What the current version of `key` was found to be.
+async fn class_of(e: &Engine, key: &str) -> Option<super::kind::Class> {
+    let head = e.head_object("b", key, GetParams::default()).await.unwrap();
+    head.record.class
+}
+
+/// GEN 16: a file is recognised whichever way it is written, encrypted or
+/// not, and one that pretends or is cut short is stored all the same.
+#[tokio::test]
+async fn every_way_of_writing_says_what_the_file_is() {
+    use super::engine::{CopyParams, SseRequest};
+    use super::kind::tests::{bam_file, png_file};
+    use super::kind::{Kind, Packing, Why};
+    use super::sse::CustomerKey;
+    let dir = tempfile::tempdir().unwrap();
+    let min = 64u64 << 10;
+    let e = open(dir.path(), min);
+    e.create_bucket("b", &owner(), false).await.unwrap();
+    let bam = bam_file(3_000_000);
+    let is_bam = |c: Option<super::kind::Class>, how: &str| {
+        let c = c.unwrap_or_else(|| panic!("{how}: nobody looked"));
+        assert_eq!(c.kind, Ok(Kind::Bam), "{how}");
+        assert_eq!(c.packing, Some(Packing::Bgzip), "{how}");
+    };
+    let small = bam_file(500);
+    for (key, data) in [("a.bam", &bam), ("small.bam", &small)] {
+        e.put_object("b", key, body(data), put(data)).await.unwrap();
+        is_bam(class_of(&e, key).await, key);
+    }
+    let customer = || SseRequest::Customer(CustomerKey::from_bytes([7; 32]));
+    let sealed = PutParams {
+        sse: customer(),
+        ..put(&bam)
+    };
+    e.put_object("b", "c.bam", body(&bam), sealed)
+        .await
+        .unwrap();
+    is_bam(record_of(&e, "c.bam").await.class, "SSE-C");
+
+    // In parts, whatever they are encrypted with.
+    let (id, _) = e
+        .create_multipart_sse(
+            "b",
+            "parts.bam",
+            ObjectMeta::default(),
+            None,
+            None,
+            Default::default(),
+            Vec::new(),
+            SseRequest::S3,
+        )
+        .await
+        .unwrap();
+    let mut etags = Vec::new();
+    for (n, part) in bam.chunks(1_000_000).enumerate() {
+        etags.push(send_part(&e, "parts.bam", &id, n as u32 + 1, part).await);
+    }
+    finish_upload(&e, "parts.bam", &id, &etags).await;
+    is_bam(class_of(&e, "parts.bam").await, "parts");
+
+    let copy = CopyParams {
+        cond: Default::default(),
+        replace_meta: None,
+        checksum_algorithm: None,
+        dest_cond: WriteCond::None,
+        src_version_id: None,
+        replace_tags: None,
+        lock: Default::default(),
+        actor: None,
+        sse: SseRequest::Default,
+        src_sse_c: None,
+    };
+    e.copy_object("b", "parts.bam", "b", "copy.bam", copy)
+        .await
+        .unwrap();
+    is_bam(class_of(&e, "copy.bam").await, "copy");
+
+    let png = png_file(1000);
+    e.put_object("b", "fake.bam", body(&png), put(&png))
+        .await
+        .unwrap();
+    let doubt = class_of(&e, "fake.bam").await.unwrap().kind.unwrap_err();
+    assert_eq!(
+        (doubt.why, doubt.looks),
+        (Why::AnotherKind, Some(Kind::Png))
+    );
+    let cut = &bam[..bam.len() / 2];
+    e.put_object("b", "cut.bam", body(cut), put(cut))
+        .await
+        .unwrap();
+    let doubt = class_of(&e, "cut.bam").await.unwrap().kind.unwrap_err();
+    assert_eq!(doubt.why, Why::Truncated);
+    assert_eq!(read_all(&e, "b", "cut.bam").await, cut);
+    e.close();
+}
+
+/// The record of the current version as the bucket keeps it, also of one
+/// under a client's own key.
+async fn record_of(e: &Engine, key: &str) -> super::meta::ObjectRecord {
+    let id = e.head_bucket("b").await.unwrap().bucket_id;
+    let c = raw_db(e, &id);
+    super::meta::get_current(&c, key).unwrap().unwrap()
+}
+
+/// The SHA-256 of a whole file is kept, except of one under a client's own
+/// key: there it would tell what the file is.
+#[tokio::test]
+async fn whole_files_keep_their_sha256() {
+    use super::engine::SseRequest;
+    use super::sse::CustomerKey;
+    let dir = tempfile::tempdir().unwrap();
+    let e = open(dir.path(), 5 << 20);
+    e.create_bucket("b", &owner(), false).await.unwrap();
+    for len in [10, 3_000_000] {
+        let data = pattern(len, 3);
+        let sha = hex::encode(sum(ChecksumAlgorithm::Sha256, &data));
+        e.put_object("b", "k", body(&data), put(&data))
+            .await
+            .unwrap();
+        assert_eq!(record_of(&e, "k").await.sha256, Some(sha.clone()));
+        let own = PutParams {
+            checksum: ChecksumRequest {
+                algorithm: Some(ChecksumAlgorithm::Sha256),
+                ..Default::default()
+            },
+            ..put(&data)
+        };
+        e.put_object("b", "k", body(&data), own).await.unwrap();
+        assert_eq!(record_of(&e, "k").await.sha256, Some(sha));
+        let sealed = PutParams {
+            sse: SseRequest::Customer(CustomerKey::from_bytes([7; 32])),
+            ..put(&data)
+        };
+        e.put_object("b", "k", body(&data), sealed).await.unwrap();
+        assert_eq!(record_of(&e, "k").await.sha256, None);
+    }
+    e.close();
+}
+
+/// Files stored before this build looked at them are recognised later, in
+/// place: nothing but the answer changes.
+#[tokio::test]
+async fn files_stored_earlier_are_recognised_in_the_background() {
+    use super::engine::SseRequest;
+    use super::kind::tests::bam_file;
+    use super::kind::{Kind, Why};
+    use super::sse::CustomerKey;
+    let dir = tempfile::tempdir().unwrap();
+    let e = open(dir.path(), 5 << 20);
+    let id = e
+        .create_bucket("b", &owner(), false)
+        .await
+        .unwrap()
+        .bucket_id;
+    let bam = bam_file(300_000);
+    e.put_object("b", "a.bam", body(&bam), put(&bam))
+        .await
+        .unwrap();
+    let sealed = PutParams {
+        sse: SseRequest::Customer(CustomerKey::from_bytes([7; 32])),
+        ..put(&bam)
+    };
+    e.put_object("b", "c.bam", body(&bam), sealed)
+        .await
+        .unwrap();
+    raw_db(&e, &id)
+        .execute("UPDATE versions SET kind = NULL, packing = NULL", [])
+        .unwrap();
+    let before = record_of(&e, "a.bam").await;
+    assert_eq!(before.class, None);
+    assert_eq!(e.recognise_bucket("b").await.unwrap(), 2);
+    let after = record_of(&e, "a.bam").await;
+    assert_eq!(after.class.unwrap().kind, Ok(Kind::Bam));
+    let unchanged = super::meta::ObjectRecord {
+        class: None,
+        ..after
+    };
+    assert_eq!(unchanged, before);
+    // Only its client has the key.
+    let doubt = record_of(&e, "c.bam").await.class.unwrap().kind;
+    assert_eq!(doubt.unwrap_err().why, Why::CustomerKey);
+    assert_eq!(e.recognise_bucket("b").await.unwrap(), 0);
+    e.close();
+}
+
+/// What the host's index would hold after taking over all that changed.
+async fn follow_up(
+    e: &Engine,
+    id: &str,
+    token: &mut String,
+    index: &mut std::collections::BTreeMap<(String, i64), super::feed::Listed>,
+) -> usize {
+    use super::feed::Change;
+    let mut seen = 0;
+    loop {
+        let c = e.changes("b", id, 3).await.unwrap();
+        assert_eq!(c.following.token.as_deref(), Some(token.as_str()));
+        if c.changes.is_empty() {
+            return seen;
+        }
+        for change in c.changes {
+            seen += 1;
+            match change {
+                Change::Listed(l) => {
+                    index.insert((l.key.clone(), l.seq), *l);
+                }
+                Change::Gone { key, seq } => {
+                    index.remove(&(key, seq));
+                }
+            }
+        }
+        let next = super::volume::random_hex(16);
+        e.take_changes("b", id, c.upto, token.clone(), next.clone())
+            .await
+            .unwrap();
+        *token = next;
+    }
+}
+
+async fn all_listed(
+    e: &Engine,
+    id: &str,
+) -> std::collections::BTreeMap<(String, i64), super::feed::Listed> {
+    let mut out = std::collections::BTreeMap::new();
+    let mut after = Some((String::new(), 0));
+    while let Some(from) = after {
+        let (page, next) = e.listed_after("b", id, from, 2).await.unwrap();
+        out.extend(page.into_iter().map(|l| ((l.key.clone(), l.seq), l)));
+        after = next;
+    }
+    out
+}
+
+/// The index that takes over the changes holds what the bucket holds, after
+/// every kind of change; a follower that lost its token is told so.
+#[tokio::test]
+async fn whoever_follows_a_bucket_ends_up_with_what_it_holds() {
+    use super::feed::Change;
+    use super::kind::tests::bam_file;
+    let dir = tempfile::tempdir().unwrap();
+    let e = open(dir.path(), 5 << 20);
+    let id = e
+        .create_bucket("b", &owner(), false)
+        .await
+        .unwrap()
+        .bucket_id;
+    let bam = bam_file(500);
+    e.put_object("b", "before", body(&bam), put(&bam))
+        .await
+        .unwrap();
+    // Nobody follows: nothing is written down.
+    let c = e.changes("b", &id, 10).await.unwrap();
+    assert!(c.following.token.is_none() && c.changes.is_empty(), "{c:?}");
+
+    let mut token = e.follow("b", &id).await.unwrap().token.unwrap();
+    let mut index = all_listed(&e, &id).await;
+    assert_eq!(index.len(), 1);
+
+    e.put_object("b", "a", body(b"one"), put(b"one"))
+        .await
+        .unwrap();
+    e.put_bucket_versioning("b", Versioning::Enabled, None)
+        .await
+        .unwrap();
+    e.put_object("b", "a", body(b"two"), put(b"two"))
+        .await
+        .unwrap();
+    e.put_object("b", "gone", body(b"x"), put(b"x"))
+        .await
+        .unwrap();
+    follow_up(&e, &id, &mut token, &mut index).await;
+    assert_eq!(index, all_listed(&e, &id).await);
+    let latest = |index: &std::collections::BTreeMap<(String, i64), super::feed::Listed>| {
+        index
+            .values()
+            .filter(|l| l.latest)
+            .map(|l| l.key.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(latest(&index), ["a", "before", "gone"]);
+
+    // Hidden behind a marker, tagged, described, looked at.
+    e.delete_object("b", "gone", None, false, None)
+        .await
+        .unwrap();
+    let tags = vec![("t".to_string(), "1".to_string())];
+    e.put_object_tags("b", "a", None, tags, None).await.unwrap();
+    let set = vec![("operator".to_string(), Some("OP-7".to_string()))];
+    e.describe_object("b", "before", None, set, None, None)
+        .await
+        .unwrap();
+    raw_db(&e, &id)
+        .execute("UPDATE versions SET kind = NULL WHERE key = 'before'", [])
+        .unwrap();
+    e.recognise_bucket("b").await.unwrap();
+    follow_up(&e, &id, &mut token, &mut index).await;
+    assert_eq!(index, all_listed(&e, &id).await);
+    assert_eq!(latest(&index), ["a", "before"]);
+    let before = index.values().find(|l| l.key == "before").unwrap();
+    assert!(before.class.is_some());
+    assert_eq!(before.meta, [("operator".into(), "OP-7".into())]);
+
+    // The marker removed: the file is back.
+    let marker = list_all_versions(&e)
+        .await
+        .into_iter()
+        .find(|(k, _, marker)| k == "gone" && *marker)
+        .unwrap()
+        .1;
+    e.delete_object("b", "gone", Some(marker), false, None)
+        .await
+        .unwrap();
+    follow_up(&e, &id, &mut token, &mut index).await;
+    assert_eq!(index, all_listed(&e, &id).await);
+    assert_eq!(latest(&index), ["a", "before", "gone"]);
+    assert_eq!(follow_up(&e, &id, &mut token, &mut index).await, 0);
+
+    // A change made after the reading is not dropped with what was read.
+    e.put_object("b", "p", body(b"1"), put(b"1")).await.unwrap();
+    let read = e.changes("b", &id, 10).await.unwrap();
+    let tags = vec![("t".to_string(), "2".to_string())];
+    e.put_object_tags("b", "p", None, tags.clone(), None)
+        .await
+        .unwrap();
+    e.take_changes("b", &id, read.upto, token.clone(), "next".into())
+        .await
+        .unwrap();
+    let left = e.changes("b", &id, 10).await.unwrap();
+    assert!(
+        matches!(&left.changes[..], [Change::Listed(l)] if l.key == "p" && l.tags == tags),
+        "{left:?}"
+    );
+
+    // An index of an older copy names a token that is gone.
+    let old = e.take_changes("b", &id, left.upto, token, "other".into());
+    assert!(matches!(old.await, Err(Error::PreconditionFailed)));
+    assert_eq!(e.changes("b", &id, 10).await.unwrap().changes.len(), 1);
+    e.close();
+}
+
+/// GEN 14: fields added, changed and taken away, with what was there before,
+/// whether a person did it or a program that wrote the file again.
+#[tokio::test]
+async fn the_description_of_a_file_changes_with_a_history() {
+    use super::fields::{Field, Holds};
+    use super::meta::ConfigChange;
+    let dir = tempfile::tempdir().unwrap();
+    let e = open(dir.path(), 5 << 20);
+    e.create_bucket("b", &owner(), false).await.unwrap();
+    let meta = |pairs: &[(&str, &str)]| ObjectMeta {
+        user_meta: pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect(),
+        ..Default::default()
+    };
+    let write = |pairs: &[(&str, &str)]| PutParams {
+        meta: meta(pairs),
+        actor: Some("program".into()),
+        ..put(b"x")
+    };
+    let first = write(&[("operator", "OP-1"), ("mtime", "5")]);
+    e.put_object("b", "k", body(b"x"), first).await.unwrap();
+    assert!(e.object_described("b", "k", 10).await.unwrap().is_empty());
+
+    let set = |name: &str, value: Option<&str>| vec![(name.to_string(), value.map(str::to_string))];
+    let person = || Some("person".to_string());
+    let describe = |set, expects| e.describe_object("b", "k", None, set, person(), expects);
+    describe(set("operator", Some("OP-2")), None).await.unwrap();
+    describe(set("platform", Some("NovaSeq")), None)
+        .await
+        .unwrap();
+    describe(set("operator", None), None).await.unwrap();
+    // The rest of the metadata is the program's.
+    assert_eq!(
+        record_of(&e, "k").await.meta.user_meta,
+        meta(&[("mtime", "5"), ("platform", "NovaSeq")]).user_meta
+    );
+    // Not a field of the bucket, and somebody who saw another version.
+    assert!(describe(set("mtime", Some("6")), None).await.is_err());
+    let stale = Some(Expects::Write(999));
+    assert!(matches!(
+        describe(set("platform", None), stale).await,
+        Err(Error::PreconditionFailed)
+    ));
+
+    // Written again without the description, in a bucket without versions.
+    e.put_object("b", "k", body(b"x"), write(&[]))
+        .await
+        .unwrap();
+    let history = e.object_described("b", "k", 10).await.unwrap();
+    let seen: Vec<_> = history
+        .iter()
+        .map(|d| {
+            (
+                d.actor.as_deref().unwrap(),
+                d.name.as_str(),
+                d.old.as_deref(),
+                d.new.as_deref(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        seen,
+        [
+            ("program", "platform", Some("NovaSeq"), None),
+            ("person", "operator", Some("OP-2"), None),
+            ("person", "platform", None, Some("NovaSeq")),
+            ("person", "operator", Some("OP-1"), Some("OP-2")),
+        ]
+    );
+
+    // The bucket's own fields replace the standard ones.
+    let own = vec![Field {
+        name: "assay".into(),
+        label: Some("Badanie".into()),
+        holds: Holds::List,
+        options: vec!["WES".into(), "WGS".into()],
+    }];
+    e.change_config("b", ConfigChange::Fields(Some(own.clone())), None, None)
+        .await
+        .unwrap();
+    let kept = e.bucket_settings("b").await.unwrap().unwrap().1;
+    assert_eq!(kept.fields(), own);
+    describe(set("assay", Some("WGS")), None).await.unwrap();
+    assert!(describe(set("assay", Some("RNA")), None).await.is_err());
+    assert!(describe(set("platform", Some("x")), None).await.is_err());
+
+    // A new file of that name has nothing to do with the old one.
+    e.delete_object("b", "k", None, false, None).await.unwrap();
+    assert!(e.object_described("b", "k", 10).await.unwrap().is_empty());
+    e.close();
 }

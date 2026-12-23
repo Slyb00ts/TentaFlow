@@ -81,16 +81,27 @@ fn native_package_registers_installs_and_uninstalls() {
     assert_eq!(row.runtime, "native");
     assert_eq!(row.wasm_size_bytes, 0);
 
-    // Manifest `default = "allow"` seeded into addon_permission_defaults,
-    // keyed by the INSTANCE id (the permission matrix is per instance).
-    let read_default =
-        db::repository::get_permission_default_grant_mode(&db, &instance_id, "benchmark.read")
-            .expect("defaults query");
-    assert_eq!(read_default.as_deref(), Some("allow"));
-    let write_default =
-        db::repository::get_permission_default_grant_mode(&db, &instance_id, "benchmark.write")
-            .expect("defaults query");
-    assert_eq!(write_default, None, "deny stays implicit - no row");
+    // The roles the manifest names have their entries, keyed by the INSTANCE id
+    // (the permission matrix is per instance); the auditor is kept out, and
+    // nobody else gets anything.
+    use tentaflow_core::auth::ready_roles::{ANALYST_GROUP, AUDITOR_GROUP};
+    let (entries, defaults) =
+        db::repository::list_permission_matrix(&db, &instance_id).expect("matrix");
+    let mut entries: Vec<(String, String, String)> = entries
+        .into_iter()
+        .map(|e| (e.subject_id, e.permission_id, e.grant_mode))
+        .collect();
+    entries.sort();
+    let entry = |group: &str, right: &str, mode: &str| (group.into(), right.into(), mode.into());
+    assert_eq!(
+        entries,
+        [
+            entry(ANALYST_GROUP, "benchmark.read", "allow"),
+            entry(AUDITOR_GROUP, "benchmark.read", "deny"),
+            entry(AUDITOR_GROUP, "benchmark.write", "deny"),
+        ]
+    );
+    assert!(defaults.is_empty(), "nothing for everybody");
 
     // The local node recorded its reconcile outcome in the synced per-node
     // registry (no sync runtime in tests → the "local" fallback id).
@@ -117,7 +128,9 @@ fn native_package_registers_installs_and_uninstalls() {
     assert!(data_dir.exists());
 
     // Singleton: a second instance is refused.
-    let err = install_benchmark_instance(&db, "Drugi").unwrap_err().to_string();
+    let err = install_benchmark_instance(&db, "Drugi")
+        .unwrap_err()
+        .to_string();
     assert!(err.contains("singleton"), "unexpected error: {err}");
 
     // Native apps have no separate update path - version follows core.
@@ -137,4 +150,3 @@ fn native_package_registers_installs_and_uninstalls() {
     let second = install_benchmark_instance(&db, "Benchmark 2").expect("reinstall after uninstall");
     lifecycle::uninstall_instance(&second, &db).expect("cleanup");
 }
-

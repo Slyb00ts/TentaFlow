@@ -32,16 +32,12 @@ pub type ModelRuntimeSlot =
 /// Buduje `UserContext` z opcjonalnych pól request DTO. Brak `user_id` =
 /// `None` (wewnętrzny / addon / mesh-reverse caller - ACL fail-open).
 /// Brak `role` przy obecnym `user_id` defaultuje na "user" (najściślejsza
-/// rola, ACL i tak gateuje wcześniej w FlowDispatcher::acl_allow).
+/// rola, ACL i tak gateuje wcześniej w FlowDispatcher::admit_flow).
 pub(crate) fn build_user_context(
     user_id: Option<String>,
     user_role: Option<&str>,
 ) -> Option<crate::auth::acl::UserContext> {
-    user_id.map(|uid| crate::auth::acl::UserContext {
-        user_id: uid,
-        role: user_role.unwrap_or("user").to_string(),
-        org_id: None,
-    })
+    user_id.map(|uid| crate::auth::acl::UserContext::new(uid, user_role.unwrap_or("user")))
 }
 
 /// Node id the AI gateway stamps on events and uses to find token leases. It is
