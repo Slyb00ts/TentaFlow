@@ -17,6 +17,7 @@ use tentaflow_protocol::{
 use super::HandlerContext;
 use crate::api::dashboard::auth;
 use crate::db::{self, repository};
+use crate::model_history::{places, By};
 use crate::project_studio::citations::{DocumentAccess, Withheld};
 
 // =============================================================================
@@ -47,6 +48,12 @@ pub(super) fn require_user_id(ctx: &HandlerContext) -> Result<[u8; 16], Protocol
             "this operation requires a logged-in user session",
         )),
     }
+}
+
+/// Whom the history of a model names for what this request does.
+pub(super) fn by(ctx: &HandlerContext) -> By {
+    let person = require_user_id(ctx).ok().map(|id| user_id_to_uuid(&id));
+    By::person(&ctx.state.local_node_id, person.as_deref())
 }
 
 /// Session user_id travels the wire as 16 raw UUID bytes; decode them back into
@@ -2490,7 +2497,7 @@ pub async fn model_delete(
             .db
             .write()
             .map_err(|_| ProtocolError::internal("db pool poisoned"))?;
-        crate::services_repo::services::delete(&conn, service_id).map_err(db_err)?;
+        crate::services_repo::services::delete(&conn, service_id, &by(ctx)).map_err(db_err)?;
         crate::services_repo::services::list_all(&conn)
             .unwrap_or_default()
             .into_iter()
@@ -5745,6 +5752,7 @@ pub fn model_alias_create(
     )
     .map_err(|e| ProtocolError::bad_request(e.to_string()))?;
 
+    places::alias_changed(&ctx.state.db, &payload.alias, &by(ctx));
     crate::services::models::refresh_router_aliases(&ctx.state.router);
 
     let user_id = require_user_id(ctx).ok().map(|b| user_id_to_uuid(&b));
@@ -5777,6 +5785,7 @@ pub fn model_alias_update(
         }
     };
 
+    let before = repository::get_model_alias(&ctx.state.db, payload.id).map_err(db_err)?;
     let updated = crate::services::models::update_alias(
         &ctx.state.db,
         payload.id,
@@ -5795,6 +5804,10 @@ pub fn model_alias_update(
         )));
     }
 
+    // A renamed alias ends under its old name.
+    for name in before.iter().map(|row| &row.alias).chain([&payload.alias]) {
+        places::alias_changed(&ctx.state.db, name, &by(ctx));
+    }
     crate::services::models::refresh_router_aliases(&ctx.state.router);
 
     let user_id = require_user_id(ctx).ok().map(|b| user_id_to_uuid(&b));
@@ -5827,6 +5840,7 @@ pub fn model_alias_delete(
         }
     };
 
+    let before = repository::get_model_alias(&ctx.state.db, id).map_err(db_err)?;
     let deleted = crate::services::models::delete_alias(&ctx.state.db, id).map_err(db_err)?;
 
     if !deleted {
@@ -5836,6 +5850,9 @@ pub fn model_alias_delete(
         )));
     }
 
+    if let Some(row) = before {
+        places::alias_changed(&ctx.state.db, &row.alias, &by(ctx));
+    }
     crate::services::models::refresh_router_aliases(&ctx.state.router);
 
     let user_id = require_user_id(ctx).ok().map(|b| user_id_to_uuid(&b));
@@ -5936,6 +5953,7 @@ pub async fn service_manifest_deploy(
             engine_id: payload.engine_id.clone(),
             deploy_method: payload.deploy_method.clone(),
             config_json: forwarded_config_json,
+            requested_by: by(ctx).actor_id,
         };
         let iroh =
             ctx.state.quic_mesh.clone().ok_or_else(|| {
@@ -12339,6 +12357,7 @@ pub async fn service_delete(
     if let Some(target) = forward_target_node(ctx, &payload.node_id) {
         let cmd = tentaflow_protocol::mesh::MeshCommandType::ServiceDeleteRemote {
             service_id: payload.service_id,
+            requested_by: by(ctx).actor_id,
         };
         let (success, error) = forward_service_action(ctx, target, cmd).await;
         return Ok(MessageBody::ServiceBody(
@@ -12386,7 +12405,8 @@ pub async fn service_delete(
             .db
             .write()
             .map_err(|_| ProtocolError::internal("db pool poisoned"))?;
-        crate::services_repo::services::delete(&conn, payload.service_id).map_err(db_err)?;
+        crate::services_repo::services::delete(&conn, payload.service_id, &by(ctx))
+            .map_err(db_err)?;
         crate::services_repo::services::list_all(&conn)
             .unwrap_or_default()
             .into_iter()
@@ -12762,6 +12782,7 @@ pub async fn service_start(
 /// The mesh command that carries an edit to the node that owns the service.
 fn service_update_remote_command(
     payload: &tentaflow_protocol::ServiceUpdateRequest,
+    requested_by: Option<String>,
 ) -> tentaflow_protocol::mesh::MeshCommandType {
     tentaflow_protocol::mesh::MeshCommandType::ServiceUpdateRemote {
         service_id: payload.service_id,
@@ -12779,6 +12800,7 @@ fn service_update_remote_command(
         max_concurrent: payload.max_concurrent,
         timeout_ms: payload.timeout_ms,
         restart_after_save: payload.restart_after_save,
+        requested_by,
     }
 }
 
@@ -12852,7 +12874,7 @@ pub async fn service_update(
         if payload.max_concurrent.is_some() || payload.timeout_ms.is_some() {
             ensure_peer_applies_limits(ctx, target, payload.service_id)?;
         }
-        let cmd = service_update_remote_command(&payload);
+        let cmd = service_update_remote_command(&payload, by(ctx).actor_id);
         let (success, error, restarted) = forward_service_command(ctx, target, cmd).await;
         // The receiver says whether it restarted. A peer that predates the
         // reply field says nothing and applies the old rule itself, which
@@ -12872,7 +12894,7 @@ pub async fn service_update(
 
     let applied = crate::services::edit::apply_edit(
         &ctx.state.db,
-        ctx.state.local_node_id.as_ref(),
+        &by(ctx),
         payload.service_id,
         &service_edit_of(&payload),
     )
@@ -13154,14 +13176,17 @@ pub async fn service_model_selection(
         .collect();
 
     {
-        let conn = ctx
+        let mut conn = ctx
             .state
             .db
             .write()
             .map_err(|_| ProtocolError::internal("db pool poisoned"))?;
-        if let Err(e) =
-            crate::services_repo::models::replace_selection(&conn, payload.service_id, &selected)
-        {
+        let tx = conn.transaction().map_err(db_err)?;
+        let saved =
+            crate::services_repo::models::replace_selection(&tx, payload.service_id, &selected)
+                .and_then(|()| places::service_changed(&tx, payload.service_id, &by(ctx)))
+                .and_then(|()| Ok(tx.commit()?));
+        if let Err(e) = saved {
             return resp(false, Some(e.to_string()));
         }
     }

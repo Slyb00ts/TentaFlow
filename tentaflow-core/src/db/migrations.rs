@@ -1550,8 +1550,32 @@ fn get_migrations() -> Vec<(i64, &'static str, MigrationStep)> {
             ),
         ),
         (270, "prompt_library", MigrationStep::Sql(PROMPT_LIBRARY)),
+        (271, "model_history", MigrationStep::Sql(MODEL_HISTORY)),
     ]
 }
+
+// model_history - what happened to every model. Rows are only added. `org_id` is empty for a model
+// that serves the whole server, and `node_id` where a row does not say which server it was; the
+// account and the model of an event may be gone, so none of these is a reference.
+const MODEL_HISTORY: &str = r#"
+CREATE TABLE model_events (
+    event_id TEXT PRIMARY KEY NOT NULL,
+    node_id TEXT NOT NULL,
+    org_id TEXT NOT NULL,
+    model_id TEXT NOT NULL,
+    model_name TEXT NOT NULL,
+    origin TEXT NOT NULL,
+    version_id TEXT NOT NULL,
+    stage TEXT NOT NULL,
+    place TEXT NOT NULL,
+    at TEXT NOT NULL,
+    actor_id TEXT,
+    details TEXT NOT NULL CHECK(json_valid(details))
+);
+CREATE INDEX idx_model_events_model ON model_events(model_id, version_id);
+CREATE INDEX idx_model_events_version ON model_events(version_id);
+CREATE INDEX idx_model_events_place ON model_events(place) WHERE place <> '';
+"#;
 
 // prompt_library - a prompt gets an id every server knows it by and a history. The
 // texts TentaFlow ships are not carried over: the seed that follows the migrations
@@ -10493,6 +10517,12 @@ fn intentionally_text_non_identity() -> Vec<IntentionalTextNonIdentity> {
             "author of a version, synced and kept like prompts.updated_by",
         ),
         t(
+            "model_events",
+            "actor_id",
+            "person in the history of a model, synced with it and kept when the account is \
+             removed, so no user_accounts FK",
+        ),
+        t(
             "bus_topics",
             "created_by",
             "author marker (user id or `api_key:<uid>`), synced with the topic to nodes \
@@ -17116,6 +17146,7 @@ mod tests {
                 (251, "relay_from_config_file".into()),
                 (252, "drop_unused_tls_settings".into()),
                 (270, "prompt_library".into()),
+                (271, "model_history".into()),
             ]
         );
         conn.execute(
@@ -17247,7 +17278,7 @@ mod tests {
             assert_eq!(*version, index as i64 + 1, "the ladder must stay contiguous");
         }
         let head = ladder.last().unwrap().0;
-        assert_eq!(head, 270);
+        assert_eq!(head, 271);
 
         let fresh = Connection::open_in_memory().unwrap();
         run(&fresh).unwrap();

@@ -7,6 +7,7 @@ use serde_json::{Map, Value};
 
 use crate::db::DbPool;
 use crate::deploy::launch_dialect::{apply_service_tuning, ServiceTuningPatch};
+use crate::model_history::By;
 use crate::services_repo::services::{self, ServiceRow, ServiceStatus};
 
 /// Config keys that apply without a restart.
@@ -80,7 +81,7 @@ fn comparable(cfg: &Map<String, Value>) -> Map<String, Value> {
 /// node's limiter. Nothing is written when validation fails.
 pub fn apply_edit(
     db: &DbPool,
-    local_node_id: &str,
+    by: &By,
     service_id: i64,
     edit: &ServiceEdit,
 ) -> Result<EditApplied, EditError> {
@@ -131,6 +132,8 @@ pub fn apply_edit(
         if let Some(p) = edit.paused {
             services::set_paused(&tx, service_id, p).map_err(EditError::db)?;
         }
+        crate::model_history::places::service_changed(&tx, service_id, by)
+            .map_err(EditError::db)?;
         tx.commit().map_err(EditError::db)?;
         EditApplied {
             before,
@@ -140,7 +143,7 @@ pub fn apply_edit(
     };
 
     if edit.has_limits() {
-        crate::services::supervisor::apply_limits_from_row(db, local_node_id, service_id);
+        crate::services::supervisor::apply_limits_from_row(db, &by.node_id, service_id);
     }
     Ok(applied)
 }

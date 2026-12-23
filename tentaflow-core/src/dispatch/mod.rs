@@ -52,6 +52,7 @@ pub mod ml_studio;
 pub mod ml_studio_remote_import;
 pub mod model_conversion;
 pub mod model_metrics;
+pub mod model_register;
 pub mod org_structure;
 pub mod organizations;
 pub mod processes;
@@ -1278,6 +1279,18 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
             tentaflow_protocol::PromptsPayload::OutdatedResponse { .. } => "PromptsOutdatedResponse",
             tentaflow_protocol::PromptsPayload::DeleteRequest { .. } => "PromptsDeleteRequest",
             tentaflow_protocol::PromptsPayload::DeleteResponse { .. } => "PromptsDeleteResponse",
+        },
+        MessageBody::ModelRegisterBody(p) => match p {
+            tentaflow_protocol::model_register::Payload::ListRequest => "ModelRegisterListRequest",
+            tentaflow_protocol::model_register::Payload::ListResponse { .. } => {
+                "ModelRegisterListResponse"
+            }
+            tentaflow_protocol::model_register::Payload::GetRequest { .. } => {
+                "ModelRegisterGetRequest"
+            }
+            tentaflow_protocol::model_register::Payload::GetResponse { .. } => {
+                "ModelRegisterGetResponse"
+            }
         },
         MessageBody::DeploymentBody(p) => match p {
             tentaflow_protocol::DeploymentPayload::ReqStart(_) => "ServiceManifestDeployRequest",

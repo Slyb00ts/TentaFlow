@@ -42,6 +42,7 @@ pub enum CoreSyncResourceKind {
     FlowVersion,
     Prompt,
     PromptVersion,
+    ModelEvent,
     PiiRule,
     SttCorrection,
     TtsReadingRule,
@@ -625,6 +626,16 @@ pub const CORE_SYNC_DESCRIPTORS: &[CoreSyncDescriptor] = &[
         scope: CoreSyncScope::Organization,
         retention: CoreSyncRetention::Durable,
         partition_suffix: "flows",
+    },
+    // The history of models. Events are only ever added, each under an id of its own.
+    CoreSyncDescriptor {
+        kind: CoreSyncResourceKind::ModelEvent,
+        table_name: "model_events",
+        resource_type: "core.model_event",
+        primary_key_column: "event_id",
+        scope: CoreSyncScope::Organization,
+        retention: CoreSyncRetention::Durable,
+        partition_suffix: "models",
     },
     // PII redaction rules (org-scoped after the UUID identity redesign). Admins
     // may edit the same rule on different nodes concurrently, so it is LWW.

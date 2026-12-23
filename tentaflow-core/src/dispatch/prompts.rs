@@ -9,8 +9,8 @@ use std::collections::HashMap;
 
 use tentaflow_macros::{handler, observed, policy};
 use tentaflow_protocol::{
-    MessageBody, PromptAuthor, PromptPlace, PromptSummary, PromptUse, PromptVersion,
-    PromptsPayload, ProtocolError,
+    AccountRef, MessageBody, PromptPlace, PromptSummary, PromptUse, PromptVersion, PromptsPayload,
+    ProtocolError,
 };
 
 use super::handlers::{audit, parse_ts, require_user_id, user_id_to_uuid};
@@ -45,20 +45,20 @@ fn gone() -> ProtocolError {
 }
 
 /// Turns stored ids into what the screen shows, looking each one up once.
-struct Names<'a> {
+pub(super) struct Names<'a> {
     ctx: &'a HandlerContext,
     people: HashMap<String, Option<String>>,
 }
 
 impl<'a> Names<'a> {
-    fn new(ctx: &'a HandlerContext) -> Self {
+    pub(super) fn new(ctx: &'a HandlerContext) -> Self {
         Self {
             ctx,
             people: HashMap::new(),
         }
     }
 
-    fn author(&mut self, id: &str) -> Result<PromptAuthor, ProtocolError> {
+    pub(super) fn author(&mut self, id: &str) -> Result<AccountRef, ProtocolError> {
         if !self.people.contains_key(id) {
             let account = crate::db::repository::get_user_account_by_id(&self.ctx.state.db, id)
                 .map_err(db_err)?;
@@ -68,13 +68,13 @@ impl<'a> Names<'a> {
             });
             self.people.insert(id.to_string(), name);
         }
-        Ok(PromptAuthor {
+        Ok(AccountRef {
             id: id.to_string(),
             name: self.people[id].clone(),
         })
     }
 
-    fn server(&self, node_id: Option<&str>) -> Option<String> {
+    pub(super) fn server(&self, node_id: Option<&str>) -> Option<String> {
         let node_id = node_id.filter(|id| *id != &*self.ctx.state.local_node_id)?;
         let name = super::app_route::node_display_name_in(&self.ctx.state, node_id);
         Some(name).filter(|name| !name.is_empty())
@@ -82,7 +82,7 @@ impl<'a> Names<'a> {
 }
 
 /// Nobody for a text TentaFlow ships.
-fn author(id: Option<&str>, names: &mut Names<'_>) -> Result<Option<PromptAuthor>, ProtocolError> {
+fn author(id: Option<&str>, names: &mut Names<'_>) -> Result<Option<AccountRef>, ProtocolError> {
     id.map(|id| names.author(id)).transpose()
 }
 

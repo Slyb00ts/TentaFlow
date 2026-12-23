@@ -8792,6 +8792,9 @@ pub enum MessageBody {
     // ---- Prompt library: versions, places of use ----
     PromptsBody(crate::prompts::PromptsPayload),
 
+    // ---- Register of models: what happened to each, from its data to its end ----
+    ModelRegisterBody(crate::model_register::Payload),
+
     // ---- Registries (R-LIST) ----
     RegistryListRequest,
     RegistryListResponse {

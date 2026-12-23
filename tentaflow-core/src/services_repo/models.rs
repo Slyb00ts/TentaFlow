@@ -123,14 +123,6 @@ pub fn list_all(conn: &Connection) -> Result<Vec<ModelRow>> {
     Ok(rows)
 }
 
-pub fn delete_for_service(conn: &Connection, service_id: i64) -> Result<()> {
-    conn.execute(
-        "DELETE FROM model_registry WHERE service_id = ?1",
-        params![service_id],
-    )?;
-    Ok(())
-}
-
 pub fn delete_for_service_in_tx(tx: &Transaction<'_>, service_id: i64) -> Result<()> {
     tx.execute(
         "DELETE FROM model_registry WHERE service_id = ?1",

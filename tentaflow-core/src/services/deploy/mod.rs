@@ -27,6 +27,7 @@ use tokio::sync::broadcast;
 
 use crate::db::DbPool;
 use crate::deploy::log_bus::{now_ms, BusMessage, LogLine};
+use crate::model_history::By;
 use crate::services::lifecycle::ServiceEndpoint;
 use crate::services::manifest::{
     ApiKind, BindingTarget, DeployTarget, EngineParameter, ParameterKind, ServiceManifest,
@@ -782,6 +783,17 @@ pub async fn deploy(
             models_repo::insert_in_tx(tx, &model)?;
         }
         deployments_repo::mark_finished(tx, job.deployment_id, DeploymentStatus::Success, None)?;
+        let by = tx.query_row(
+            "SELECT node_id, user_id FROM deployments WHERE id = ?1",
+            [job.deployment_id],
+            |r| {
+                Ok(By {
+                    node_id: r.get(0)?,
+                    actor_id: r.get(1)?,
+                })
+            },
+        )?;
+        crate::model_history::places::deployed(tx, job.service_id, &by)?;
         Ok(())
     });
 

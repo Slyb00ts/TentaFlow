@@ -674,6 +674,7 @@ pub async fn ml_studio_remote_import_start(
         .map(str::to_string);
     let owner_user_id = org.user_id.clone();
     let org_id = org.org_id.clone();
+    let node_id = ctx.state.local_node_id.clone();
     let job_task = job_id.clone();
     tokio::spawn(async move {
         if let Err(e) = run_remote_import(
@@ -683,6 +684,7 @@ pub async fn ml_studio_remote_import_start(
             name_override,
             owner_user_id,
             org_id,
+            &node_id,
         )
         .await
         {
@@ -709,6 +711,7 @@ async fn run_remote_import(
     name_override: Option<String>,
     owner_user_id: String,
     org_id: String,
+    node_id: &str,
 ) -> Result<()> {
     let bearer = api_key.trim().to_string();
     let manifest = fetch_remote_manifest(&manifest_url, &bearer).await?;
@@ -761,6 +764,7 @@ async fn run_remote_import(
         ImportMode::NewProject { name_override },
         owner_user_id,
         org_id,
+        node_id,
     );
     let inner_job = match inner {
         Ok(id) => id,

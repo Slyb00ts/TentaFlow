@@ -389,6 +389,7 @@ pub fn apply_core_operation(pool: &DbPool, operation: &SyncOperation) -> LedgerR
         }
         CoreSyncResourceKind::Prompt => apply_prompt(&tx, operation)?,
         CoreSyncResourceKind::PromptVersion => apply_prompt_version(&tx, operation)?,
+        CoreSyncResourceKind::ModelEvent => apply_model_event(&tx, operation)?,
         CoreSyncResourceKind::PiiRule => apply_pii_rule(&tx, operation)?,
         CoreSyncResourceKind::SttCorrection => apply_stt_correction(&tx, operation)?,
         CoreSyncResourceKind::TtsReadingRule => apply_tts_reading_rule(&tx, operation)?,
@@ -3480,6 +3481,31 @@ fn apply_prompt_version(
         content: field_string(operation, "content")?,
     };
     crate::prompts::store::put_version(tx, &version).map_err(sql_error)
+}
+
+/// An event of a model that happened on another server. Events are never changed or deleted.
+fn apply_model_event(
+    tx: &rusqlite::Transaction<'_>,
+    operation: &SyncOperation,
+) -> LedgerResult<usize> {
+    if operation.body.action == ActionType::Delete {
+        return Ok(0);
+    }
+    let event = crate::model_history::store::Row {
+        event_id: operation.body.resource_id.clone(),
+        node_id: field_string(operation, "node_id")?,
+        org_id: field_string(operation, "org_id")?,
+        model_id: field_string(operation, "model_id")?,
+        model_name: field_string(operation, "model_name")?,
+        origin: field_string(operation, "origin")?,
+        version_id: field_string(operation, "version_id")?,
+        stage: field_string(operation, "stage")?,
+        place: field_string(operation, "place")?,
+        at: field_string(operation, "at")?,
+        actor_id: field_optional_string(operation, "actor_id")?,
+        details: field_string(operation, "details")?,
+    };
+    crate::model_history::store::put(tx, &event).map_err(sql_error)
 }
 
 /// Apply a replicated PII redaction rule. Insert/Update are full-row upserts
@@ -15910,5 +15936,70 @@ mod prompt_library_tests {
         let texts: std::collections::BTreeSet<_> =
             versions.iter().map(|v| (v.info.version, v.content.as_str())).collect();
         assert_eq!(texts, [(1, "jeden"), (2, "stamtąd"), (2, "stąd")].into());
+    }
+}
+
+#[cfg(test)]
+mod model_history_tests {
+    use super::speech_rule_tests::{captured_operations, fresh_db};
+    use super::*;
+    use crate::model_history::{store, By, Details, Event, Model, Origin, Stage};
+    use crate::services::org::DEFAULT_ORG_ID;
+
+    fn event(id: &str, by: By, org_id: &str) -> Event {
+        Event {
+            id: id.into(),
+            node_id: by.node_id,
+            model: Model {
+                org_id: org_id.into(),
+                id: "czat".into(),
+                name: "Czat".into(),
+                origin: Origin::Service,
+                version: "org/czat".into(),
+            },
+            stage: Stage::Deployment,
+            place: format!("service/{id}"),
+            at: format!("2026-12-23T10:00:0{}Z", id.len()),
+            actor_id: by.actor_id,
+            details: Details {
+                service: "Czat".into(),
+                ..Details::default()
+            },
+        }
+    }
+
+    fn write(db: &DbPool, event: &Event) {
+        let mut conn = db.write().unwrap();
+        let tx = conn.transaction().unwrap();
+        store::record(&tx, event).unwrap();
+        tx.commit().unwrap();
+    }
+
+    fn send(from: &DbPool, to: &DbPool) {
+        for op in captured_operations(from, "'model_events'") {
+            apply_core_operation(to, &op).unwrap();
+        }
+    }
+
+    #[test]
+    fn two_servers_end_up_with_one_history_and_no_event_twice() {
+        let (here, there) = (fresh_db(), fresh_db());
+        // One model of the whole server, one of an organization.
+        write(&here, &event("a", By::person("here", Some("anna")), ""));
+        write(&there, &event("bb", By::program("there"), DEFAULT_ORG_ID));
+        for _ in 0..2 {
+            send(&here, &there);
+            send(&there, &here);
+        }
+        let all = |db: &DbPool| store::all(&db.read().unwrap(), DEFAULT_ORG_ID).unwrap();
+        assert_eq!(all(&here), all(&there));
+        let told: Vec<_> = all(&here)
+            .into_iter()
+            .map(|event| (event.node_id, event.actor_id))
+            .collect();
+        assert_eq!(
+            told,
+            [("here".into(), Some("anna".into())), ("there".into(), None)]
+        );
     }
 }

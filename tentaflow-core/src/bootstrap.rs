@@ -250,6 +250,10 @@ pub fn init_core_state(
     }
     crate::ml_studio::resume(db, &local_node_id)
         .context("Unable to take up the trainings left with other nodes")?;
+    // The program runs without the history too, and the next start tries again.
+    if let Err(error) = crate::model_history::trained::catch_up(db, &local_node_id) {
+        tracing::error!(%error, "the history of models could not be brought up to date");
+    }
 
     Ok(CoreIdentity {
         settings_cipher,

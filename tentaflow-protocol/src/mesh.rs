@@ -391,6 +391,9 @@ pub enum MeshCommandType {
     },
     ServiceDeleteRemote {
         service_id: i64,
+        /// The account of the person who asked, for the history of the models.
+        #[serde(default)]
+        requested_by: Option<String>,
     },
     ServicePinRemote {
         service_id: i64,
@@ -409,6 +412,8 @@ pub enum MeshCommandType {
         engine_id: String,
         deploy_method: String,
         config_json: String,
+        #[serde(default)]
+        requested_by: Option<String>,
     },
     /// Forwarded `ServiceUpdateRequest`. Receiver wykonuje pełną logikę
     /// edycji serwisu (merge config_json, opcjonalny stop+respawn), tak
@@ -433,6 +438,8 @@ pub enum MeshCommandType {
         #[serde(default)]
         timeout_ms: Option<u32>,
         restart_after_save: bool,
+        #[serde(default)]
+        requested_by: Option<String>,
     },
     /// Forwarded web research request. Receiver executes it against its local
     /// SearXNG service and returns serialized WebResearchResponse JSON.
@@ -532,6 +539,8 @@ pub enum MeshCommandType {
     /// sesje), wiec redeploy startuje na czysto. Appended at END.
     ServiceStopDistributed {
         deployment_cluster_id: String,
+        #[serde(default)]
+        requested_by: Option<String>,
     },
     /// Sonduje REALNA gotowosc head-a distributed-deploymentu NA TYM nodzie:
     /// czy GCS Ray nasluchuje (`ray_port`), ilu nodow widzi klaster Ray
@@ -703,6 +712,8 @@ pub enum MeshCommandType {
     ClusterDeploymentStop {
         deployment_cluster_id: String,
         cluster_id: String,
+        #[serde(default)]
+        requested_by: Option<String>,
     },
     /// Addon file store (Notes N4 P4d): ask a node that holds the bytes of an
     /// addon file to open them for reading by the actor of the assertion.
@@ -936,6 +947,9 @@ pub struct DistributedDeploySpec {
     /// `None` = manifest nie deklaruje, silnik zostaje przy swoim.
     #[serde(default)]
     pub generation_config_json: Option<String>,
+    /// The account of the person who asked, for the history of the models.
+    #[serde(default)]
+    pub requested_by: Option<String>,
     /// Dodatkowy config usera (vllm_args, gpu_select_mode, gpu_ids) jako JSON.
     pub config_json: String,
 }
@@ -1305,7 +1319,7 @@ impl std::fmt::Debug for MeshCommandType {
                 .debug_struct("ServiceStartRemote")
                 .field("service_id", service_id)
                 .finish(),
-            Self::ServiceDeleteRemote { service_id } => f
+            Self::ServiceDeleteRemote { service_id, .. } => f
                 .debug_struct("ServiceDeleteRemote")
                 .field("service_id", service_id)
                 .finish(),
@@ -1409,6 +1423,7 @@ impl std::fmt::Debug for MeshCommandType {
                 .finish(),
             Self::ServiceStopDistributed {
                 deployment_cluster_id,
+                ..
             } => f
                 .debug_struct("ServiceStopDistributed")
                 .field("deployment_cluster_id", deployment_cluster_id)
@@ -1552,6 +1567,7 @@ impl std::fmt::Debug for MeshCommandType {
             Self::ClusterDeploymentStop {
                 deployment_cluster_id,
                 cluster_id,
+                ..
             } => f
                 .debug_struct("ClusterDeploymentStop")
                 .field("deployment_cluster_id", deployment_cluster_id)

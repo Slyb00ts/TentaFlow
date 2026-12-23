@@ -208,6 +208,8 @@ const READ_ONLY_VARIANTS: &[&str] = &[
     "ModelConsumerListRequest",
     "ModelDetailRequest",
     "ModelListRequest",
+    "ModelRegisterGetRequest",
+    "ModelRegisterListRequest",
     "ModelVisibilityListRequest",
     "MyOAuthAccountsListRequest",
     "NetworkConfigGetRequest",

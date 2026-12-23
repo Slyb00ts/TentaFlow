@@ -176,7 +176,7 @@ async fn a_save_names_its_author_and_the_flows_it_changes_at_once() {
             assert_eq!(uses.len(), 2);
             assert_eq!(versions[0].note, "krócej");
             assert!(versions.iter().all(|v| v.author
-                == Some(PromptAuthor {
+                == Some(AccountRef {
                     id: user_id.clone(),
                     name: None
                 })));
@@ -215,7 +215,7 @@ async fn a_process_of_somebody_else_stays_unnamed() {
     match ask(&author, P::DeleteRequest { id }).await.unwrap() {
         P::DeleteResponse { deleted, uses, .. } => {
             assert!(!deleted);
-            let owner = PromptAuthor {
+            let owner = AccountRef {
                 id: "anna".into(),
                 name: None,
             };

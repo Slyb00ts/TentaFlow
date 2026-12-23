@@ -6612,6 +6612,7 @@ pub fn reseed_core_state_from_current_rows(pool: &DbPool) -> Result<usize> {
             K::Prompt | K::PromptVersion => {
                 emitted += crate::prompts::store::reseed(&tx, descriptor.kind)?;
             }
+            K::ModelEvent => emitted += crate::model_history::store::reseed(&tx)?,
             K::PiiRule => {
                 let mut stmt = tx.prepare(
                     "SELECT id, org_id, name, category, pattern, replacement, is_active, priority, \

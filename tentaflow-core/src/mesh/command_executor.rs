@@ -13,6 +13,7 @@ use zeroize::Zeroize;
 
 use crate::db::DbPool;
 use crate::mesh::security::MeshSecurity;
+use crate::model_history::By;
 use crate::services::ports::PortAllocator;
 use tentaflow_protocol::mesh::{MeshCommandResponsePayload, MeshCommandType};
 
@@ -561,8 +562,12 @@ impl MeshCommandExecutor {
             MeshCommandType::ServiceStartRemote { service_id } => {
                 self.handle_service_start_remote(service_id).await
             }
-            MeshCommandType::ServiceDeleteRemote { service_id } => {
-                self.handle_service_delete_remote(service_id).await
+            MeshCommandType::ServiceDeleteRemote {
+                service_id,
+                requested_by,
+            } => {
+                self.handle_service_delete_remote(service_id, requested_by.as_deref())
+                    .await
             }
             MeshCommandType::ServicePinRemote { service_id, pinned } => {
                 self.handle_service_pin_remote(service_id, pinned).await
@@ -574,12 +579,14 @@ impl MeshCommandExecutor {
                 engine_id,
                 deploy_method,
                 config_json,
+                requested_by,
             } => {
                 self.handle_service_deploy_remote(
                     from_node_id,
                     &engine_id,
                     &deploy_method,
                     &config_json,
+                    requested_by.as_deref(),
                 )
                 .await
             }
@@ -589,16 +596,25 @@ impl MeshCommandExecutor {
             }
             MeshCommandType::ServiceStopDistributed {
                 deployment_cluster_id,
+                requested_by,
             } => {
-                self.handle_service_stop_distributed(&deployment_cluster_id)
-                    .await
+                self.handle_service_stop_distributed(
+                    &deployment_cluster_id,
+                    requested_by.as_deref(),
+                )
+                .await
             }
             MeshCommandType::ClusterDeploymentStop {
                 deployment_cluster_id,
                 cluster_id,
+                requested_by,
             } => {
-                self.handle_cluster_deployment_stop(&deployment_cluster_id, &cluster_id)
-                    .await
+                self.handle_cluster_deployment_stop(
+                    &deployment_cluster_id,
+                    &cluster_id,
+                    requested_by.as_deref(),
+                )
+                .await
             }
             MeshCommandType::DistributedReadiness {
                 deployment_cluster_id,
@@ -651,6 +667,7 @@ impl MeshCommandExecutor {
                 max_concurrent,
                 timeout_ms,
                 restart_after_save,
+                requested_by,
             } => {
                 self.handle_service_update_remote(
                     service_id,
@@ -668,6 +685,7 @@ impl MeshCommandExecutor {
                     max_concurrent,
                     timeout_ms,
                     restart_after_save,
+                    requested_by.as_deref(),
                 )
                 .await
             }
@@ -1774,7 +1792,11 @@ impl MeshCommandExecutor {
 
     // ----- Cross-node service action handlers (krok N3b) -----
 
-    async fn handle_service_delete_remote(&self, service_id: i64) -> CommandResponse {
+    async fn handle_service_delete_remote(
+        &self,
+        service_id: i64,
+        requested_by: Option<&str>,
+    ) -> CommandResponse {
         let actions = match self.service_action_ctx().await {
             Some(c) => c,
             None => return CommandResponse::fail("service action context not configured"),
@@ -1816,7 +1838,8 @@ impl MeshCommandExecutor {
                 Ok(c) => c,
                 Err(_) => return CommandResponse::fail("db pool poisoned"),
             };
-            if let Err(e) = crate::services_repo::services::delete(&conn, service_id) {
+            let by = By::person(&self.local_node_id, requested_by);
+            if let Err(e) = crate::services_repo::services::delete(&conn, service_id, &by) {
                 return CommandResponse::fail(e.to_string());
             }
         }
@@ -1866,6 +1889,7 @@ impl MeshCommandExecutor {
         max_concurrent: Option<u32>,
         timeout_ms: Option<u32>,
         restart_after_save: bool,
+        requested_by: Option<&str>,
     ) -> CommandResponse {
         let actions = match self.service_action_ctx().await {
             Some(c) => c,
@@ -1891,7 +1915,7 @@ impl MeshCommandExecutor {
         // The same merge, validation and restart rule as the local handler.
         let applied = match crate::services::edit::apply_edit(
             &actions.db,
-            &self.local_node_id,
+            &By::person(&self.local_node_id, requested_by),
             service_id,
             &edit,
         ) {
@@ -2166,6 +2190,7 @@ impl MeshCommandExecutor {
         engine_id: &str,
         deploy_method: &str,
         config_json: &str,
+        requested_by: Option<&str>,
     ) -> CommandResponse {
         let actions = match self.service_action_ctx().await {
             Some(c) => c,
@@ -2242,7 +2267,7 @@ impl MeshCommandExecutor {
             &user_config,
             &actions.db,
             &self.local_node_id,
-            None,
+            requested_by,
             None,
         ) {
             Ok(job) => job,
@@ -2496,6 +2521,7 @@ impl MeshCommandExecutor {
                 &spec.engine_id,
                 "docker",
                 &config_json,
+                spec.requested_by.as_deref(),
             )
             .await;
         if !resp.ok {
@@ -2522,6 +2548,7 @@ impl MeshCommandExecutor {
     async fn handle_service_stop_distributed(
         &self,
         deployment_cluster_id: &str,
+        requested_by: Option<&str>,
     ) -> CommandResponse {
         let actions = match self.service_action_ctx().await {
             Some(c) => c,
@@ -2532,6 +2559,7 @@ impl MeshCommandExecutor {
             ports: actions.port_allocator.clone(),
             mesh: &actions.iroh,
             local_node_id: &self.local_node_id,
+            requested_by,
         };
         let errors =
             crate::services::deploy::cluster_stop::stop_local_member(&deps, deployment_cluster_id)
@@ -2552,6 +2580,7 @@ impl MeshCommandExecutor {
         &self,
         deployment_cluster_id: &str,
         cluster_id: &str,
+        requested_by: Option<&str>,
     ) -> CommandResponse {
         use crate::services::deploy::cluster_stop::{stop_held, ClusterStopDeps, StopHeldError};
         let actions = match self.service_action_ctx().await {
@@ -2563,6 +2592,7 @@ impl MeshCommandExecutor {
             ports: actions.port_allocator.clone(),
             mesh: &actions.iroh,
             local_node_id: &self.local_node_id,
+            requested_by,
         };
         match stop_held(&deps, deployment_cluster_id, cluster_id).await {
             Ok(resp) => CommandResponse::ok(

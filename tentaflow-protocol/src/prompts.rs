@@ -7,14 +7,7 @@
 
 use serde::{Deserialize as SerdeDeserialize, Serialize as SerdeSerialize};
 
-/// Who wrote a version. The account may be gone since: its number stays, a name
-/// taken from anywhere else does not.
-#[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
-pub struct PromptAuthor {
-    pub id: String,
-    /// Absent once the account was removed.
-    pub name: Option<String>,
-}
+use crate::AccountRef;
 
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
 pub struct PromptSummary {
@@ -29,7 +22,7 @@ pub struct PromptSummary {
     pub version_id: String,
     pub updated_at_epoch: u64,
     /// Absent for a version TentaFlow itself ships.
-    pub author: Option<PromptAuthor>,
+    pub author: Option<AccountRef>,
     /// How many places use the prompt.
     pub used_in: u32,
 }
@@ -45,7 +38,7 @@ pub struct PromptVersion {
     /// The number of the version this one brought back.
     pub restored_from: Option<u32>,
     pub created_at_epoch: u64,
-    pub author: Option<PromptAuthor>,
+    pub author: Option<AccountRef>,
     /// The paired server the version was written on, when it was not this one.
     pub server: Option<String>,
 }
@@ -67,7 +60,7 @@ pub enum PromptPlace {
         block: String,
     },
     /// A process of somebody else. Only its owner sees which one, so this says whom to ask.
-    ProcessOf { owner: PromptAuthor },
+    ProcessOf { owner: AccountRef },
     /// Meeting notes are always written with the newest version.
     MeetingNotes,
 }
