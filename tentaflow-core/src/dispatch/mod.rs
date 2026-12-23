@@ -52,6 +52,7 @@ pub mod ml_studio;
 pub mod ml_studio_remote_import;
 pub mod model_conversion;
 pub mod model_metrics;
+pub(crate) mod model_rights;
 pub mod org_structure;
 pub mod organizations;
 pub mod processes;
@@ -252,6 +253,10 @@ const PASSWORD_CHANGE_REQUIRED: &str = "password change required";
 /// person to change their password first.
 pub(crate) fn record_refusal(ctx: &HandlerContext, operation: &str, error: &ProtocolError) {
     if error.code != ProtocolErrorCode::PolicyDenied || error.message == PASSWORD_CHANGE_REQUIRED {
+        return;
+    }
+    // The gate of the model or the flow has written which one it was.
+    if error.reason.as_ref().is_some_and(model_rights::names_what_is_missing) {
         return;
     }
     let (user, reason) = match &ctx.session {

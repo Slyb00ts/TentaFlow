@@ -24,16 +24,21 @@ use crate::flow_engine::node_adapter::{AdapterRegistry, ExecutionContext, UsageS
 /// `ctx.subflow_depth` before invoking the runner.
 pub const MAX_SUBFLOW_DEPTH: u8 = 4;
 
+/// The setting of a `subflow`, `loop` or `map` node that names the flow it runs
+/// as its body.
+pub fn nested_flow_key(node_type: &str) -> Option<&'static str> {
+    match node_type {
+        "subflow" => Some("flow_id"),
+        "loop" | "map" => Some("body_flow_id"),
+        _ => None,
+    }
+}
+
 /// Id of the flow a `subflow`, `loop` or `map` node runs as its body, when the
 /// node names one.
 pub fn nested_flow_id(node: &crate::flow_engine::types::FlowNode) -> Option<&str> {
-    let key = match node.node_type.as_str() {
-        "subflow" => "flow_id",
-        "loop" | "map" => "body_flow_id",
-        _ => return None,
-    };
     node.config
-        .get(key)
+        .get(nested_flow_key(&node.node_type)?)
         .and_then(|v| v.as_str())
         .filter(|id| !id.is_empty())
 }

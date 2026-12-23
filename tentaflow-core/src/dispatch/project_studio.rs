@@ -33,7 +33,7 @@ use tentaflow_protocol::project_studio::{
 };
 use tentaflow_protocol::{MessageBody, ProtocolError, ProtocolErrorCode};
 
-use super::HandlerContext;
+use super::{model_rights, HandlerContext};
 use crate::db::models::ConversationOwner;
 use crate::project_studio::citations::Evidence;
 use crate::project_studio::knowledge::{self, IndexedTextError};
@@ -5318,6 +5318,24 @@ fn settings_save_v1(
     )?;
     require_active(&record)?;
     let pool = open_project_pool(project_id)?;
+
+    // Everybody in the project uses what is chosen here, so whoever chooses it
+    // needs the right to it.
+    if let Some(model) = project_model.map(str::trim) {
+        let set = rag_settings::project_model(&pool).unwrap_or_default();
+        if !model.is_empty() && model != set {
+            model_rights::require_model(ctx, model)?;
+        }
+    }
+    for (kind, requested) in &rag_flows {
+        let Some(flow) = requested.map(str::trim) else {
+            continue;
+        };
+        let kept = flow.is_empty() || flow == rag_settings::flow_id(&pool, *kind);
+        if !kept && flow != kind.factory_flow_id() {
+            model_rights::require_flow(ctx, flow)?;
+        }
+    }
 
     if name.is_some() || description.is_some() || key_prefix.is_some() {
         let new_name = name.map(str::trim).unwrap_or(&record.name);

@@ -7704,6 +7704,12 @@
     "model_info": "Translated via {model} · {tokens} tokens",
     "swap": "Swap languages"
   },
+  "no_right": {
+    "model": "You have no right to the model “{name}”. Choose another one or ask an administrator for access.",
+    "every_model": "The name of the model would only be worked out while the flow runs, so you need the right to every model. Enter a specific model or ask an administrator for access.",
+    "flow": "You have no right to the flow “{name}”. Choose another one or ask an administrator for access.",
+    "every_flow": "The flow to run would only be worked out along the way, so you need the right to every flow. Choose a specific flow or ask an administrator for access."
+  },
   "connection": {
     "title_offline": "This device has no network",
     "title_node": "The node is not answering",

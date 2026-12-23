@@ -7671,6 +7671,12 @@
     "model_info": "Übersetzt mit {model} · {tokens} Tokens",
     "swap": "Sprachen tauschen"
   },
+  "no_right": {
+    "model": "Sie haben kein Recht auf das Modell „{name}“. Wählen Sie ein anderes oder bitten Sie einen Administrator um Zugriff.",
+    "every_model": "Der Name des Modells ergäbe sich erst während der Ausführung, daher brauchen Sie das Recht auf alle Modelle. Geben Sie ein bestimmtes Modell an oder bitten Sie einen Administrator um Zugriff.",
+    "flow": "Sie haben kein Recht auf den Ablauf „{name}“. Wählen Sie einen anderen oder bitten Sie einen Administrator um Zugriff.",
+    "every_flow": "Der Ablauf ergäbe sich erst während der Ausführung, daher brauchen Sie das Recht auf alle Abläufe. Wählen Sie einen bestimmten Ablauf oder bitten Sie einen Administrator um Zugriff."
+  },
   "connection": {
     "title_offline": "Dieses Gerät hat kein Netz",
     "title_node": "Der Knoten antwortet nicht",

@@ -359,6 +359,7 @@ const ANSWERS: &[(&str, &[&str])] = &[
     (
         "it is about the person who asks",
         &[
+            "AgentRunEventsSubscribeRequest.RunEventsSubscribeRequest",
             "AgentRunsListRequest.RunsListRequest",
             "ChatTurnsRequest",
             "DeploymentListRequest.ReqList",
@@ -474,8 +475,9 @@ async fn no_operation_lets_anybody_in_when_the_rights_cannot_be_read() {
                         let_in.insert(name, format!("{chunk:?}").chars().take(160).collect());
                         break;
                     }
+                    // It stays open and waits for something to tell.
                     Err(_) => {
-                        not_answered.insert(name);
+                        let_in.insert(name, "a stream that stays open".to_string());
                         break;
                     }
                 }

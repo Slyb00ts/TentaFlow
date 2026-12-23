@@ -23,7 +23,7 @@ use super::subscription::{
     push_chunk, push_chunk_async, push_end, push_end_async, StreamEndGuard, StreamHandlerMeta,
     Subscription,
 };
-use super::{HandlerContext, SessionAuthKind};
+use super::{model_rights, HandlerContext, SessionAuthKind};
 use crate::compliance::governance::attachments::{Attachments, Refusal};
 use crate::db::models::ConversationOwner;
 use crate::flow_engine::chat_turn::{RunningTurn, TurnRefusal, Wording};
@@ -500,6 +500,20 @@ fn flow_invoke_handler(req: MessageBody, ctx: HandlerContext, sub: Arc<Subscript
             return;
         }
     };
+
+    // Voices the caller names instead of those of the flow.
+    for model in [&invoke.stt_model, &invoke.tts_model].into_iter().flatten() {
+        if let Err(refusal) = model_rights::require_model(&ctx, model) {
+            let end = FlowInvokeEnd {
+                finish_reason: "error".into(),
+                error: Some(refusal.message),
+                text: None,
+                stored: false,
+            };
+            let _ = push_end(&sub, Some(MessageBody::FlowInvokeEndBody(end)));
+            return;
+        }
+    }
 
     // Only a run started by hand in the Flow Builder names the graph its
     // author agreed to; everything else here is the dashboard chat.
@@ -2460,6 +2474,8 @@ fn project_studio_chat_stream_handler(
         meta.session_id = Some(chat.session_id.clone());
         meta.user_id = Some(caller_id.clone());
         meta.user_role = user_role;
+        // The flow and the model stand in the settings of the project.
+        meta.from_settings = true;
         meta.org_id = Some(org_id);
         meta.knowledge = Some(knowledge);
         meta.cancel_token = cancel.clone();
@@ -3538,6 +3554,8 @@ fn project_studio_code_assist_stream_handler(
         .map(Arc::new);
         meta.user_id = Some(caller_id);
         meta.user_role = user_role;
+        // The model is that of the agent the project chose for this work.
+        meta.from_settings = true;
         meta.org_id = Some(org_id);
         meta.cancel_token = cancel.clone();
         meta.record_to_event_log();

@@ -7766,6 +7766,12 @@
     "model_info": "Wykonano przez {model} · {tokens} tokenów",
     "swap": "Zamień języki"
   },
+  "no_right": {
+    "model": "Nie masz prawa do modelu „{name}”. Wybierz inny albo poproś administratora o dostęp.",
+    "every_model": "Nazwa modelu ma się tu wyliczyć dopiero w trakcie pracy, więc potrzebujesz prawa do wszystkich modeli. Wpisz konkretny model albo poproś administratora o dostęp.",
+    "flow": "Nie masz prawa do przepływu „{name}”. Wybierz inny albo poproś administratora o dostęp.",
+    "every_flow": "Przepływ ma się tu wyliczyć dopiero w trakcie pracy, więc potrzebujesz prawa do wszystkich przepływów. Wybierz konkretny przepływ albo poproś administratora o dostęp."
+  },
   "connection": {
     "title_offline": "Brak sieci na tym urządzeniu",
     "title_node": "Node nie odpowiada",

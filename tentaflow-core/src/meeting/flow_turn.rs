@@ -302,6 +302,8 @@ pub async fn run_flow_turn(
     let mut req_meta =
         FlowRequestMeta::new(run, FlowOrigin::Meeting, FlowActor::user(who.owner.clone()));
     req_meta.user_id = Some(who.owner.clone());
+    // The models and the flow were settled when the meeting was started.
+    req_meta.from_settings = true;
     req_meta.session_id = Some(meeting_id.clone());
     req_meta.deadline = Some(Instant::now() + TURN_DEADLINE);
     crate::routing::start_recording(&mut req_meta, Some(&db), Some(&who.org));

@@ -7671,6 +7671,12 @@
     "model_info": "Traduit via {model} · {tokens} tokens",
     "swap": "Inverser les langues"
   },
+  "no_right": {
+    "model": "Vous n’avez pas de droit sur le modèle « {name} ». Choisissez-en un autre ou demandez l’accès à un administrateur.",
+    "every_model": "Le nom du modèle ne serait calculé que pendant l’exécution, il vous faut donc le droit sur tous les modèles. Indiquez un modèle précis ou demandez l’accès à un administrateur.",
+    "flow": "Vous n’avez pas de droit sur le flux « {name} ». Choisissez-en un autre ou demandez l’accès à un administrateur.",
+    "every_flow": "Le flux ne serait calculé que pendant l’exécution, il vous faut donc le droit sur tous les flux. Choisissez un flux précis ou demandez l’accès à un administrateur."
+  },
   "connection": {
     "title_offline": "Cet appareil n'a pas de réseau",
     "title_node": "Le nœud ne répond pas",

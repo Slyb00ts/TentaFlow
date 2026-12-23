@@ -26,6 +26,10 @@ pub struct UserContext {
     /// The organisation the caller acts in, when the entry point knows it. It
     /// is not an access-control input here; it stamps the run's records.
     pub org_id: Option<String>,
+    /// The model or the flow comes from the settings of the feature this person
+    /// uses and not from the person. Whoever set it had the right to it, and
+    /// being let into the feature is enough to use it.
+    pub from_settings: bool,
 }
 
 impl UserContext {
@@ -34,11 +38,18 @@ impl UserContext {
             user_id: user_id.into(),
             role: role.into(),
             org_id: None,
+            from_settings: false,
         }
     }
 
     pub fn with_org(mut self, org_id: impl Into<String>) -> Self {
         self.org_id = Some(org_id.into());
+        self
+    }
+
+    /// For a call whose model the person did not choose ([`Self::from_settings`]).
+    pub fn with_model_from_settings(mut self) -> Self {
+        self.from_settings = true;
         self
     }
 }
@@ -151,6 +162,12 @@ pub fn may_use_model(conn: &Connection, user_id: &str, name: &str) -> anyhow::Re
     }
 }
 
+/// Whether the account is there and switched on: all that is asked of a person
+/// for a model they did not choose.
+pub fn may_act(conn: &Connection, user_id: &str) -> anyhow::Result<bool> {
+    Ok(administers(conn, user_id)?.is_some())
+}
+
 /// Whether a person may run the flow. `asked` is the model whose request the
 /// flow was chosen for, when the person named a model: the flow is then a part
 /// of that model, so the right to the model decides and an entry of the flow
@@ -190,7 +207,14 @@ pub fn admit_model(
     };
     let answer = db
         .ok_or_else(|| anyhow::anyhow!("no database"))
-        .and_then(|db| may_use_model(&*db.read()?, &user.user_id, model));
+        .and_then(|db| {
+            let conn = db.read()?;
+            if user.from_settings {
+                may_act(&conn, &user.user_id)
+            } else {
+                may_use_model(&conn, &user.user_id, model)
+            }
+        });
     match answer {
         Ok(true) => Ok(()),
         Ok(false) => {
@@ -398,6 +422,22 @@ mod tests {
             assert_eq!(may_use_flow(&conn, person, &flow, None).unwrap(), runs);
             assert_eq!(may_use_model(&conn, person, "opis").unwrap(), runs);
         }
+    }
+
+    /// A model somebody else set for a feature is no question of the person's
+    /// rights, but the account has to be there and switched on.
+    #[test]
+    fn a_model_from_the_settings_needs_only_an_account() {
+        let (db, ada) = database();
+        let user = UserContext::new(&ada, "user");
+        assert!(admit_model(Some(&db), Some(&user), "bielik").is_err());
+        let user = user.with_model_from_settings();
+        assert!(admit_model(Some(&db), Some(&user), "bielik").is_ok());
+        db.write()
+            .unwrap()
+            .execute("UPDATE user_accounts SET is_active = 0", [])
+            .unwrap();
+        assert!(admit_model(Some(&db), Some(&user), "bielik").is_err());
     }
 
     /// A refusal is written down; a database that does not answer lets nobody

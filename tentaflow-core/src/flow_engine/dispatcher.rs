@@ -649,6 +649,8 @@ pub struct FlowRequestMeta {
     pub session_id: Option<String>,
     pub user_id: Option<String>,
     pub user_role: Option<String>,
+    /// See `UserContext::from_settings`.
+    pub from_settings: bool,
     /// RAG E1.0 - tożsamość addona-callera (== instance_id) przeprowadzona z
     /// `CallerContext.addon_id` przez executor. `Some` tylko dla flow wyzwolonego
     /// przez addon JAKO MODEL; `None` dla /v1 user / kamera / agent. `make_context`
@@ -751,6 +753,7 @@ impl FlowRequestMeta {
             session_id: None,
             user_id: None,
             user_role: None,
+            from_settings: false,
             addon_id: None,
             knowledge: None,
             org_id: None,
@@ -771,6 +774,14 @@ impl FlowRequestMeta {
             progress_scope_override: None,
             run_recorded: None,
         }
+    }
+
+    /// The person the run is made for.
+    pub fn act_for(&mut self, user: crate::auth::acl::UserContext) {
+        self.user_id = Some(user.user_id);
+        self.user_role = Some(user.role);
+        self.org_id = user.org_id;
+        self.from_settings = user.from_settings;
     }
 
     /// Effective broadcast scope for progress events - the server-minted scope
@@ -1487,11 +1498,7 @@ impl FlowDispatcher {
             super::dispatchers_impl::gateway_node_id(&self.local_node_id),
             crate::compliance::ai_gateway::token_quota_enabled(),
         );
-        let user = crate::auth::acl::UserContext {
-            user_id: user_id.to_owned(),
-            role: String::new(),
-            org_id: None,
-        };
+        let user = crate::auth::acl::UserContext::new(user_id, "");
         let context = crate::compliance::ai_gateway::AiGatewayContext {
             org_id: Some(org_id.to_owned()),
             ..Default::default()
@@ -2618,7 +2625,9 @@ impl FlowDispatcher {
 
     /// The gate of every flow run. `asked` is the model whose request the flow
     /// was resolved for. A run without a person is the node's own, or that of
-    /// an API key, whose rights the /v1 gate has checked.
+    /// an API key, whose rights the /v1 gate has checked. A flow that a block of
+    /// a running flow leads to was chosen by the author of that flow, who needed
+    /// the right to it (`dispatch::model_rights::require_named_in_flow`).
     fn admit_flow(
         &self,
         flow_id: &str,
@@ -2632,7 +2641,13 @@ impl FlowDispatcher {
             .db
             .read()
             .map_err(anyhow::Error::from)
-            .and_then(|conn| acl::may_use_flow(&conn, user, flow_id, asked));
+            .and_then(|conn| {
+                if meta.from_settings || meta.nested_in_run {
+                    acl::may_act(&conn, user)
+                } else {
+                    acl::may_use_flow(&conn, user, flow_id, asked)
+                }
+            });
         match answer {
             Ok(true) => Ok(()),
             Ok(false) => {
@@ -2659,8 +2674,9 @@ impl FlowDispatcher {
         model: &str,
         meta: &FlowRequestMeta,
     ) -> std::result::Result<(), DispatchError> {
-        let user = meta.user_id.as_deref().map(|id| {
-            acl::UserContext::new(id, meta.user_role.as_deref().unwrap_or("user"))
+        let user = meta.user_id.as_deref().map(|id| acl::UserContext {
+            from_settings: meta.from_settings || meta.nested_in_run,
+            ..acl::UserContext::new(id, meta.user_role.as_deref().unwrap_or("user"))
         });
         acl::admit_model(Some(&self.db), user.as_ref(), model).map_err(|error| match error {
             CoreError::NoRight { model_name } => DispatchError::Denied {

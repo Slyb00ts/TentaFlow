@@ -17,10 +17,10 @@ use tentaflow_protocol::{
     ProtocolErrorCode, ResultRowWire, RunSummaryWire, TargetInputWire, TargetWire,
 };
 
-use super::HandlerContext;
+use super::{model_rights, HandlerContext};
 use crate::benchmark::db as store;
 use crate::benchmark::types::{
-    BenchEvent, BenchmarkConfig, BenchmarkListItem, BenchmarkRecord, BenchmarkResultRecord,
+    ApiType, BenchEvent, BenchmarkConfig, BenchmarkListItem, BenchmarkRecord, BenchmarkResultRecord,
     BenchmarkRunRecord, BenchmarkTargetRecord, BenchmarkTargetUpsert,
 };
 use crate::db::DbPool;
@@ -373,6 +373,13 @@ fn start_run_v1(ctx: &HandlerContext, benchmark_id: &str) -> Result<MessageBody,
         .ok_or_else(|| ProtocolError::not_found("benchmark not found"))?;
     if targets.is_empty() {
         return Err(ProtocolError::bad_request("benchmark has no targets"));
+    }
+    // Any other target is an address with a key of its own.
+    let ours = targets
+        .iter()
+        .filter(|target| target.kind == "service" || target.api_type == ApiType::Local.as_str());
+    for target in ours {
+        model_rights::require_model(ctx, &target.model)?;
     }
 
     let engine_meta = serde_json::json!({

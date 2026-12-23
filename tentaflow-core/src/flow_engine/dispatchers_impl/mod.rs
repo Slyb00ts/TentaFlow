@@ -37,11 +37,7 @@ pub(crate) fn build_user_context(
     user_id: Option<String>,
     user_role: Option<&str>,
 ) -> Option<crate::auth::acl::UserContext> {
-    user_id.map(|uid| crate::auth::acl::UserContext {
-        user_id: uid,
-        role: user_role.unwrap_or("user").to_string(),
-        org_id: None,
-    })
+    user_id.map(|uid| crate::auth::acl::UserContext::new(uid, user_role.unwrap_or("user")))
 }
 
 /// Node id the AI gateway stamps on events and uses to find token leases. It is

@@ -2744,6 +2744,11 @@ pub async fn ml_studio_distill_generate(
     if payload.teacher_model.trim().is_empty() {
         return Err(ProtocolError::bad_request("teacher_model jest wymagany"));
     }
+    let named = [&payload.question_model, &payload.rejected_model];
+    let named = named.into_iter().flatten().filter(|model| !model.trim().is_empty());
+    for model in std::iter::once(&payload.teacher_model).chain(named) {
+        super::model_rights::require_model(ctx, model.trim())?;
+    }
 
     require_project_org(org, &payload.project_id)?;
     if payload.question_source == "import" {

@@ -14,7 +14,7 @@ use tentaflow_protocol::{
     PromptSummary, ProtocolError, ProtocolErrorCode, RegistrySummary, SessionAuth, SettingEntry,
 };
 
-use super::HandlerContext;
+use super::{model_rights, HandlerContext};
 use crate::api::dashboard::auth;
 use crate::db::{self, repository};
 use crate::project_studio::citations::{DocumentAccess, Withheld};
@@ -2718,6 +2718,7 @@ pub fn flow_create(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBod
     }
 
     validate_flow_json_str(ctx, &payload.graph_json)?;
+    model_rights::require_named_in_flow(ctx, None, &payload.graph_json)?;
     let bindings = validate_bus_service_accounts(ctx, &payload.graph_json, None)?;
 
     // Validate the catalog publish name against active aliases and other
@@ -2911,6 +2912,7 @@ pub fn flow_update(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBod
         .clone()
         .unwrap_or_else(|| existing.flow_json.clone());
     validate_flow_json_str(ctx, &new_flow_json)?;
+    model_rights::require_named_in_flow(ctx, Some(&existing.flow_json), &new_flow_json)?;
     crate::agents::flow_tools::ensure_name_free(&ctx.state.db, flow_id, &new_flow_json)
         .map_err(|e| ProtocolError::bad_request(e.to_string()))?;
     let new_status = payload
@@ -3252,6 +3254,7 @@ pub fn flow_version_restore(
 
     let flow_json = version.flow_json.as_deref().unwrap_or("");
     validate_flow_json_str(ctx, flow_json)?;
+    model_rights::require_named_in_flow(ctx, Some(&existing.flow_json), flow_json)?;
     let bindings = if version.status.as_deref() == Some("active") {
         validate_bus_service_accounts(ctx, flow_json, active_flow_json(&existing))?
     } else {
@@ -4799,8 +4802,7 @@ pub async fn rerank(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBo
         ));
     }
 
-    // ACL po modelu egzekwowany przez resolver (`resolve_proxy_target`) tak samo
-    // jak na ścieżce REST; tożsamość bierzemy z zalogowanej sesji.
+    model_rights::require_model(ctx, &payload.model)?;
     let SessionAuth::UserSession { user_id, role } = &ctx.session else {
         return Err(ProtocolError::bad_request("expected user session"));
     };
