@@ -211,3 +211,16 @@ test('the settings of a flow name its schedules to an administrator only', async
   assert.deepEqual([...part.querySelectorAll('tf-button')].map((button) => norm(button.textContent)),
     ['Raport o siódmej: 31. dnia miesiąca (w krótszym ostatniego) o 07:00', 'Ustaw harmonogram']);
 });
+
+test('who only reads sees the schedule and nothing that would change it', async () => {
+  document.body.setAttribute('data-read-only', '');
+  try {
+    const page = await show({ job: 'j-1' }, { jobs: [{ ...job, payload_json: '' }] });
+    assert.ok(page.field('name').hasAttribute('disabled') && page.field('kind').hasAttribute('disabled'));
+    assert.equal(page.field('data'), null);
+    const buttons = [...document.querySelectorAll('tf-button')].filter((button) => !button.hasAttribute('data-write'));
+    assert.deepEqual(buttons.map((button) => button.dataset.act), ['back']);
+  } finally {
+    document.body.removeAttribute('data-read-only');
+  }
+});

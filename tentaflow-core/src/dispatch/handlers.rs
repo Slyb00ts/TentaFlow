@@ -8615,12 +8615,13 @@ fn schedule_refusal(error: crate::scheduler::ScheduleError) -> ProtocolError {
 }
 
 #[handler(variant = "SchedulerJobsListRequest", since = (1, 0))]
-#[policy(Admin)]
+#[policy(UserSession)]
 #[observed]
 pub fn scheduler_jobs_list(
     req: &MessageBody,
     ctx: &HandlerContext,
 ) -> Result<MessageBody, ProtocolError> {
+    read_rights::require(ctx, right::SYSTEM_READ)?;
     match req {
         MessageBody::SchedulerBody(tentaflow_protocol::SchedulerPayload::JobsListRequest(_)) => {}
         _ => {
@@ -8630,7 +8631,13 @@ pub fn scheduler_jobs_list(
         }
     }
     let node_name = |node_id: &str| super::app_route::node_display_name(ctx, node_id);
-    let jobs = scheduler(ctx).list(node_name).map_err(db_err)?;
+    let mut jobs = scheduler(ctx).list(node_name).map_err(db_err)?;
+    if !session_is_admin(ctx) {
+        // What a run works on may be anybody's data. Who only reads the settings
+        // sees when it starts and how it ended.
+        jobs.iter_mut()
+            .for_each(|view| view.job.payload_json.clear());
+    }
     let jobs_json = serde_json::to_string(&jobs)
         .map_err(|e| ProtocolError::internal(format!("scheduler jobs encode failed: {}", e)))?;
     Ok(MessageBody::SchedulerBody(
@@ -8641,12 +8648,13 @@ pub fn scheduler_jobs_list(
 }
 
 #[handler(variant = "SchedulerActionsListRequest", since = (1, 0))]
-#[policy(Admin)]
+#[policy(UserSession)]
 #[observed]
 pub fn scheduler_actions_list(
     req: &MessageBody,
     ctx: &HandlerContext,
 ) -> Result<MessageBody, ProtocolError> {
+    read_rights::require(ctx, right::SYSTEM_READ)?;
     match req {
         MessageBody::SchedulerBody(tentaflow_protocol::SchedulerPayload::ActionsListRequest(_)) => {
         }
@@ -8667,12 +8675,13 @@ pub fn scheduler_actions_list(
 }
 
 #[handler(variant = "SchedulerRunsListRequest", since = (1, 0))]
-#[policy(Admin)]
+#[policy(UserSession)]
 #[observed]
 pub fn scheduler_runs_list(
     req: &MessageBody,
     ctx: &HandlerContext,
 ) -> Result<MessageBody, ProtocolError> {
+    read_rights::require(ctx, right::SYSTEM_READ)?;
     let payload = match req {
         MessageBody::SchedulerBody(tentaflow_protocol::SchedulerPayload::RunsListRequest(p)) => p,
         _ => {
@@ -8791,12 +8800,13 @@ pub fn scheduler_job_run_now(
 }
 
 #[handler(variant = "SchedulerPreviewRequest", since = (1, 0))]
-#[policy(Admin)]
+#[policy(UserSession)]
 #[observed]
 pub fn scheduler_preview(
     req: &MessageBody,
-    _ctx: &HandlerContext,
+    ctx: &HandlerContext,
 ) -> Result<MessageBody, ProtocolError> {
+    read_rights::require(ctx, right::SYSTEM_READ)?;
     let MessageBody::SchedulerBody(tentaflow_protocol::SchedulerPayload::PreviewRequest(rule)) =
         req
     else {

@@ -6,8 +6,10 @@
 use std::sync::Arc;
 
 use tentaflow_protocol::{
-    AddonUiPayload, AuditLogFilters, AuditLogListRequest, IamPayload as P, MessageBody,
-    ProtocolErrorCode, SessionAuth, SubjectRights, UserInfo,
+    AddonUiPayload, AuditLogFilters, AuditLogListRequest, ExternalServiceForm,
+    ExternalServiceLogin, ExternalServicePayload as S, ExternalServiceSecret, IamPayload as P,
+    MessageBody, ProtocolErrorCode, SchedulerJobUpsertRequest, SchedulerJobsListRequest,
+    SchedulerPayload as C, SessionAuth, SubjectRights, UserInfo,
 };
 
 use super::app_gate::test_support::{
@@ -339,6 +341,92 @@ async fn an_auditor_reads_and_changes_nothing() {
     // A person without the role reads nobody's rights.
     let refused = node.iam(&anna, of_anna("user")).await.unwrap_err();
     assert_eq!(refused.0, ProtocolErrorCode::PolicyDenied);
+}
+
+/// An auditor sees which services flows call and what starts by itself, without
+/// the data a run starts with, and changes neither.
+#[tokio::test]
+async fn an_auditor_sees_services_and_schedules() {
+    let node = Node::new();
+    let services = crate::external_services::ExternalServices::new(
+        node.state.db.clone(),
+        Arc::new(crate::crypto::SettingsCipher::new(&[7u8; 32])),
+        "test-node".into(),
+    );
+    let flows = node.state.router.flow_dispatcher().unwrap();
+    flows.set_external_services(Arc::new(services));
+    let auditor = node.person("auditor", "auditor").await;
+    let anna = node.person("anna", "").await;
+
+    let service = |request| MessageBody::ExternalServiceBody(request);
+    let save = || {
+        service(S::SaveRequest {
+            service_id: None,
+            expected_updated_at_ms: 0,
+            form: ExternalServiceForm {
+                name: "Rejestr".into(),
+                base_url: "https://rejestr.example".into(),
+                login: ExternalServiceLogin::Bearer,
+                ..Default::default()
+            },
+            secret: Some(ExternalServiceSecret("klucz-4412".into())),
+        })
+    };
+    let saved = node.ask(&node.admin, save()).await;
+    let MessageBody::ExternalServiceBody(S::SaveResponse { service: held }) = saved else {
+        panic!("{saved:?}");
+    };
+    let service_id = held.service_id;
+    let get = || {
+        let service_id = service_id.clone();
+        service(S::GetRequest { service_id })
+    };
+    let answer = node.ask(&auditor, service(S::ListRequest {})).await;
+    assert!(
+        matches!(&answer, MessageBody::ExternalServiceBody(S::ListResponse { services }) if services.len() == 1),
+        "{answer:?}"
+    );
+    let answer = format!("{:?}", node.ask(&auditor, get()).await);
+    assert!(answer.contains("rejestr.example") && !answer.contains("klucz-4412"));
+
+    let flow = node.flow("Raport", None);
+    let schedule = |request| MessageBody::SchedulerBody(request);
+    let job = serde_json::json!({
+        "name": "Co noc", "enabled": true, "target_type": "flow", "target_addon_id": "",
+        "target_action_id": flow, "payload_json": "\"Jan Kowalski\"",
+        "schedule_kind": "interval", "schedule_expr": "1h", "timezone": "UTC",
+    });
+    let upsert = || {
+        let job_json = job.to_string();
+        schedule(C::JobUpsertRequest(SchedulerJobUpsertRequest { job_json }))
+    };
+    let answer = node.ask(&node.admin, upsert()).await;
+    assert!(
+        matches!(answer, MessageBody::SchedulerBody(_)),
+        "{answer:?}"
+    );
+    let list = || schedule(C::JobsListRequest(SchedulerJobsListRequest));
+    let answer = format!("{:?}", node.ask(&node.admin, list()).await);
+    assert!(answer.contains("Co noc") && answer.contains("Jan Kowalski"));
+    let answer = format!("{:?}", node.ask(&auditor, list()).await);
+    assert!(answer.contains("Co noc") && !answer.contains("Jan Kowalski"));
+
+    let delete = service(S::DeleteRequest {
+        service_id: service_id.clone(),
+    });
+    for (who, request) in [
+        (&auditor, save()),
+        (&auditor, delete),
+        (&auditor, upsert()),
+        (&anna, get()),
+        (&anna, list()),
+    ] {
+        let answer = node.ask(who, request).await;
+        assert!(
+            matches!(&answer, MessageBody::Error(e) if e.code == ProtocolErrorCode::PolicyDenied),
+            "{answer:?}"
+        );
+    }
 }
 
 /// A connection opened by an administrator goes by the role the account has

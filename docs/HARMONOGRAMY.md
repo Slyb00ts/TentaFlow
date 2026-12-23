@@ -1,7 +1,9 @@
 # Harmonogramy
 
-Ekran „Scheduler” (tylko administrator) uruchamia przepływy i akcje dodatków o ustalonym
-czasie. Harmonogram przepływu można też założyć z „Ustawień” w edytorze przepływu.
+Ekran „Scheduler” uruchamia przepływy i akcje dodatków o ustalonym czasie. Harmonogram
+przepływu można też założyć z „Ustawień” w edytorze przepływu. Harmonogramy zakłada i zmienia
+administrator. Audytor je widzi razem z historią uruchomień, ale bez danych, które dostaje
+przepływ, i niczego nie zmienia.
 
 ## Kiedy
 
