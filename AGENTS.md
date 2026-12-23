@@ -380,8 +380,8 @@ Usunięte moduły (były częścią starego "jarvis" pipeline'u):
   user-defined albo brak.
 - `intent_analyzer/` - LLM-based klasyfikacja intencji + speaker enrollment trigger.
   Obecnie: flow user-defined albo enrollment manualny przez dashboard.
-- 19 hardcoded prompt stałych w `prompt_registry/mod.rs` + 3 pliki `.txt` → prompty
-  dodawane przez dashboard (CRUD) i/lub seed pod konkretne use-case (obecnie jeden:
+- 19 hardcoded prompt stałych + 3 pliki `.txt` → biblioteka promptów z historią wersji
+  (`prompts/`, ekran „Prompty”) i/lub seed pod konkretne use-case (obecnie jeden:
   `transcription_summarization` w 5 językach).
 
 ### Zarejestrowane node types i porty

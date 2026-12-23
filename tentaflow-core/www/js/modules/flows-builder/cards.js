@@ -11,6 +11,7 @@ import { ModelModalities } from '/js/modules/flows-builder/model-modalities.js';
 import { busConsumerText } from '/js/modules/flows-builder/bus-consumer.js';
 import { conditionOperatorKnown, conditionRequired, conditionUnused } from './condition.js';
 import { protectionMissing, protectionPort, protectionSources, protectionSummary } from './data-protection.js';
+import { pinSettings } from './prompt-pin.js';
 import { configValueText, referenceCaption, referenceName, referenceSource } from './references.js';
 import { processBlockLabel, processBoundaryKind, processServiceKind } from './bpmn.js';
 import { ruleText } from './task-work.js';
@@ -152,7 +153,7 @@ const flagHtml = ({ text, cls = '', attrs = '' }) => `<span class="fb-flag ${cls
 const IDENTITY_KEYS = ['tool', 'query_var', 'expression', 'field'];
 // Settings a saved flow carries for a block that does not read them: whether an answer is streamed follows
 // from the port it is wired by.
-const UNREAD_SETTINGS = { llm: ['stream'], output: ['format'] };
+const UNREAD_SETTINGS = { llm: ['stream', 'prompt_id'], output: ['format'] };
 // Settings of a loop are kept on the block that opens it, whatever that block is, so its own schema does not name them.
 const LOOP_SETTINGS = {
   loop_max_iterations: { type: 'integer', title_key: 'flows_config.harness.loop_max_iterations' },
@@ -168,7 +169,7 @@ function blockSettings(node, template) {
   if (node.type === 'data_protection') return protectionSummary(config).map(([caption, text], index) => ({ source: index === 1, caption, text }));
   const mapped = config.input_mapping ?? {};
   const schema = templateSchema(template);
-  const props = { ...LOOP_SETTINGS, ...schema.properties };
+  const props = { ...LOOP_SETTINGS, ...pinSettings(config, schema.properties ?? {}), ...schema.properties };
   // A rule computed at run time is not known here, so all of it is shown.
   const unread = node.type === 'condition' && schema.properties?.operator && !Object.keys(mapped).length
     ? conditionUnused(config, schema) : UNREAD_SETTINGS[node.type] ?? [];

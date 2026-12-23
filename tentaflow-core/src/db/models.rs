@@ -36,31 +36,6 @@ pub struct DbSetting {
     pub updated_at: String,
 }
 
-/// Prompt systemowy lub szablon
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct DbPrompt {
-    pub id: i64,
-    pub prompt_id: String,
-    pub name: String,
-    pub description: Option<String>,
-    pub content: String,
-    pub prompt_type: String,
-    pub default_model: Option<String>,
-    pub variables: Option<String>,
-    pub cache_priority: i64,
-    pub is_active: bool,
-    pub version: i64,
-    /// Kod jezyka ISO 639-1 (pl, en, de, es, fr). Ten sam `prompt_id` moze
-    /// wystapic w wielu jezykach - runtime lookup wybiera wariant po lokalu.
-    pub language: String,
-    /// 1 = prompt seedowany (is_system), moze byc nadpisywany przy kolejnych
-    /// uruchomieniach. 0 = prompt edytowany/utworzony przez uzytkownika,
-    /// nie ruszamy go przy seed.
-    pub is_system: bool,
-    pub created_at: String,
-    pub updated_at: String,
-}
-
 /// Alias modelu (mapowanie nazwy na docelowy model)
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DbModelAlias {
@@ -384,35 +359,6 @@ pub struct NewFlowExecution<'a> {
     pub actor_id: Option<&'a str>,
     pub actor_user_id: Option<&'a str>,
     pub correlation_id: Option<&'a str>,
-}
-
-/// Parametry tworzenia nowego promptu
-#[derive(Debug, Clone)]
-pub struct NewPrompt<'a> {
-    pub prompt_id: &'a str,
-    pub name: &'a str,
-    pub description: Option<&'a str>,
-    pub content: &'a str,
-    pub prompt_type: &'a str,
-    pub default_model: Option<&'a str>,
-    pub variables: Option<&'a str>,
-    pub cache_priority: i64,
-    pub language: &'a str,
-}
-
-/// Parametry aktualizacji promptu
-#[derive(Debug, Clone)]
-pub struct UpdatePrompt<'a> {
-    pub id: i64,
-    pub name: &'a str,
-    pub description: Option<&'a str>,
-    pub content: &'a str,
-    pub prompt_type: &'a str,
-    pub default_model: Option<&'a str>,
-    pub variables: Option<&'a str>,
-    pub cache_priority: i64,
-    pub is_active: bool,
-    pub language: &'a str,
 }
 
 /// Parametry tworzenia/aktualizacji flow

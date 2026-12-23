@@ -15,6 +15,7 @@
 //
 // ============================================================================
 
+pub mod account_ref;
 pub mod benchmark;
 pub mod bus;
 pub mod camera;
@@ -31,6 +32,7 @@ pub mod mesh;
 pub mod message_body;
 pub mod model_conversion;
 pub mod model_metrics;
+pub mod model_register;
 pub mod org_history;
 pub mod org_structure;
 pub mod org_structure_cover;
@@ -49,6 +51,7 @@ pub mod stream;
 pub mod tentanas;
 pub mod tentavm;
 pub mod documents;
+pub mod prompts;
 pub mod text_rules;
 pub mod tentaquant;
 pub mod token_usage;
@@ -59,6 +62,7 @@ pub mod vision;
 #[cfg(test)]
 mod wire_pin;
 
+pub use account_ref::AccountRef;
 pub use benchmark::{
     BenchmarkPayload, BenchmarkSummaryWire, BenchmarkWire, ResultRowWire, RunSummaryWire,
     TargetInputWire, TargetWire,
@@ -726,8 +730,6 @@ pub use message_body::{
     SubjectRight,
     SubjectRights,
     SubjectThing,
-    PromptDetail,
-    PromptSummary,
     ProtocolError,
     ProtocolErrorCode,
     RegistrySummary,
@@ -909,6 +911,9 @@ pub use documents::{
     BrandColors, BrandFont, BrandKit, BrandLogo, DocumentPurpose, DocumentTemplate,
     DocumentsPayload, FieldIssue, GeneratedDocument, GroupRef, LayoutBox, PptxLayout,
     TemplateCheck, TemplateReport, UploadKind,
+};
+pub use prompts::{
+    PromptPlace, PromptSummary, PromptUse, PromptVersion, PromptsPayload,
 };
 pub use text_rules::{
     PiiMaskRule, RewriteSegment, RuleDraft, RuleSet, RulesPayload, SttCorrection, TtsReadingRule,

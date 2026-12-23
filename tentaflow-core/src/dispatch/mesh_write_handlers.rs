@@ -1425,6 +1425,7 @@ fn build_member_spec(
         gid_index: member.rdma_gid_index.max(0) as u32,
         speculative_num_tokens,
         generation_config_json,
+        requested_by: None,
         config_json: serde_json::to_string(&cfg).unwrap_or_else(|_| "{}".to_string()),
     }
 }
@@ -1656,30 +1657,29 @@ pub async fn cluster_deploy(
         } else {
             idx as u32
         };
-        specs.push((
-            idx,
-            build_member_spec(
-                &deployment_cluster_id,
-                cluster_id,
-                engine_id,
-                role,
-                mp_rank,
-                m,
-                &model,
-                &served,
-                tp_size,
-                gpus_per_node,
-                serve_port,
-                dist_port,
-                gpu_mem,
-                max_len,
-                &ray_head_ip,
-                ray_port,
-                speculative_num_tokens,
-                generation_config_json.clone(),
-                &user_cfg,
-            ),
-        ));
+        let mut spec = build_member_spec(
+            &deployment_cluster_id,
+            cluster_id,
+            engine_id,
+            role,
+            mp_rank,
+            m,
+            &model,
+            &served,
+            tp_size,
+            gpus_per_node,
+            serve_port,
+            dist_port,
+            gpu_mem,
+            max_len,
+            &ray_head_ip,
+            ray_port,
+            speculative_num_tokens,
+            generation_config_json.clone(),
+            &user_cfg,
+        );
+        spec.requested_by = super::handlers::by(ctx).actor_id;
+        specs.push((idx, spec));
         persisted_members.push(crate::db::models::DbClusterDeploymentMember {
             deployment_cluster_id: deployment_cluster_id.clone(),
             node_id: m.node_id.clone(),
@@ -2865,11 +2865,13 @@ async fn teardown_distributed_members(
     let Some(ports) = ctx.state.port_allocator.clone() else {
         return vec!["port allocator niedostępny".to_string()];
     };
+    let requested_by = super::handlers::by(ctx).actor_id;
     let deps = crate::services::deploy::cluster_stop::ClusterStopDeps {
         db: &ctx.state.db,
         ports,
         mesh: qm,
         local_node_id: local_id,
+        requested_by: requested_by.as_deref(),
     };
     let members: Vec<(String, String)> = members
         .iter()
@@ -2909,11 +2911,13 @@ pub async fn cluster_deploy_stop(
     let ports = ctx.state.port_allocator.clone().ok_or_else(|| {
         ProtocolError::new(ProtocolErrorCode::Internal, "port allocator niedostępny")
     })?;
+    let requested_by = super::handlers::by(ctx).actor_id;
     let deps = ClusterStopDeps {
         db: &ctx.state.db,
         ports,
         mesh: &qm,
         local_node_id: &local_id,
+        requested_by: requested_by.as_deref(),
     };
 
     // Empty `cluster_id` = issued from a service row (the GUI knows only the
@@ -2965,6 +2969,7 @@ async fn stop_through_mesh(
         let cmd = MeshCommandType::ClusterDeploymentStop {
             deployment_cluster_id: deployment_cluster_id.to_string(),
             cluster_id: cluster_id.to_string(),
+            requested_by: deps.requested_by.map(str::to_string),
         };
         let reason = match deps
             .mesh

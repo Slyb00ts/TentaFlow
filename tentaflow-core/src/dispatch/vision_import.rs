@@ -14,6 +14,7 @@ use tentaflow_protocol::{
 };
 
 use super::HandlerContext;
+use crate::model_history::{places, By};
 use crate::services::rbac::OrgContext;
 
 fn require_org(ctx: &HandlerContext) -> Result<&OrgContext, ProtocolError> {
@@ -214,7 +215,10 @@ pub async fn vision_import_model(
         return respond(false, None, Some(e.to_string()));
     }
 
-    if alias.is_some() {
+    let by = By::person(&ctx.state.local_node_id, Some(&org.user_id));
+    places::vision_changed(&ctx.state.db, &row.model_name, &by);
+    if let Some(alias) = alias {
+        places::alias_changed(&ctx.state.db, alias, &by);
         crate::services::models::refresh_router_aliases(&ctx.state.router);
     }
     crate::services::onnx_cv_service::reconcile_and_announce(&ctx.state);

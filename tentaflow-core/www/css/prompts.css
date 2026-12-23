@@ -1,0 +1,55 @@
+/* =============================================================================
+ * File: css/prompts.css
+ * Description: Layout of the Prompty screen: the page of a prompt (text beside
+ * the places that use it), its history (versions beside the comparison) and the
+ * try-out (two sides). Looks come from the components and the tokens.
+ * ========================================================================== */
+
+.prm-toolbar { margin-bottom: 14px; }
+.prm-toolbar tf-searchbox { flex: 1 1 200px; max-width: 320px; }
+.prm-tabs, .prm-in-use { display: block; margin-bottom: 16px; }
+.prm-card { display: flex; flex-direction: column; gap: 14px; min-width: 0; margin: 0; }
+#prm-outdated:empty { display: none; }
+.prm-alert-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.prm-heading { margin: 0; font-size: 14px; font-weight: 600; }
+.prm-hint { margin: 0; font-size: 12px; line-height: 1.5; color: var(--text-2); }
+.prm-busy { display: flex; align-items: center; justify-content: center; gap: 10px; padding: 24px; font-size: 13px; color: var(--text-2); }
+
+.prm-edit { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 16px; align-items: start; }
+.prm-edit--new { grid-template-columns: minmax(0, 1fr); max-width: 900px; }
+.prm-fields { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 6px; font-size: 13px; }
+.prm-save { display: flex; justify-content: flex-end; }
+
+.prm-places, .prm-versions { list-style: none; margin: 0; padding: 0; }
+.prm-places { display: flex; flex-direction: column; gap: 10px; }
+.prm-places li { display: flex; flex-direction: column; gap: 2px; font-size: 13px; overflow-wrap: anywhere; }
+.prm-places a { color: var(--accent-2); }
+.prm-places span { font-size: 12px; color: var(--text-2); }
+
+.prm-history { display: grid; grid-template-columns: 320px minmax(0, 1fr); gap: 16px; align-items: start; }
+.prm-version { padding: 12px 0; border-top: 1px solid var(--border); }
+.prm-version:first-child { padding-top: 0; border-top: 0; }
+.prm-version:last-child { padding-bottom: 0; }
+.prm-version-head { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.prm-version.is-on .prm-version-head { color: var(--accent-2); }
+.prm-version-what { margin-top: 4px; font-size: 13px; overflow-wrap: anywhere; }
+.prm-version-who { margin-top: 2px; font-size: 12px; color: var(--text-2); }
+.prm-version-actions { display: flex; flex-wrap: wrap; gap: 4px; margin: 6px 0 0 -8px; }
+.prm-pair, .prm-sides { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.prm-head-change { margin: 0 0 10px; font-size: 13px; overflow-wrap: anywhere; }
+
+.prm-values { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+.prm-values:empty { display: none; }
+.prm-run { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.prm-run tf-button { flex: none; }
+.prm-sides { margin-top: 16px; align-items: start; }
+.prm-answer { user-select: text; cursor: text; overflow-wrap: anywhere; }
+.prm-result-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 10px; }
+
+@media (max-width: 1024px) {
+  .prm-edit, .prm-history { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 768px) {
+  .prm-pair, .prm-sides { grid-template-columns: minmax(0, 1fr); }
+  .prm-run { flex-direction: column; align-items: stretch; }
+}

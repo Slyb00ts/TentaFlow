@@ -216,7 +216,7 @@ fn topic_item(pool: &DbPool, topic: &TopicConfig) -> Result<Item> {
 fn bridge_items(pool: &DbPool, bus: &str, org_id: &str, items: &mut Vec<Item>) -> Result<()> {
     for row in bridges::list(pool, bus, org_id)? {
         let config = crate::bus::bridge::model::BridgeConfig::from_row(&row)?;
-        let secrets = bridges::secret_meta(pool, bus, org_id, &row.bridge_id)?;
+        let secrets = bridges::secret_meta(pool, &row)?;
         let mut data = serde_json::to_value(&config)?;
         if let Some(fields) = data.as_object_mut() {
             fields.remove("name");

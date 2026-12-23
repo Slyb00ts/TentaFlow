@@ -51,3 +51,9 @@ test('an execution of a question is named where it is sent, spoken and asked abo
   assert.equal(asked._variant, 'ChatTurnsRequestBody');
   assert.deepEqual([asked.sessionId, asked.turnIds, asked.stop, asked.texts], ['c1', ['t1', 't2'], true, true]);
 });
+
+test('an instruction goes before the question it is for', { skip }, () => {
+  const { messages } = sent({ modelId: 'm', userMessage: 'Ile to trwa?', systemPrompt: 'Odpowiadaj krótko.' });
+  assert.deepEqual(messages.map(({ role, content }) => [role, content]), [['system', 'Odpowiadaj krótko.'], ['user', 'Ile to trwa?']]);
+  assert.equal(sent({ modelId: 'm', userMessage: 'Ile to trwa?' }).messages.length, 1);
+});

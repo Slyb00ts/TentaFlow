@@ -181,9 +181,8 @@ impl Known {
         for flow in repository::list_flows(pool, 0, i64::MAX)? {
             known.add(FLOWS, flow.id, flow.name);
         }
-        for prompt in repository::list_prompts(pool, 0, i64::MAX)? {
-            known.add(PROMPTS, prompt.id.to_string(), prompt.name.clone());
-            known.add(PROMPTS, prompt.prompt_id, prompt.name);
+        for prompt in crate::prompts::store::list(pool)? {
+            known.add(PROMPTS, prompt.id, prompt.name);
         }
         for key in repository::list_api_keys(pool)? {
             known.add(ACCOUNTS, key.uid, key.name);

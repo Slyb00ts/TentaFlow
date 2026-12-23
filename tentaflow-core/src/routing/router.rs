@@ -218,7 +218,7 @@ impl Router {
         info!("Router: Inicjalizacja (non-blocking)...");
 
         // === KROK 1: UTWORZ SERVICE MANAGER ===
-        let service_manager = Arc::new(ServiceManager::new(config.clone(), db.clone())?);
+        let service_manager = Arc::new(ServiceManager::new(config.clone())?);
 
         // === KROK 2: SPAWN BACKGROUND CONNECTION TASKS ===
         // UWAGA: spawn_connection_tasks przeniesione do Router::start() zeby reverse_router

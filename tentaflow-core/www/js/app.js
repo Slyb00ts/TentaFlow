@@ -42,6 +42,7 @@ import MyWorkScreen from '/js/modules/my-work.js';
 import FlowBuilderScreen from '/js/modules/flows-builder.js';
 import ChatScreen from '/js/modules/chat.js';
 import PromptsScreen from '/js/modules/prompts.js';
+import ModelsScreen from '/js/modules/models.js';
 import RulesScreen from '/js/modules/rules.js';
 import DocumentsScreen from '/js/modules/documents.js';
 import UsersScreen from '/js/modules/users.js';
@@ -135,7 +136,6 @@ const ADMIN_NAV = [
     items: [
       { id: 'mesh', labelKey: 'nav.mesh', icon: 'network', reads: 'system.read' },
       { id: 'clusters', labelKey: 'nav.clusters', icon: 'cluster' },
-      { id: 'prompts', labelKey: 'nav.prompts', icon: 'prompt' },
     ],
   },
   {
@@ -143,6 +143,7 @@ const ADMIN_NAV = [
     icon: 'flow',
     items: [
       { id: 'flows', labelKey: 'nav.flows', icon: 'workflow', userVisible: true },
+      { id: 'prompts', labelKey: 'nav.prompts', icon: 'prompt', userVisible: true, requiresPowerUser: true },
       { id: 'scheduler', labelKey: 'nav.scheduler', icon: 'clock', reads: 'system.read' },
       { id: 'rules', labelKey: 'nav.rules', icon: 'rules' },
       { id: 'documents', labelKey: 'nav.documents', icon: 'file-text' },
@@ -163,6 +164,7 @@ const ADMIN_NAV = [
     icon: 'management',
     items: [
       { id: 'services', labelKey: 'nav.services', icon: 'services', reads: 'system.read' },
+      { id: 'models', labelKey: 'nav.models', icon: 'model', userVisible: true, visible: (me) => holds(me, 'models.registry.read') },
       { id: 'catalog', labelKey: 'nav.catalog', icon: 'catalog' },
       { id: 'settings', labelKey: 'nav.settings', icon: 'settings', reads: 'system.read' },
       { id: 'addons', labelKey: 'nav.addons', icon: 'puzzle' },
@@ -763,6 +765,7 @@ async function renderApp() {
   Router.register('catalog', CatalogScreen);
   Router.register('prompts', PromptsScreen);
   Router.register('my-work', MyWorkScreen);
+  Router.register('models', ModelsScreen);
   Router.register('flows', FlowsScreen);
   Router.register('flow-builder', FlowBuilderScreen);
   Router.register('scheduler', SchedulerScreen);
