@@ -13581,7 +13581,16 @@ mod tests {
                 )
                 .unwrap();
         }
+        send_first_rows(&db);
         db
+    }
+
+    /// The groups and rights a database is born with have already been sent.
+    fn send_first_rows(db: &crate::db::DbPool) {
+        crate::sync::core_capture::drain_pending_core_captures_with(db, usize::MAX, |_| {
+            Ok(Some(OperationId::from_hash([7; 32])))
+        })
+        .unwrap();
     }
 
     fn s3_install(db: &crate::db::DbPool) {
@@ -14033,9 +14042,11 @@ mod tests {
         let set = |db: &crate::db::DbPool, level: &str| {
             set_with_action(db, kind, &bucket, "user", "u-1", "read", level).unwrap()
         };
+        // A rebuild states the rights of the ready roles as well.
         let grants = |ops: Vec<SyncOperation>| -> Vec<SyncOperation> {
             ops.into_iter()
                 .filter(|op| op.body.resource_type == "core.resource_permission")
+                .filter(|op| op.body.resource_id.contains(&bucket))
                 .collect()
         };
         let level = |db: &crate::db::DbPool| -> String {
@@ -14365,6 +14376,7 @@ mod tests {
         let id = "INSERT OR REPLACE INTO settings (key, value) VALUES (?1, ?2)";
         let key = repository::LOCAL_NODE_ID_SETTING;
         node.write().unwrap().execute(id, [key, name]).unwrap();
+        send_first_rows(&node);
         node
     }
 
