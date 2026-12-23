@@ -3911,6 +3911,7 @@ async fn target_create(ctx: &HandlerContext, req: &P) -> Result<MessageBody, Pro
                 tentanas::jobs::helper_error_line(&out.stderr, "the volume could not be created"),
             ));
         }
+        tentanas::targets::volume_ready(source).await;
     }
     let row_target_id = row.target_id.clone();
     // Stamped with the creating organisation (owner decision 2026-09-22).
