@@ -195,6 +195,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   program sam proponuje miejsce i sprawdza folder, port i certyfikat, zanim
   cokolwiek zapisze. Tak samo dodaje się kolejne sparowane węzły, z konsoli
   dowolnego z nich.
+  Gdy w folderze pracuje już inny działający magazyn, na przykład drugi węzeł
+  na tym samym dysku sieciowym, okno mówi to wprost. Dotyczy to też folderu,
+  który jeden z tych węzłów sam udostępnia przez NFS: wcześniej oba magazyny
+  ruszały wtedy na tych samych plikach.
 - Zakładka „Węzły”: które węzły trzymają pliki, czy działają, ile mają miejsca
   i ile jest go razem. Węzeł można wyłączyć i włączyć; przed wyłączeniem okno
   wymienia buckety, które przestaną być dostępne. Tak samo pyta przełącznik

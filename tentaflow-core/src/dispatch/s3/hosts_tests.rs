@@ -334,6 +334,62 @@ async fn a_host_without_its_disk_says_what_is_wrong() {
     assert_eq!(this_host(&c, &l.inst).problem, None);
 }
 
+/// Another node of the same store works in the folder (a network disk both
+/// have): it is said before the settings are stored, and also by a store that
+/// only finds out when it starts. Once the folder is free, the store runs,
+/// although the files were last another node's.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_folder_another_running_store_holds_is_named_as_such() {
+    let l = Live::start("shared");
+    let c = manager(&l);
+    let volume = l.settings.volume_path.clone();
+    assert!(matches!(
+        check(&c, &l.inst, &l.settings).unwrap(),
+        S3Payload::NodeCheckResponse { problem: None, .. }
+    ));
+    crate::dispatch::run_sync_handler(|| app::stop(&l.inst));
+    let elsewhere = || {
+        let mut cfg = tentaflow_s3::store::EngineConfig::new(&volume);
+        cfg.ids = Some((l.inst.clone(), "node-elsewhere".into()));
+        let platform = tentaflow_s3::StaticPlatform::new([], None).unwrap();
+        tentaflow_s3::store::Engine::open(cfg, Arc::new(platform)).unwrap()
+    };
+    let other = elsewhere();
+    let S3Payload::NodeCheckResponse { problem, .. } = check(&c, &l.inst, &l.settings).unwrap()
+    else {
+        panic!()
+    };
+    let held = ErrorReason {
+        code: "folder_held".into(),
+        params: [("folder".to_string(), volume.clone())].into(),
+    };
+    assert_eq!(problem, Some(held.clone()));
+    assert_eq!(why(switch(&c, &l.inst, true)), "folder_held");
+    let moved = S3NodeSettings {
+        region: "eu-central-1".into(),
+        ..l.settings.clone()
+    };
+    assert_eq!(why(set(&c, &l.inst, &moved)), "folder_held");
+    let stored = app::node_settings(&l.state.db, &l.inst, &app::local_node_id());
+    assert_eq!(stored.unwrap().unwrap(), l.settings);
+
+    // What a restart of the program does: nobody looked before.
+    let data = tempfile::tempdir().unwrap();
+    assert!(app::start(&l.state.db, &l.inst, data.path()).is_err());
+    let host = this_host(&c, &l.inst);
+    assert_eq!((host.enabled, host.running), (true, Some(false)));
+    assert_eq!(host.problem, Some(held));
+
+    other.close();
+    let on = switch(&c, &l.inst, true).unwrap();
+    assert!(matches!(
+        on,
+        S3Payload::HostSwitchResponse { running: true, .. }
+    ));
+    assert_eq!(this_host(&c, &l.inst).problem, None);
+}
+
 /// Only an administrator of the store who is one of the organization too
 /// turns nodes on and off or looks at their folders.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

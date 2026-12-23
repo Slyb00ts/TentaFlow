@@ -3821,9 +3821,10 @@ async fn one_engine_at_a_time_holds_a_volume() {
     let a = Engine::open(cfg(&vol, "s3-a"), platform()).unwrap();
     std::os::unix::fs::symlink(&vol, &alias).unwrap();
     for p in [&vol, &alias] {
+        assert!(super::volume::in_use(p));
         assert!(matches!(
             Engine::open(cfg(p, "s3-a"), platform()),
-            Err(Error::VolumeIdentity(_))
+            Err(Error::VolumeInUse(_))
         ));
     }
     assert!(super::volume::claim(&alias, "s3-a", ("s3-b".into(), "node-2".into())).is_err());
@@ -3832,8 +3833,48 @@ async fn one_engine_at_a_time_holds_a_volume() {
         "s3-a"
     );
     a.close();
+    assert!(!super::volume::in_use(&vol));
     super::volume::claim(&alias, "s3-a", ("s3-b".into(), "node-2".into())).unwrap();
     Engine::open(cfg(&vol, "s3-b"), platform()).unwrap().close();
+}
+
+/// A folder this machine shares over NFS: the lock of an engine on another
+/// machine is a record lock here, and the two engines still see each other.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn an_engine_on_a_machine_that_mounts_this_folder_holds_the_volume() {
+    use std::os::fd::AsRawFd;
+    let dir = tempfile::tempdir().unwrap();
+    let vol = dir.path().join("vol");
+    let open = || {
+        let mut c = EngineConfig::new(&vol);
+        c.ids = Some(("s3-a".into(), "node-1".into()));
+        let platform = StaticPlatform::new([("ak".to_string(), "sk".to_string())], None).unwrap();
+        Engine::open(c, Arc::new(platform))
+    };
+    open().unwrap().close();
+    let other = || {
+        let f = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(vol.join(".tfs3").join("lock"))
+            .unwrap();
+        let mut whole: libc::flock = unsafe { std::mem::zeroed() };
+        whole.l_type = libc::F_WRLCK as libc::c_short;
+        let taken = unsafe { libc::fcntl(f.as_raw_fd(), libc::F_OFD_SETLK, &whole) } == 0;
+        (f, taken)
+    };
+
+    let (theirs, taken) = other();
+    assert!(taken && super::volume::in_use(&vol));
+    assert!(matches!(open(), Err(Error::VolumeInUse(_))));
+    drop(theirs);
+    assert!(!super::volume::in_use(&vol));
+
+    let ours = open().unwrap();
+    assert!(!other().1);
+    ours.close();
+    assert!(other().1);
 }
 
 /// Review S3-6-4: the identity of a new volume is written only under the
@@ -3858,7 +3899,7 @@ fn a_new_volume_gets_its_identity_only_under_the_lock() {
     cfg.ids = Some(("s3-a".into(), "node-1".into()));
     assert!(matches!(
         Engine::open(cfg, platform),
-        Err(Error::VolumeIdentity(_))
+        Err(Error::VolumeInUse(_))
     ));
     assert!(!vol.join(".tfs3").join("format.json").exists());
 }

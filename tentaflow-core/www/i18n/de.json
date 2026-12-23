@@ -25174,6 +25174,7 @@
       "folder_unreadable": "Der Ordner {folder} lässt sich nicht prüfen. Wählen Sie einen anderen oder bitten Sie den Administrator dieses Knotens, die Festplatte zu prüfen.",
       "folder_reserved": "Diesen Ordner nutzt das Programm selbst ({folder}). Wählen Sie einen Ordner außerhalb.",
       "folder_in_use": "Den Ordner {folder} nutzt schon ein anderer Speicher auf diesem Knoten. Wählen Sie einen anderen.",
+      "folder_held": "Den Ordner {folder} nutzt schon ein anderer laufender Speicher, zum Beispiel auf einem anderen Knoten mit demselben Netzlaufwerk. Schalten Sie jenen Speicher aus oder wählen Sie einen anderen Ordner.",
       "folder_other_store": "Im Ordner {folder} liegen Dateien eines anderen Speichers. Wählen Sie einen anderen.",
       "folder_without_store": "Im Ordner {folder} fehlen die Dateien dieses Speichers, obwohl sie dort sein sollten. Prüfen Sie, ob die Festplatte angeschlossen und entsperrt ist.",
       "folder_full": "Dort sind nur {size} frei, mindestens {need} werden gebraucht. Wählen Sie eine andere Festplatte.",
