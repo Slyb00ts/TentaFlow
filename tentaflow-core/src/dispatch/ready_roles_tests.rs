@@ -5,9 +5,10 @@
 
 use std::sync::Arc;
 
+use tentaflow_protocol::model_register::Payload as Register;
 use tentaflow_protocol::{
     AddonUiPayload, AuditLogFilters, AuditLogListRequest, IamPayload as P, MessageBody,
-    ProtocolErrorCode, SessionAuth, SubjectRights, UserInfo,
+    PromptsPayload, ProtocolErrorCode, SessionAuth, SubjectRights, UserInfo,
 };
 
 use super::app_gate::test_support::{
@@ -75,6 +76,18 @@ impl Node {
                 let why = e.reason.map(|r| r.code).unwrap_or(e.message);
                 Err((e.code, why))
             }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    async fn prompts(
+        &self,
+        user_id: &str,
+        request: PromptsPayload,
+    ) -> Result<PromptsPayload, ProtocolErrorCode> {
+        match self.ask(user_id, MessageBody::PromptsBody(request)).await {
+            MessageBody::PromptsBody(answer) => Ok(answer),
+            MessageBody::Error(e) => Err(e.code),
             other => panic!("{other:?}"),
         }
     }
@@ -281,9 +294,9 @@ async fn the_last_administrator_stays() {
     node.give(&boss, "auditor", true).await.unwrap();
 }
 
-/// An auditor reads the log, the accounts, their rights and every flow by
-/// name, changes none of it, and no module lets them in, also one that lets in
-/// everybody.
+/// An auditor reads the log, the accounts, their rights, every flow by name,
+/// the prompts and the register of models, changes none of it, and no module
+/// lets them in, also one that lets in everybody.
 #[tokio::test]
 async fn an_auditor_reads_and_changes_nothing() {
     let node = Node::new();
@@ -314,6 +327,16 @@ async fn an_auditor_reads_and_changes_nothing() {
     assert!(
         matches!(answer, MessageBody::FlowListResponse { flows } if flows.iter().any(|f| f.name == "Opis"))
     );
+    let models = MessageBody::ModelRegisterBody(Register::ListRequest);
+    let answer = node.ask(&auditor, models).await;
+    assert!(matches!(
+        answer,
+        MessageBody::ModelRegisterBody(Register::ListResponse { .. })
+    ));
+    let answer = node.prompts(&auditor, PromptsPayload::ListRequest).await;
+    assert!(matches!(answer, Ok(PromptsPayload::ListResponse { .. })));
+    let answer = node.prompts(&anna, PromptsPayload::ListRequest).await;
+    assert_eq!(answer.unwrap_err(), ProtocolErrorCode::PolicyDenied);
 
     let changes = [
         new_person("nowa", "administrator", &[]),
@@ -336,6 +359,16 @@ async fn an_auditor_reads_and_changes_nothing() {
         let refused = node.iam(&auditor, change).await.unwrap_err();
         assert_eq!(refused.0, ProtocolErrorCode::PolicyDenied, "{refused:?}");
     }
+    let new = PromptsPayload::SaveRequest {
+        id: None,
+        base_version_id: None,
+        name: "Nowy".into(),
+        description: String::new(),
+        content: "Odpowiadaj krótko.".into(),
+        note: String::new(),
+    };
+    let refused = node.prompts(&auditor, new).await.unwrap_err();
+    assert_eq!(refused, ProtocolErrorCode::PolicyDenied);
     // A person without the role reads nobody's rights.
     let refused = node.iam(&anna, of_anna("user")).await.unwrap_err();
     assert_eq!(refused.0, ProtocolErrorCode::PolicyDenied);
