@@ -19,7 +19,7 @@ const norm = (text) => String(text).replace(/\s+/g, ' ').trim();
 const settle = () => new Promise((resolve) => setTimeout(resolve, 15));
 const form = {
   name: 'Rejestr', description: '', baseUrl: 'https://rejestr.example/api', internalNetwork: false,
-  login: { method: 'password', username: 'tf' }, caPem: '', checkPath: '', maxResponseKib: 0, callbackBaseUrl: '', enabled: true,
+  login: { method: 'password', username: 'tf' }, caPem: '', checkPath: '', openapiUrl: '', maxResponseKib: 0, callbackBaseUrl: '', enabled: true,
 };
 const row = { serviceId: 'svc-1', name: 'Rejestr', baseUrl: form.baseUrl, enabled: true, secretMissing: false };
 const detail = { serviceId: 'svc-1', updatedAtMs: 7, form, secretSet: true, secretMissing: false, allowed: [], usedBy: ['Karta pacjenta'] };

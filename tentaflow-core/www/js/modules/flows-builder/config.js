@@ -2192,6 +2192,7 @@ export class FlowConfig {
           this.opts.onConfigChange?.(node.id, patch);
           this._refreshPreview();
         },
+        messagePaths: () => this._messageFieldsAt(this.opts.getCanvas()).fields.map(({ path }) => path),
       });
     }
     body.querySelectorAll('[data-bind]').forEach((el) => {
@@ -2298,15 +2299,19 @@ export class FlowConfig {
       </div>`;
   }
 
+  _messageFieldsAt(graph) {
+    const { shaper, entry } = messageOrigin(this.node.id, graph.nodes, graph.edges);
+    const known = entry && knownFields(entry);
+    return { shaper, entry, known, fields: messageFields({ shaper, entry }, known, this._declaredVariables()) };
+  }
+
   // The fields open to this block, and for a topic the way to learn more of them.
   // `status` tells how reading the messages went; without one the last word stays.
   _refreshMessageFields(graph, status) {
     const host = this.root.querySelector('[data-role="message-fields"]');
     if (!host) return;
     if (status !== undefined) host.dataset.status = status;
-    const { shaper, entry } = messageOrigin(this.node.id, graph.nodes, graph.edges);
-    const known = entry && knownFields(entry);
-    const fields = messageFields({ shaper, entry }, known, this._declaredVariables());
+    const { shaper, entry, known, fields } = this._messageFieldsAt(graph);
     if (entry?.type === 'bus_consume' && !known) this._askPattern(host, entry);
     const readable = shaper?.type === 'bus_consume' && shaper.config?.topic && !this.readOnly;
     const shown = JSON.stringify([fields, readable, host.dataset.status]);

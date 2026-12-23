@@ -78,6 +78,9 @@ pub struct ExternalServiceForm {
     /// service sends back later; empty = the address from the settings.
     #[serde(default)]
     pub callback_base_url: String,
+    /// Where the service publishes its OpenAPI description; empty = nowhere.
+    #[serde(default)]
+    pub openapi_url: String,
     #[serde(default)]
     pub enabled: bool,
 }
@@ -94,6 +97,9 @@ pub struct ExternalServiceSummary {
     /// The login method needs a secret and none is stored on this node.
     #[serde(default)]
     pub secret_missing: bool,
+    /// The service publishes its OpenAPI description.
+    #[serde(default)]
+    pub has_openapi: bool,
 }
 
 /// Who may use the service in a flow.
@@ -134,6 +140,43 @@ pub struct ExternalServiceCheck {
     pub status: u16,
     #[serde(default)]
     pub duration_ms: u64,
+}
+
+/// One value of a call or of an answer, as an OpenAPI document describes it.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct ExternalServiceField {
+    /// Dotted for a field inside an object.
+    pub name: String,
+    #[serde(default)]
+    pub kind: String,
+    #[serde(default)]
+    pub required: bool,
+    #[serde(default)]
+    pub description: String,
+}
+
+/// One call the service offers, ready to fill a block in.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct ExternalServiceOperation {
+    pub method: String,
+    /// Below the address of the service.
+    pub path: String,
+    #[serde(default)]
+    pub summary: String,
+    #[serde(default)]
+    pub path_params: Vec<ExternalServiceField>,
+    #[serde(default)]
+    pub query: Vec<ExternalServiceField>,
+    #[serde(default)]
+    pub headers: Vec<ExternalServiceField>,
+    /// `none`, `json` (named fields), `json_whole` (a list or a plain value),
+    /// `form` or `other`, which the block cannot send.
+    #[serde(default)]
+    pub body: String,
+    #[serde(default)]
+    pub body_fields: Vec<ExternalServiceField>,
+    #[serde(default)]
+    pub answer: Vec<ExternalServiceField>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
@@ -194,6 +237,17 @@ pub enum ExternalServicePayload {
     },
     SubjectSearchResponse {
         subjects: Vec<ExternalServiceSubject>,
+    },
+    /// The calls of a service the caller may use, read from `file` (the text of
+    /// an OpenAPI document) or from the address in the service settings.
+    OperationsRequest {
+        service_id: String,
+        #[serde(default)]
+        file: Option<String>,
+    },
+    OperationsResponse {
+        title: String,
+        operations: Vec<ExternalServiceOperation>,
     },
 }
 

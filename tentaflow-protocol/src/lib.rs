@@ -111,8 +111,9 @@ pub use events::{
     EventsRunRequest, EventsRunResponse, EventsStepIoRequest, EventsStepIoResponse,
 };
 pub use external_services::{
-    ExternalServiceCheck, ExternalServiceDetail, ExternalServiceForm, ExternalServiceLogin,
-    ExternalServicePayload, ExternalServiceSecret, ExternalServiceSubject, ExternalServiceSummary,
+    ExternalServiceCheck, ExternalServiceDetail, ExternalServiceField, ExternalServiceForm,
+    ExternalServiceLogin, ExternalServiceOperation, ExternalServicePayload, ExternalServiceSecret,
+    ExternalServiceSubject, ExternalServiceSummary,
 };
 pub use legal::{
     LegalAdminPayload, LegalDocumentGenerateRequest, LegalDocumentGenerateResponse,

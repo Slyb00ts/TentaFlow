@@ -25,6 +25,10 @@ nie łączą się z niczym.
    administrator. Prawo jest sprawdzane przy zapisie przepływu, przy publikacji
    procesu i przy każdym uruchomieniu.
 
+6. **Adres opisu OpenAPI** („Więcej ustawień”, niekonieczny): z tego opisu autorzy
+   wybierają gotowe wywołania. Opis z tego samego serwera co usługa jest pobierany
+   z jej logowaniem, z innego bez logowania.
+
 Hasło po zapisie nie wraca na ekran. Gdy zmieni się serwer w adresie albo sposób
 logowania, trzeba je wpisać ponownie. Hasła przechodzą na sparowane węzły tak jak
 hasła mostków TentaBus.
@@ -45,6 +49,18 @@ hasła mostków TentaBus.
 
 Blok działa też w bloku równoległym: jedna wiadomość wywołuje usługę dla każdego
 elementu listy i zbiera odpowiedzi.
+
+### Gotowe wywołania z OpenAPI
+
+„Wybierz z OpenAPI” pokazuje listę wywołań z opisu usługi: z adresu podanego przez
+administratora albo z pliku JSON lub YAML do 1,9 MB. Czytane są OpenAPI 3.x
+i Swagger 2.0. Po wyborze blok ma wypełnioną metodę, ścieżkę i pola, a pod nimi opis
+z dokumentu. Pole wiadomości o tej samej nazwie jest wpisywane od razu, brakujące pola
+wymagane trzeba uzupełnić przed zapisem. Kolejne bloki podpowiadają pola odpowiedzi.
+
+- Dokument nie zmienia adresu ani logowania usługi, nawet gdy podaje inny serwer.
+- Wywołania, które wysyłają plik albo XML, są na liście, ale nie da się ich wybrać.
+- „Zmień ręcznie” zamienia gotowe wywołanie na zwykłe pola, wartości zostają.
 
 ### Wynik, który przychodzi później
 

@@ -319,6 +319,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   na błąd, a na wynik zleconego zadania może poczekać: pyta o stan albo dostaje
   wynik na jednorazowy adres `/v1/callbacks/…`. Krok procesu czeka także po
   restarcie serwera. Opis: `docs/USLUGI_ZEWNETRZNE.md`.
+- „Wybierz z OpenAPI” w bloku „Wywołaj usługę” pokazuje listę wywołań z opisu
+  usługi (OpenAPI 3.x albo Swagger 2.0, z adresu albo z pliku) i wypełnia blok:
+  metodę, ścieżkę, pola z objaśnieniami i pola odpowiedzi dla kolejnych bloków.
 - Bloki dodatku łączą się w edytorze przepływów także wtedy, gdy paczka podaje
   typ portu słowem z JSON Schema, np. `object`. Taki port przyjmuje każde dane.
   Paczka z typem, którego TentaFlow nie zna, jest odrzucana przy instalacji,

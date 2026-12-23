@@ -8,6 +8,7 @@
 // never via SQL foreign keys into `tentaflow.db`.
 
 pub mod activity;
+pub mod api_operations;
 pub mod api_spec;
 pub mod archive;
 pub mod citations;

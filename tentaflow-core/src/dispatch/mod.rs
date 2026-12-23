@@ -3369,6 +3369,8 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
                 P::AccessSetResponse { .. } => "ExternalServiceAccessSetResponse",
                 P::SubjectSearchRequest { .. } => "ExternalServiceSubjectSearchRequest",
                 P::SubjectSearchResponse { .. } => "ExternalServiceSubjectSearchResponse",
+                P::OperationsRequest { .. } => "ExternalServiceOperationsRequest",
+                P::OperationsResponse { .. } => "ExternalServiceOperationsResponse",
             }
         }
         MessageBody::S3Body(p) => {

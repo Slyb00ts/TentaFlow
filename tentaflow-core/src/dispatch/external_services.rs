@@ -98,7 +98,7 @@ pub async fn external_services_dispatch(
         .and_then(|dispatcher| dispatcher.external_services())
         .ok_or_else(|| ProtocolError::internal("external_service.unavailable"))?;
     let admin = SessionAuthKind::Admin.session_satisfies(&ctx.session);
-    if !admin && !matches!(payload, P::ListRequest {}) {
+    if !admin && !matches!(payload, P::ListRequest {} | P::OperationsRequest { .. }) {
         return Err(ProtocolError::new(
             ProtocolErrorCode::PolicyDenied,
             "external_service.admin_only",
@@ -181,13 +181,21 @@ pub async fn external_services_dispatch(
             })
             .await?
         }
+        P::OperationsRequest { service_id, file } => {
+            let (title, operations) = services
+                .operations(&org, &service_id, &principal, file)
+                .await
+                .map_err(|error| ProtocolError::bad_request(error.to_string()))?;
+            P::OperationsResponse { title, operations }
+        }
         P::ListResponse { .. }
         | P::GetResponse { .. }
         | P::SaveResponse { .. }
         | P::DeleteResponse {}
         | P::CheckResponse { .. }
         | P::AccessSetResponse { .. }
-        | P::SubjectSearchResponse { .. } => {
+        | P::SubjectSearchResponse { .. }
+        | P::OperationsResponse { .. } => {
             return Err(ProtocolError::bad_request(
                 "response variant cannot be sent as a request",
             ));
@@ -250,4 +258,9 @@ register!(
     "ExternalServiceSubjectSearchRequest",
     Admin,
     "tentaflow_ws_handler_external_service_subject_search"
+);
+register!(
+    "ExternalServiceOperationsRequest",
+    UserSession,
+    "tentaflow_ws_handler_external_service_operations"
 );

@@ -46,12 +46,12 @@ const FIELD_OF = {
   name: 'name', name_taken: 'name', description: 'description', address: 'address', address_https: 'address',
   callback_address: 'callback', check_path: 'check-path', max_response: 'max-answer', key_header: 'header',
   username: 'username', token_address: 'tokenUrl', client_id: 'clientId', scope: 'scope',
-  secret: 'secret', secret_needed: 'secret',
+  secret: 'secret', secret_needed: 'secret', openapi_address: 'openapi',
 };
 
 const BLANK = {
   name: '', description: '', baseUrl: '', internalNetwork: false, login: { method: 'none' }, caPem: '',
-  checkPath: '', maxResponseKib: 0, callbackBaseUrl: '', enabled: true,
+  checkPath: '', maxResponseKib: 0, callbackBaseUrl: '', openapiUrl: '', enabled: true,
 };
 
 let services = [];
@@ -201,6 +201,7 @@ function renderService() {
           </div>
           ${input('max-answer', t('max_answer'), form.maxResponseKib || DEFAULT_ANSWER_KIB, { type: 'number', hint: t('max_answer_hint'), attrs: 'min="1" max="16384"' })}
           ${input('check-path', t('check_path'), form.checkPath, { hint: t('check_path_hint'), attrs: 'placeholder="/"' })}
+          ${input('openapi', t('openapi'), form.openapiUrl, { hint: t('openapi_hint'), attrs: 'placeholder="https://"' })}
           ${input('callback', t('callback'), form.callbackBaseUrl, { hint: t('callback_hint'), attrs: 'placeholder="https://"' })}
         </div>
       </tf-disclosure>
@@ -261,7 +262,7 @@ function bindService(host) {
     const limit = Number(text('max-answer'));
     return {
       name: text('name'), description: text('description'), baseUrl: text('address'), internalNetwork: on('internal'),
-      login, caPem, checkPath: text('check-path'), callbackBaseUrl: text('callback'), enabled: on('enabled'),
+      login, caPem, checkPath: text('check-path'), callbackBaseUrl: text('callback'), openapiUrl: text('openapi'), enabled: on('enabled'),
       maxResponseKib: limit === DEFAULT_ANSWER_KIB ? 0 : limit,
     };
   };

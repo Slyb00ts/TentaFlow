@@ -12,6 +12,7 @@ use wiremock::matchers::{body_string_contains, header, method, path};
 use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
 use super::client::{join, Answer, Call, CallError, Fault};
+use super::openapi::OperationsError;
 use super::testing::{add, allow, form, over, services, ORG};
 use super::waits::CALLBACK_PATH;
 use super::{ExternalServices, OpenError, SaveError};
@@ -336,6 +337,83 @@ fn a_stored_secret_is_neither_shown_nor_sent_to_another_address() {
         .save(ORG, Some(&id), stamp, login, None, "admin")
         .unwrap_err();
     assert!(matches!(refused, SaveError::Form(error) if error.0 == "secret_needed"));
+}
+
+#[tokio::test]
+async fn the_calls_of_a_service_come_from_its_description() {
+    let (server, docs) = (MockServer::start().await, MockServer::start().await);
+    let described = json!({"info": {"title": "Laboratorium"}, "servers": [{"url": "/api/v2"}],
+        "paths": {"/wyniki/{id}": {"get": {"summary": "Pobierz wynik"}, "options": {}}}});
+    for (at, host) in [("/opis.json", &server), ("/opis.json", &docs)] {
+        Mock::given(path(at))
+            .respond_with(ResponseTemplate::new(200).set_body_json(&described))
+            .mount(host)
+            .await;
+    }
+    let services = services();
+    let user =
+        repository::create_user_account(services.db(), "anna", "x", "Anna", "a@example.test")
+            .unwrap();
+    let anna = Principal::User {
+        user_id: user.clone(),
+        role: "user".into(),
+    };
+    let described_at = |name: &str, openapi_url: String| {
+        let mut service = form(&format!("{}/api", server.uri()));
+        service.name = name.into();
+        service.login = ExternalServiceLogin::HeaderKey {
+            header: "X-Key".into(),
+        };
+        service.openapi_url = openapi_url;
+        add(&services, service, Some("tajny-klucz-1"), Some(&user))
+    };
+    let ask = |id: String, file: Option<&str>| {
+        let file = file.map(str::to_string);
+        let (services, anna) = (&services, &anna);
+        async move { services.operations(ORG, &id, anna, file).await }
+    };
+
+    let own = described_at("Own", format!("{}/opis.json?format=json", server.uri()));
+    let (title, calls) = ask(own, None).await.unwrap();
+    assert_eq!((title.as_str(), calls.len()), ("Laboratorium", 1));
+    assert_eq!(
+        (calls[0].method.as_str(), calls[0].path.as_str()),
+        ("GET", "/v2/wyniki/{id}")
+    );
+    let foreign = described_at("Foreign", format!("{}/opis.json", docs.uri()));
+    ask(foreign, None).await.unwrap();
+    let keys = |requests: Option<Vec<Request>>| {
+        requests
+            .unwrap()
+            .iter()
+            .filter(|request| request.headers.contains_key("X-Key"))
+            .count()
+    };
+    assert_eq!(keys(server.received_requests().await), 1);
+    assert_eq!(
+        keys(docs.received_requests().await),
+        0,
+        "the key goes only to the service itself"
+    );
+
+    let bare = described_at("Bare", String::new());
+    assert_eq!(
+        ask(bare.clone(), None).await.unwrap_err(),
+        OperationsError::Missing
+    );
+    let file = described.to_string();
+    assert_eq!(ask(bare.clone(), Some(&file)).await.unwrap().1.len(), 1);
+    assert_eq!(
+        ask(bare.clone(), Some("nic")).await.unwrap_err(),
+        OperationsError::Invalid
+    );
+    allow(&services, &bare, &[]);
+    assert_eq!(
+        ask(bare, Some(&file)).await.unwrap_err(),
+        OperationsError::Denied
+    );
+    let gone = described_at("Gone", format!("{}/nie-ma", server.uri()));
+    assert_eq!(ask(gone, None).await.unwrap_err(), OperationsError::Status);
 }
 
 // ----- the block in a flow -----

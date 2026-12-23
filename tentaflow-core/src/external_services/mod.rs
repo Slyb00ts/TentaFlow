@@ -7,11 +7,13 @@
 //   model.rs   rules of the configuration
 //   client.rs  one checked HTTP exchange
 //   oauth.rs   client credentials tokens, in memory
+//   openapi.rs the calls a service offers, from its OpenAPI description
 //   waits.rs   answers a service sends later to a one-time address
 
 pub mod client;
 pub mod model;
 mod oauth;
+pub mod openapi;
 #[cfg(test)]
 pub(crate) mod testing;
 #[cfg(test)]
@@ -297,6 +299,7 @@ impl ExternalServices {
                 base_url: form.base_url,
                 description: form.description,
                 enabled: form.enabled,
+                has_openapi: !form.openapi_url.is_empty(),
             });
         }
         services.sort_by_key(|service| service.name.to_lowercase());

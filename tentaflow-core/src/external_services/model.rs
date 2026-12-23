@@ -13,7 +13,7 @@ const MAX_ADDRESS: usize = 2_000;
 const MAX_CA_PEM: usize = 64 * 1024;
 pub const MAX_SECRET: usize = 8 * 1024;
 const DEFAULT_RESPONSE_KIB: u32 = 1_024;
-const MAX_RESPONSE_KIB: u32 = 16 * 1_024;
+pub(super) const MAX_RESPONSE_KIB: u32 = 16 * 1_024;
 
 /// Why a configuration is refused. `code` is stable: the console says it in the
 /// user's language and names the field it is about.
@@ -96,6 +96,20 @@ pub fn check(mut form: ExternalServiceForm) -> Result<ExternalServiceForm, FormE
     if !form.callback_base_url.is_empty() {
         form.callback_base_url =
             address(&form.callback_base_url, true).map_err(|_| FormError("callback_address"))?;
+    }
+    form.openapi_url = form.openapi_url.trim().to_string();
+    if !form.openapi_url.is_empty() {
+        let bad = FormError("openapi_address");
+        // Only here may an address carry a query: some systems choose the
+        // format of the description with it.
+        let (plain, query) = match form.openapi_url.split_once('?') {
+            Some((plain, query)) => (plain, Some(query)),
+            None => (form.openapi_url.as_str(), None),
+        };
+        address(plain, form.internal_network).map_err(|_| bad)?;
+        if query.is_some_and(|query| query.contains('#')) {
+            return Err(bad);
+        }
     }
     form.check_path = form.check_path.trim().to_string();
     if !form.check_path.is_empty() {

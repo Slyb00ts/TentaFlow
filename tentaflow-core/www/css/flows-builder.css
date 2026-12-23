@@ -1023,6 +1023,12 @@
   text-transform: uppercase;
   display: block;
 }
+.fb-openapi { display: flex; flex-direction: column; gap: 12px; }
+.fb-openapi .fb-field-hint { margin: 0; }
+.fb-service-path { font-size: 13px; font-weight: 600; color: var(--tf-text, #f5f6ff); overflow-wrap: anywhere; }
+/* Names from the description are written as the service writes them. */
+.fb-service-call [data-call*="."] .tf-label { text-transform: none; }
+.fb-service-answer { margin: 0; padding-left: 18px; font-size: 12px; line-height: 1.6; color: var(--tf-text-2, #c1c5e0); overflow-wrap: anywhere; }
 .fb-field-hint { font-size: 12px; line-height: 1.5; color: var(--tf-text-2, #c1c5e0); }
 /* The release profile a protection block follows: read here, changed in the settings. */
 .fb-release {
