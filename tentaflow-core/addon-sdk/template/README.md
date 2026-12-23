@@ -34,7 +34,7 @@ tentaflow-addon-sdk = { path = "/sciezka/do/TentaFlow/tentaflow-core/addon-sdk/s
 |---|---|
 | `Cargo.toml` | `name`: nazwa pliku z dodatkiem, np. `moj-dodatek` |
 | `manifest.toml` | `id`: małe litery, cyfry i myślniki, niepowtarzalne na serwerze; `name`, `description`, `author` |
-| `blocks.json` | `type`: krótka nazwa bloku; `label` i `description`: to, co widać na liście bloków |
+| `blocks.json` | `type`: krótka nazwa bloku; `label` i `description`: to, co widać na liście bloków; `category`: grupa na tej liście, jedna z `trigger`, `service`, `transform`, `logic`, `filter`, `output`, a każda inna trafia do „Inne” |
 | `DESCRIPTION.md` | opis widoczny w katalogu |
 
 Gdy zmienisz `type` w `blocks.json`, zmień tak samo nazwę w `src/lib.rs`:
@@ -71,20 +71,26 @@ Zaloguj się do konsoli jako administrator i otwórz „Addons”.
 
 1. „Zainstaluj z ZIP”, wybierz plik i potwierdź. Paczka trafia do katalogu.
 2. „Katalog”, przy swoim dodatku „Zainstaluj”.
-3. Otwórz dodatek i w zakładce „Uprawnienia” zezwól na „Blok w przepływach”.
-4. Włącz dodatek.
+3. Na karcie dodatku w „Zainstalowane” włącz go przełącznikiem.
+4. Otwórz dodatek i w zakładce „Uprawnienia” zezwól na „Blok w przepływach”:
+   kliknij pole przy grupie albo w wierszu „Domyślne”, jeżeli ma działać
+   u wszystkich. Bez tego bloku użyje tylko administrator i przepływ
+   uruchamiany wiadomością z TentaBus.
 
-Poprawiasz dodatek? Zwiększ `version` w `manifest.toml`, zbuduj i wgraj ZIP.
+Poprawiasz dodatek? Zwiększ `version` w `manifest.toml`, zbuduj i wgraj ZIP,
+a potem na karcie dodatku w „Zainstalowane” kliknij „Aktualizuj”.
 
 ## 6. Użyj bloku
 
-W „Flow Builder” blok jest na liście po lewej, w grupie z `category`
-z `blocks.json`. Wstaw go między źródło a wynik i zapisz przepływ.
+W „Flow Builder” blok jest na liście po lewej, w grupie „Transformacje”
+(tak każe `category` w szablonie). Wstaw go między źródło a wynik i zapisz
+przepływ.
 
 ## Gdy serwer odmawia
 
 | Komunikat | Co zrobić |
 |---|---|
-| dodatek nie podaje wersji formatu danych | zbuduj go z SDK z tych źródeł; starsze SDK nie dopisywało wersji. Jeżeli kod sam zapisuje sekcję `tentaflow.wire_rev`, usuń to: SDK robi to za niego, a dwa wpisy się wykluczają |
+| dodatek nie podaje wersji formatu danych | zbuduj go z SDK z tych źródeł; starsze SDK nie dopisywało wersji |
+| dodatek podaje wersję formatu danych dwa razy | usuń z kodu własny wpis `tentaflow.wire_rev` (stałą z `#[link_section]`), który był potrzebny przy starszym SDK; teraz robi to SDK |
 | dodatek zbudowano dla innej wersji TentaFlow | pobierz źródła w wersji serwera i zbuduj jeszcze raz |
 | paczka zawiera kod działający w przeglądarce | usuń `[client]` z manifestu oraz `#[client]` i `#[server]` z kodu; taki kod mogą mieć tylko dodatki wbudowane w TentaFlow |
