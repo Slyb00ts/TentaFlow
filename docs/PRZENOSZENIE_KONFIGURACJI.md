@@ -7,6 +7,8 @@ Administrator przenosi konfigurację na inny serwer na dwa sposoby:
 - bezpośrednio z połączonego serwera: ekran „Mesh”.
 
 W obu przypadkach otwiera się ten sam podgląd i do kliknięcia „Importuj” nic się nie zmienia.
+Plik może mieć około 2 MB po spakowaniu, czyli kilkanaście MB tekstu. Większą konfigurację
+przenosi się bezpośrednio z połączonego serwera.
 To jednorazowe przeniesienie, a nie synchronizacja: późniejsze zmiany nie wędrują za nim.
 
 ## Co jest w paczce

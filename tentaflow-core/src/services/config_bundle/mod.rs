@@ -42,9 +42,12 @@ pub mod process;
 pub mod prompt;
 pub mod references;
 
+use std::borrow::Cow;
 use std::collections::HashSet;
+use std::io::Read;
 
 use anyhow::Result;
+use flate2::read::GzDecoder;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -231,6 +234,26 @@ fn sha256_hex(bytes: &[u8]) -> String {
     hex::encode(hasher.finalize())
 }
 
+/// The most a packed file may unpack to: far above what a server holds, and
+/// little enough for a small file made to fill the memory.
+const UNPACKED_MAX_BYTES: u64 = 64 * 1024 * 1024;
+
+/// The console packs a file with gzip, because one request of it has a size limit.
+fn unpacked(bytes: &[u8]) -> Result<Cow<'_, [u8]>> {
+    if !bytes.starts_with(&[0x1f, 0x8b]) {
+        return Ok(Cow::Borrowed(bytes));
+    }
+    let mut text = Vec::new();
+    GzDecoder::new(bytes)
+        .take(UNPACKED_MAX_BYTES + 1)
+        .read_to_end(&mut text)?;
+    anyhow::ensure!(
+        text.len() as u64 <= UNPACKED_MAX_BYTES,
+        "the config bundle is too large"
+    );
+    Ok(Cow::Owned(text))
+}
+
 /// Parses a bundle received either as a QUIC `ConfigBundleExport` response or
 /// as an uploaded file - the SAME bytes, the SAME parser. Rejects a
 /// `format_version` this build does not know how to interpret (P2-5) - a
@@ -238,7 +261,7 @@ fn sha256_hex(bytes: &[u8]) -> String {
 /// `serde_json::from_slice` would otherwise silently truncate to defaults
 /// instead of failing loudly.
 pub fn parse_bundle(archive_bytes: &[u8]) -> Result<ConfigBundle> {
-    let bundle: ConfigBundle = serde_json::from_slice(archive_bytes)
+    let bundle: ConfigBundle = serde_json::from_slice(&unpacked(archive_bytes)?)
         .map_err(|e| anyhow::anyhow!("invalid config bundle: {e}"))?;
     if !(OLDEST_FORMAT_VERSION..=FORMAT_VERSION).contains(&bundle.format_version) {
         anyhow::bail!(
@@ -403,6 +426,29 @@ mod tests {
         bundle.format_version = FORMAT_VERSION + 1;
         let bytes = serde_json::to_vec(&bundle).unwrap();
         assert!(parse_bundle(&bytes).is_err());
+    }
+
+    #[test]
+    fn a_packed_file_is_read_and_one_that_would_fill_the_memory_is_not() {
+        use std::io::Write;
+        let packed = |write: &dyn Fn(&mut dyn Write)| {
+            let level = flate2::Compression::fast();
+            let mut file = flate2::write::GzEncoder::new(Vec::new(), level);
+            write(&mut file);
+            file.finish().unwrap()
+        };
+        let donor = test_pool();
+        seed_flow(&donor, "f1", "flow one", VALID_FLOW_JSON);
+        let bundle = serde_json::to_vec(&exported(&donor)).unwrap();
+        let read = parse_bundle(&packed(&|file| file.write_all(&bundle).unwrap())).unwrap();
+        assert_eq!(read.flows[0].name, "flow one");
+        let spaces = vec![b' '; 1024 * 1024];
+        let refused = parse_bundle(&packed(&|file| {
+            for _ in 0..65 {
+                file.write_all(&spaces).unwrap();
+            }
+        }));
+        assert!(refused.unwrap_err().to_string().contains("too large"));
     }
 
     /// Regression (W11): an imported binding was written without a version, so

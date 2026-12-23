@@ -3611,6 +3611,7 @@
     "toast_isolation_changed": "Ajuste de aislamiento estricto guardado",
     "toast_exported": "Archivo guardado.",
     "export_empty": "Todavía no contiene nada.",
+    "import_too_large": "Este archivo es demasiado grande para leerlo aquí. Toma los ajustes directamente del otro servidor en la pantalla «Malla».",
     "import_unreadable": "No se puede leer este archivo. Elige un archivo guardado aquí con «Exportar»."
   },
   "catalog": {

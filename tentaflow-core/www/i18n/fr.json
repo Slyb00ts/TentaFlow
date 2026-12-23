@@ -3611,6 +3611,7 @@
     "toast_isolation_changed": "Paramètre d'isolation stricte enregistré",
     "toast_exported": "Fichier enregistré.",
     "export_empty": "Il ne contient encore rien.",
+    "import_too_large": "Ce fichier est trop volumineux pour être lu ici. Récupérez les réglages directement depuis l’autre serveur dans l’écran « Mesh ».",
     "import_unreadable": "Ce fichier est illisible. Choisissez un fichier enregistré ici avec « Exporter »."
   },
   "catalog": {

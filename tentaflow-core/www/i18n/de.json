@@ -3611,6 +3611,7 @@
     "toast_isolation_changed": "Einstellung für strikte Isolation gespeichert",
     "toast_exported": "Datei gespeichert.",
     "export_empty": "Sie enthält noch nichts.",
+    "import_too_large": "Diese Datei ist zu groß, um sie hier zu lesen. Holen Sie die Einstellungen direkt vom anderen Server auf der Seite „Mesh“.",
     "import_unreadable": "Diese Datei lässt sich nicht lesen. Wählen Sie eine Datei, die hier mit „Exportieren“ gespeichert wurde."
   },
   "catalog": {

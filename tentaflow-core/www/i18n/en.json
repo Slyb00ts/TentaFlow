@@ -3644,6 +3644,7 @@
     "toast_isolation_changed": "Strict isolation setting saved",
     "toast_exported": "File saved.",
     "export_empty": "There is nothing in it yet.",
+    "import_too_large": "This file is too large to be read here. Take the settings directly from the other server on the “Mesh” screen.",
     "import_unreadable": "This file cannot be read. Choose a file saved here with “Export”."
   },
   "catalog": {

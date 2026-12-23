@@ -3644,6 +3644,7 @@
     "toast_isolation_changed": "Ustawienie ścisłej izolacji zapisane",
     "toast_exported": "Plik zapisany.",
     "export_empty": "Nie ma w nim jeszcze niczego.",
+    "import_too_large": "Ten plik jest za duży, żeby go tu wczytać. Pobierz ustawienia wprost z drugiego serwera na ekranie „Mesh”.",
     "import_unreadable": "Tego pliku nie da się wczytać. Wybierz plik zapisany tu przyciskiem „Eksportuj”."
   },
   "catalog": {

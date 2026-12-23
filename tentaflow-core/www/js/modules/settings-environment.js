@@ -26,6 +26,14 @@ import '/js/components/tf-window.js';
 import '/js/components/tf-chip.js';
 
 const ENV_ORDER = ['dev', 'test', 'prod'];
+// The server drops a connection that sends more than 2 MiB in one request.
+const MOST_BYTES = 2 * 1024 * 1024 - 4096;
+
+/** A bundle is text, so it gets several times smaller. */
+async function packed(file) {
+  const stream = file.stream().pipeThrough(new CompressionStream('gzip'));
+  return new Uint8Array(await new Response(stream).arrayBuffer());
+}
 
 let state = {
   kind: 'prod',
@@ -259,8 +267,12 @@ export function bindEnvironmentTab(host, onChanged) {
     const file = e.detail?.files?.[0] ?? null;
     if (!file) return;
     try {
-      const bytes = new Uint8Array(await file.arrayBuffer());
-      const startResp = await ApiBinary.action('environmentImportFromFileRequest', { archiveBytes: bytes });
+      const archiveBytes = await packed(file);
+      if (archiveBytes.length > MOST_BYTES) {
+        toast(t('import_too_large'), 'error');
+        return;
+      }
+      const startResp = await ApiBinary.action('environmentImportFromFileRequest', { archiveBytes });
       void Router.navigate('config-import', { pull: startResp.pullId });
     } catch (err) {
       console.error('[settings-environment]', err);
