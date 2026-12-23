@@ -248,6 +248,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   sam przy tych czynnościach. Dane zmienione albo usunięte po treningu zostają
   w historii z taką uwagą. Usunięcie usługi albo projektu nie kasuje historii,
   a historia przechodzi na sparowane węzły.
+- Strona modelu ma też zakładki „Wersje” i „Jakość”: na jakich danych powstała
+  każda wersja, wyniki wersji obok siebie i zdanie, która jest najlepsza i czy
+  to ona jest w użyciu. Model, którego trening trwa, jest na liście ze stanem
+  „W treningu”, na serwerze, na którym się uczy.
 - Ekran wymaga prawa `models.registry.read`. Modele wytrenowane i uruchomione
   przed aktualizacją dostają historię odtworzoną z tego, co było zapisane; gdy
   nie wiadomo, kto coś zrobił, historia mówi to wprost.

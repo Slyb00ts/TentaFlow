@@ -38,6 +38,7 @@ fn reply(payload: Payload) -> Result<MessageBody, ProtocolError> {
 fn state(state: State) -> wire::State {
     match state {
         State::InUse => wire::State::InUse,
+        State::Training => wire::State::Training,
         State::Unused => wire::State::Unused,
         State::Withdrawn => wire::State::Withdrawn,
     }

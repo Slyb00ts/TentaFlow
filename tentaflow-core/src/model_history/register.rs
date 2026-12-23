@@ -2,7 +2,8 @@
 // File: model_history/register.rs - the list of models and the page of one model
 // Purpose: both are read from the events, so there is no second place that could
 //          disagree with the history. What a version of data became since the training
-//          is asked of the catalogue of data at the moment of reading.
+//          is asked of the catalogue of data at the moment of reading, and what is being
+//          taught right now is asked of ML Studio.
 // =============================================================================
 
 use std::collections::{HashMap, HashSet};
@@ -11,12 +12,14 @@ use anyhow::Result;
 use rusqlite::{params, Connection, OptionalExtension};
 
 use super::store::{self, still_held};
-use super::{Data, Event, Model, Origin, Stage};
+use super::{trained, Data, Event, Model, Origin, Stage};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum State {
     /// Something runs it or offers it.
     InUse,
+    /// It is being taught now, and there is nothing to use yet.
+    Training,
     /// Nothing ever did.
     Unused,
     Withdrawn,
@@ -60,7 +63,18 @@ pub fn list(conn: &Connection, org_id: &str) -> Result<Vec<Entry>> {
             .or_default()
             .push(event);
     }
-    let mut entries: Vec<Entry> = models.values().filter_map(|events| entry(events)).collect();
+    let running = trained::running(conn, org_id)?;
+    let taught = ids(&running);
+    for event in running {
+        models
+            .entry(event.model.id.clone())
+            .or_default()
+            .push(event);
+    }
+    let mut entries: Vec<Entry> = models
+        .values()
+        .filter_map(|events| entry(events, &taught))
+        .collect();
     entries.sort_by(|a, b| (&b.last.at, &a.model.name).cmp(&(&a.last.at, &b.model.name)));
     Ok(entries)
 }
@@ -74,11 +88,21 @@ pub fn page(
     let mut events = store::of_model(conn, org_id, model_id)?;
     // What came out of one training has one moment.
     events.sort_by(|a, b| (&a.at, a.stage).cmp(&(&b.at, b.stage)));
-    Ok(entry(&events).map(|entry| (entry, events)))
+    let mut running = trained::running(conn, org_id)?;
+    running.retain(|event| event.model.id == model_id);
+    let taught = ids(&running);
+    events.extend(running);
+    Ok(entry(&events, &taught).map(|entry| (entry, events)))
 }
 
-/// `events` of one model in the order of time.
-fn entry(events: &[Event]) -> Option<Entry> {
+fn ids(running: &[Event]) -> HashSet<String> {
+    let versions = running.iter().map(|event| event.model.version.clone());
+    versions.collect()
+}
+
+/// `events` of one model in the order of time, and last of all the trainings that still go on.
+/// `taught` are the versions those will become.
+fn entry(events: &[Event], taught: &HashSet<String>) -> Option<Entry> {
     let last = events.iter().max_by_key(|event| (&event.at, event.stage))?;
     // An alias alone runs nothing.
     let runs = |event: &&Event| !event.place.starts_with("alias/");
@@ -99,6 +123,7 @@ fn entry(events: &[Event]) -> Option<Entry> {
             id: id.clone(),
             number: versions.len() + 1,
             state: match (used.contains(id), was_used) {
+                _ if taught.contains(id) => State::Training,
                 (true, _) => State::InUse,
                 (false, true) => State::Withdrawn,
                 (false, false) => State::Unused,

@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 const { ApiBinary } = await import('/js/protocol/api-binary-shim.js');
-const { shownVersion, story } = await import('./story.js');
+const { madeBy, shownVersion, story } = await import('./story.js');
 const { default: ModelsScreen } = await import('../models.js');
 
 const ANNA = { id: 'u1', name: 'Anna Kowalska' };
@@ -56,6 +56,13 @@ test('the page opens at the version in use, not at the newest one', () => {
   assert.equal(shownVersion({ versions: [version('v1', 1, 'withdrawn')] }).id, 'v1');
 });
 
+test('a model that is being taught says so instead of telling how long it took', () => {
+  const taught = { model: { ...answer.model, versions: [version('run', 1, 'training')] }, events: [event('run', 'training', 10, { data: [dataset('current')] })] };
+  const [, step] = story(taught, 'run');
+  assert.deepEqual(step.says, ['Trening jeszcze trwa.']);
+  assert.equal(madeBy(taught, 'run').says.replace(/\s/g, ' '), 'na danych „Zgłoszenia” z 1 sty 1970 (12 480 wierszy)');
+});
+
 test('the screen draws the list and the page of a model', async () => {
   const asked = [];
   ApiBinary.one = async (request, payload) => {
@@ -78,6 +85,21 @@ test('the screen draws the list and the page of a model', async () => {
   await ModelsScreen.mount({ id: 'm', version: 'v1' });
   assert.equal(steps(), 5);
   assert.equal(document.querySelector('.mod-link').getAttribute('href'), '#/data-protection?tab=jobs&taskId=run-1');
+
+  // The other tabs, and a version in one of them as the way to its history.
+  await ModelsScreen.mount({ id: 'm', tab: 'versions' });
+  const versions = document.querySelector('#mod-versions');
+  assert.equal(versions.rows.length, 3);
+  assert.match(versions.rows[2].name, /LightGBM, na danych „Zgłoszenia” z 1 sty 1970/);
+  versions.dispatchEvent(new CustomEvent('row-click', { detail: { row: { id: 'v1' } } }));
+  await Promise.resolve();
+  assert.equal(document.querySelector('#mod-version').value, 'v1');
+  assert.equal(document.querySelector('#mod-tabs').getAttribute('value'), 'history');
+  assert.match(window.location.hash, /version=v1/);
+
+  await ModelsScreen.mount({ id: 'm', tab: 'quality' });
+  assert.match(document.querySelector('.mod-says').textContent, /Najlepszy wynik ma wersja 2. To ona jest w użyciu/);
+  assert.equal(document.querySelector('#mod-quality').rows.length, 2);
 
   await ModelsScreen.mount({ id: 'nie ma' });
   assert.ok(document.querySelector('tf-alert'));
