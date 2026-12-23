@@ -60,6 +60,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   więc przed aktualizacją zrób migawkę wolumenu. Rodzaj plików, które już są
   w bucketach, ustala się potem w tle. Do końca tej pracy szukanie może je
   pomijać i mówi o tym.
+- Automatyczne sprzątanie bucketów S3 (reguły lifecycle) rusza po aktualizacji
+  dopiero po dobie. Tak samo czeka po przerwie w pracy serwera dłuższej niż doba
+  i po przeskoku zegara.
 - Organizacja bez własnych zasad synchronizacji replikuje rdzeń według zasad
   organizacji domyślnej, czyli na każdy zaufany węzeł tego samego środowiska.
   Wcześniej organizacja utworzona na jednym węźle zostawała tylko na nim.
