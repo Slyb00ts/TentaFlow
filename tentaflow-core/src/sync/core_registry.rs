@@ -40,6 +40,8 @@ pub enum CoreSyncResourceKind {
     ApiKey,
     ResourcePermission,
     FlowVersion,
+    Prompt,
+    PromptVersion,
     PiiRule,
     SttCorrection,
     TtsReadingRule,
@@ -598,6 +600,27 @@ pub const CORE_SYNC_DESCRIPTORS: &[CoreSyncDescriptor] = &[
         kind: CoreSyncResourceKind::FlowVersion,
         table_name: "flow_versions",
         resource_type: "core.flow_version",
+        primary_key_column: "id",
+        scope: CoreSyncScope::Organization,
+        retention: CoreSyncRetention::Durable,
+        partition_suffix: "flows",
+    },
+    // The prompt library. In the partition of the flows, so a flow is ordered
+    // after the prompt its author chose for it. A prompt is LWW; its versions are
+    // only ever added, and leave together with their prompt.
+    CoreSyncDescriptor {
+        kind: CoreSyncResourceKind::Prompt,
+        table_name: "prompts",
+        resource_type: "core.prompt",
+        primary_key_column: "id",
+        scope: CoreSyncScope::Organization,
+        retention: CoreSyncRetention::Durable,
+        partition_suffix: "flows",
+    },
+    CoreSyncDescriptor {
+        kind: CoreSyncResourceKind::PromptVersion,
+        table_name: "prompt_versions",
+        resource_type: "core.prompt_version",
         primary_key_column: "id",
         scope: CoreSyncScope::Organization,
         retention: CoreSyncRetention::Durable,

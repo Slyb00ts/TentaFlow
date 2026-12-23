@@ -61,6 +61,8 @@ fn is_lww_tracked(kind: CoreSyncResourceKind) -> bool {
             | CoreSyncResourceKind::AddonVisibility
             | CoreSyncResourceKind::ApiKey
             | CoreSyncResourceKind::ResourcePermission
+            | CoreSyncResourceKind::Prompt
+            | CoreSyncResourceKind::PromptVersion
             | CoreSyncResourceKind::PiiRule
             | CoreSyncResourceKind::SttCorrection
             | CoreSyncResourceKind::TtsReadingRule
@@ -385,6 +387,8 @@ pub fn apply_core_operation(pool: &DbPool, operation: &SyncOperation) -> LedgerR
             authorized = applied.authorized;
             applied.rows
         }
+        CoreSyncResourceKind::Prompt => apply_prompt(&tx, operation)?,
+        CoreSyncResourceKind::PromptVersion => apply_prompt_version(&tx, operation)?,
         CoreSyncResourceKind::PiiRule => apply_pii_rule(&tx, operation)?,
         CoreSyncResourceKind::SttCorrection => apply_stt_correction(&tx, operation)?,
         CoreSyncResourceKind::TtsReadingRule => apply_tts_reading_rule(&tx, operation)?,
@@ -3404,6 +3408,76 @@ fn apply_flow_version(
         rows,
         authorized: true,
     })
+}
+
+/// A prompt of the library as its last author left it. A row that travels was
+/// edited by a person, so the texts TentaFlow ships no longer replace it here.
+fn apply_prompt(tx: &rusqlite::Transaction<'_>, operation: &SyncOperation) -> LedgerResult<usize> {
+    let id = &operation.body.resource_id;
+    if operation.body.action == ActionType::Delete {
+        return crate::prompts::store::remove_as_told(tx, id)
+            .map_err(|e| store_error("prompt delete", e));
+    }
+    let prompt = crate::prompts::store::Prompt {
+        id: id.clone(),
+        key: field_string(operation, "prompt_id")?,
+        language: field_string(operation, "language")?,
+        name: field_string(operation, "name")?,
+        description: field_string(operation, "description")?,
+        content: field_string(operation, "content")?,
+        version: field_i64_or(operation, "version", 1)?,
+        version_id: field_string(operation, "version_id")?,
+        is_system: false,
+        updated_at: field_string(operation, "updated_at")?,
+        updated_by: field_optional_string(operation, "updated_by")?,
+    };
+    crate::prompts::store::put_prompt(tx, &prompt).map_err(sql_error)
+}
+
+/// A version of a prompt. One of a prompt this server saw deleted belongs to
+/// nothing any more; one that came before its prompt waits for it.
+fn apply_prompt_version(
+    tx: &rusqlite::Transaction<'_>,
+    operation: &SyncOperation,
+) -> LedgerResult<usize> {
+    let id = &operation.body.resource_id;
+    if operation.body.action == ActionType::Delete {
+        // Versions leave only together with their prompt.
+        return Ok(0);
+    }
+    let prompt_id = field_string(operation, "prompt_id")?;
+    let held: bool = tx
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM prompts WHERE id = ?1)",
+            [&prompt_id],
+            |r| r.get(0),
+        )
+        .map_err(sql_error)?;
+    if !held {
+        if stored_resource_version(tx, "core.prompt", &prompt_id)
+            .map_err(sql_error)?
+            .is_some()
+        {
+            return Ok(0);
+        }
+        return Err(SyncLedgerError::DeferredOrdering(format!(
+            "prompt_versions target prompt not found: {prompt_id}"
+        )));
+    }
+    let version = crate::prompts::store::Version {
+        id: id.clone(),
+        prompt_id,
+        version: field_i64_or(operation, "version", 1)?,
+        name: field_string(operation, "name")?,
+        description: field_string(operation, "description")?,
+        content: field_string(operation, "content")?,
+        note: field_string(operation, "note")?,
+        restored_from: field_optional_string(operation, "restored_from")?,
+        created_at: field_string(operation, "created_at")?,
+        created_by: field_optional_string(operation, "created_by")?,
+        node_id: field_optional_string(operation, "node_id")?,
+    };
+    crate::prompts::store::put_version(tx, &version).map_err(sql_error)
 }
 
 /// Apply a replicated PII redaction rule. Insert/Update are full-row upserts
@@ -15606,18 +15680,20 @@ mod speech_rule_tests {
     use crate::sync::ledger::{BaselineEpoch, OperationId, PartitionId, SyncOperationBody};
     use crate::sync::runtime::SqlWriteAction;
 
-    fn fresh_db() -> DbPool {
+    const SPEECH: &str = "'stt_corrections', 'tts_cleaning_rules'";
+
+    pub(super) fn fresh_db() -> DbPool {
         crate::db::init(std::path::Path::new(":memory:")).unwrap()
     }
 
-    /// Every speech-rule write `db` captured, as the operations a peer receives.
-    fn captured_operations(db: &DbPool) -> Vec<SyncOperation> {
+    /// Every write of `tables` (an SQL list) `db` captured, as the operations a peer receives.
+    pub(super) fn captured_operations(db: &DbPool, tables: &str) -> Vec<SyncOperation> {
         let conn = repository::acquire_for_baseline(db).unwrap();
         let ids: Vec<String> = conn
-            .prepare(
+            .prepare(&format!(
                 "SELECT capture_id FROM __tentaflow_core_sync_captures \
-                 WHERE table_name IN ('stt_corrections', 'tts_cleaning_rules') ORDER BY rowid",
-            )
+                 WHERE table_name IN ({tables}) ORDER BY rowid",
+            ))
             .unwrap()
             .query_map([], |row| row.get(0))
             .unwrap()
@@ -15700,7 +15776,7 @@ mod speech_rule_tests {
             repository::update_tts_cleaning_rule(&author, "tts-abbreviation-np.", &edited).unwrap(),
             repository::RuleUpdate::Saved
         );
-        for op in captured_operations(&author) {
+        for op in captured_operations(&author, SPEECH) {
             apply_core_operation(&peer, &op).unwrap();
         }
         let corrections = repository::list_stt_corrections(&peer).unwrap();
@@ -15717,10 +15793,10 @@ mod speech_rule_tests {
         // The peer's usage counter is what the peer transcribed; a later edit
         // from the author leaves it alone.
         repository::record_stt_correction_hits(&peer, &[(id.clone(), 3)]).unwrap();
-        let seen = captured_operations(&author).len();
+        let seen = captured_operations(&author, SPEECH).len();
         repository::update_stt_correction(&author, &id, &correction("TentaFlow AI")).unwrap();
         repository::delete_tts_cleaning_rule(&author, "tts-abbreviation-np.").unwrap();
-        for op in captured_operations(&author).into_iter().skip(seen) {
+        for op in captured_operations(&author, SPEECH).into_iter().skip(seen) {
             apply_core_operation(&peer, &op).unwrap();
         }
         let corrections = repository::list_stt_corrections(&peer).unwrap();
@@ -15730,5 +15806,103 @@ mod speech_rule_tests {
             .unwrap()
             .iter()
             .all(|rule| rule.pattern != "np."));
+    }
+}
+
+#[cfg(test)]
+mod prompt_library_tests {
+    use super::speech_rule_tests::{captured_operations, fresh_db};
+    use super::*;
+    use crate::prompts::store::{self, Author, Draft, Prompt};
+    use crate::prompts::tests::{add_anna, publish_process};
+
+    fn draft(content: &str) -> Draft<'_> {
+        Draft {
+            name: "Streszczenie",
+            description: "",
+            content,
+            note: "zmiana",
+        }
+    }
+
+    fn on(node_id: &str) -> Author<'_> {
+        Author {
+            user_id: Some("anna"),
+            node_id,
+        }
+    }
+
+    fn send(from: &DbPool, to: &DbPool) {
+        for op in captured_operations(from, "'prompts', 'prompt_versions'") {
+            apply_core_operation(to, &op).unwrap();
+        }
+    }
+
+    fn held(db: &DbPool, id: &str) -> (Option<Prompt>, Vec<store::Version>) {
+        let mut versions = store::versions(db, id).unwrap();
+        // A text TentaFlow ships dates from the first start of each server.
+        for shipped in versions.iter_mut().filter(|version| version.created_by.is_none()) {
+            shipped.created_at.clear();
+        }
+        (store::get(db, id).unwrap(), versions)
+    }
+
+    #[test]
+    fn a_prompt_reaches_a_paired_server_with_its_whole_history_once() {
+        // The peer has no account of the author, and keeps the number all the same.
+        let (author, peer) = (fresh_db(), fresh_db());
+        add_anna(&author);
+        let first = store::create(&author, draft("jeden"), on("a")).unwrap();
+        store::update(&author, &first.id, &first.version_id, draft("dwa"), on("a")).unwrap();
+        // The first edit of a text TentaFlow ships takes that text along.
+        let shipped = store::find(&author, crate::prompts::MEETING_NOTES, "pl").unwrap().unwrap();
+        store::update(&author, &shipped.id, &shipped.version_id, draft("nasze notatki"), on("a")).unwrap();
+
+        send(&author, &peer);
+        // The same operations once more change nothing.
+        send(&author, &peer);
+        for id in [&first.id, &shipped.id] {
+            assert_eq!(held(&peer, id), held(&author, id));
+            assert_eq!(held(&peer, id).1.len(), 2);
+        }
+
+        store::delete(&author, &first.id, None).unwrap();
+        send(&author, &peer);
+        assert_eq!(held(&peer, &first.id), (None, Vec::new()));
+    }
+
+    /// Processes do not travel, so the server that deletes cannot know of one.
+    #[test]
+    fn a_prompt_deleted_elsewhere_stays_while_a_process_of_this_server_needs_it() {
+        let (author, peer) = (fresh_db(), fresh_db());
+        add_anna(&author);
+        let prompt = store::create(&author, draft("jeden"), on("a")).unwrap();
+        send(&author, &peer);
+        publish_process(&peer, &prompt);
+        store::delete(&author, &prompt.id, None).unwrap();
+        send(&author, &peer);
+        assert_eq!(held(&author, &prompt.id).0, None);
+        assert_eq!(held(&peer, &prompt.id).0, Some(prompt));
+    }
+
+    #[test]
+    fn two_servers_that_save_at_the_same_time_keep_both_texts() {
+        let (here, there) = (fresh_db(), fresh_db());
+        add_anna(&here);
+        add_anna(&there);
+        let first = store::create(&here, draft("jeden"), on("a")).unwrap();
+        send(&here, &there);
+        store::update(&here, &first.id, &first.version_id, draft("stąd"), on("a")).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        store::update(&there, &first.id, &first.version_id, draft("stamtąd"), on("b")).unwrap();
+        send(&here, &there);
+        send(&there, &here);
+
+        let (prompt, versions) = held(&here, &first.id);
+        assert_eq!(held(&there, &first.id), (prompt.clone(), versions.clone()));
+        assert_eq!(prompt.unwrap().content, "stamtąd");
+        let texts: std::collections::BTreeSet<_> =
+            versions.iter().map(|v| (v.version, v.content.as_str())).collect();
+        assert_eq!(texts, [(1, "jeden"), (2, "stamtąd"), (2, "stąd")].into());
     }
 }

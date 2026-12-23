@@ -37,6 +37,7 @@ pub mod flow_result;
 pub mod graphic_elements;
 pub mod interval;
 pub mod knowledge_search;
+mod library_prompt;
 pub mod llm;
 pub mod loop_block;
 pub mod map_block;

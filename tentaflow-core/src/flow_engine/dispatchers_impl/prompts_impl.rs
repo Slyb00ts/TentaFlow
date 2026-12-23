@@ -1,30 +1,25 @@
-// =============================================================================
-// Plik: flow_engine/dispatchers_impl/prompts_impl.rs
-// Opis: PromptsImpl - wrapper nad SharedPromptRegistry. Adapter widzi tylko
-//       `get_prompt(key, locale)`, registry żyje dalej w ServiceManager bez
-//       zmian. Locale jest dziś no-op (rejestr nie ma wariantów per locale);
-//       gdy dochodzą warianty, suffix budowany w tym wrapperze.
-// =============================================================================
+// ===== File: flow_engine/dispatchers_impl/prompts_impl.rs - PromptStore over the prompt library =====
 
 use anyhow::Result;
 use async_trait::async_trait;
 
+use crate::db::DbPool;
 use crate::flow_engine::dispatchers::PromptStore;
-use crate::prompt_registry::SharedPromptRegistry;
 
+/// Reads the library on every call, so a new version works from the next run.
 pub struct PromptsImpl {
-    registry: SharedPromptRegistry,
+    db: DbPool,
 }
 
 impl PromptsImpl {
-    pub fn new(registry: SharedPromptRegistry) -> Self {
-        Self { registry }
+    pub fn new(db: DbPool) -> Self {
+        Self { db }
     }
 }
 
 #[async_trait]
 impl PromptStore for PromptsImpl {
-    async fn get_prompt(&self, key: &str, _locale: Option<&str>) -> Result<Option<String>> {
-        Ok(self.registry.get_content(key).map(|s| s.to_string()))
+    async fn get_prompt(&self, reference: &str, version: Option<&str>) -> Result<Option<String>> {
+        crate::prompts::store::text(&self.db, reference, version)
     }
 }

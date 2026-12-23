@@ -10,8 +10,8 @@ use tentaflow_macros::{handler, observed, policy};
 use tentaflow_protocol::{
     ApiKeyCreateResponse, ApiKeySummary, AuditEvent, AuthLoginResponse, AuthMeResponse,
     DashboardSnapshot, FlowDetail, FlowExecutionSummary, FlowSummary, HubEngineSummary,
-    MeshPairInitResponse, MeshPeerSummary, MessageBody, ModelDetail, ModelSummary, PromptDetail,
-    PromptSummary, ProtocolError, ProtocolErrorCode, RegistrySummary, SessionAuth, SettingEntry,
+    MeshPairInitResponse, MeshPeerSummary, MessageBody, ModelDetail, ModelSummary, ProtocolError,
+    ProtocolErrorCode, RegistrySummary, SessionAuth, SettingEntry,
 };
 
 use super::HandlerContext;
@@ -24,7 +24,7 @@ use crate::project_studio::citations::{DocumentAccess, Withheld};
 // =============================================================================
 
 /// Parsuje SQLite "YYYY-MM-DD HH:MM:SS" lub ISO 8601 do epoch sekund.
-fn parse_ts(s: &str) -> u64 {
+pub(super) fn parse_ts(s: &str) -> u64 {
     if let Ok(t) = chrono::DateTime::parse_from_rfc3339(s) {
         return t.timestamp() as u64;
     }
@@ -107,7 +107,7 @@ fn invalidate_flow_cache() {
 
 /// Loguje akcje do DB i jednoczesnie broadcastuje AuditEvent do wszystkich
 /// aktywnych WS klientow (Audit screen otrzymuje live update).
-fn audit(
+pub(super) fn audit(
     ctx: &HandlerContext,
     user_id: Option<&str>,
     event_kind: &str,
@@ -244,6 +244,10 @@ fn rule_refusal(
                 serde_json::json!({"expression": expression}),
             ),
         },
+        Refusal::PromptGone { node_id, version } => {
+            let kind = if *version { "prompt_version_gone" } else { "prompt_gone" };
+            (node_id, kind, serde_json::json!({}))
+        }
         _ => return None,
     };
     let node = flow.nodes.iter().find(|n| &n.id == node_id)?;
@@ -4535,59 +4539,6 @@ pub fn dashboard_metrics(
         total_errors: snapshot.total_errors,
         tokens_per_second: snapshot.tokens_per_second,
         active_services: snapshot.active_services as u32,
-    }))
-}
-
-// =============================================================================
-// Prompts
-// =============================================================================
-
-#[handler(variant = "PromptListRequest", since = (1, 0))]
-#[policy(UserSession)]
-#[observed]
-pub fn prompt_list(_req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBody, ProtocolError> {
-    let prompts = repository::list_prompts(&ctx.state.db, 0, 1000).map_err(db_err)?;
-    let summaries: Vec<PromptSummary> = prompts
-        .into_iter()
-        .map(|p| PromptSummary {
-            id: p.prompt_id,
-            name: p.name,
-            category: p.prompt_type,
-            updated_at_epoch: parse_ts(&p.updated_at),
-        })
-        .collect();
-    Ok(MessageBody::PromptListResponse { prompts: summaries })
-}
-
-#[handler(variant = "PromptDetailRequest", since = (1, 0))]
-#[policy(UserSession)]
-#[observed]
-pub fn prompt_detail(
-    req: &MessageBody,
-    ctx: &HandlerContext,
-) -> Result<MessageBody, ProtocolError> {
-    let prompt_id = match req {
-        MessageBody::PromptDetailRequest { prompt_id } => prompt_id,
-        _ => return Err(ProtocolError::bad_request("expected PromptDetailRequest")),
-    };
-
-    let prompt = repository::get_prompt_by_prompt_id(&ctx.state.db, prompt_id)
-        .map_err(db_err)?
-        .ok_or_else(|| ProtocolError::not_found("prompt not found"))?;
-
-    let variables: Vec<String> = prompt
-        .variables
-        .as_deref()
-        .and_then(|s| serde_json::from_str(s).ok())
-        .unwrap_or_default();
-
-    Ok(MessageBody::PromptDetailResponse(PromptDetail {
-        id: prompt.prompt_id,
-        name: prompt.name,
-        category: prompt.prompt_type,
-        template: prompt.content,
-        variables,
-        updated_at_epoch: parse_ts(&prompt.updated_at),
     }))
 }
 

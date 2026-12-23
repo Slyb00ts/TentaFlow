@@ -36,7 +36,7 @@ pub mod ml_studio;
 pub mod pg;
 pub mod net;
 pub mod project_studio;
-pub mod prompt_registry;
+pub mod prompts;
 pub mod provider_accounts;
 pub mod routing;
 pub mod scheduler;

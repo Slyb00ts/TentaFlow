@@ -1,0 +1,20 @@
+[
+  {
+    "content": "Streść {tekst} dla {odbiorca}, a potem jeszcze raz {tekst}.",
+    "names": ["tekst", "odbiorca"],
+    "values": { "tekst": "umowę {odbiorca}", "odbiorca": "zarządu" },
+    "filled": "Streść umowę {odbiorca} dla zarządu, a potem jeszcze raz umowę {odbiorca}."
+  },
+  {
+    "content": "Zwróć JSON {\"wynik\": {}, \"ok\": true} i { nic }.",
+    "names": [],
+    "values": {},
+    "filled": "Zwróć JSON {\"wynik\": {}, \"ok\": true} i { nic }."
+  },
+  {
+    "content": "Napisz {{imię}} dosłownie, a {imię} podstaw. {1a} {_x1} {{} {a-b}",
+    "names": ["imię", "_x1"],
+    "values": { "imię": "Anna" },
+    "filled": "Napisz {imię} dosłownie, a Anna podstaw. {1a} {_x1} {{} {a-b}"
+  }
+]

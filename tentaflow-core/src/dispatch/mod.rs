@@ -76,6 +76,7 @@ pub mod tentanas;
 pub mod tentaquant;
 pub mod tentavm;
 pub mod documents;
+pub mod prompts;
 pub mod text_rules;
 pub mod token_usage;
 pub mod ui_lanes;
@@ -1264,10 +1265,20 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
         MessageBody::FlowDeleteResponse { .. } => "FlowDeleteResponse",
         MessageBody::FlowExecutionsListRequest { .. } => "FlowExecutionsListRequest",
         MessageBody::FlowExecutionsListResponse { .. } => "FlowExecutionsListResponse",
-        MessageBody::PromptListRequest => "PromptListRequest",
-        MessageBody::PromptListResponse { .. } => "PromptListResponse",
-        MessageBody::PromptDetailRequest { .. } => "PromptDetailRequest",
-        MessageBody::PromptDetailResponse(_) => "PromptDetailResponse",
+        MessageBody::PromptsBody(p) => match p {
+            tentaflow_protocol::PromptsPayload::ListRequest => "PromptsListRequest",
+            tentaflow_protocol::PromptsPayload::ListResponse { .. } => "PromptsListResponse",
+            tentaflow_protocol::PromptsPayload::GetRequest { .. } => "PromptsGetRequest",
+            tentaflow_protocol::PromptsPayload::GetResponse { .. } => "PromptsGetResponse",
+            tentaflow_protocol::PromptsPayload::VersionRequest { .. } => "PromptsVersionRequest",
+            tentaflow_protocol::PromptsPayload::VersionResponse { .. } => "PromptsVersionResponse",
+            tentaflow_protocol::PromptsPayload::SaveRequest { .. } => "PromptsSaveRequest",
+            tentaflow_protocol::PromptsPayload::RestoreRequest { .. } => "PromptsRestoreRequest",
+            tentaflow_protocol::PromptsPayload::SavedResponse { .. } => "PromptsSavedResponse",
+            tentaflow_protocol::PromptsPayload::OutdatedResponse { .. } => "PromptsOutdatedResponse",
+            tentaflow_protocol::PromptsPayload::DeleteRequest { .. } => "PromptsDeleteRequest",
+            tentaflow_protocol::PromptsPayload::DeleteResponse { .. } => "PromptsDeleteResponse",
+        },
         MessageBody::DeploymentBody(p) => match p {
             tentaflow_protocol::DeploymentPayload::ReqStart(_) => "ServiceManifestDeployRequest",
             tentaflow_protocol::DeploymentPayload::ResStart(_) => "ServiceManifestDeployResponse",

@@ -1549,8 +1549,52 @@ fn get_migrations() -> Vec<(i64, &'static str, MigrationStep)> {
                  DELETE FROM settings WHERE key IN ('tls_cert_pem', 'tls_key_pem');",
             ),
         ),
+        (270, "prompt_library", MigrationStep::Sql(PROMPT_LIBRARY)),
     ]
 }
+
+// prompt_library - a prompt gets an id every server knows it by and a history. The
+// texts TentaFlow ships are not carried over: the seed that follows the migrations
+// writes them with their first version. `is_system` marks a text nobody edited.
+const PROMPT_LIBRARY: &str = r#"
+ALTER TABLE prompts RENAME TO prompts_before;
+CREATE TABLE prompts (
+    id TEXT PRIMARY KEY NOT NULL,
+    prompt_id TEXT NOT NULL,
+    language TEXT NOT NULL,
+    name TEXT NOT NULL,
+    description TEXT NOT NULL,
+    content TEXT NOT NULL,
+    version INTEGER NOT NULL,
+    version_id TEXT NOT NULL,
+    is_system INTEGER NOT NULL,
+    updated_at TEXT NOT NULL,
+    updated_by TEXT,
+    UNIQUE(prompt_id, language)
+);
+CREATE TABLE prompt_versions (
+    id TEXT PRIMARY KEY NOT NULL,
+    prompt_id TEXT NOT NULL,
+    version INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    description TEXT NOT NULL,
+    content TEXT NOT NULL,
+    note TEXT NOT NULL,
+    restored_from TEXT,
+    created_at TEXT NOT NULL,
+    created_by TEXT,
+    node_id TEXT
+);
+CREATE INDEX idx_prompt_versions_prompt ON prompt_versions(prompt_id, version);
+INSERT INTO prompts
+SELECT prompt_id || ':' || language, prompt_id, language, name, COALESCE(description, ''), content,
+       COALESCE(version, 1), prompt_id || ':' || language || ':before', 0, updated_at, NULL
+FROM prompts_before WHERE is_system = 0;
+INSERT INTO prompt_versions
+SELECT version_id, id, version, name, description, content, '', NULL, updated_at, NULL, NULL
+FROM prompts;
+DROP TABLE prompts_before;
+"#;
 
 // relay_from_config_file - the base schema used to write the public relay into every new database,
 // where it won over config.toml. A value the schema wrote cannot be told from the
@@ -10438,6 +10482,17 @@ fn intentionally_text_non_identity() -> Vec<IntentionalTextNonIdentity> {
             "free-text author marker on the version snapshot, no user_accounts FK",
         ),
         t(
+            "prompts",
+            "updated_by",
+            "last author of the text, synced with the prompt to servers that may not hold the \
+             account, and kept when the account is removed, so no user_accounts FK",
+        ),
+        t(
+            "prompt_versions",
+            "created_by",
+            "author of a version, synced and kept like prompts.updated_by",
+        ),
+        t(
             "bus_topics",
             "created_by",
             "author marker (user id or `api_key:<uid>`), synced with the topic to nodes \
@@ -17060,6 +17115,7 @@ mod tests {
                 (250, "agent_result_sources".into()),
                 (251, "relay_from_config_file".into()),
                 (252, "drop_unused_tls_settings".into()),
+                (270, "prompt_library".into()),
             ]
         );
         conn.execute(
@@ -17191,7 +17247,7 @@ mod tests {
             assert_eq!(*version, index as i64 + 1, "the ladder must stay contiguous");
         }
         let head = ladder.last().unwrap().0;
-        assert_eq!(head, 252);
+        assert_eq!(head, 270);
 
         let fresh = Connection::open_in_memory().unwrap();
         run(&fresh).unwrap();
@@ -17212,7 +17268,7 @@ mod tests {
             .unwrap();
         // Rung 216 (`bus_bridges`) comes from parallel work; the rungs of the
         // knowledge rewrite follow it.
-        assert_eq!(applied_after_179.len(), 73);
+        assert_eq!(applied_after_179.len(), 74);
         assert_eq!(applied_after_179[0], "org_structure");
         assert_eq!(applied_after_179[19], "bpmn_activity_io_witnesses");
         assert_eq!(applied_after_179[20], "org_absences_drop_reason");
@@ -17507,6 +17563,33 @@ mod tests {
                 "u-user role-org-viewer"
             ]
         );
+    }
+
+    /// A text a person wrote becomes the first version of its prompt; a text
+    /// TentaFlow ships is left for the seed, which writes the current one.
+    #[test]
+    fn prompt_library_gives_a_prompt_from_before_its_first_version() {
+        let conn = Connection::open_in_memory().unwrap();
+        let ladder = get_migrations();
+        let rung = ladder.iter().position(|(_, name, _)| *name == "prompt_library").unwrap();
+        run_ladder_up_to(&conn, ladder[rung - 1].0);
+        conn.execute_batch(
+            "DELETE FROM prompts; \
+             INSERT INTO prompts (prompt_id, name, content, prompt_type, version, is_system) \
+             VALUES ('ours', 'Nasz', 'Odpowiadaj krótko', 'system', 4, 0), \
+                    ('shipped', 'Dawny', 'x', 'system', 1, 1);",
+        )
+        .unwrap();
+        run(&conn).unwrap();
+        let held: (String, String, String, i64, i64) = conn
+            .query_row(
+                "SELECT p.id, p.description, v.content, v.version, (SELECT COUNT(*) FROM prompts) \
+                 FROM prompts p JOIN prompt_versions v ON v.id = p.version_id AND v.prompt_id = p.id",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+            )
+            .unwrap();
+        assert_eq!(held, ("ours:pl".into(), String::new(), "Odpowiadaj krótko".into(), 4, 1));
     }
 
     /// A legal document outlives the membership of its author, and the rebuild of

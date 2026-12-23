@@ -601,7 +601,7 @@ fn seed_flow_node_templates(conn: &Connection) -> Result<()> {
             // nothing.
             r#"{"model":"","prompt_id":"","system_prompt":"","temperature":0.7,"stream":true}"#,
             "brain",
-            r#"{"properties":{"model":{"type":"string","title":"Model","title_key":"flows_config.llm_model","description":"LLM lub alias. Puste = model źródła wiedzy (gdy zaznaczone pole niżej) albo model podany przez wywołującego, a gdy go nie ma - model zapasowy","description_key":"flows_config.llm_model_hint","dynamic_enum":{"source":"models","category":"llm"}},"system_prompt":{"type":"string","title":"Prompt systemowy","title_key":"flows_config.llm_system_prompt","format":"textarea","placeholder":"Jesteś pomocnym asystentem…"},"temperature":{"type":"number","title":"Temperatura","title_key":"flows_config.llm_temperature","minimum":0,"maximum":2,"step":0.1,"default":0.7},"max_tokens":{"type":"integer","title":"Limit tokenów odpowiedzi","title_key":"flows_config.llm_max_tokens","description":"Puste = pełny budżet modelu. Ustaw tylko wtedy, gdy chcesz skrócić odpowiedź.","description_key":"flows_config.llm_max_tokens_hint","minimum":1,"maximum":131072},"top_p":{"type":"number","title":"Top P","title_key":"flows_config.llm_top_p","minimum":0,"maximum":1,"step":0.05},"knowledge_model":{"type":"boolean","title":"Model źródła wiedzy","title_key":"flows_config.llm_knowledge_model","description_key":"flows_config.llm_knowledge_model_hint","description":"Gdy pole „Model” jest puste: użyj modelu wskazanego przez źródło wiedzy przebiegu (np. „Model projektu”) zamiast modelu podanego przez wywołującego","default":false},"model_fallback":{"type":"string","title":"Model zapasowy","title_key":"flows_config.llm_model_fallback","description_key":"flows_config.llm_model_fallback_hint","description":"Używany, gdy pole „Model” jest puste i wywołujący nie podał modelu","dynamic_enum":{"source":"models","category":"llm"}},"frequency_penalty":{"type":"number","title":"Kara za powtórzenia (frequency)","title_key":"flows_config.llm_frequency_penalty","description_key":"flows_config.llm_frequency_penalty_hint","description":"Wyżej = model rzadziej powtarza te same słowa. Puste = domyślna silnika","minimum":-2,"maximum":2,"step":0.1},"presence_penalty":{"type":"number","title":"Kara za obecność (presence)","title_key":"flows_config.llm_presence_penalty","description_key":"flows_config.llm_presence_penalty_hint","description":"Wyżej = model chętniej wprowadza nowe słowa. Puste = domyślna silnika","minimum":-2,"maximum":2,"step":0.1}},"order":["model","knowledge_model","model_fallback","system_prompt","temperature","max_tokens","top_p","frequency_penalty","presence_penalty"]}"#,
+            r#"{"properties":{"model":{"type":"string","title":"Model","title_key":"flows_config.llm_model","description":"LLM lub alias. Puste = model źródła wiedzy (gdy zaznaczone pole niżej) albo model podany przez wywołującego, a gdy go nie ma - model zapasowy","description_key":"flows_config.llm_model_hint","dynamic_enum":{"source":"models","category":"llm"}},"prompt_id":{"type":"string","title":"Prompt z biblioteki","title_key":"flows_config.prompt.pick","description":"Zapisany tekst z ekranu „Prompty”. Prompt systemowy niżej, jeżeli jest, dopisuje się pod nim.","description_key":"flows_config.prompt.pick_hint","dynamic_enum":{"source":"prompts"}},"system_prompt":{"type":"string","title":"Prompt systemowy","title_key":"flows_config.llm_system_prompt","format":"textarea","placeholder":"Jesteś pomocnym asystentem…"},"temperature":{"type":"number","title":"Temperatura","title_key":"flows_config.llm_temperature","minimum":0,"maximum":2,"step":0.1,"default":0.7},"max_tokens":{"type":"integer","title":"Limit tokenów odpowiedzi","title_key":"flows_config.llm_max_tokens","description":"Puste = pełny budżet modelu. Ustaw tylko wtedy, gdy chcesz skrócić odpowiedź.","description_key":"flows_config.llm_max_tokens_hint","minimum":1,"maximum":131072},"top_p":{"type":"number","title":"Top P","title_key":"flows_config.llm_top_p","minimum":0,"maximum":1,"step":0.05},"knowledge_model":{"type":"boolean","title":"Model źródła wiedzy","title_key":"flows_config.llm_knowledge_model","description_key":"flows_config.llm_knowledge_model_hint","description":"Gdy pole „Model” jest puste: użyj modelu wskazanego przez źródło wiedzy przebiegu (np. „Model projektu”) zamiast modelu podanego przez wywołującego","default":false},"model_fallback":{"type":"string","title":"Model zapasowy","title_key":"flows_config.llm_model_fallback","description_key":"flows_config.llm_model_fallback_hint","description":"Używany, gdy pole „Model” jest puste i wywołujący nie podał modelu","dynamic_enum":{"source":"models","category":"llm"}},"frequency_penalty":{"type":"number","title":"Kara za powtórzenia (frequency)","title_key":"flows_config.llm_frequency_penalty","description_key":"flows_config.llm_frequency_penalty_hint","description":"Wyżej = model rzadziej powtarza te same słowa. Puste = domyślna silnika","minimum":-2,"maximum":2,"step":0.1},"presence_penalty":{"type":"number","title":"Kara za obecność (presence)","title_key":"flows_config.llm_presence_penalty","description_key":"flows_config.llm_presence_penalty_hint","description":"Wyżej = model chętniej wprowadza nowe słowa. Puste = domyślna silnika","minimum":-2,"maximum":2,"step":0.1}},"order":["model","knowledge_model","model_fallback","prompt_id","system_prompt","temperature","max_tokens","top_p","frequency_penalty","presence_penalty"]}"#,
         ),
         (
             "stt",
@@ -1291,20 +1291,9 @@ fn seed_flow_node_templates(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
-/// Seeduje domyslne prompty systemowe do tabeli prompts.
-///
-/// Od T1.2 seed zawiera wylacznie `transcription_summarization` w 5 jezykach
-/// (pl/en/de/es/fr). Wszystkie stare prompty (jarvis_system, session_*,
-/// personalization_*, itd.) zostaly usuniete - migracja 52 czysci tabele.
+/// The prompt meetings write their notes with, in five languages. A text a person
+/// edited is left alone (`prompts::store::seed`).
 fn seed_prompts(conn: &Connection) -> Result<()> {
-    seed_transcription_summarization_prompt(conn)?;
-    Ok(())
-}
-
-/// Wstawia prompt `transcription_summarization` w pieciu jezykach. Kazdy wiersz
-/// ma `is_system=1` (nadpisywalny przy kolejnych uruchomieniach - jesli user
-/// nie zmienil recznie, wtedy `is_system` jest nadal 1 i seed moze odswiezyc).
-fn seed_transcription_summarization_prompt(conn: &Connection) -> Result<()> {
     // (language, name, description, content)
     let variants: &[(&str, &str, &str, &str)] = &[
         (
@@ -1339,23 +1328,16 @@ fn seed_transcription_summarization_prompt(conn: &Connection) -> Result<()> {
         ),
     ];
 
-    let mut stmt = conn.prepare(
-        "INSERT INTO prompts \
-             (prompt_id, name, description, content, prompt_type, default_model, variables, cache_priority, is_active, version, language, is_system) \
-         VALUES ('transcription_summarization', ?1, ?2, ?3, 'system', NULL, NULL, 100, 1, 1, ?4, 1) \
-         ON CONFLICT(prompt_id, language) DO UPDATE SET \
-             name = excluded.name, \
-             description = excluded.description, \
-             content = excluded.content, \
-             updated_at = datetime('now') \
-         WHERE is_system = 1",
-    )?;
-
     for (language, name, description, content) in variants {
-        stmt.execute(rusqlite::params![name, description, content, language])?;
+        crate::prompts::store::seed(
+            conn,
+            crate::prompts::MEETING_NOTES,
+            language,
+            name,
+            description,
+            content,
+        )?;
     }
-
-    info!("Zaladowano prompty transcription_summarization (5 jezykow)");
     Ok(())
 }
 

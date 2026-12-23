@@ -47,6 +47,7 @@ pub mod stream;
 pub mod tentanas;
 pub mod tentavm;
 pub mod documents;
+pub mod prompts;
 pub mod text_rules;
 pub mod tentaquant;
 pub mod token_usage;
@@ -711,8 +712,6 @@ pub use message_body::{
     OrganizationOnNode,
     OrganizationOverview,
     PermissionEntry,
-    PromptDetail,
-    PromptSummary,
     ProtocolError,
     ProtocolErrorCode,
     RegistrySummary,
@@ -892,6 +891,9 @@ pub use documents::{
     BrandColors, BrandFont, BrandKit, BrandLogo, DocumentPurpose, DocumentTemplate,
     DocumentsPayload, FieldIssue, GeneratedDocument, GroupRef, LayoutBox, PptxLayout,
     TemplateCheck, TemplateReport, UploadKind,
+};
+pub use prompts::{
+    PromptAuthor, PromptPlace, PromptSummary, PromptUse, PromptVersion, PromptsPayload,
 };
 pub use text_rules::{
     PiiMaskRule, RewriteSegment, RuleDraft, RuleSet, RulesPayload, SttCorrection, TtsReadingRule,

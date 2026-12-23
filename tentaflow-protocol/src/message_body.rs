@@ -1315,28 +1315,6 @@ pub struct FlowExecutionSummary {
 }
 
 // =============================================================================
-// Prompts - prompt templates (migration-map #265-#269)
-// =============================================================================
-
-#[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
-pub struct PromptSummary {
-    pub id: String,
-    pub name: String,
-    pub category: String,
-    pub updated_at_epoch: u64,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
-pub struct PromptDetail {
-    pub id: String,
-    pub name: String,
-    pub category: String,
-    pub template: String,
-    pub variables: Vec<String>,
-    pub updated_at_epoch: u64,
-}
-
-// =============================================================================
 // Registries - Docker/Conda registries (migration-map #275-#279)
 // =============================================================================
 
@@ -8811,15 +8789,8 @@ pub enum MessageBody {
     BaselineAdoptClearRequest,
     BaselineAdoptClearResponseBody(BaselineAdoptClearResponse),
 
-    // ---- Prompts (R-LIST + R-ONE) ----
-    PromptListRequest,
-    PromptListResponse {
-        prompts: Vec<PromptSummary>,
-    },
-    PromptDetailRequest {
-        prompt_id: String,
-    },
-    PromptDetailResponse(PromptDetail),
+    // ---- Prompt library: versions, places of use ----
+    PromptsBody(crate::prompts::PromptsPayload),
 
     // ---- Registries (R-LIST) ----
     RegistryListRequest,
