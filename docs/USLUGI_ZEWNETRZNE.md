@@ -40,6 +40,9 @@ a stare nigdzie nie jest wysyłane.
 
 - **Co zrobić i ścieżka.** Zmienne części ścieżki w nawiasach klamrowych, np.
   `/pacjenci/{id}`; każda ma swoje pole z wartością, np. `payload.id`.
+- **Pole, którego może nie być.** Gdy wiadomość nie ma pola z wyrażenia, blok zgłasza
+  błąd i o nic nie pyta cudzej usługi. Dla pola nieobowiązkowego wpisz, co wysłać
+  zamiast niego: `has(payload.oddzial) ? payload.oddzial : 'brak'`.
 - **Co wysłać:** nic, całą wiadomość albo wybrane pola. Parametry i nagłówki są
   w „Więcej ustawień”. Nagłówków `Host`, `Authorization`, nagłówków połączenia
   i nagłówka z kluczem usługi wiadomość nie ustawi.

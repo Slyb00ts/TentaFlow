@@ -2377,8 +2377,9 @@ pub struct PublishBatch {
 /// undeclared reference, a type error, a timeout) all report
 /// `BusServiceError::DedupKeyRequired`: none of those give this record a
 /// usable identity for dedup, the same outcome a genuinely keyless record
-/// produced under the old placeholder. Bool is refused deliberately, not
-/// merely unsupported - see the `match` below for why.
+/// produced under the old placeholder. A field the payload does not have is
+/// such a failure too (`expr::evaluate`), so malformed records never share
+/// one key and disappear as each other's duplicates.
 fn compute_idempotency_dedup_key(
     expr_text: &str,
     r: &PublishRecord,
@@ -2420,19 +2421,7 @@ fn compute_idempotency_dedup_key(
     match result {
         serde_json::Value::String(s) => Ok(Bytes::from(s.into_bytes())),
         serde_json::Value::Number(n) => Ok(Bytes::from(n.to_string().into_bytes())),
-        // Bool is deliberately NOT accepted as a dedup key, even though it is
-        // representable. `cel` 0.13's `Expr::Select` (`objects.rs`) has a
-        // quirk: field selection on anything that is not itself a CEL map
-        // silently evaluates to the bool `false` instead of a type error
-        // (`_ => Ok(bool(false))` - there is no runtime "no such field"
-        // failure to catch). So `payload.order_id` against a non-JSON/non-
-        // object payload does not error here, it silently becomes `false` -
-        // and every OTHER malformed record would collide on that same
-        // key, deduplicating structurally unrelated records into one.
-        // Refusing Bool entirely turns that quirk back into the loud
-        // `DedupKeyRequired` failure this feature needs instead of a silent
-        // false positive; a boolean is not a meaningful per-record identity
-        // anyway.
+        // A bool tells two records apart at best: not an identity.
         _ => Err(dedup_key_required()),
     }
 }
@@ -15975,6 +15964,24 @@ pub(crate) mod tests {
     }
 
     // ---- v143: durability class/explicit surfaced in audit details -----
+
+    #[test]
+    fn records_without_the_field_of_the_dedup_key_do_not_share_a_key() {
+        let mut broken = record("k");
+        let key = |r: &PublishRecord| {
+            let expr = "payload.id == '' ? 'none' : 'lab-' + payload.id";
+            compute_idempotency_dedup_key(expr, r, "labs.results")
+        };
+        for payload in ["MSH|^~", "\"7\"", "null", "[1]", "{}"] {
+            broken.payload = Bytes::from_static(payload.as_bytes());
+            assert!(
+                matches!(key(&broken), Err(BusServiceError::DedupKeyRequired { .. })),
+                "{payload}"
+            );
+        }
+        broken.payload = Bytes::from_static(b"{\"id\":\"7\"}");
+        assert_eq!(key(&broken).unwrap(), Bytes::from_static(b"lab-7"));
+    }
 
     #[test]
     fn publish_dedup_layer_requires_key_rejects_duplicate_and_handles_partial_batches() {

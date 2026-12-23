@@ -1,11 +1,11 @@
 // =============================================================================
 // Plik: flow_engine/node_adapters/output.rs
-// Opis: OutputNodeAdapter - terminal sink flow. Ma 6 typed input portów (text
-//       / audio / image / video / embedding / other) - kazdy branch flow moze
+// Opis: OutputNodeAdapter - terminal sink flow. Ma 7 typed input portów (text
+//       / audio / image / video / embedding / json / other) - kazdy branch flow moze
 //       zwrocic inny typ danych w jednej odpowiedzi (np. tekst + audio
 //       razem). Zwolniony z R4 (1-input-edge) zeby N branchy moglo wpadac
 //       jednoczesnie. Adapter w tym kroku przepuszcza envelope z primary
-//       inputu (text→audio→image→video→embedding→other priorytet); pelne
+//       inputu (text→audio→image→video→embedding→json→other priorytet); pelne
 //       multimodal merge (multi-payload envelope) wraca w nastepnym kroku.
 // =============================================================================
 
@@ -30,14 +30,22 @@ impl Default for OutputNodeAdapter {
     }
 }
 
-// 6 typed input portów per modality + 1 output port `full` z typem `Any`
+// 7 typed input portów per modality + 1 output port `full` z typem `Any`
 // (output moze zwrocic dowolna kombinacje typow w envelope.payload +
 // envelope.artifacts; konsument output'u to caller flow_engine, nie inny
 // node, wiec out_port_type nie jest egzekwowany przez R8).
 
 /// Priorytet portow przy wyborze primary envelope gdy do output trafia kilka
 /// branchy. Modyfikacje listy zmieniaja kolejnosc fallback'a.
-const PORT_PRIORITY: &[&str] = &["text", "audio", "image", "video", "embedding", "other"];
+const PORT_PRIORITY: &[&str] = &[
+    "text",
+    "audio",
+    "image",
+    "video",
+    "embedding",
+    "json",
+    "other",
+];
 
 /// Meta key selecting the terminal shape of the answer. It lives in `meta`, not
 /// in the node config, because ONE shell serves two callers: the RAG addon asks
@@ -68,6 +76,7 @@ impl NodeAdapter for OutputNodeAdapter {
             PortSpec::new("image", FlowDataType::Image),
             PortSpec::new("video", FlowDataType::Video),
             PortSpec::new("embedding", FlowDataType::Embedding),
+            PortSpec::new("json", FlowDataType::Json),
             PortSpec::new("other", FlowDataType::Other),
         ]
     }
@@ -105,7 +114,7 @@ impl NodeAdapter for OutputNodeAdapter {
             }
         }
         // Zaden input nie pasuje do typed portow - zwroc pierwszy (Any
-        // fallback, np. Empty / Json).
+        // fallback, np. Empty).
         let mut out = primary.unwrap_or_else(|| (*inputs[0].envelope).clone());
 
         // Citation mode: the envelope carries the real retrieval hits in

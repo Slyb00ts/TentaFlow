@@ -79,7 +79,7 @@ const GROUP_BLOCKS = {
     'pdf_rasterize', 'excel_extract', 'pptx_extract', 'word_extract', 'text_extract', 'tentagraf_openie', 'tentagraf_build',
     'rag_query_seed', 'rag_subqueries', 'rag_accumulate', 'rag_followup', 'rag_finalize'],
   transform: ['template', 'transform', 'router', 'sentence_buffer', 'conversation_history', 'session_context', 'speaker_context',
-    'compact_context', 'persist_turn', 'interval', 'bus_transform'],
+    'compact_context', 'persist_turn', 'interval', 'bus_transform', 'external_service'],
   logic: ['condition', 'switch', 'combine', 'map', 'loop', 'subflow', 'platform_switch'],
   output: ['output', 'end', 'activity_result', 'flow_result', 'document_create', 'bus_publish'],
 };
