@@ -72,6 +72,7 @@ pub mod state;
 pub mod storage_admin;
 pub mod stream;
 pub mod stream_handlers;
+mod subject_rights;
 pub mod subscription;
 pub mod system_event_broadcast;
 pub mod tentanas;
@@ -1728,6 +1729,8 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
             tentaflow_protocol::IamPayload::ResListPermissions { .. } => {
                 "IamListPermissionsResponse"
             }
+            tentaflow_protocol::IamPayload::ReqSubjectRights { .. } => "IamSubjectRightsRequest",
+            tentaflow_protocol::IamPayload::ResSubjectRights { .. } => "IamSubjectRightsResponse",
             tentaflow_protocol::IamPayload::ResOk => "IamOkResponse",
             tentaflow_protocol::IamPayload::ReqListOrganizations => "IamListOrganizationsRequest",
             tentaflow_protocol::IamPayload::ResListOrganizations { .. } => {

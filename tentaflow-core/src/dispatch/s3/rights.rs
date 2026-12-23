@@ -25,6 +25,8 @@ use tentaflow_s3::policy::Facts;
 
 use super::objects::{reason, refuse, require_files, subject_name};
 use super::*;
+use crate::auth::ready_roles::right;
+use crate::dispatch::read_rights;
 use crate::s3::platform::Ground;
 
 /// Most folders of one bucket whose rights are told apart.
@@ -652,9 +654,21 @@ pub(super) fn everywhere<T: Send>(
 pub(super) fn shared_buckets(
     ctx: &HandlerContext,
     instance_id: &str,
+    person: Option<&str>,
 ) -> Result<S3Payload, ProtocolError> {
-    require_files(ctx, instance_id)?;
-    let me = user_id(ctx)?;
+    let me = match person {
+        Some(person) if person != user_id(ctx)? => {
+            read_rights::require(ctx, right::IAM_READ)?;
+            if !in_organization(ctx, org_of(ctx)?, "user", person)? {
+                return Err(refuse("no_such_user", []));
+            }
+            person
+        }
+        _ => {
+            require_files(ctx, instance_id)?;
+            user_id(ctx)?
+        }
+    };
     let here = |run: &app::Running, rows: Vec<repo::DbS3Bucket>| {
         let who = Who::person(run, instance_id, org_of(ctx)?, me)?;
         let mut out = Vec::new();
@@ -693,6 +707,7 @@ pub(super) fn shared_buckets(
         org_buckets(ctx, instance_id)?,
         S3Payload::SharedBucketListRequest {
             instance_id: instance_id.to_string(),
+            person: person.map(str::to_string),
         },
         here,
         |p| match p {

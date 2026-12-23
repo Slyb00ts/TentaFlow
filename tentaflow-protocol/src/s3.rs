@@ -1875,9 +1875,12 @@ pub enum S3Payload {
         rights: Vec<S3Right>,
     },
     /// The buckets the caller may use: their own and those shared with them
-    /// by the access list, a group or a policy.
+    /// by the access list, a group or a policy. With `person` those of
+    /// somebody else, for whoever reads the rights of people.
     SharedBucketListRequest {
         instance_id: String,
+        #[serde(default)]
+        person: Option<String>,
     },
     SharedBucketListResponse {
         instance_id: String,

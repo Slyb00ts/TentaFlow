@@ -6667,18 +6667,7 @@
     "confirm_delete_group": "Eliminar grupo {name}?",
     "tab_info": "Info",
     "tab_members": "Miembros",
-    "tab_perms": "Permisos",
     "no_members": "Sin miembros",
-    "perm_hint": "Permisos de este grupo. Auto = predeterminado, Permitir = explicit, Denegar = explicit.",
-    "perm_models": "Modelos",
-    "perm_flows": "Flujos",
-    "perm_aliases": "Alias",
-    "perm_addons": "Addons",
-    "perm_auto": "Auto",
-    "perm_allow": "Permitir",
-    "perm_deny": "Denegar",
-    "perm_saved": "Permiso guardado",
-    "perm_save_failed": "Error guardando permiso",
     "col_user": "Usuario",
     "col_role": "Rol",
     "col_groups": "Grupos",
@@ -6712,9 +6701,88 @@
     "delete_account": "Eliminar cuenta",
     "delete_group": "Eliminar grupo",
     "group_label": "Grupo",
-    "perms_user_effective": "Permisos efectivos = excepción del usuario por encima de los grupos del usuario. - = heredar del grupo.",
     "source_local": "Cuenta local",
-    "groups_note": "Los grupos dan acceso común a modelos, flujos y complementos. El rol en la organización y el acceso a datos no dependen de los grupos."
+    "groups_note": "Los grupos dan acceso común a modelos, flujos y complementos. El rol en la organización y el acceso a datos no dependen de los grupos.",
+    "rights": {
+      "of_person": "Qué puede hacer esta persona",
+      "of_group": "Qué puede hacer este grupo",
+      "administrator": "Un administrador puede hacerlo todo. Ninguna entrada lo limita.",
+      "account_off": "Esta cuenta está desactivada, así que esta persona no puede hacer nada ahora. Actívela en la pestaña Perfil para ver sus derechos.",
+      "search": "Buscar por nombre…",
+      "kind_all": "Todo",
+      "kind": {
+        "module": "Módulo",
+        "model": "Modelo",
+        "alias": "Alias",
+        "flow": "Flujo",
+        "topic": "Topic",
+        "bucket": "Bucket S3"
+      },
+      "kinds": {
+        "module": "Módulos",
+        "model": "Modelos",
+        "alias": "Alias",
+        "flow": "Flujos",
+        "topic": "Topics",
+        "bucket": "Buckets S3"
+      },
+      "every": {
+        "model": "Todos los modelos, también los nuevos",
+        "alias": "Todos los alias, también los nuevos",
+        "flow": "Todos los flujos, también los nuevos",
+        "topic": "Todos los topics, también los nuevos"
+      },
+      "by_every": {
+        "model": "entrada para todos los modelos",
+        "alias": "entrada para todos los alias",
+        "flow": "entrada para todos los flujos",
+        "topic": "entrada para todos los topics"
+      },
+      "may": "Puede",
+      "may_not": "No puede",
+      "may_some": "En parte: {n} de {all}",
+      "may_any": "Puede y no puede",
+      "use": "Uso",
+      "topic": {
+        "read": "Lectura",
+        "write": "Escritura",
+        "admin": "Administración"
+      },
+      "from": {
+        "own": "excepción de esta persona",
+        "own_group": "entrada de este grupo",
+        "role": "rol {name}",
+        "group": "grupo {name}",
+        "default": "valor predeterminado del módulo",
+        "module": "tiene el derecho {right} en el módulo",
+        "module_missing": "no tiene el derecho {right} en el módulo",
+        "target": "el alias lleva a {name}, que esta persona no puede usar",
+        "none": "nadie ha dado este derecho"
+      },
+      "level": {
+        "inherit": "Del rol y los grupos",
+        "none": "Sin entrada",
+        "allow": "Permitir",
+        "deny": "Prohibir"
+      },
+      "hint_person": "La excepción de esta persona prevalece sobre su rol y sus grupos.",
+      "hint_group": "El cambio afecta a todas las personas del grupo. La prohibición de un grupo prevalece sobre el permiso de otro.",
+      "col_what": "Qué",
+      "col_kind": "Tipo",
+      "col_may": "Permitido",
+      "col_from": "De dónde viene",
+      "nothing_found": "Nada coincide con los filtros elegidos.",
+      "buckets_hint": "Los buckets S3 que no aparecen aquí están cerrados para esta persona. Dé acceso en la página del bucket.",
+      "buckets_hint_group": "El acceso de un grupo a los buckets S3 se ve y se da en la página del bucket.",
+      "buckets_away": "La lista de buckets puede estar incompleta porque no responde: {names}.",
+      "saved": "Derecho guardado",
+      "not_saved": "El derecho no se ha guardado. Inténtelo de nuevo.",
+      "latest": "Últimos rechazos y cambios de derechos",
+      "latest_all": "Rechazos y cambios",
+      "latest_changes": "Cambios",
+      "latest_none": "No hay entradas así en el registro.",
+      "latest_more": "Todas las entradas de esta persona en el registro"
+    }
   },
   "member_access": {
     "tab": "Acceso a datos",
@@ -16616,7 +16684,8 @@
           "saved_title": "Derechos quitados",
           "saved_text": "Los derechos de la clave eliminada ya no están en la lista."
         }
-      }
+      },
+      "every_topic": "Tienen derecho a todos los topics, también a este: {names}. Cámbielo en la página de esa persona o grupo (Usuarios)."
     },
     "hiding": {
       "everyone": "Todos",

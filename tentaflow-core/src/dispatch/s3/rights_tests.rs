@@ -40,6 +40,7 @@ impl Live {
             user,
             S3Payload::SharedBucketListRequest {
                 instance_id: self.inst.clone(),
+                person: None,
             },
         );
         match asked.unwrap() {
@@ -710,6 +711,7 @@ async fn an_absent_node_is_named_in_the_answer() {
             &reader,
             S3Payload::SharedBucketListRequest {
                 instance_id: l.inst.clone(),
+                person: None,
             },
         );
         match asked.unwrap() {

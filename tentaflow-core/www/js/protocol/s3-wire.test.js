@@ -77,7 +77,7 @@ const REQUESTS = {
   s3ObjectLegalHoldSetRequest: { ...file, versionId: null, on: true, confirm: null },
   s3ObjectTagsSetRequest: { ...file, versionId: null, expectedEtag: 'e1', tags: [{ name: 'Modality', value: 'MR' }] },
   s3BucketRightsRequest: { ...inBucket, subjectType: 'me', subjectId: '' },
-  s3SharedBucketListRequest: { instanceId },
+  s3SharedBucketListRequest: { instanceId, person: 'u1' },
   s3BucketConfigGetRequest: inBucket,
   s3BucketVersioningSetRequest: { ...inBucket, enabled: true },
   s3BucketLockSetRequest: { ...inBucket, objectLock: true, defaultRetention: { mode: 'GOVERNANCE', days: null, years: 5 }, confirm: null },

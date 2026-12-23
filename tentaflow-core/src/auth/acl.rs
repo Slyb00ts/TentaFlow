@@ -69,7 +69,7 @@ pub enum Principal {
 /// The stored account decides, not the role the caller carries: a module acts
 /// for a person as a plain user, and a session outlives the role and even the
 /// account it was opened with.
-fn administers(conn: &Connection, user_id: &str) -> anyhow::Result<Option<bool>> {
+pub(crate) fn administers(conn: &Connection, user_id: &str) -> anyhow::Result<Option<bool>> {
     Ok(conn
         .prepare_cached(
             "SELECT is_admin = 1 OR role = 'admin' FROM user_accounts \
@@ -122,15 +122,12 @@ fn name_allowed(
     if let Some(flow) = flow {
         return Ok(flow_rule(conn, &flow, Some(name), user)? == Some(true));
     }
-    let alias: Option<(String, Option<String>)> = conn
-        .prepare_cached(
-            "SELECT target_model, fallback_targets FROM model_aliases \
-             WHERE alias = ?1 AND is_active = 1",
-        )?
-        .query_row([name], |row| Ok((row.get(0)?, row.get(1)?)))
-        .optional()?;
     // The router follows one alias, so a target is a model or a flow.
-    let Some((target, fallbacks)) = alias.filter(|_| !through_alias) else {
+    let targets = match through_alias {
+        true => None,
+        false => alias_targets(conn, name)?,
+    };
+    let Some(targets) = targets else {
         let allowed = match named {
             Some(allowed) => Some(allowed),
             None => rule(conn, "model", EVERY, "*", ActorKind::User, user)?,
@@ -140,16 +137,53 @@ fn name_allowed(
     if rule_or_every(conn, "alias", name, "*", ActorKind::User, user)? != Some(true) {
         return Ok(false);
     }
+    Ok(closed_of(conn, targets, user)?.is_none())
+}
+
+/// Everything an alias may lead to; `None` when `name` is no alias.
+fn alias_targets(conn: &Connection, name: &str) -> anyhow::Result<Option<Vec<String>>> {
+    let alias: Option<(String, Option<String>)> = conn
+        .prepare_cached(
+            "SELECT target_model, fallback_targets FROM model_aliases \
+             WHERE alias = ?1 AND is_active = 1",
+        )?
+        .query_row([name], |row| Ok((row.get(0)?, row.get(1)?)))
+        .optional()?;
+    let Some((target, fallbacks)) = alias else {
+        return Ok(None);
+    };
     let fallbacks: Vec<String> = match fallbacks.as_deref().map(str::trim) {
         None | Some("") => Vec::new(),
         Some(list) => serde_json::from_str(list)?,
     };
-    for target in std::iter::once(&target).chain(&fallbacks) {
-        if !name_allowed(conn, target, user, true)? {
-            return Ok(false);
+    Ok(Some(std::iter::once(target).chain(fallbacks).collect()))
+}
+
+/// The first of `targets` the person may not use.
+fn closed_of(
+    conn: &Connection,
+    targets: Vec<String>,
+    user: &str,
+) -> anyhow::Result<Option<String>> {
+    for target in targets {
+        if !name_allowed(conn, &target, user, true)? {
+            return Ok(Some(target));
         }
     }
-    Ok(true)
+    Ok(None)
+}
+
+/// What an alias leads to and the person may not use, which closes the alias
+/// to them whatever its own entry says.
+pub(crate) fn closed_target(
+    conn: &Connection,
+    user_id: &str,
+    alias: &str,
+) -> anyhow::Result<Option<String>> {
+    match alias_targets(conn, alias)? {
+        Some(targets) => closed_of(conn, targets, user_id),
+        None => Ok(None),
+    }
 }
 
 /// Whether a person may use the model, alias or published flow called `name`.

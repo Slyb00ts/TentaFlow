@@ -3535,36 +3535,51 @@ async fn acl_list_v1(
     let org_id = g.org_id.clone();
     let org_admin = is_org_admin(ctx);
     let (svc, bctx) = (g.svc.clone(), bus_ctx(&g));
-    let entries = run_blocking(move || {
+    let (entries, every_topic) = run_blocking(move || {
         if !topic_visible(svc.topic_access(&bctx, &topic), org_admin) {
-            return Ok(Vec::new());
+            return Ok((Vec::new(), Vec::new()));
         }
         let resource_id =
             crate::services::bus_authorizer::topic_acl_resource_id(&instance, &org_id, &topic);
-        let rows = repository::resource_permissions::list_for_resource(&db, "topic", &resource_id)
-            .map_err(|e| db_err("resource_permissions::list_for_resource", e))?;
-        let subjects: Vec<(String, String)> = rows
-            .iter()
-            .map(|r| (r.subject_type.clone(), r.subject_id.clone()))
-            .collect();
-        let labels = SubjectLabels::resolve(&db, &org_id, &subjects, &[])?;
-        Ok(rows
-            .into_iter()
-            .map(|r| {
-                let (subject_label, member_count) = labels.subject(&r.subject_type, &r.subject_id);
-                BusAclEntryWire {
-                    subject_type: r.subject_type,
-                    subject_id: r.subject_id,
-                    access_level: r.access_level,
-                    action: r.action,
-                    subject_label,
-                    member_count,
-                }
-            })
-            .collect())
+        Ok((
+            topic_entries(&db, &org_id, &resource_id)?,
+            topic_entries(&db, &org_id, "*")?,
+        ))
     })
     .await?;
-    Ok(BusPayload::AclListResponse { entries })
+    Ok(BusPayload::AclListResponse {
+        entries,
+        every_topic,
+    })
+}
+
+/// The entries written under `resource_id`, with the names of their subjects.
+fn topic_entries(
+    db: &crate::db::DbPool,
+    org_id: &str,
+    resource_id: &str,
+) -> Result<Vec<BusAclEntryWire>, ProtocolError> {
+    let rows = repository::resource_permissions::list_for_resource(db, "topic", resource_id)
+        .map_err(|e| db_err("resource_permissions::list_for_resource", e))?;
+    let subjects: Vec<(String, String)> = rows
+        .iter()
+        .map(|r| (r.subject_type.clone(), r.subject_id.clone()))
+        .collect();
+    let labels = SubjectLabels::resolve(db, org_id, &subjects, &[])?;
+    Ok(rows
+        .into_iter()
+        .map(|r| {
+            let (subject_label, member_count) = labels.subject(&r.subject_type, &r.subject_id);
+            BusAclEntryWire {
+                subject_type: r.subject_type,
+                subject_id: r.subject_id,
+                access_level: r.access_level,
+                action: r.action,
+                subject_label,
+                member_count,
+            }
+        })
+        .collect())
 }
 
 async fn acl_set_v1(
@@ -7083,7 +7098,7 @@ mod tests {
             assert_eq!(used_by.contains(&hidden), sees, "{user}");
             assert!(sees || used_by.len() == 1, "{user}: {used_by:?}");
 
-            let BusPayload::AclListResponse { entries } =
+            let BusPayload::AclListResponse { entries, .. } =
                 acl_list_v1(&ctx, inst.as_str(), hidden.clone())
                     .await
                     .expect("access list")

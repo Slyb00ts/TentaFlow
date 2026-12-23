@@ -6452,18 +6452,7 @@
     "confirm_delete_group": "Delete group {name}?",
     "tab_info": "Info",
     "tab_members": "Members",
-    "tab_perms": "Permissions",
     "no_members": "No members",
-    "perm_hint": "Change this group permissions for resources. Auto = default access (allow), Zezwól = explicit allow, Odmów = explicit deny. Priority: User > Group > Default.",
-    "perm_models": "Models",
-    "perm_flows": "Flows",
-    "perm_aliases": "Aliases",
-    "perm_addons": "Addons",
-    "perm_auto": "Auto",
-    "perm_allow": "Allow",
-    "perm_deny": "Deny",
-    "perm_saved": "Permission saved",
-    "perm_save_failed": "Failed to save permission",
     "col_user": "User",
     "col_role": "Role",
     "col_groups": "Groups",
@@ -6497,9 +6486,88 @@
     "delete_account": "Delete account",
     "delete_group": "Delete group",
     "group_label": "Group",
-    "perms_user_effective": "Effective permissions = user override on top of the user's groups. - = inherit from group.",
     "source_local": "Local account",
-    "groups_note": "Groups give shared access to models, flows and addons. The role in the organization and the data access do not depend on groups."
+    "groups_note": "Groups give shared access to models, flows and addons. The role in the organization and the data access do not depend on groups.",
+    "rights": {
+      "of_person": "What this person can do",
+      "of_group": "What this group can do",
+      "administrator": "An administrator can do everything. No entry limits them.",
+      "account_off": "This account is switched off, so this person can do nothing now. Switch it on in the Profile tab to see its rights.",
+      "search": "Search by name…",
+      "kind_all": "Everything",
+      "kind": {
+        "module": "Module",
+        "model": "Model",
+        "alias": "Alias",
+        "flow": "Flow",
+        "topic": "Topic",
+        "bucket": "S3 bucket"
+      },
+      "kinds": {
+        "module": "Modules",
+        "model": "Models",
+        "alias": "Aliases",
+        "flow": "Flows",
+        "topic": "Topics",
+        "bucket": "S3 buckets"
+      },
+      "every": {
+        "model": "All models, new ones too",
+        "alias": "All aliases, new ones too",
+        "flow": "All flows, new ones too",
+        "topic": "All topics, new ones too"
+      },
+      "by_every": {
+        "model": "entry for all models",
+        "alias": "entry for all aliases",
+        "flow": "entry for all flows",
+        "topic": "entry for all topics"
+      },
+      "may": "Can",
+      "may_not": "Cannot",
+      "may_some": "Some: {n} of {all}",
+      "may_any": "Can and cannot",
+      "use": "Use",
+      "topic": {
+        "read": "Reading",
+        "write": "Writing",
+        "admin": "Administration"
+      },
+      "from": {
+        "own": "exception for this person",
+        "own_group": "entry of this group",
+        "role": "role {name}",
+        "group": "group {name}",
+        "default": "default of the module",
+        "module": "has the right {right} in the module",
+        "module_missing": "lacks the right {right} in the module",
+        "target": "the alias leads to {name}, which this person cannot use",
+        "none": "nobody gave this right"
+      },
+      "level": {
+        "inherit": "From role and groups",
+        "none": "No entry",
+        "allow": "Allow",
+        "deny": "Forbid"
+      },
+      "hint_person": "An exception for this person goes before their role and groups.",
+      "hint_group": "The change applies to everybody in this group. A ban of one group beats the permission of another.",
+      "col_what": "What",
+      "col_kind": "Kind",
+      "col_may": "Allowed",
+      "col_from": "Where it comes from",
+      "nothing_found": "Nothing here matches the chosen filters.",
+      "buckets_hint": "S3 buckets not listed here are closed to this person. Give access on the page of the bucket.",
+      "buckets_hint_group": "See and give a group access to S3 buckets on the page of the bucket.",
+      "buckets_away": "The list of buckets may be incomplete, because there is no answer from: {names}.",
+      "saved": "Right saved",
+      "not_saved": "The right was not saved. Try again.",
+      "latest": "Latest refusals and changes of rights",
+      "latest_all": "Refusals and changes",
+      "latest_changes": "Changes",
+      "latest_none": "There are no such entries in the log.",
+      "latest_more": "All entries of this person in the log"
+    }
   },
   "member_access": {
     "tab": "Data access",
@@ -16616,7 +16684,8 @@
           "saved_title": "Rights removed",
           "saved_text": "The deleted key's rights are no longer on the list."
         }
-      }
+      },
+      "every_topic": "These have a right to every topic, so also to this one: {names}. Change it on the page of that person or group (Users)."
     },
     "hiding": {
       "everyone": "Everyone",

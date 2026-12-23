@@ -7445,6 +7445,11 @@ export const encode = {
     const body = requests.encodeIamListPermsForResourceRequest(String(p.resourceType), String(p.resourceId));
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
+  iamSubjectRightsRequest(correlationId, p, sequence = 1) {
+    assertReady();
+    const body = requests.encodeIamSubjectRightsRequest(String(p.subjectType), String(p.subjectId));
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
   iamListPermsForSubjectRequest(correlationId, p, sequence = 1) {
     assertReady();
     const body = requests.encodeIamListPermsForSubjectRequest(String(p.subjectType), String(p.subjectId));

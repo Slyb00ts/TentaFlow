@@ -364,6 +364,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   „Operacje na plikach (S3)”: kto, kiedy, skąd, jaka operacja, bucket i wynik.
   Zamiast nazwy pliku widzi stały skrót z kluczem serwera; pełną nazwę widzi
   tylko administrator.
+- Strona osoby i grupy ma zakładkę „Co może ta osoba” („Co może ta grupa”):
+  jedna lista modułów, modeli, aliasów, przepływów, topików i bucketów S3
+  z odpowiedzią i źródłem prawa (rola, grupa, wyjątek). Po kliknięciu
+  administrator zmienia prawo, także od razu do wszystkich modeli, przepływów
+  albo topików. Pod listą są ostatnie odmowy i zmiany uprawnień.
 - Listy, które wcześniej czytał każdy zalogowany, pokazują teraz tylko to, do
   czego osoba ma prawo: przepływy i ich uruchomienia, agenci, aliasy, modele
   i prompty. Ustawienia węzła, usługi, węzły, parowania, kontenery i rejestry

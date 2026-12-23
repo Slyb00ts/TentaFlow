@@ -3735,7 +3735,10 @@ fn serve(ctx: &HandlerContext, payload: &S3Payload) -> Result<MessageBody, Proto
             subject_type,
             subject_id,
         } => rights::of_bucket(ctx, instance_id, bucket, subject_type, subject_id)?,
-        P::SharedBucketListRequest { instance_id } => rights::shared_buckets(ctx, instance_id)?,
+        P::SharedBucketListRequest {
+            instance_id,
+            person,
+        } => rights::shared_buckets(ctx, instance_id, person.as_deref())?,
         P::ObjectOpenableRequest {
             bucket_id,
             key,

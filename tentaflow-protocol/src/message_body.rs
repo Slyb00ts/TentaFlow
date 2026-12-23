@@ -1383,9 +1383,14 @@ pub struct AuditLogFilters {
     /// Part of a name, or an id: entries by this person and about them.
     #[serde(default)]
     pub person: Option<String>,
-    /// `logins`, `refusals` or `changes` (of accounts, keys and rights).
+    /// `logins`, `refusals`, `changes` (of accounts, keys and rights) or
+    /// `rights` (the last two together).
     #[serde(default)]
     pub kind: Option<String>,
+    /// `user:<id>` or `group:<id>`: the changes of its rights and what it was
+    /// refused.
+    #[serde(default)]
+    pub subject: Option<String>,
 }
 
 /// Single audit log row as returned to the Admin screen.
@@ -8352,6 +8357,59 @@ pub struct OrganizationErasureOnNode {
     pub databases: Vec<OrganizationDatabase>,
 }
 
+/// Everything a person or a group has rights to.
+#[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+pub struct SubjectRights {
+    /// An administrator of the server needs no entry, so nothing is listed.
+    pub administrator: bool,
+    /// False for an account that is switched off: it may do nothing.
+    pub active: bool,
+    pub things: Vec<SubjectThing>,
+}
+
+/// One module, model, alias, flow or topic.
+#[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+pub struct SubjectThing {
+    /// `module`, `model`, `alias`, `flow` or `topic`.
+    pub kind: String,
+    /// What an entry names it by; `*` for every thing of the kind, also those
+    /// that come later.
+    pub id: String,
+    pub name: String,
+    /// The TentaBus a topic is in, by its id and its name.
+    pub instance: String,
+    pub place: String,
+    pub rights: Vec<SubjectRight>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+pub struct SubjectRight {
+    /// The permission of a module, `read`, `write` or `admin` of a topic, `*`
+    /// for a thing with one right.
+    pub right: String,
+    /// What the module calls its permission.
+    pub name: String,
+    pub allowed: bool,
+    /// What decides: `own` (an entry of this person or group), `group` (of
+    /// `groups`), `default` (of the module), `module` (the person has or lacks
+    /// the right `needs` of the TentaBus), `target` (an alias leads to `needs`)
+    /// or `none` (no entry, which means no).
+    pub from: String,
+    pub groups: Vec<RightHolder>,
+    /// The entry that decides is the one for every thing of the kind.
+    pub every: bool,
+    /// The entry of this person or group about this very thing: `allow`,
+    /// `deny` or empty.
+    pub own: String,
+    pub needs: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+pub struct RightHolder {
+    pub id: String,
+    pub name: String,
+}
+
 /// Inner-enum pack dla calego Identity & Access Management -
 /// users + groups + resource permissions. Jeden slot w MessageBody (IamBody).
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
@@ -8455,6 +8513,15 @@ pub enum IamPayload {
     },
     ResListPermissions {
         entries: Vec<PermissionEntry>,
+    },
+    /// What a person may do, or what the entries of a group say, and which entry
+    /// decides. subject_type: 'user' | 'group'
+    ReqSubjectRights {
+        subject_type: String,
+        subject_id: String,
+    },
+    ResSubjectRights {
+        rights: SubjectRights,
     },
 
     // Generic OK dla mutacji (delete/update/set) bez specyficznego response.

@@ -60,6 +60,7 @@ const auditFilters = (f) => ({
   severity: f.severity ?? null,
   person: f.person ?? null,
   kind: f.kind ?? null,
+  subject: f.subject ?? null,
 });
 
 const SYNC_RESOLUTIONS = { keep_local: 'KeepLocal', ignore: 'Ignore', accept_remote: 'AcceptRemote' };
@@ -526,6 +527,7 @@ export const requests = {
   encodeIamLogoutRequest: () => encode('IamBody', 'ReqLogout', {}),
   encodeIamClearPermissionRequest: (resourceType, resourceId, subjectType, subjectId) => encode('IamBody', 'ReqClearPermission', { resource_type: resourceType, resource_id: resourceId, subject_type: subjectType, subject_id: subjectId }),
   encodeIamListPermsForResourceRequest: (resourceType, resourceId) => encode('IamBody', 'ReqListPermsForResource', { resource_type: resourceType, resource_id: resourceId }),
+  encodeIamSubjectRightsRequest: (subjectType, subjectId) => encode('IamBody', 'ReqSubjectRights', { subject_type: subjectType, subject_id: subjectId }),
   encodeIamListPermsForSubjectRequest: (subjectType, subjectId) => encode('IamBody', 'ReqListPermsForSubject', { subject_type: subjectType, subject_id: subjectId }),
   encodeAppsListRequest: () => encode('AddonUiBody', 'ReqAppsList', {}),
   encodeNetworkInterfacesListRequest: () => encode('NetworkBody', 'ReqInterfacesList', {}),

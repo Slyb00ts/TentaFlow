@@ -1706,6 +1706,10 @@ pub enum BusPayload {
     },
     AclListResponse {
         entries: Vec<BusAclEntryWire>,
+        /// The entries for every topic at once: they open this one too, unless
+        /// an entry of the topic says otherwise. They are not changed here.
+        #[serde(default)]
+        every_topic: Vec<BusAclEntryWire>,
     },
     AclSetRequest {
         topic: String,

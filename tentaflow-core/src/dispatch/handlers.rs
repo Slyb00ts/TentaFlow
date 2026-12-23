@@ -14,7 +14,7 @@ use tentaflow_protocol::{
     PromptSummary, ProtocolError, ProtocolErrorCode, RegistrySummary, SessionAuth, SettingEntry,
 };
 
-use super::{model_rights, read_rights, HandlerContext};
+use super::{model_rights, read_rights, subject_rights, HandlerContext};
 use crate::api::dashboard::auth;
 use crate::audit::object_names::ObjectMarks;
 use crate::auth::acl;
@@ -8380,6 +8380,7 @@ fn proto_filters_to_db(
         to_date: f.to_date.as_deref().map(audit_moment),
         severity: f.severity.clone(),
         person: f.person.clone(),
+        subject: f.subject.clone(),
         search: f.search.clone().filter(|text| !text.is_empty()),
         kind: f.kind.as_deref().and_then(crate::audit::access::Kind::parse),
         object_names_hidden: !session_is_admin(ctx),
@@ -11033,6 +11034,7 @@ pub fn iam_dispatch(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBo
             | P::ReqGroupMembers { .. }
             | P::ReqListPermsForResource { .. }
             | P::ReqListPermsForSubject { .. }
+            | P::ReqSubjectRights { .. }
             | P::ReqListOrganizations
     ) {
         read_rights::require(ctx, right::IAM_READ)?;
@@ -11231,8 +11233,9 @@ pub fn iam_dispatch(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBo
             }
             // A topic's access entries go through TentaBus (`BusAclSetRequest`),
             // which writes one only while the topic exists; one written here
-            // ahead of its topic would vanish when the topic is created.
-            if resource_type == "topic" {
+            // ahead of its topic would vanish when the topic is created. The one
+            // for every topic belongs to no TentaBus.
+            if resource_type == "topic" && resource_id != "*" {
                 return Err(ProtocolError::bad_request(
                     "topic access entries are set in TentaBus (BusAclSetRequest)",
                 ));
@@ -11261,7 +11264,7 @@ pub fn iam_dispatch(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBo
             // Clearing a topic entry here would skip the topic-admin check,
             // the organisation scope and the `bus.acl.set` audit row that
             // TentaBus applies, so it is refused like the setter above.
-            if resource_type == "topic" {
+            if resource_type == "topic" && resource_id != "*" {
                 return Err(ProtocolError::bad_request(
                     "topic access entries are cleared in TentaBus (BusAclSetRequest)",
                 ));
@@ -11322,6 +11325,13 @@ pub fn iam_dispatch(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBo
             P::ResListPermissions { entries }
         }
 
+        P::ReqSubjectRights {
+            subject_type,
+            subject_id,
+        } => P::ResSubjectRights {
+            rights: subject_rights::of(ctx, subject_type, subject_id)?,
+        },
+
         // ---- Organisations ----
         // A soft-deleted organisation keeps its row under its retention
         // policy, but nothing new may be scoped to it - the same rule
@@ -11369,6 +11379,7 @@ pub fn iam_dispatch(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBo
         | P::ResCreateGroup { .. }
         | P::ResGroupMembers { .. }
         | P::ResListPermissions { .. }
+        | P::ResSubjectRights { .. }
         | P::ResListOrganizations { .. }
         | P::ResOk => {
             return Err(ProtocolError::bad_request("response variant in request"));
@@ -11469,6 +11480,11 @@ register_iam_variant!(
 register_iam_variant!(
     "IamListPermsForSubjectRequest",
     "tentaflow_ws_handler_iam_list_perms_subject",
+    UserSession
+);
+register_iam_variant!(
+    "IamSubjectRightsRequest",
+    "tentaflow_ws_handler_iam_subject_rights",
     UserSession
 );
 register_iam_variant!(

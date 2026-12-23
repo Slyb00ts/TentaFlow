@@ -29,6 +29,8 @@ pub enum Kind {
     Refusals,
     /// Accounts, groups, roles, keys and rights that changed.
     Changes,
+    /// Refusals and changes together.
+    Rights,
 }
 
 impl Kind {
@@ -37,13 +39,18 @@ impl Kind {
             "logins" => Some(Self::Logins),
             "refusals" => Some(Self::Refusals),
             "changes" => Some(Self::Changes),
+            "rights" => Some(Self::Rights),
             _ => None,
         }
     }
 
     /// The entries of this kind, as a condition on `audit_log a`.
-    pub(crate) fn condition(self) -> &'static str {
-        match self {
+    pub(crate) fn condition(self) -> String {
+        let one_of = match self {
+            Self::Rights => {
+                let (refusals, changes) = (Self::Refusals.condition(), Self::Changes.condition());
+                return format!("({refusals} OR {changes})");
+            }
             Self::Logins => {
                 "a.action IN ('user.login', 'user.logout', 'user.login_failed', 'sso.login', \
                  'sso.login_refused', 'apikey.login', 'apikey.refused', 's3.login', \
@@ -68,7 +75,8 @@ impl Kind {
                  'addon_admin_only_set', 'tentaquant.share', 'tentavm.host.grant', \
                  'camera.share'))"
             }
-        }
+        };
+        one_of.to_string()
     }
 }
 

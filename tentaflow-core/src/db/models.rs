@@ -1440,6 +1440,8 @@ pub struct AuditLogFilters {
     pub severity: Option<String>,
     /// Part of a name, or an id: entries by this person and about them.
     pub person: Option<String>,
+    /// `user:<id>` or `group:<id>`: entries about the rights of one.
+    pub subject: Option<String>,
     /// Text in the action, the resource, the details or the address.
     pub search: Option<String>,
     pub kind: Option<crate::audit::access::Kind>,

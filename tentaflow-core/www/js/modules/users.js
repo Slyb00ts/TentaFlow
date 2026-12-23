@@ -11,6 +11,7 @@ import { ApiBinary } from '/js/protocol/api-binary-shim.js';
 import { byId, escapeHtml, escapeAttr, toast } from '/js/utils.js';
 import { I18n } from '/js/i18n.js';
 import { showDataAccess } from './users-data-access.js';
+import { mountRights } from './users/rights.js';
 import { lockForReaders, readsOnly } from '/js/lib/read-only.js';
 import { holds } from '/js/lib/session-rights.js';
 import { PREVIOUS_ACCESS, ROLES, groupName, groupSays, isBuiltIn, isRoleGroup, previousAccessNote, roleName, roleSays } from '/js/lib/ready-roles.js';
@@ -424,7 +425,7 @@ function renderUserDetailScreen(root, u) {
       <tf-tabs slot="tabs" variant="underline" value="${detailTab}" id="ud-tabs">
         <tf-tab id="profile" icon="user">${escapeHtml(I18n.t('users.tab_profile'))}</tf-tab>
         <tf-tab id="groups" icon="users" count="${userGroups.length}">${escapeHtml(I18n.t('users.tab_groups'))}</tf-tab>
-        <tf-tab id="perms" icon="shield">${escapeHtml(I18n.t('users.tab_perms'))}</tf-tab>
+        <tf-tab id="perms" icon="shield">${escapeHtml(I18n.t('users.rights.of_person'))}</tf-tab>
         ${readsOnly() ? '' : `<tf-tab id="access" icon="database">${escapeHtml(I18n.t('member_access.tab'))}</tf-tab>`}
       </tf-tabs>
       <div id="ud-main">${renderUserDetailPanel(u)}</div>
@@ -501,8 +502,8 @@ function renderUserDetailPanel(u) {
   }
   return `
     <div class="tf-section-card">
-      <h3>${escapeHtml(I18n.t('users.tab_perms'))}</h3>
-      <div class="perm-header-hint">${escapeHtml(I18n.t('users.perms_user_effective'))}</div>
+      <h3>${escapeHtml(I18n.t('users.rights.of_person'))}</h3>
+      <p>${escapeHtml(roleSays(u.readyRole))}</p>
       <div id="ud-perms-body"><div class="users-empty">${escapeHtml(I18n.t('common.loading'))}</div></div>
     </div>
   `;
@@ -511,7 +512,7 @@ function renderUserDetailPanel(u) {
 function wireUserDetail(host, u) {
   const selectedGroupIds = new Set(u.groupIds || []);
   const loadTab = () => {
-    if (detailTab === 'perms') loadSubjectPermissions('user', u.id, host.querySelector('#ud-perms-body'));
+    if (detailTab === 'perms') mountRights(host.querySelector('#ud-perms-body'), { subjectType: 'user', subjectId: u.id, name: u.username });
     if (detailTab === 'access') showDataAccess(host.querySelector('#ud-access'), u, me.orgId);
   };
 
@@ -623,7 +624,7 @@ function renderGroupDetailScreen(root, g) {
       <tf-tabs slot="tabs" variant="underline" value="${detailTab}" id="gd-tabs">
         <tf-tab id="info" icon="info">${escapeHtml(I18n.t('users.tab_info'))}</tf-tab>
         <tf-tab id="members" icon="users" count="${membersCount}">${escapeHtml(I18n.t('users.tab_members'))}</tf-tab>
-        <tf-tab id="perms" icon="shield">${escapeHtml(I18n.t('users.tab_perms'))}</tf-tab>
+        <tf-tab id="perms" icon="shield">${escapeHtml(I18n.t('users.rights.of_group'))}</tf-tab>
       </tf-tabs>
       <div id="gd-main">${renderGroupDetailPanel(g)}</div>
     </tf-screen>
@@ -670,7 +671,7 @@ function renderGroupDetailPanel(g) {
   }
   return `
     <div class="tf-section-card">
-      <h3>${escapeHtml(I18n.t('users.tab_perms'))}</h3>
+      <h3>${escapeHtml(I18n.t('users.rights.of_group'))}</h3>
       <div id="gd-perms-body"><div class="mesh-loading">${escapeHtml(I18n.t('common.loading'))}</div></div>
     </div>
   `;
@@ -685,7 +686,7 @@ function wireGroupDetail(host, g) {
     if (detailTab === 'members') {
       await loadGroupMembers(g.id, main.querySelector('#gd-members-list'));
     } else if (detailTab === 'perms') {
-      await loadSubjectPermissions('group', g.id, main.querySelector('#gd-perms-body'));
+      await mountRights(main.querySelector('#gd-perms-body'), { subjectType: 'group', subjectId: g.id });
     }
   };
   tabsEl?.addEventListener('change', async (e) => {
@@ -992,116 +993,4 @@ function renderMemberRow(u) {
 // 'group' or 'user'; the effective ACL resolution (admin > user > group >
 // default) lives server-side. Adding/removing rows here writes
 // `resource_permissions` and is what the user/group-bound API keys inherit.
-async function loadSubjectPermissions(subjectType, subjectId, host) {
-  try {
-    const [permsResp, modelsResp, flowsResp, aliasesResp, addonsResp] = await Promise.all([
-      ApiBinary.action('iamListPermsForSubjectRequest', { subjectType, subjectId }),
-      ApiBinary.list('modelListRequest', { arrayKey: 'models' }).catch(() => []),
-      ApiBinary.list('flowListRequest', { arrayKey: 'flows' }).catch(() => []),
-      ApiBinary.list('modelAliasListRequest', { arrayKey: 'aliases' }).catch(() => []),
-      ApiBinary.list('addonsListRequest', { arrayKey: 'addons' }).catch(() => []),
-    ]);
-    const entries = permsResp?.entries || [];
-    const byResource = {};
-    for (const e of entries) {
-      byResource[e.resourceType] = byResource[e.resourceType] || {};
-      byResource[e.resourceType][e.resourceId] = e.accessLevel;
-    }
-
-    const modelItems = (modelsResp || []).map((m) => ({
-      id: String(m.id || ''),
-      name: String(m.id || ''),
-      descr: '',
-    }));
-    const flowItems = (flowsResp || []).map((f) => ({
-      id: String(f.id || f.name || ''),
-      name: String(f.name || f.id || ''),
-      descr: String(f.description || ''),
-    }));
-    const aliasItems = (aliasesResp || []).map((a) => ({
-      id: String(a.alias || a.id || ''),
-      name: String(a.alias || a.id || ''),
-      descr: String(a.targetModel || ''),
-    }));
-    const addonItems = (addonsResp || []).map((a) => ({
-      id: String(a.addonId || ''),
-      name: String(a.name || a.displayName || a.addonId || ''),
-      descr: String(a.description || ''),
-    }));
-
-    const renderSection = (label, type, items) => {
-      if (items.length === 0) return '';
-      const rows = items.map((item) => {
-        const current = byResource[type]?.[item.id] || 'auto';
-        return renderPermRow(type, item, current, subjectId);
-      }).join('');
-      return `
-        <div class="perm-section">
-          <div class="perm-section-head"><span>${escapeHtml(label)}</span><span class="counter">${items.length}</span></div>
-          ${rows}
-        </div>`;
-    };
-
-    host.innerHTML = `
-      <div class="perm-header-hint">${escapeHtml(I18n.t('users.perm_hint'))}</div>
-      ${renderSection(I18n.t('users.perm_models'), 'model', modelItems)}
-      ${renderSection(I18n.t('users.perm_flows'), 'flow', flowItems)}
-      ${renderSection(I18n.t('users.perm_aliases'), 'alias', aliasItems)}
-      ${renderSection(I18n.t('users.perm_addons'), 'addon', addonItems)}
-    `;
-
-    host.addEventListener('change', async (e) => {
-      const seg = e.target.closest('tf-segmented[data-resource-type]');
-      if (!seg) return;
-      const resourceType = seg.dataset.resourceType;
-      const resourceId = seg.dataset.resourceId;
-      const level = e.detail?.value;
-      const prev = seg.dataset.committed ?? 'auto';
-      try {
-        if (level === 'auto') {
-          await ApiBinary.action('iamClearPermissionRequest', {
-            resourceType, resourceId, subjectType, subjectId,
-          });
-        } else {
-          await ApiBinary.action('iamSetPermissionRequest', {
-            resourceType, resourceId, subjectType, subjectId,
-            accessLevel: level,
-          });
-        }
-        seg.dataset.committed = level;
-        const row = seg.closest('.perm-row');
-        if (row) row.classList.toggle('denied', level === 'deny');
-        toast(I18n.t('users.perm_saved'), 'success');
-      } catch (err) {
-        // Roll the control back to the last committed value so the UI never
-        // shows an unsaved permission as if it persisted.
-        seg.value = prev;
-        seg.setAttribute('value', prev);
-        const row = seg.closest('.perm-row');
-        if (row) row.classList.toggle('denied', prev === 'deny');
-        toast(err.message || I18n.t('users.perm_save_failed'), 'error');
-      }
-    });
-  } catch (err) {
-    host.innerHTML = `<div style="color:var(--tf-danger); padding:20px;">${escapeHtml(err.message)}</div>`;
-  }
-}
-
-function renderPermRow(resourceType, item, current, _groupId) {
-  const isDeny = current === 'deny';
-  return `
-    <div class="perm-row${isDeny ? ' denied' : ''}">
-      <div class="meta">
-        <div class="name">${escapeHtml(item.name)}</div>
-        ${item.descr ? `<div class="descr">${escapeHtml(item.descr)}</div>` : ''}
-      </div>
-      <tf-segmented size="sm" value="${escapeAttr(current)}" data-committed="${escapeAttr(current)}" data-resource-type="${escapeAttr(resourceType)}" data-resource-id="${escapeAttr(item.id)}">
-        <option value="auto" variant="neutral">${escapeHtml(I18n.t('users.perm_auto'))}</option>
-        <option value="allow" variant="ok">${escapeHtml(I18n.t('users.perm_allow'))}</option>
-        <option value="deny" variant="err">${escapeHtml(I18n.t('users.perm_deny'))}</option>
-      </tf-segmented>
-    </div>
-  `;
-}
-
 export default UsersScreen;

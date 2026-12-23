@@ -14225,6 +14225,13 @@ pub(crate) fn log_audit_conn(
 const AUDIT_RESOURCE: &str =
     "COALESCE(a.resource, a.resource_type || ':' || a.resource_id, a.resource_type)";
 
+/// Whose right an entry is about, as `user:<id>` or `group:<id>`, whichever of
+/// its two forms the writer used.
+const AUDIT_SUBJECT: &str = "CASE WHEN json_valid(a.details) THEN \
+     COALESCE(json_extract(a.details, '$.subject'), \
+              json_extract(a.details, '$.subject_type') || ':' || \
+              json_extract(a.details, '$.subject_id')) END";
+
 /// The conditions `filters` stand for, with their values.
 fn audit_conditions(filters: &AuditLogFilters) -> (String, Vec<rusqlite::types::Value>) {
     let mut sql = String::from("1=1");
@@ -14248,9 +14255,20 @@ fn audit_conditions(filters: &AuditLogFilters) -> (String, Vec<rusqlite::types::
         &format!(
             "(a.user_id = ? OR a.user_id IN ({people}) \
              OR {AUDIT_RESOURCE} IN (SELECT 'user:' || id FROM ({people})) \
+             OR {AUDIT_SUBJECT} IN (SELECT 'user:' || id FROM ({people})) \
              OR {AUDIT_RESOURCE} = 'user:' || ?)"
         ),
         &filters.person,
+    );
+    // Of what a person did, only what they were refused says something of
+    // their rights.
+    add(
+        &format!(
+            "({AUDIT_RESOURCE} = ? OR {AUDIT_SUBJECT} = ? \
+             OR ('user:' || a.user_id = ? AND {}))",
+            crate::audit::access::Kind::Refusals.condition()
+        ),
+        &filters.subject,
     );
     let readable = if filters.object_names_hidden {
         format!(
@@ -14277,7 +14295,7 @@ fn audit_conditions(filters: &AuditLogFilters) -> (String, Vec<rusqlite::types::
     }
     if let Some(kind) = filters.kind {
         sql.push_str(" AND ");
-        sql.push_str(kind.condition());
+        sql.push_str(&kind.condition());
     }
     (sql, values)
 }

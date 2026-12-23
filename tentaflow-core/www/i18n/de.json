@@ -6667,18 +6667,7 @@
     "confirm_delete_group": "Gruppe {name} löschen?",
     "tab_info": "Info",
     "tab_members": "Mitglieder",
-    "tab_perms": "Berechtigungen",
     "no_members": "Keine Mitglieder",
-    "perm_hint": "Berechtigungen dieser Gruppe für Ressourcen. Auto = Standard, Allow = explicit, Deny = explicit.",
-    "perm_models": "Modelle",
-    "perm_flows": "Flows",
-    "perm_aliases": "Aliase",
-    "perm_addons": "Addons",
-    "perm_auto": "Auto",
-    "perm_allow": "Erlauben",
-    "perm_deny": "Verweigern",
-    "perm_saved": "Berechtigung gespeichert",
-    "perm_save_failed": "Fehler beim Speichern",
     "col_user": "Benutzer",
     "col_role": "Rolle",
     "col_groups": "Gruppen",
@@ -6712,9 +6701,88 @@
     "delete_account": "Konto löschen",
     "delete_group": "Gruppe löschen",
     "group_label": "Gruppe",
-    "perms_user_effective": "Effektive Berechtigungen = Benutzer-Override über den Gruppen des Benutzers. - = von der Gruppe erben.",
     "source_local": "Lokales Konto",
-    "groups_note": "Gruppen geben gemeinsamen Zugriff auf Modelle, Flows und Addons. Die Rolle in der Organisation und der Datenzugriff hängen nicht von Gruppen ab."
+    "groups_note": "Gruppen geben gemeinsamen Zugriff auf Modelle, Flows und Addons. Die Rolle in der Organisation und der Datenzugriff hängen nicht von Gruppen ab.",
+    "rights": {
+      "of_person": "Was diese Person darf",
+      "of_group": "Was diese Gruppe darf",
+      "administrator": "Ein Administrator darf alles. Kein Eintrag schränkt ihn ein.",
+      "account_off": "Dieses Konto ist ausgeschaltet, daher darf diese Person derzeit nichts. Schalten Sie es im Reiter Profil ein, um die Rechte zu sehen.",
+      "search": "Nach Namen suchen…",
+      "kind_all": "Alles",
+      "kind": {
+        "module": "Modul",
+        "model": "Modell",
+        "alias": "Alias",
+        "flow": "Ablauf",
+        "topic": "Topic",
+        "bucket": "S3-Bucket"
+      },
+      "kinds": {
+        "module": "Module",
+        "model": "Modelle",
+        "alias": "Aliase",
+        "flow": "Abläufe",
+        "topic": "Topics",
+        "bucket": "S3-Buckets"
+      },
+      "every": {
+        "model": "Alle Modelle, auch neue",
+        "alias": "Alle Aliase, auch neue",
+        "flow": "Alle Abläufe, auch neue",
+        "topic": "Alle Topics, auch neue"
+      },
+      "by_every": {
+        "model": "Eintrag für alle Modelle",
+        "alias": "Eintrag für alle Aliase",
+        "flow": "Eintrag für alle Abläufe",
+        "topic": "Eintrag für alle Topics"
+      },
+      "may": "Darf",
+      "may_not": "Darf nicht",
+      "may_some": "Teils: {n} von {all}",
+      "may_any": "Darf und darf nicht",
+      "use": "Verwenden",
+      "topic": {
+        "read": "Lesen",
+        "write": "Schreiben",
+        "admin": "Verwaltung"
+      },
+      "from": {
+        "own": "Ausnahme für diese Person",
+        "own_group": "Eintrag dieser Gruppe",
+        "role": "Rolle {name}",
+        "group": "Gruppe {name}",
+        "default": "Voreinstellung des Moduls",
+        "module": "hat im Modul das Recht {right}",
+        "module_missing": "hat im Modul das Recht {right} nicht",
+        "target": "der Alias führt zu {name}, was diese Person nicht verwenden darf",
+        "none": "niemand hat dieses Recht gegeben"
+      },
+      "level": {
+        "inherit": "Aus Rolle und Gruppen",
+        "none": "Kein Eintrag",
+        "allow": "Erlauben",
+        "deny": "Verbieten"
+      },
+      "hint_person": "Eine Ausnahme für diese Person geht vor Rolle und Gruppen.",
+      "hint_group": "Die Änderung gilt für alle in dieser Gruppe. Das Verbot einer Gruppe geht vor der Erlaubnis einer anderen.",
+      "col_what": "Wofür",
+      "col_kind": "Art",
+      "col_may": "Erlaubt",
+      "col_from": "Woher das Recht kommt",
+      "nothing_found": "Hier passt nichts zu den gewählten Filtern.",
+      "buckets_hint": "S3-Buckets, die hier fehlen, sind für diese Person gesperrt. Zugriff geben Sie auf der Seite des Buckets.",
+      "buckets_hint_group": "Den Zugriff einer Gruppe auf S3-Buckets sehen und geben Sie auf der Seite des Buckets.",
+      "buckets_away": "Die Liste der Buckets ist vielleicht unvollständig, es antwortet nicht: {names}.",
+      "saved": "Recht gespeichert",
+      "not_saved": "Das Recht wurde nicht gespeichert. Versuchen Sie es noch einmal.",
+      "latest": "Letzte Ablehnungen und Rechteänderungen",
+      "latest_all": "Ablehnungen und Änderungen",
+      "latest_changes": "Änderungen",
+      "latest_none": "Solche Einträge gibt es im Protokoll nicht.",
+      "latest_more": "Alle Einträge dieser Person im Protokoll"
+    }
   },
   "member_access": {
     "tab": "Datenzugriff",
@@ -16616,7 +16684,8 @@
           "saved_title": "Rechte entfernt",
           "saved_text": "Die Rechte des gelöschten Schlüssels stehen nicht mehr in der Liste."
         }
-      }
+      },
+      "every_topic": "Ein Recht auf jedes Topic, also auch auf dieses, haben: {names}. Ändern Sie es auf der Seite dieser Person oder Gruppe (Benutzer)."
     },
     "hiding": {
       "everyone": "Alle",
