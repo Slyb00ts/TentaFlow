@@ -65,6 +65,7 @@ use crate::flow_engine::node_adapters::{
 use crate::flow_engine::progress_broker::RunDescriptor;
 use crate::flow_engine::resolver;
 use crate::flow_engine::sla_admission::{Bounded, SlaAdmission};
+use crate::flow_engine::step_trial::{StepTrial, LONGEST_PAUSE};
 use crate::flow_engine::subflow_runner::{SubflowRunner, SubflowRunnerSlot};
 use crate::flow_engine::types::{FlowDefinition, FlowNode};
 use crate::flow_engine::validation::{self, FlowValidationError};
@@ -729,6 +730,9 @@ pub struct FlowRequestMeta {
     pub(crate) progress_scope_override: Option<String>,
     /// Told the run's id once the run is on the Events log.
     pub run_recorded: Option<crate::flow_engine::progress_broker::RunRecorded>,
+    /// See `ExecutionContext::trial`. Such a run always executes block by block,
+    /// a flow that could stream its answer included.
+    pub trial: Option<Arc<StepTrial>>,
 }
 
 /// Maps a refused block access to the dispatch error a caller already handles:
@@ -776,6 +780,7 @@ impl FlowRequestMeta {
             bus_source: None,
             progress_scope_override: None,
             run_recorded: None,
+            trial: None,
         }
     }
 
@@ -927,6 +932,7 @@ impl ContextFactory {
             deadline: meta.deadline,
             deadline_extension_ms: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             cancel_token: meta.cancel_token.clone(),
+            trial: meta.trial.clone(),
             subflow_depth: meta.flow_depth,
             subflow_visited: Arc::new(Vec::new()),
             nested_agent: false,
@@ -2249,7 +2255,7 @@ impl FlowDispatcher {
                 });
             }
         };
-        if !compiled.is_streaming {
+        if !compiled.is_streaming || meta.trial.is_some() {
             let outcome = self
                 .run_blocking(compiled, initial, meta, RunDescriptor::default(), None)
                 .await?;
@@ -2509,7 +2515,9 @@ impl FlowDispatcher {
         origin: AdmitOrigin,
         may_wait: bool,
     ) -> std::result::Result<SlaAdmission, DispatchError> {
-        if meta.nested_in_run {
+        // A trial waits for a person, so it takes no slot of the real traffic, and
+        // the time limit of the policy would only measure that person.
+        if meta.nested_in_run || meta.trial.is_some() {
             return Ok(SlaAdmission::untracked(flow_id));
         }
         // A failed load is logged and rate limited by the registry, which keeps
@@ -2615,7 +2623,10 @@ impl FlowDispatcher {
             meta.knowledge.as_deref(),
             &mut initial,
         );
-        let backstop = flow_backstop(&compiled.definition);
+        let mut backstop = flow_backstop(&compiled.definition);
+        if meta.trial.is_some() {
+            backstop += LONGEST_PAUSE * compiled.definition.nodes.len() as u32;
+        }
         // Per-node 600 s (w executorze) + `max_iterations` w pętlach domykają
         // czas wykonania. Ten globalny `timeout` to wyłącznie backstop na
         // faktycznie zawieszony flow - celowo hojny, żeby nie ucinał

@@ -352,6 +352,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
 - Gdy przepływ się nie uda, „Scheduler”, „Zdarzenia” i okno próby mówią, na którym
   bloku stanął i dlaczego, zwykłym zdaniem w języku konsoli. Wcześniej powód bloku
   „Wywołaj usługę” był po angielsku.
+- Przebieg przepływu przerwany wyłączeniem serwera kończy się w historii błędem.
+  Wcześniej zostawał na liście jako trwający.
 - Bloki dodatku łączą się w edytorze przepływów także wtedy, gdy paczka podaje
   typ portu słowem z JSON Schema, np. `object`. Taki port przyjmuje każde dane.
   Paczka z typem, którego TentaFlow nie zna, jest odrzucana przy instalacji,

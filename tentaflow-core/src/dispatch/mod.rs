@@ -43,6 +43,7 @@ pub mod compliance_admin;
 pub mod environment;
 pub mod events_browser;
 pub mod external_services;
+pub mod flow_trial;
 pub mod handlers;
 pub mod legal_admin;
 pub mod maps;
@@ -3375,6 +3376,10 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
                 P::OperationsResponse { .. } => "ExternalServiceOperationsResponse",
             }
         }
+        MessageBody::FlowTrialBody(p) => match p {
+            tentaflow_protocol::FlowTrialPayload::Request { .. } => "FlowTrialRequest",
+            tentaflow_protocol::FlowTrialPayload::Response {} => "FlowTrialResponse",
+        },
         MessageBody::S3Body(p) => {
             use tentaflow_protocol::s3::S3Payload as S;
             // A request for one bucket only goes by its own name.

@@ -12613,6 +12613,20 @@ pub fn delete_flow_execution(pool: &DbPool, id: i64) -> Result<()> {
         rusqlite::params![id],
     )?;
     Ok(())
+/// Settles the audit rows of the runs the previous process left without an end,
+/// and returns the ids of those runs. Called before this process can start a run.
+/// When such a run stopped is not known, so the rows get no end time.
+pub(crate) fn close_interrupted_flow_executions(pool: &DbPool) -> Result<Vec<String>> {
+    let conn = acquire(pool)?;
+    let mut stmt = conn.prepare(
+        "UPDATE flow_executions SET status = 'error' WHERE status = 'running' RETURNING request_id",
+    )?;
+    let runs = stmt
+        .query_map([], |row| row.get::<_, Option<String>>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(runs.into_iter().flatten().collect())
+}
+
 }
 
 // --- Portainer Instances ---

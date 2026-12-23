@@ -125,11 +125,12 @@ export const requests = {
   encodeMePreferencesUpdateRequest: (language, assistant) => encode('', 'MePreferencesUpdateRequestBody', { language, assistant }),
   encodeChatStreamRequestSimple: (modelId, userMessage, flowId, sessionId, attachments, turnId, repeatOf) => encodeBlobs('', 'ChatStreamRequestBody', { messages: [{ role: "user", content: userMessage }], model_id: modelId, flow_id: flowId, session_id: sessionId, turn_id: turnId, repeat_of: repeatOf, attachments: attachments.map((file, i) => ({ name: file.name, content: { $bytes: i } })) }, attachments.map((file) => file.bytes)),
   encodeChatTurnsRequest: (sessionId, turnIds, stop, texts) => encode('', 'ChatTurnsRequestBody', { session_id: sessionId, turn_ids: turnIds, stop, texts }),
-  encodeFlowInvoke: (flowId, model, serviceType, mime, sampleRate, audio, language, sessionId, outputAudio, sttModel, ttsModel, text, graphSha256, turnId) => {
-    const body = { flow_id: flowId, model, service_type: serviceType, language, session_id: sessionId, output_audio: outputAudio, stt_model: sttModel, tts_model: ttsModel, graph_sha256: graphSha256, turn_id: turnId };
+  encodeFlowInvoke: (flowId, model, serviceType, mime, sampleRate, audio, language, sessionId, outputAudio, sttModel, ttsModel, text, graphSha256, turnId, stepwise) => {
+    const body = { flow_id: flowId, model, service_type: serviceType, language, session_id: sessionId, output_audio: outputAudio, stt_model: sttModel, tts_model: ttsModel, graph_sha256: graphSha256, turn_id: turnId, stepwise };
     if (text != null) return encode('', 'FlowInvokeRequestBody', { ...body, inputs: [{ Text: text }] });
     return encodeBlobs('', 'FlowInvokeRequestBody', { ...body, inputs: [{ Audio: { mime, sample_rate: sampleRate, bytes: { $bytes: 0 } } }] }, [audio]);
   },
+  encodeFlowTrialRequest: (runId, command) => encode('FlowTrialBody', 'Request', { run_id: runId, command }),
   encodeTranslateRequest: (sourceText, sourceLang, targetLang, tone) => encode('TranslateBody', 'Req', { source_text: sourceText, source_lang: sourceLang, target_lang: targetLang, tone }),
   encodeClusterUpdateRequest: (clusterId, name, description, strategy, failoverEnabled, failoverTarget, healthCheckIntervalMs, timeoutMs) => encode('', 'ClusterUpdateRequestBody', { cluster_id: clusterId, name, description, strategy, failover_enabled: failoverEnabled, failover_target: failoverTarget, health_check_interval_ms: healthCheckIntervalMs, timeout_ms: timeoutMs }),
   encodeClusterListRequest: () => encode('', 'ClusterListRequest', {}),

@@ -274,6 +274,9 @@ pub struct ExecutionContext {
     /// executor adds it to `deadline` between nodes.
     pub deadline_extension_ms: Arc<std::sync::atomic::AtomicU64>,
     pub cancel_token: CancellationToken,
+    /// The person who lets the blocks of this run go one by one. The executor
+    /// takes it out before the first block, so nothing a block starts has it.
+    pub trial: Option<Arc<crate::flow_engine::step_trial::StepTrial>>,
 
     /// §3.5 / §3.10 - guard rekurencji sub-flow, trzymany TU (nie w
     /// `envelope.meta`), bo meta jest zapisywalne przez każdy node, w tym blok
@@ -881,6 +884,11 @@ impl AdapterRegistry {
         self.adapters.insert(key, adapter);
     }
 
+    #[cfg(test)]
+    pub(crate) fn node_types(&self) -> Vec<&str> {
+        self.adapters.keys().map(String::as_str).collect()
+    }
+
     /// Rejestracja LLM adaptera - equivalent `register` plus zapamiętanie
     /// typed referencji ORAZ rejestracja w slocie producentów strumienia
     /// (§3.11 B - LLM jest jednym z producentów). Wymaga osobnej metody bo
@@ -1292,6 +1300,7 @@ pub mod test_support {
             deadline: None,
             deadline_extension_ms: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             cancel_token: CancellationToken::new(),
+            trial: None,
             subflow_depth: 0,
             subflow_visited: Arc::new(Vec::new()),
             nested_agent: false,

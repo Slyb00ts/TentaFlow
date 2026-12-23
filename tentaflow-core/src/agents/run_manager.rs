@@ -2293,6 +2293,7 @@ impl BackgroundFlowRunner for FlowDispatcherRunner {
             bus_source: None,
             progress_scope_override: None,
             run_recorded: None,
+            trial: None,
         };
 
         let outcome = dispatcher

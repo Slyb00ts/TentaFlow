@@ -1041,6 +1041,11 @@ pub enum FlowInvokeChunk {
     Audio {
         choice_index: u32,
         mime: String,
+    /// A trial that stops before every block, reports each of them with
+    /// `FlowInvokeChunk::TrialStep` and goes on with `FlowTrialPayload`. Only for a
+    /// run started by hand, so together with `graph_sha256`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub stepwise: bool,
         sample_rate: Option<u32>,
         #[serde(with = "serde_bytes")]
         bytes: Vec<u8>,
@@ -1087,6 +1092,51 @@ pub struct FlowInvokeEnd {
     pub text: Option<String>,
     /// See `ChatStreamEnd::stored`.
     #[serde(default)]
+    /// Where a trial stands at one block.
+    TrialStep {
+        /// What `FlowTrialPayload` names the trial by.
+        run_id: String,
+        node_id: String,
+        /// The other blocks of a repeated part, which runs as one step.
+        together: Vec<String>,
+        /// `waiting` before the block; `ok`, `error` or `skipped` once it is behind.
+        state: String,
+        /// What the block does outside the run: `sends`, `writes`, `calls` (a service),
+        /// `runs` (other steps) or `unknown`. `None` is a block that does nothing there.
+        effect: Option<String>,
+        input: Option<FlowTrialData>,
+        output: Option<FlowTrialData>,
+    },
+}
+
+/// What a block of a trial was given or handed on, for the window of its author only.
+#[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+pub struct FlowTrialData {
+    pub text: String,
+    /// The text is longer; only its beginning is here.
+    pub cut: bool,
+    /// The run read private documents, so the content is not shown and `text` is empty.
+    pub hidden: bool,
+}
+
+/// What the author of a trial asks for - see `FlowInvokeRequest::stepwise`.
+#[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+pub enum FlowTrialPayload {
+    Request {
+        run_id: String,
+        command: FlowTrialCommand,
+    },
+    Response {},
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+pub enum FlowTrialCommand {
+    /// Let this block go and stop before the one after it. A block the trial does not
+    /// wait before is refused, so a second click never lets go of an unseen one.
+    Next { node_id: String },
+    /// Run to the end without stopping.
+    Finish,
+    Stop,
     pub stored: bool,
 }
 
@@ -9518,6 +9568,9 @@ pub fn check_client_module_sha256(bytes: &[u8]) -> Result<(), &'static str> {
     } else {
         Err("a client module SHA-256 must be 32 bytes")
     }
+    // ----- Trial run of a flow, block by block -----
+    // Appended at the END of the enum (ciborium tags by variant NAME).
+    FlowTrialBody(FlowTrialPayload),
 }
 
 /// One chunk of a client module: at most `ADDON_CLIENT_MODULE_CHUNK_MAX`.

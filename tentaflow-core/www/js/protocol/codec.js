@@ -1479,13 +1479,14 @@ export const encode = {
    * MessageBody::FlowInvokeRequest - uniwersalny most do flow engine
    * (audio-only wariant dla chat audio). `audio` to Uint8Array WAV.
    * `graphSha256` names the saved graph a person agreed to run by hand, `turnId` an execution of
-   * a question of the chat (see `chatStreamRequest`).
+   * a question of the chat (see `chatStreamRequest`). `stepwise` stops the run before every
+   * block: it reports them as `TrialStep` and goes on with `flowTrialRequest`.
    */
   flowInvokeRequest(
     correlationId,
     {
       flowId, model, serviceType, mime, sampleRate, audio, language, sessionId,
-      outputAudio, sttModel, ttsModel, text, graphSha256, turnId,
+      outputAudio, sttModel, ttsModel, text, graphSha256, turnId, stepwise,
     },
     sequence = 1,
   ) {
@@ -1505,12 +1506,26 @@ export const encode = {
       text ?? undefined,
       graphSha256 ?? undefined,
       turnId ?? undefined,
+      stepwise === true || undefined,
     );
     return _wasm.encodeEnvelopeDirect(
       BigInt(correlationId),
       BigInt(sequence),
       _messageKind.META_HEARTBEAT,
       body,
+    );
+  },
+
+  /**
+   * MessageBody::FlowTrialBody(Request) - `command` of the author of a trial: `Next` lets the block
+   * `nodeId` go, `Finish` runs to the end without stopping, `Stop` ends the trial.
+   */
+  flowTrialRequest(correlationId, { runId, command, nodeId }, sequence = 1) {
+    assertReady();
+    const order = command === 'Next' ? { Next: { node_id: nodeId } } : command;
+    const body = requests.encodeFlowTrialRequest(runId, order);
+    return _wasm.encodeEnvelopeDirect(
+      BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body,
     );
   },
 
