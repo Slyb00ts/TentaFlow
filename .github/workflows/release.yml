@@ -556,9 +556,9 @@ jobs:
           require "$OUT/tentaflow-coding-agent-bridge"
 
           # No silero_vad.onnx here: nothing in the build produces one, and
-          # Core downloads it on first start into
-          # <data>/models/audio. `required_assets` only prefers a repo copy when
-          # it is running from a source checkout, which an installation is not.
+          # deploying the Meeting Bot downloads it. `required_assets` only
+          # prefers a repo copy when it is running from a source checkout,
+          # which an installation is not.
           if [ "${{ matrix.edition }}" = "full" ]; then
             require "$OUT/libwhisper_tf.so"
             # The version comes from scripts/versions.env, so it is matched, not

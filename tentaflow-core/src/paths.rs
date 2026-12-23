@@ -712,12 +712,6 @@ pub fn vision_models_dir() -> PathBuf {
     models_root().join("vision")
 }
 
-/// Directory for audio ONNX models downloaded at startup.
-/// Layout: `<models_root>/audio/{silero_vad,embedding}.onnx`.
-pub fn audio_models_dir() -> PathBuf {
-    models_root().join("audio")
-}
-
 /// Ensures the root and the torch subdir exist. HF creates its own `hub/`
 /// the first time a model is downloaded, so we do not pre-create it.
 pub fn ensure_models_dirs() -> std::io::Result<PathBuf> {
@@ -975,7 +969,6 @@ pub fn ensure_app_dirs() -> std::io::Result<()> {
     std::fs::create_dir_all(&models)?;
     std::fs::create_dir_all(models.join("torch"))?;
     std::fs::create_dir_all(models.join("vision"))?;
-    std::fs::create_dir_all(models.join("audio"))?;
     std::fs::create_dir_all(cache_dir())?;
     std::fs::create_dir_all(vllm_cache_dir())?;
     std::fs::create_dir_all(blobs_dir())?;
