@@ -9786,6 +9786,7 @@
       "desc_cache": "L2ARC",
       "desc_spare": "hot-spare",
       "desc_tolerance": "Toleranz: {n} {n|Laufwerk|Laufwerke|Laufwerke}",
+      "no_tolerance": "keine Toleranz: Der nächste Laufwerksausfall bedeutet Datenverlust",
       "disks_data": "{n} Daten",
       "disks_special": "{n} special",
       "disks_log": "{n} log",

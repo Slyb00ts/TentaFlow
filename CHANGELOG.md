@@ -226,6 +226,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
 - Nagłówek, „Przegląd” i „Pule” biorą stan dysków z jednego miejsca. Dysk,
   który zniknął z puli albo macierzy, jest pokazany jako awaria także po
   zniknięciu z systemu, a po powrocie ostrzeżenie samo znika.
+- Odporność puli mówi, ile dysków może paść teraz. Pula RAIDZ1 bez jednego
+  dysku pokazywała dalej „odporność: 1 dysk”, a teraz „bez odporności: następna
+  awaria dysku oznacza utratę danych”. Okna wyłączania i wymiany dysku podają
+  odporność, jaka zostanie po tej czynności.
 - Zmiana ustawień celu iSCSI albo NVMe-oF nie odpina już dysku klientom,
   którzy z niego korzystają. Cel ma stan „aktywny” dopiero wtedy, gdy da się
   do niego zalogować. Okno nowego celu proponuje pulę, która jest na węźle.

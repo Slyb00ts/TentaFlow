@@ -10450,6 +10450,7 @@
       "desc_cache": "L2ARC",
       "desc_spare": "hot-spare",
       "desc_tolerance": "tolerance: {n} {n|disk|disks|disks}",
+      "no_tolerance": "no tolerance: the next disk failure means data loss",
       "disks_data": "{n} data",
       "disks_special": "{n} special",
       "disks_log": "{n} log",

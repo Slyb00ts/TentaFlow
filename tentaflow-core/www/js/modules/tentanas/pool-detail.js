@@ -362,7 +362,7 @@ function onPaneClick(e, root, screen, state, refresh) {
       const v = (p.vdevs || []).find((x) => (x.disks || []).some((y) => y.name === el.dataset.device));
       const d = (v?.disks || []).find((x) => x.name === el.dataset.device);
       const shown = d ? leafDisplayName(d, inventoryFor(inventoryOf(state.disks || []), d), leafPosition(v, d)) : T('elastic.disk_absent');
-      deviceAction(screen, p, act, el.dataset.device, shown, refresh);
+      deviceAction(screen, p, act, el.dataset.device, shown, toleranceWithout(v, d), refresh);
       return;
     }
     case 'disk': screen.openDisk(el.dataset.disk); return;
@@ -380,9 +380,9 @@ async function removeVdev(screen, p, v, refresh) {
 
 // `device` goes to the node; `shown` is the leaf's name as the cell shows it
 // (`leafDisplayName`), the only one the confirm and the toast may carry.
-async function deviceAction(screen, p, action, device, shown, refresh) {
+async function deviceAction(screen, p, action, device, shown, toleranceAfter, refresh) {
   if (action === 'offline') {
-    const ok = await TfWindow.confirm({ title: T('pool.disk_offline'), message: T('pool.disk_offline_confirm', { device: shown, ft: p.faultTolerance }), confirmLabel: T('pool.disk_offline'), cancelLabel: I18n.t('common.cancel'), danger: true });
+    const ok = await TfWindow.confirm({ title: T('pool.disk_offline'), message: T('pool.disk_offline_confirm', { device: shown, ft: toleranceAfter }), confirmLabel: T('pool.disk_offline'), cancelLabel: I18n.t('common.cancel'), danger: true });
     if (!ok) return;
   }
   // zpool's refusal names the leaf as the request did ("cannot offline
@@ -455,6 +455,10 @@ function paintIoRows(host, io) {
 
 const TONE_RANK = { ok: 0, warn: 1, err: 2 };
 const leafErrors = (d) => (Number(d.readErrors) || 0) + (Number(d.writeErrors) || 0) + (Number(d.cksumErrors) || 0);
+
+// What a group survives once `d` is out of it. The node counts a disk the
+// group has already lost, so taking that one out lowers nothing further.
+export const toleranceWithout = (v, d) => Math.max(0, (Number(v?.faultTolerance) || 0) - (['online', 'degraded'].includes(d?.state) ? 1 : 0));
 
 // `zpool status` knows the leaf, not the device behind it: media kind,
 // temperature and SMART health (n06:223-226) come from the node's disk
@@ -667,7 +671,7 @@ function paintVdevGroup(group, v, ctx) {
     setAttr(chip, 'label', stateLabel(v.state));
   }
   const hintKey = VDEV_HINTS[v.role];
-  setText(group.querySelector('[data-f="hint"]'), hintKey ? T(hintKey, { pool: ctx.pool.name }) : T('pool.tolerance_hint', { n: v.faultTolerance }));
+  setText(group.querySelector('[data-f="hint"]'), hintKey ? T(hintKey, { pool: ctx.pool.name }) : v.faultTolerance ? T('pool.tolerance_hint', { n: v.faultTolerance }) : T('pools.no_tolerance'));
   // RAIDZ expansion is always on the group so the admin learns it exists;
   // without a free disk it is disabled with the reason.
   const expand = group.querySelector('[data-act="expand"]');
@@ -1461,7 +1465,7 @@ export function openReplaceWizard(screen, { pool, vdev, disk, freeDisks, disks =
   };
 
   const explainHtml = () => (state.pick
-    ? T('replace.explain', { old: escapeHtml(oldDiskLabel), new: escapeHtml(state.pick.name), pool: escapeHtml(pool.name), layout: escapeHtml(layoutLabel(vdev.kind)), ft: Math.max(0, (Number(vdev.faultTolerance) || 0) - 1) })
+    ? T('replace.explain', { old: escapeHtml(oldDiskLabel), new: escapeHtml(state.pick.name), pool: escapeHtml(pool.name), layout: escapeHtml(layoutLabel(vdev.kind)), ft: toleranceWithout(vdev, disk) })
     : escapeHtml(T('replace.explain_pick')));
 
   // One skeleton per phase. What moves inside a phase (bar value and label,

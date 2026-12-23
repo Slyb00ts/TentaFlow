@@ -109,6 +109,9 @@ pub struct StatusReport {
     container_depth: usize,
     /// Leaves inside a `spare-N` container: (vdev index, leaf index, container).
     spare_members: Vec<(usize, usize, String)>,
+    /// Every leaf of a composite vdev: (vdev index, the container it sits in,
+    /// whether it holds all of its data).
+    members: Vec<(usize, Option<String>, bool)>,
 }
 
 /// One physical leaf of `zpool status`, as the disks inventory needs it: the
@@ -210,14 +213,23 @@ pub fn leaf_severity(state: &str) -> Option<&'static str> {
     }
 }
 
-pub fn fault_tolerance_of(kind: &str, leaves: usize) -> u8 {
-    match kind {
-        "mirror" => leaves.saturating_sub(1).min(255) as u8,
+/// How many more members of a group may fail before data is lost, with `lost`
+/// of its `members` already without their data.
+fn fault_tolerance_of(kind: &str, members: usize, lost: usize) -> u8 {
+    let when_whole = match kind {
+        "mirror" => members.saturating_sub(1),
         "raidz1" | "draid1" => 1,
         "raidz2" | "draid2" => 2,
         "raidz3" | "draid3" => 3,
         _ => 0,
-    }
+    };
+    when_whole.saturating_sub(lost).min(255) as u8
+}
+
+/// Whether a leaf holds all the data it should: the pool uses it, and no
+/// resilver is still writing to it or waiting to.
+fn holds_its_data(row: &ConfigRow<'_>) -> bool {
+    matches!(recognized_state(row.state), Some("online" | "degraded")) && !row.note.contains("resilver")
 }
 
 /// One parsed config row: its depth, name, state and counters.
@@ -303,7 +315,32 @@ pub fn parse_status(text: &str) -> StatusReport {
         i += 1;
     }
     mark_detachable(&mut report);
+    set_fault_tolerance(&mut report);
     report
+}
+
+/// The tolerance a screen states is the one the pool has NOW: a RAIDZ1 with
+/// one disk gone survives no further failure. The disks of a `replacing-N` or
+/// `spare-N` container stand for one member, which is whole as long as one of
+/// them is.
+fn set_fault_tolerance(report: &mut StatusReport) {
+    let members = std::mem::take(&mut report.members);
+    for (index, vdev) in report.vdevs.iter_mut().enumerate() {
+        let mut containers = std::collections::BTreeMap::new();
+        let (mut count, mut lost) = (0, 0);
+        for (_, container, whole) in members.iter().filter(|(v, _, _)| *v == index) {
+            match container {
+                Some(name) => *containers.entry(name).or_insert(false) |= *whole,
+                None => {
+                    count += 1;
+                    lost += usize::from(!whole);
+                }
+            }
+        }
+        count += containers.len();
+        lost += containers.values().filter(|whole| !**whole).count();
+        vdev.fault_tolerance = fault_tolerance_of(&vdev.kind, count, lost);
+    }
 }
 
 fn apply_config_row(report: &mut StatusReport, row: &ConfigRow<'_>, role: &mut String) {
@@ -361,8 +398,13 @@ fn apply_config_row(report: &mut StatusReport, row: &ConfigRow<'_>, role: &mut S
     let vdev_index = report.vdevs.len().wrapping_sub(1);
     if let Some(vdev) = report.vdevs.last_mut() {
         vdev.disks.push(leaf(row));
-        vdev.fault_tolerance = fault_tolerance_of(&vdev.kind, vdev.disks.len());
         report.leaves.push(leaf_seen(row, &vdev.role, &vdev.kind));
+        // A container nested in another one is a row, not a disk.
+        if group_kind(row.name).is_none() {
+            // A vdev that IS a container (`container_depth` 1) has its disks for members.
+            let container = report.open_container.clone().filter(|_| report.container_depth > 1);
+            report.members.push((vdev_index, container, holds_its_data(row)));
+        }
         if let Some(container) = report.open_container.as_ref().filter(|c| c.starts_with("spare-")) {
             report.spare_members.push((vdev_index, vdev.disks.len() - 1, container.clone()));
         }
@@ -1737,5 +1779,39 @@ mod tests {
         assert_eq!(raidz[0].devices.len(), 4);
         assert!(vdev_groups(tentanas_helper::VdevRole::Data, "raidz3", &devices).is_err());
         assert!(vdev_groups(tentanas_helper::VdevRole::Data, "anyraid", &devices).is_err());
+    }
+
+    /// Regression: a RAIDZ1 with a disk gone went on saying it survives one
+    /// more, while the next failure would have taken the data.
+    #[test]
+    fn the_tolerance_is_what_the_pool_survives_now() {
+        let of = |rows: &str| {
+            let text = format!("  pool: badania\n state: ONLINE\nconfig:\n\n\tNAME  STATE  READ WRITE CKSUM\n\tbadania  ONLINE  0 0 0\n{rows}\nerrors: No known data errors\n");
+            data_disks_and_tolerance(&parse_status(&text).vdevs).1
+        };
+        let raidz = |level: u8, disks: &[&str]| {
+            let rows: String = disks.iter().enumerate().map(|(i, d)| format!("\t    sd{i}  {d}\n")).collect();
+            of(&format!("\t  raidz{level}-0  ONLINE  0 0 0\n{rows}"))
+        };
+        assert_eq!(raidz(1, &["ONLINE  0 0 0"; 4]), 1);
+        assert_eq!(raidz(1, &["ONLINE  0 0 0", "REMOVED  0 0 0", "ONLINE  0 0 0"]), 0);
+        assert_eq!(raidz(1, &["ONLINE  0 0 0", "OFFLINE  0 0 0", "ONLINE  0 0 0"]), 0);
+        assert_eq!(raidz(2, &["ONLINE  0 0 0", "FAULTED  9 0 0  too many errors", "ONLINE  0 0 0", "ONLINE  0 0 0"]), 1);
+        assert_eq!(raidz(1, &["UNAVAIL  0 0 0", "UNAVAIL  0 0 0", "ONLINE  0 0 0"]), 0);
+        // The disk is back, its data is not until the resilver ends.
+        assert_eq!(raidz(1, &["ONLINE  0 0 0", "ONLINE  0 0 0  (resilvering)", "ONLINE  0 0 0"]), 0);
+        assert_eq!(raidz(1, &["ONLINE  0 0 0", "ONLINE  0 0 2  (repairing)", "ONLINE  0 0 0"]), 1);
+
+        assert_eq!(of("\t  mirror-0  DEGRADED  0 0 0\n\t    sda  ONLINE  0 0 0\n\t    sdb  UNAVAIL  0 0 0  was /dev/sdb1\n"), 0);
+        // Two disks in one container are one member: a healthy disk being
+        // replaced still holds the data, a dead one does not.
+        let replacing = |old: &str| of(&format!("\t  mirror-0  ONLINE  0 0 0\n\t    sda  ONLINE  0 0 0\n\t    replacing-1  ONLINE  0 0 0\n\t      sdb  {old}  0 0 0\n\t      sdc  ONLINE  0 0 0  (resilvering)\n"));
+        assert_eq!(replacing("ONLINE"), 1);
+        assert_eq!(replacing("UNAVAIL"), 0);
+        // A hot spare that holds the data stands in for the disk it replaced.
+        assert_eq!(of("\t  raidz1-0  DEGRADED  0 0 0\n\t    sda  ONLINE  0 0 0\n\t    spare-1  DEGRADED  0 0 0\n\t      sdb  UNAVAIL  0 0 0\n\t      sdc  ONLINE  0 0 0\n\t    sdd  ONLINE  0 0 0\n"), 1);
+        // The weakest data group speaks for the pool.
+        assert_eq!(of("\t  mirror-0  ONLINE  0 0 0\n\t    sda  ONLINE  0 0 0\n\t    sdb  ONLINE  0 0 0\n\t  mirror-1  DEGRADED  0 0 0\n\t    sdc  ONLINE  0 0 0\n\t    sdd  REMOVED  0 0 0\n"), 0);
+        assert_eq!(of("\t  sda  ONLINE  0 0 0\n"), 0);
     }
 }

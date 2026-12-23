@@ -10512,6 +10512,7 @@
       "desc_cache": "L2ARC",
       "desc_spare": "hot-spare",
       "desc_tolerance": "odporność: {n} {n|dysk|dyski|dysków}",
+      "no_tolerance": "bez odporności: następna awaria dysku oznacza utratę danych",
       "disks_data": "{n} danych",
       "disks_special": "{n} special",
       "disks_log": "{n} log",

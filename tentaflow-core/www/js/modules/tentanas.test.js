@@ -16,6 +16,7 @@ import { existsSync, readFileSync } from 'node:fs';
 
 const { ApiBinary } = await import('../protocol/api-binary-shim.js');
 const { default: Screen } = await import('./tentanas.js');
+const { toleranceWithout } = await import('./tentanas/pool-detail.js');
 
 const LOCAL = 'nodeaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
 const REMOTE = 'nodebbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
@@ -307,6 +308,39 @@ test('"Problemy" counts and shows the disks the header counts, not those whose s
   assert.equal(root.querySelector('#nas-head-disks').getAttribute('label'), 'Awaria: 1 dysk');
   assert.equal(root.querySelector('#nas-disk-filters').filters.find((f) => f.id === 'problems').label, 'Problemy 1');
   assert.deepEqual(root.querySelector('#nas-disk-table').rows.map((r) => r._disk.diskId), ['sn-2']);
+});
+
+// The node counts what the pool survives now. A degraded RAIDZ1 went on saying
+// "tolerance: 1 disk" on its card, on the Overview and beside its disks.
+test('a pool that survives no further failure says so wherever its tolerance stands', async (t) => {
+  t.after(() => Screen.unmount());
+  const [vdev] = pool.vdevs;
+  const at = (faultTolerance, states) => ({
+    ...pool, faultTolerance, layout: 'raidz1',
+    vdevs: [{ ...vdev, id: 'raidz1-0', kind: 'raidz1', faultTolerance, disks: vdev.disks.map((d, i) => ({ ...d, state: states[i] })) }],
+  });
+  let now = at(1, ['online', 'online']);
+  stubTransport({ ...fixtures, tentaNasPoolsListRequest: () => ({ ...fixtures.tentaNasPoolsListRequest, pools: [now] }), tentaNasPoolGetRequest: () => ({ ...fixtures.tentaNasPoolGetRequest, pool: now }) });
+  const root = await mountScreen({ node: LOCAL });
+  const said = async () => {
+    Screen.switchTab('overview');
+    await flush();
+    const overview = root.querySelector('[data-role="sub"]').textContent;
+    Screen.switchTab('pools');
+    await flush();
+    const card = root.querySelector('[data-f="desc"]').textContent;
+    Screen.openPool('tank');
+    await flush();
+    await flush();
+    return [overview, card, root.querySelector('[data-f="hint"]').textContent];
+  };
+  const none = 'bez odporności: następna awaria dysku oznacza utratę danych';
+  assert.deepEqual(await said(), ['2×1.8 TiB · odporność: 1 dysk', '2×1.8 TiB · odporność: 1 dysk', 'odporność: przetrwa awarię 1 dysku jednocześnie']);
+  // What is left once a disk is taken out: one that is gone already counted.
+  assert.equal(toleranceWithout(now.vdevs[0], now.vdevs[0].disks[0]), 0);
+  now = at(0, ['online', 'removed']);
+  assert.deepEqual(await said(), [`2×1.8 TiB · ${none}`, `2×1.8 TiB · ${none}`, none]);
+  assert.equal(toleranceWithout({ faultTolerance: 1 }, { state: 'removed' }), 1);
 });
 
 test('the age of the last reading in the header grows while the page stays open, and a new target is counted', async (t) => {

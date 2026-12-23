@@ -9786,6 +9786,7 @@
       "desc_cache": "L2ARC",
       "desc_spare": "hot-spare",
       "desc_tolerance": "tolérance : {n} {n|disque|disques|disques}",
+      "no_tolerance": "aucune tolérance : la prochaine panne de disque entraîne une perte de données",
       "disks_data": "{n} données",
       "disks_special": "{n} special",
       "disks_log": "{n} log",
