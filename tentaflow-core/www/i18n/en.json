@@ -3935,6 +3935,7 @@
     "delete_title": "Delete the prompt \"{name}\"?",
     "delete_lead": "Nobody uses it. It goes together with its history ({count} {count|version|versions}) and cannot be brought back.",
     "delete_in_use": "This prompt cannot be deleted, because it is used by: {places}. Choose another prompt there first.",
+    "delete_unread": "This prompt cannot be deleted, because these could not be read: {places}. Nobody knows whether they use it. Repair or delete them and try again.",
     "deleted": "The prompt \"{name}\" was deleted",
     "tab_text": "Text",
     "tab_history": "History",

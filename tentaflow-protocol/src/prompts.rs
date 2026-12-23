@@ -132,9 +132,11 @@ pub enum PromptsPayload {
     DeleteRequest {
         id: String,
     },
-    /// `deleted` is false while `uses` names the places that still need the prompt.
+    /// `deleted` is false while `uses` names the places that still need the prompt,
+    /// or `unread` those that could not be read, so nobody knows whether they do.
     DeleteResponse {
         deleted: bool,
         uses: Vec<PromptUse>,
+        unread: Vec<PromptPlace>,
     },
 }

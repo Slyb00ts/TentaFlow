@@ -56,7 +56,7 @@ function newPage(draft = {}) {
 /** Puts the prompt as the server holds it into `page`; an unsaved text stays. */
 function take(page, { prompt, content, versions, uses }, keepDraft = false) {
   if (page.attempt) stopTry(page.attempt);
-  Object.assign(page, { id: prompt.id, prompt, content, versions, uses, outdated: null, inUse: false, pair: null, attempt: null });
+  Object.assign(page, { id: prompt.id, prompt, content, versions, uses, outdated: null, kept: null, pair: null, attempt: null });
   page.texts.set(prompt.versionId, saved(page));
   if (!keepDraft) page.draft = { ...saved(page), note: '' };
 }
@@ -246,7 +246,7 @@ function drawPage() {
       <tf-tab id="history" icon="history" count="${page.versions.length}">${escapeHtml(T('tab_history'))}</tf-tab>
       <tf-tab id="try" icon="play">${escapeHtml(T('tab_try'))}</tf-tab>
     </tf-tabs>` : ''}
-    ${page.inUse ? `<tf-alert tone="warning" live class="prm-in-use" message="${escapeAttr(T('delete_in_use', { places: placeNames(page.uses) }))}"></tf-alert>` : ''}
+    ${page.kept ? `<tf-alert tone="warning" live class="prm-in-use" message="${escapeAttr(page.kept)}"></tf-alert>` : ''}
     <div id="prm-body"></div>`;
   byId('prm-back').addEventListener('click', backToList);
   byId('prm-copy')?.addEventListener('click', async () => {
@@ -412,8 +412,11 @@ async function write(kind, payload) {
 
 async function deletePrompt() {
   const { page } = state;
-  const refuse = (uses) => {
-    Object.assign(page, { uses, inUse: true });
+  const refuse = (uses, unread) => {
+    const kept = uses.length
+      ? T('delete_in_use', { places: placeNames(uses) })
+      : T('delete_unread', { places: placeNames(unread.map((place) => ({ place }))) });
+    Object.assign(page, { uses, kept });
     drawPage();
   };
   if (page.uses.length) {
@@ -428,10 +431,10 @@ async function deletePrompt() {
   });
   if (!ok) return;
   try {
-    const { deleted, uses } = await ApiBinary.action('promptsDeleteRequest', { id: page.id });
+    const { deleted, uses, unread } = await ApiBinary.action('promptsDeleteRequest', { id: page.id });
     if (state.disposed || state.page !== page) return;
     if (!deleted) {
-      refuse(uses);
+      refuse(uses, unread);
       return;
     }
     toast(T('deleted', { name: page.prompt.name }), 'success');

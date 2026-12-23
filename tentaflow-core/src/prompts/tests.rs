@@ -56,7 +56,7 @@ fn flow(db: &DbPool, id: &str, status: &str, config: serde_json::Value) {
 
 /// A published process whose copy of a flow points at `prompt`, in two versions of it.
 pub(crate) fn publish_process(db: &DbPool, prompt: &Prompt) {
-    let config = serde_json::json!({"prompt_id": prompt.id, "prompt_version": prompt.version_id});
+    let config = serde_json::json!({"library_prompt_id": prompt.id, "library_prompt_version": prompt.version_id});
     let graph =
         serde_json::json!({"nodes": [{"id": "n1", "type": "llm", "config": config}], "edges": []});
     let snapshots = serde_json::json!([{"info": {}, "graph_json": graph.to_string()}]).to_string();
@@ -105,7 +105,7 @@ fn every_save_is_a_new_version_and_an_older_one_comes_back_as_the_newest() {
 
     // Written from a version that is no longer the newest: nothing is saved.
     match store::update(&db, &first.id, &first.version_id, draft("trzy", ""), ANNA) {
-        Err(WriteError::Outdated(latest)) => assert_eq!(latest.id, second.version_id),
+        Err(WriteError::Outdated(latest)) => assert_eq!(latest.info.id, second.version_id),
         other => panic!("{other:?}"),
     }
     assert!(matches!(
@@ -129,7 +129,6 @@ fn every_save_is_a_new_version_and_an_older_one_comes_back_as_the_newest() {
     );
     assert_eq!(history[1].note, "krócej");
     assert_eq!(history[1].created_by.as_deref(), Some("anna"));
-    assert_eq!(history[1].content, "dwa");
 }
 
 #[test]
@@ -156,20 +155,20 @@ fn a_fixed_version_keeps_its_text_and_a_missing_one_is_never_replaced() {
 fn a_prompt_somebody_uses_is_not_deleted() {
     let db = db();
     let prompt = store::create(&db, draft("jeden", ""), ANNA).unwrap();
-    let pinned = serde_json::json!({"prompt_id": prompt.id, "prompt_version": prompt.version_id});
+    let pinned = serde_json::json!({"library_prompt_id": prompt.id, "library_prompt_version": prompt.version_id});
     flow(
         &db,
         "Skargi",
         "active",
-        serde_json::json!({"prompt_id": prompt.id, "prompt_version": LATEST}),
+        serde_json::json!({"library_prompt_id": prompt.id, "library_prompt_version": LATEST}),
     );
     flow(&db, "Zapas", "draft", pinned);
-    // The same words typed as a text of a block name no prompt.
+    // Neither a text typed into a block nor the key of older blocks names a prompt.
     flow(
         &db,
         "Inny",
         "active",
-        serde_json::json!({"system_prompt": prompt.id}),
+        serde_json::json!({"system_prompt": prompt.id, "prompt_id": prompt.id}),
     );
     let place = |name: &str, active| Place::Flow {
         id: name.into(),
@@ -185,7 +184,7 @@ fn a_prompt_somebody_uses_is_not_deleted() {
         ]
     );
     match store::delete(&db, &prompt.id, None) {
-        Err(WriteError::InUse(uses)) => assert_eq!(uses.len(), 2),
+        Err(WriteError::InUse { uses, .. }) => assert_eq!(uses.len(), 2),
         other => panic!("{other:?}"),
     }
 
@@ -206,7 +205,7 @@ fn a_prompt_somebody_uses_is_not_deleted() {
     );
     assert!(matches!(
         store::delete(&db, &prompt.id, None),
-        Err(WriteError::InUse(_))
+        Err(WriteError::InUse { .. })
     ));
 
     db.write()
@@ -255,4 +254,35 @@ fn an_edited_factory_prompt_is_not_overwritten_by_the_next_start() {
     assert_eq!(store::get(&db, &shipped.id).unwrap().unwrap(), mine);
     assert_eq!(numbers(&db, &shipped.id), [3, 2, 1]);
     assert!(places(&db, &mine).contains(&(Place::MeetingNotes, None)));
+}
+
+/// An entry nobody can read must not take the whole library away, and must not be
+/// taken for one that uses no prompt either.
+#[test]
+fn an_unreadable_flow_or_process_stops_only_the_deletion() {
+    let db = db();
+    let prompt = store::create(&db, draft("jeden", ""), ANNA).unwrap();
+    let write = |sql: &str| db.write().unwrap().execute(sql, []).unwrap();
+    let refused = || match store::delete(&db, &prompt.id, None) {
+        Err(WriteError::InUse { uses, unread }) if uses.is_empty() => unread
+            .into_iter()
+            .map(|place| match place {
+                Place::Flow { name, .. } | Place::Process { name, .. } => name,
+                Place::MeetingNotes => "meeting notes".into(),
+            })
+            .collect::<Vec<_>>(),
+        other => panic!("{other:?}"),
+    };
+    publish_process(&db, &prompt);
+    write("UPDATE bpmn_versions SET service_snapshots_json = '[{\"prompt\": 1}]'");
+    assert_eq!(places(&db, &prompt), []);
+    assert_eq!(refused(), ["Reklamacje"]);
+
+    write("DELETE FROM bpmn_versions");
+    write("INSERT INTO flows (id, name, flow_json) VALUES ('f1', 'Uszkodzony', '{\"prompt')");
+    assert_eq!(places(&db, &prompt), []);
+    assert_eq!(refused(), ["Uszkodzony"]);
+
+    write("DELETE FROM flows WHERE id = 'f1'");
+    store::delete(&db, &prompt.id, None).unwrap();
 }

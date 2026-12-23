@@ -7,7 +7,7 @@
 //              the newest one is a choice of its own. The keys are those of
 //              src/prompts/usage.rs and node_adapters/library_prompt.rs.
 // Example:
-//   html += promptPinHtml('prompt_id');
+//   html += promptPinHtml('library_prompt_id');
 //   drawPromptPin(host, node, { change, readOnly });
 // =============================================================================
 
@@ -80,7 +80,7 @@ export async function drawPromptPin(host, node, { change, readOnly }) {
   else if (chosen && chosen !== versions[0]) note = T('older_note', { version: versionName(versions[0]) });
   const off = readOnly ? ' disabled' : '';
   // Only a model block fills the fields in; the others have values of their own for them.
-  const names = key === 'prompt_id' ? fieldNames(content) : [];
+  const names = key === 'library_prompt_id' ? fieldNames(content) : [];
   const values = node.config.prompt_values ?? {};
   host.innerHTML = `
     <div class="fb-field">

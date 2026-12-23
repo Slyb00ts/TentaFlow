@@ -3902,6 +3902,7 @@
     "delete_title": "Supprimer le prompt « {name} » ?",
     "delete_lead": "Personne ne l'utilise. Il disparaîtra avec son historique ({count} {count|version|versions}) et ne pourra pas être récupéré.",
     "delete_in_use": "Ce prompt ne peut pas être supprimé, car il est utilisé par : {places}. Choisissez-y d'abord un autre prompt.",
+    "delete_unread": "Ce prompt ne peut pas être supprimé, car ceci est illisible : {places}. On ne sait pas s'il y est utilisé. Réparez-le ou supprimez-le, puis réessayez.",
     "deleted": "Le prompt « {name} » a été supprimé",
     "tab_text": "Texte",
     "tab_history": "Historique",

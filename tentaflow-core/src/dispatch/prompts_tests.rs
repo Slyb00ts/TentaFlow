@@ -71,7 +71,7 @@ fn flow_of(prompt: &str, version: &str) -> MessageBody {
         graph_json: serde_json::json!({
             "nodes": [
                 {"id": "in", "type": "trigger", "config": {}},
-                {"id": "n1", "type": "llm", "label": "Odpowiedź", "config": {"prompt_id": prompt, "prompt_version": version}},
+                {"id": "n1", "type": "llm", "label": "Odpowiedź", "config": {"library_prompt_id": prompt, "library_prompt_version": version}},
                 {"id": "out", "type": "output", "config": {}},
             ],
             "edges": [
@@ -158,7 +158,7 @@ async fn a_save_names_its_author_and_the_flows_it_changes_at_once() {
         .await
         .unwrap()
     {
-        P::DeleteResponse { deleted, uses } => assert_eq!((deleted, uses.len()), (false, 2)),
+        P::DeleteResponse { deleted, uses, .. } => assert_eq!((deleted, uses.len()), (false, 2)),
         other => panic!("{other:?}"),
     }
 
@@ -213,7 +213,7 @@ async fn a_process_of_somebody_else_stays_unnamed() {
     let prompt = store::get(&state.db, &id).unwrap().unwrap();
     crate::prompts::tests::publish_process(&state.db, &prompt);
     match ask(&author, P::DeleteRequest { id }).await.unwrap() {
-        P::DeleteResponse { deleted, uses } => {
+        P::DeleteResponse { deleted, uses, .. } => {
             assert!(!deleted);
             let owner = PromptAuthor {
                 id: "anna".into(),

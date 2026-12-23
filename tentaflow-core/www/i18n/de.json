@@ -3902,6 +3902,7 @@
     "delete_title": "Den Prompt „{name}“ löschen?",
     "delete_lead": "Niemand verwendet ihn. Er verschwindet samt Verlauf ({count} {count|Version|Versionen}) und lässt sich nicht wiederherstellen.",
     "delete_in_use": "Dieser Prompt kann nicht gelöscht werden, denn er wird verwendet von: {places}. Wählen Sie dort zuerst einen anderen.",
+    "delete_unread": "Dieser Prompt kann nicht gelöscht werden, denn Folgendes ist nicht lesbar: {places}. Ob er dort verwendet wird, ist unbekannt. Reparieren oder löschen Sie es und versuchen Sie es erneut.",
     "deleted": "Der Prompt „{name}“ wurde gelöscht",
     "tab_text": "Text",
     "tab_history": "Verlauf",

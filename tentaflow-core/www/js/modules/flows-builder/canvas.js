@@ -80,7 +80,7 @@ const TYPE_CATEGORY = {
 // Settings a saved flow carries for a block that does not read them: whether an
 // answer is streamed follows from the port it is wired by. A card that showed
 // them would describe something the block does not do.
-const UNREAD_SETTINGS = { llm: ['stream'], output: ['format'] };
+const UNREAD_SETTINGS = { llm: ['stream', 'prompt_id'], output: ['format'] };
 // Settings of a loop, kept on the block that opens it whatever that block is, so
 // its own schema does not name them.
 const LOOP_SETTINGS = {

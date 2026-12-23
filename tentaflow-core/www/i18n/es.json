@@ -3902,6 +3902,7 @@
     "delete_title": "¿Eliminar el prompt «{name}»?",
     "delete_lead": "Nadie lo usa. Desaparecerá junto con su historial ({count} {count|versión|versiones}) y no se podrá recuperar.",
     "delete_in_use": "No se puede eliminar este prompt porque lo usan: {places}. Elija antes otro prompt allí.",
+    "delete_unread": "No se puede eliminar este prompt porque no se ha podido leer: {places}. No se sabe si lo usa. Repárelo o elimínelo e inténtelo de nuevo.",
     "deleted": "Se ha eliminado el prompt «{name}»",
     "tab_text": "Texto",
     "tab_history": "Historial",

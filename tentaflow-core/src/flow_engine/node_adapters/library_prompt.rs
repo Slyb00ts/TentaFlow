@@ -1,7 +1,7 @@
 // ===== File: library_prompt.rs - a prompt of the library in a block of a flow =====
 //
-// A block points at a prompt with `prompt_id`, at a version of it with
-// `prompt_version` and fills the fields of the text with `prompt_values`. A field
+// A block points at a prompt with `library_prompt_id`, at a version of it with
+// `library_prompt_version` and fills the fields of the text with `prompt_values`. A field
 // the block leaves empty takes the flow variable of the same name.
 
 use anyhow::{anyhow, Result};
@@ -54,6 +54,8 @@ fn value(node: &FlowNode, envelope: &FlowEnvelope, name: &str) -> Option<String>
     }
 }
 
+const KEY: &str = "library_prompt_id";
+
 /// The prompt a model block works with, its fields filled in. A prompt that is
 /// gone and a field without a value stop the block: the model would answer to
 /// something nobody wrote.
@@ -62,7 +64,7 @@ pub(super) async fn filled(
     envelope: &FlowEnvelope,
     ctx: &ExecutionContext,
 ) -> Result<Option<String>> {
-    if config_text(node, "prompt_id").is_none() {
+    if config_text(node, KEY).is_none() {
         return Ok(None);
     }
     let block = node
@@ -70,7 +72,7 @@ pub(super) async fn filled(
         .as_deref()
         .filter(|l| !l.is_empty())
         .unwrap_or(&node.id);
-    let text = text(node, "prompt_id", ctx).await?.ok_or_else(|| {
+    let text = text(node, KEY, ctx).await?.ok_or_else(|| {
         anyhow!("block '{block}': its prompt was deleted; choose another one in the block")
     })?;
     let missing: Vec<String> = fields::names(&text)
@@ -152,7 +154,7 @@ mod tests {
     async fn a_block_works_with_the_chosen_version_its_values_and_the_flow_variables() {
         let config = |id: &str, values: serde_json::Value| {
             serde_json::json!({
-                "prompt_id": id, "prompt_version": "v1", "prompt_values": values, "system_prompt": "Po polsku."
+                "library_prompt_id": id, "library_prompt_version": "v1", "prompt_values": values, "system_prompt": "Po polsku."
             })
         };
         assert_eq!(
@@ -169,6 +171,16 @@ mod tests {
         assert!(system_prompt(config("deleted", serde_json::json!({})))
             .await
             .is_err());
+        // A block saved before the library existed may still carry this key, which
+        // no release read. It keeps working as it did.
+        assert_eq!(
+            system_prompt(
+                serde_json::json!({"prompt_id": "deleted", "system_prompt": "Po polsku."})
+            )
+            .await
+            .unwrap(),
+            "Po polsku."
+        );
         assert_eq!(
             system_prompt(config("", serde_json::json!({})))
                 .await

@@ -16,7 +16,7 @@ use tentaflow_protocol::{
 use super::handlers::{audit, parse_ts, require_user_id, user_id_to_uuid};
 use super::HandlerContext;
 use crate::prompts::fields;
-use crate::prompts::store::{self, Author, Draft, Prompt, Version, WriteError};
+use crate::prompts::store::{self, Author, Draft, Prompt, VersionInfo, WriteError};
 use crate::prompts::usage::{Place, Pointers, Use};
 
 const NAME_MAX_CHARS: usize = 120;
@@ -106,7 +106,7 @@ fn summary(
 }
 
 fn version_wire(
-    version: &Version,
+    version: &VersionInfo,
     numbers: &HashMap<String, u32>,
     names: &mut Names<'_>,
 ) -> Result<PromptVersion, ProtocolError> {
@@ -126,11 +126,31 @@ fn version_wire(
     })
 }
 
-fn numbers(versions: &[Version]) -> HashMap<String, u32> {
-    versions
-        .iter()
-        .map(|version| (version.id.clone(), version.version as u32))
-        .collect()
+fn place_wire(place: Place, names: &mut Names<'_>) -> Result<PromptPlace, ProtocolError> {
+    let reader = user_id_to_uuid(&require_user_id(names.ctx)?);
+    Ok(match place {
+        Place::Flow {
+            id,
+            name,
+            active,
+            block,
+        } => PromptPlace::Flow {
+            id,
+            name,
+            active,
+            block,
+        },
+        Place::Process {
+            id,
+            name,
+            owner,
+            block,
+        } if owner == reader => PromptPlace::Process { id, name, block },
+        Place::Process { owner, .. } => PromptPlace::ProcessOf {
+            owner: names.author(&owner)?,
+        },
+        Place::MeetingNotes => PromptPlace::MeetingNotes,
+    })
 }
 
 fn uses_wire(
@@ -138,32 +158,9 @@ fn uses_wire(
     numbers: &HashMap<String, u32>,
     names: &mut Names<'_>,
 ) -> Result<Vec<PromptUse>, ProtocolError> {
-    let reader = user_id_to_uuid(&require_user_id(names.ctx)?);
     uses.into_iter()
         .map(|found| {
-            let place = match found.place {
-                Place::Flow {
-                    id,
-                    name,
-                    active,
-                    block,
-                } => PromptPlace::Flow {
-                    id,
-                    name,
-                    active,
-                    block,
-                },
-                Place::Process {
-                    id,
-                    name,
-                    owner,
-                    block,
-                } if owner == reader => PromptPlace::Process { id, name, block },
-                Place::Process { owner, .. } => PromptPlace::ProcessOf {
-                    owner: names.author(&owner)?,
-                },
-                Place::MeetingNotes => PromptPlace::MeetingNotes,
-            };
+            let place = place_wire(found.place, names)?;
             // A version that has not reached this server has no number here.
             let version = found
                 .version_id
@@ -203,7 +200,7 @@ pub fn prompts_get(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBod
     let db = &ctx.state.db;
     let prompt = store::get(db, id).map_err(db_err)?.ok_or_else(gone)?;
     let versions = store::versions(db, id).map_err(db_err)?;
-    let numbers = numbers(&versions);
+    let numbers = store::numbers(db, id).map_err(db_err)?;
     let uses = pointers(ctx)?.of(&prompt);
     let mut names = Names::new(ctx);
     reply(PromptsPayload::GetResponse {
@@ -227,12 +224,13 @@ pub fn prompts_version(
     let PromptsPayload::VersionRequest { id, version_id } = payload(req)? else {
         return Err(ProtocolError::bad_request("expected VersionRequest"));
     };
-    let version = store::version(&ctx.state.db, id, version_id)
+    let db = &ctx.state.db;
+    let version = store::version(db, id, version_id)
         .map_err(db_err)?
         .ok_or_else(|| ProtocolError::not_found("this version of the prompt does not exist"))?;
-    let numbers = numbers(&store::versions(&ctx.state.db, id).map_err(db_err)?);
+    let numbers = store::numbers(db, id).map_err(db_err)?;
     reply(PromptsPayload::VersionResponse {
-        version: version_wire(&version, &numbers, &mut Names::new(ctx))?,
+        version: version_wire(&version.info, &numbers, &mut Names::new(ctx))?,
         content: version.content,
     })
 }
@@ -332,8 +330,8 @@ fn finish(
     let prompt = match saved {
         Ok(prompt) => prompt,
         Err(WriteError::Outdated(latest)) => {
-            let numbers =
-                numbers(&store::versions(&ctx.state.db, &latest.prompt_id).map_err(db_err)?);
+            let latest = latest.info;
+            let numbers = store::numbers(&ctx.state.db, &latest.prompt_id).map_err(db_err)?;
             return reply(PromptsPayload::OutdatedResponse {
                 latest: version_wire(&latest, &numbers, &mut Names::new(ctx))?,
             });
@@ -386,13 +384,19 @@ pub fn prompts_delete(
             reply(PromptsPayload::DeleteResponse {
                 deleted: true,
                 uses: Vec::new(),
+                unread: Vec::new(),
             })
         }
-        Err(WriteError::InUse(uses)) => {
-            let numbers = numbers(&store::versions(&ctx.state.db, id).map_err(db_err)?);
+        Err(WriteError::InUse { uses, unread }) => {
+            let numbers = store::numbers(&ctx.state.db, id).map_err(db_err)?;
+            let mut names = Names::new(ctx);
             reply(PromptsPayload::DeleteResponse {
                 deleted: false,
-                uses: uses_wire(uses, &numbers, &mut Names::new(ctx))?,
+                uses: uses_wire(uses, &numbers, &mut names)?,
+                unread: unread
+                    .into_iter()
+                    .map(|place| place_wire(place, &mut names))
+                    .collect::<Result<_, _>>()?,
             })
         }
         Err(WriteError::NotFound) => Err(gone()),

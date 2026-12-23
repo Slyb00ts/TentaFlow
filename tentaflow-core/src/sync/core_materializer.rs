@@ -3465,17 +3465,19 @@ fn apply_prompt_version(
         )));
     }
     let version = crate::prompts::store::Version {
-        id: id.clone(),
-        prompt_id,
-        version: field_i64_or(operation, "version", 1)?,
-        name: field_string(operation, "name")?,
-        description: field_string(operation, "description")?,
+        info: crate::prompts::store::VersionInfo {
+            id: id.clone(),
+            prompt_id,
+            version: field_i64_or(operation, "version", 1)?,
+            name: field_string(operation, "name")?,
+            description: field_string(operation, "description")?,
+            note: field_string(operation, "note")?,
+            restored_from: field_optional_string(operation, "restored_from")?,
+            created_at: field_string(operation, "created_at")?,
+            created_by: field_optional_string(operation, "created_by")?,
+            node_id: field_optional_string(operation, "node_id")?,
+        },
         content: field_string(operation, "content")?,
-        note: field_string(operation, "note")?,
-        restored_from: field_optional_string(operation, "restored_from")?,
-        created_at: field_string(operation, "created_at")?,
-        created_by: field_optional_string(operation, "created_by")?,
-        node_id: field_optional_string(operation, "node_id")?,
     };
     crate::prompts::store::put_version(tx, &version).map_err(sql_error)
 }
@@ -15839,10 +15841,14 @@ mod prompt_library_tests {
     }
 
     fn held(db: &DbPool, id: &str) -> (Option<Prompt>, Vec<store::Version>) {
-        let mut versions = store::versions(db, id).unwrap();
+        let mut versions: Vec<store::Version> = store::versions(db, id)
+            .unwrap()
+            .into_iter()
+            .map(|info| store::version(db, id, &info.id).unwrap().unwrap())
+            .collect();
         // A text TentaFlow ships dates from the first start of each server.
-        for shipped in versions.iter_mut().filter(|version| version.created_by.is_none()) {
-            shipped.created_at.clear();
+        for shipped in versions.iter_mut().filter(|version| version.info.created_by.is_none()) {
+            shipped.info.created_at.clear();
         }
         (store::get(db, id).unwrap(), versions)
     }
@@ -15902,7 +15908,7 @@ mod prompt_library_tests {
         assert_eq!(held(&there, &first.id), (prompt.clone(), versions.clone()));
         assert_eq!(prompt.unwrap().content, "stamtąd");
         let texts: std::collections::BTreeSet<_> =
-            versions.iter().map(|v| (v.version, v.content.as_str())).collect();
+            versions.iter().map(|v| (v.info.version, v.content.as_str())).collect();
         assert_eq!(texts, [(1, "jeden"), (2, "stamtąd"), (2, "stąd")].into());
     }
 }

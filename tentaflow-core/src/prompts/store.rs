@@ -6,12 +6,12 @@
 //          a version never arrives before the prompt it belongs to.
 // =============================================================================
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use anyhow::{anyhow, Result};
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 
-use super::usage::{Pointers, Use};
+use super::usage::{Place, Pointers, Use};
 use crate::db::DbPool;
 use crate::sync::core_registry::CoreSyncResourceKind as Kind;
 use crate::sync::ledger::FieldValue;
@@ -37,12 +37,18 @@ pub struct Prompt {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Version {
+    pub info: VersionInfo,
+    pub content: String,
+}
+
+/// What the history says about a version, without its text.
+#[derive(Debug, Clone, PartialEq)]
+pub struct VersionInfo {
     pub id: String,
     pub prompt_id: String,
     pub version: i64,
     pub name: String,
     pub description: String,
-    pub content: String,
     pub note: String,
     pub restored_from: Option<String>,
     pub created_at: String,
@@ -74,8 +80,8 @@ pub enum WriteError {
     Outdated(Box<Version>),
     #[error("nothing was changed in the prompt")]
     Unchanged,
-    #[error("the prompt is used in {} places", .0.len())]
-    InUse(Vec<Use>),
+    #[error("the prompt is used in {} places, {} more could not be read", .uses.len(), .unread.len())]
+    InUse { uses: Vec<Use>, unread: Vec<Place> },
     #[error(transparent)]
     Database(#[from] anyhow::Error),
 }
@@ -88,8 +94,8 @@ impl From<rusqlite::Error> for WriteError {
 
 const PROMPT_COLS: &str = "id, prompt_id, language, name, description, content, version, \
      version_id, is_system, updated_at, updated_by";
-const VERSION_COLS: &str = "id, prompt_id, version, name, description, content, note, \
-     restored_from, created_at, created_by, node_id";
+const INFO_COLS: &str = "id, prompt_id, version, name, description, note, restored_from, \
+     created_at, created_by, node_id";
 
 fn row_to_prompt(r: &rusqlite::Row<'_>) -> rusqlite::Result<Prompt> {
     Ok(Prompt {
@@ -107,19 +113,26 @@ fn row_to_prompt(r: &rusqlite::Row<'_>) -> rusqlite::Result<Prompt> {
     })
 }
 
-fn row_to_version(r: &rusqlite::Row<'_>) -> rusqlite::Result<Version> {
-    Ok(Version {
+fn row_to_info(r: &rusqlite::Row<'_>) -> rusqlite::Result<VersionInfo> {
+    Ok(VersionInfo {
         id: r.get(0)?,
         prompt_id: r.get(1)?,
         version: r.get(2)?,
         name: r.get(3)?,
         description: r.get(4)?,
-        content: r.get(5)?,
-        note: r.get(6)?,
-        restored_from: r.get(7)?,
-        created_at: r.get(8)?,
-        created_by: r.get(9)?,
-        node_id: r.get(10)?,
+        note: r.get(5)?,
+        restored_from: r.get(6)?,
+        created_at: r.get(7)?,
+        created_by: r.get(8)?,
+        node_id: r.get(9)?,
+    })
+}
+
+/// A row of `INFO_COLS` with the text after them.
+fn row_to_version(r: &rusqlite::Row<'_>) -> rusqlite::Result<Version> {
+    Ok(Version {
+        info: row_to_info(r)?,
+        content: r.get(10)?,
     })
 }
 
@@ -146,7 +159,7 @@ fn prompt_row(conn: &Connection, id: &str) -> rusqlite::Result<Option<Prompt>> {
 
 fn version_row(conn: &Connection, id: &str) -> rusqlite::Result<Option<Version>> {
     conn.prepare_cached(&format!(
-        "SELECT {VERSION_COLS} FROM prompt_versions WHERE id = ?1"
+        "SELECT {INFO_COLS}, content FROM prompt_versions WHERE id = ?1"
     ))?
     .query_row([id], row_to_version)
     .optional()
@@ -179,21 +192,32 @@ pub fn resolve(pool: &DbPool, reference: &str) -> Result<Option<Prompt>> {
 }
 
 /// Every version of a prompt, the newest first.
-pub fn versions(pool: &DbPool, prompt_id: &str) -> Result<Vec<Version>> {
+pub fn versions(pool: &DbPool, prompt_id: &str) -> Result<Vec<VersionInfo>> {
     let conn = reader(pool)?;
     let mut stmt = conn.prepare_cached(&format!(
-        "SELECT {VERSION_COLS} FROM prompt_versions WHERE prompt_id = ?1 \
+        "SELECT {INFO_COLS} FROM prompt_versions WHERE prompt_id = ?1 \
          ORDER BY version DESC, created_at DESC, id"
     ))?;
     let rows = stmt
-        .query_map([prompt_id], row_to_version)?
+        .query_map([prompt_id], row_to_info)?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(rows)
+}
+
+/// The number of every version of a prompt, by the id of the version.
+pub fn numbers(pool: &DbPool, prompt_id: &str) -> Result<HashMap<String, u32>> {
+    let conn = reader(pool)?;
+    let mut stmt =
+        conn.prepare_cached("SELECT id, version FROM prompt_versions WHERE prompt_id = ?1")?;
+    let rows = stmt
+        .query_map([prompt_id], |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect::<rusqlite::Result<_>>()?;
     Ok(rows)
 }
 
 pub fn version(pool: &DbPool, prompt_id: &str, version_id: &str) -> Result<Option<Version>> {
     let found = version_row(&*reader(pool)?, version_id)?;
-    Ok(found.filter(|version| version.prompt_id == prompt_id))
+    Ok(found.filter(|version| version.info.prompt_id == prompt_id))
 }
 
 /// The text a flow block asked for: the newest one, or that of a fixed version.
@@ -259,21 +283,18 @@ fn prompt_fields(prompt: &Prompt) -> BTreeMap<String, FieldValue> {
     ])
 }
 
-fn version_fields(version: &Version) -> BTreeMap<String, FieldValue> {
+fn version_fields(Version { info, content }: &Version) -> BTreeMap<String, FieldValue> {
     BTreeMap::from([
-        ("prompt_id".into(), s(&version.prompt_id)),
-        ("version".into(), FieldValue::I64(version.version)),
-        ("name".into(), s(&version.name)),
-        ("description".into(), s(&version.description)),
-        ("content".into(), s(&version.content)),
-        ("note".into(), s(&version.note)),
-        (
-            "restored_from".into(),
-            opt(version.restored_from.as_deref()),
-        ),
-        ("created_at".into(), s(&version.created_at)),
-        ("created_by".into(), opt(version.created_by.as_deref())),
-        ("node_id".into(), opt(version.node_id.as_deref())),
+        ("prompt_id".into(), s(&info.prompt_id)),
+        ("version".into(), FieldValue::I64(info.version)),
+        ("name".into(), s(&info.name)),
+        ("description".into(), s(&info.description)),
+        ("content".into(), s(content)),
+        ("note".into(), s(&info.note)),
+        ("restored_from".into(), opt(info.restored_from.as_deref())),
+        ("created_at".into(), s(&info.created_at)),
+        ("created_by".into(), opt(info.created_by.as_deref())),
+        ("node_id".into(), opt(info.node_id.as_deref())),
     ])
 }
 
@@ -304,23 +325,26 @@ pub(crate) fn put_prompt(conn: &Connection, prompt: &Prompt) -> rusqlite::Result
 }
 
 /// Adds a version. One already here keeps its text: a version never changes.
-pub(crate) fn put_version(conn: &Connection, version: &Version) -> rusqlite::Result<usize> {
+pub(crate) fn put_version(
+    conn: &Connection,
+    Version { info, content }: &Version,
+) -> rusqlite::Result<usize> {
     conn.execute(
         "INSERT OR IGNORE INTO prompt_versions (id, prompt_id, version, name, description, content, \
                                                 note, restored_from, created_at, created_by, node_id) \
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
         params![
-            version.id,
-            version.prompt_id,
-            version.version,
-            version.name,
-            version.description,
-            version.content,
-            version.note,
-            version.restored_from,
-            version.created_at,
-            version.created_by,
-            version.node_id,
+            info.id,
+            info.prompt_id,
+            info.version,
+            info.name,
+            info.description,
+            content,
+            info.note,
+            info.restored_from,
+            info.created_at,
+            info.created_by,
+            info.node_id,
         ],
     )
 }
@@ -334,17 +358,19 @@ fn add_version(
     action: SqlWriteAction,
 ) -> Result<Prompt> {
     let version = Version {
-        id: prompt.version_id.clone(),
-        prompt_id: prompt.id.clone(),
-        version: prompt.version,
-        name: prompt.name.clone(),
-        description: prompt.description.clone(),
+        info: VersionInfo {
+            id: prompt.version_id.clone(),
+            prompt_id: prompt.id.clone(),
+            version: prompt.version,
+            name: prompt.name.clone(),
+            description: prompt.description.clone(),
+            note: note.to_string(),
+            restored_from: restored_from.map(str::to_string),
+            created_at: prompt.updated_at.clone(),
+            created_by: prompt.updated_by.clone(),
+            node_id: Some(author.node_id.to_string()),
+        },
         content: prompt.content.clone(),
-        note: note.to_string(),
-        restored_from: restored_from.map(str::to_string),
-        created_at: prompt.updated_at.clone(),
-        created_by: prompt.updated_by.clone(),
-        node_id: Some(author.node_id.to_string()),
     };
     put_prompt(tx, &prompt)?;
     put_version(tx, &version)?;
@@ -359,7 +385,7 @@ fn add_version(
     capture(
         tx,
         Kind::PromptVersion,
-        &version.id,
+        &version.info.id,
         SqlWriteAction::Insert,
         version_fields(&version),
         author.user_id,
@@ -434,16 +460,16 @@ pub fn restore(
     author: Author<'_>,
 ) -> Result<Prompt, WriteError> {
     next_version(pool, id, base_version_id, author, |tx, current| {
-        let old = version_row(tx, version_id)?
-            .filter(|version| version.prompt_id == id)
+        let Version { info, content } = version_row(tx, version_id)?
+            .filter(|version| version.info.prompt_id == id)
             .ok_or(WriteError::NotFound)?;
-        if old.id == current.version_id {
+        if info.id == current.version_id {
             return Err(WriteError::Unchanged);
         }
         Ok((
-            [old.name, old.description, old.content],
+            [info.name, info.description, content],
             String::new(),
-            Some(old.id),
+            Some(info.id),
         ))
     })
 }
@@ -474,7 +500,7 @@ fn next_version(
             capture(
                 &tx,
                 Kind::PromptVersion,
-                &shipped.id,
+                &shipped.info.id,
                 SqlWriteAction::Insert,
                 version_fields(&shipped),
                 author.user_id,
@@ -516,9 +542,13 @@ pub fn delete(pool: &DbPool, id: &str, actor: Option<&str>) -> Result<Prompt, Wr
     let mut conn = pool.write().map_err(|e| anyhow!("db lock: {e}"))?;
     let tx = conn.transaction()?;
     let prompt = prompt_row(&tx, id)?.ok_or(WriteError::NotFound)?;
-    let uses = Pointers::read(&tx)?.of(&prompt);
-    if !uses.is_empty() {
-        return Err(WriteError::InUse(uses));
+    let pointers = Pointers::read(&tx)?;
+    let uses = pointers.of(&prompt);
+    if !(uses.is_empty() && pointers.unread.is_empty()) {
+        return Err(WriteError::InUse {
+            uses,
+            unread: pointers.unread,
+        });
     }
     remove(&tx, id)?;
     let fields = BTreeMap::from([("id".to_string(), s(id))]);
@@ -531,8 +561,9 @@ pub fn delete(pool: &DbPool, id: &str, actor: Option<&str>) -> Result<Prompt, Wr
 /// server works with stays: processes do not travel, so nobody there could see it.
 pub(crate) fn remove_as_told(tx: &Transaction<'_>, id: &str) -> Result<usize> {
     if let Some(prompt) = prompt_row(tx, id)? {
-        if !Pointers::read(tx)?.of(&prompt).is_empty() {
-            tracing::warn!(prompt = %id, "a prompt deleted on a paired server is still in use here and stays");
+        let pointers = Pointers::read(tx)?;
+        if !(pointers.of(&prompt).is_empty() && pointers.unread.is_empty()) {
+            tracing::warn!(prompt = %id, "a prompt deleted on a paired server is, or may be, still in use here and stays");
             return Ok(0);
         }
     }
@@ -572,7 +603,7 @@ pub(crate) fn reseed(tx: &Transaction<'_>, kind: Kind) -> Result<usize> {
         Kind::PromptVersion => {
             let rows: Vec<Version> = tx
                 .prepare(&format!(
-                    "SELECT {VERSION_COLS} FROM prompt_versions \
+                    "SELECT {INFO_COLS}, content FROM prompt_versions \
                      WHERE prompt_id IN (SELECT id FROM prompts WHERE is_system = 0)"
                 ))?
                 .query_map([], row_to_version)?
@@ -581,7 +612,7 @@ pub(crate) fn reseed(tx: &Transaction<'_>, kind: Kind) -> Result<usize> {
                 capture(
                     tx,
                     kind,
-                    &row.id,
+                    &row.info.id,
                     SqlWriteAction::Insert,
                     version_fields(&row),
                     None,
@@ -622,7 +653,7 @@ pub(crate) fn seed(
     }
     // A release that goes back to an earlier text goes back to its version too.
     let version = match version_row(conn, &version_id)? {
-        Some(known) => known.version,
+        Some(known) => known.info.version,
         None => current.map_or(1, |prompt| prompt.version + 1),
     };
     let updated_at = now(conn)?;
@@ -643,17 +674,19 @@ pub(crate) fn seed(
     put_version(
         conn,
         &Version {
-            id: version_id,
-            prompt_id: id,
-            version,
-            name: prompt.name,
-            description: prompt.description,
+            info: VersionInfo {
+                id: version_id,
+                prompt_id: id,
+                version,
+                name: prompt.name,
+                description: prompt.description,
+                note: String::new(),
+                restored_from: None,
+                created_at: updated_at,
+                created_by: None,
+                node_id: None,
+            },
             content: prompt.content,
-            note: String::new(),
-            restored_from: None,
-            created_at: updated_at,
-            created_by: None,
-            node_id: None,
         },
     )?;
     Ok(())

@@ -230,7 +230,7 @@ pub enum FlowSaveValidationError {
 /// was deleted or never reached this server.
 fn validate_prompts(db: &DbPool, def: &FlowDefinition) -> Result<(), FlowSaveValidationError> {
     for node in &def.nodes {
-        for reference in crate::prompts::usage::references(&node.id, "", &node.config) {
+        for reference in crate::prompts::usage::references(&node.config) {
             let gone = |version| FlowSaveValidationError::PromptGone {
                 node_id: node.id.clone(),
                 version,
