@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>TentaFlow - Rozliczenia (R01)</title>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="shared/styles.css?v=1">
+<link rel="stylesheet" href="shared/pj.css?v=1">
+<link rel="stylesheet" href="shared/o01.css?v=1">
+<link rel="stylesheet" href="shared/b01.css?v=1">
+<link rel="stylesheet" href="shared/s01.css?v=1">
+<link rel="stylesheet" href="shared/r01.css?v=1">
+</head>
+<body class="pj-page s01-page r1-page" data-scene-default="dzis">
+<script src="shared/sprite.js?v=1"></script>
+<section class="screen">
+  <div class="screen-header">
+    <span class="num">R01</span><h2>Rozliczenia</h2>
+    <div class="desc">Faktury sprzedaży z etapów i umów oraz faktury kosztowe: podział, potwierdzenie w projektach i zgoda na zapłatę z procesu.</div>
+    <!-- mockup only: a scene signs in the person who has the step; ?widok= ?faktura= ?plan= ?koszt= and ?jako= open a place as it is -->
+    <nav class="pj-scenes" aria-label="Sceny (tylko mockup)">
+      <span class="pj-scenes-label">Scena</span>
+      <a href="?scene=dzis" data-scene-set="dzis">na dziś</a>
+      <a href="?scene=faktury" data-scene-set="faktury">faktury sprzedaży</a>
+      <a href="?scene=wystaw" data-scene-set="wystaw">nowa faktura</a>
+      <a href="?scene=koszty" data-scene-set="koszty">faktury kosztowe</a>
+      <a href="?scene=podzial" data-scene-set="podzial">podział kosztu</a>
+      <a href="?scene=potwierdzenie" data-scene-set="potwierdzenie">potwierdzenie (PM)</a>
+      <a href="?scene=zgoda" data-scene-set="zgoda">zgoda na zapłatę</a>
+      <a href="?scene=projekty" data-scene-set="projekty">projekty</a>
+      <a href="?scene=etap" data-scene-set="etap">odbiór etapu (PM)</a>
+      <a href="?scene=faktura-etapu" data-scene-set="faktura-etapu">faktura za etap</a>
+    </nav>
+    <button class="btn btn-ghost btn-sm pj-reset" type="button" data-cmd="layout.reset"><svg class="icon"><use href="#i-refresh"/></svg>Przywróć układ</button>
+  </div>
+  <div class="screen-frame">
+    <div class="app" data-nt-nav="collapsed">
+      <div class="nav-scrim"></div>
+      <aside class="sidebar" data-active="rozliczenia"></aside>
+      <main class="main">
+        <div class="pj-shell" data-side="open" data-ctx="closed" data-nav="rozliczenia:dzis">
+          <aside class="pj-side" aria-label="Rozliczenia"></aside>
+          <section class="pj-work" aria-label="Obszar pracy">
+            <div class="pj-tabs" data-home-title="Rozliczenia" data-home-icon="wallet"></div>
+            <div class="pj-toolbar"></div>
+            <div class="pj-body"></div>
+          </section>
+          <aside class="pj-ctx" aria-label="Podgląd i historia"></aside>
+        </div>
+      </main>
+    </div>
+  </div>
+</section>
+<script src="shared/data.js?v=1"></script>
+<script src="shared/org-model.js?v=1"></script>
+<script src="shared/pj.js?v=1"></script>
+<script src="shared/bpm-model.js?v=1"></script>
+<script src="shared/links-model.js?v=1"></script>
+<script src="shared/billing-model.js?v=1"></script>
+<script src="shared/case-model.js?v=1"></script>
+<!-- avatars, the form kit of O01 and the task form of B01 -->
+<script src="shared/o01-canvas.js?v=1"></script>
+<script src="shared/o01-windows.js?v=1"></script>
+<script src="shared/b01-panel.js?v=1"></script>
+<script src="shared/case-ui.js?v=1"></script>
+<script src="shared/r01.js?v=1"></script>
+</body>
+</html>

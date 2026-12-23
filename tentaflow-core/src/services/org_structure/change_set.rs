@@ -58,6 +58,7 @@ use crate::sync::runtime::SqlWriteAction;
 /// The longest payload one change set stores; the request that carries it is
 /// one frame of the socket, so this is only a bound on what is written.
 pub const MAX_PAYLOAD_BYTES: usize = 1024 * 1024;
+const MAX_TEXT_CHARS: usize = 2000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum State {
@@ -103,6 +104,10 @@ pub struct ChangeSet {
     pub approver_name: Option<String>,
     pub created_at_ms: i64,
     pub op_count: usize,
+    /// Why the author plans it, for whoever approves.
+    pub note: Option<String>,
+    /// Why it came back to its author; gone once it is changed or sent again.
+    pub reject_reason: Option<String>,
     /// The JSON array of operations; empty in a listing.
     pub payload: String,
 }
@@ -185,7 +190,8 @@ const COLUMNS: &str = "cs.id, cs.name, cs.effective_date, cs.state, cs.author_us
     COALESCE(NULLIF(au.display_name, ''), au.username), cs.approver_user_id, \
     COALESCE(NULLIF(ap.display_name, ''), ap.username), cs.created_at_ms, \
     CASE WHEN json_type(cs.payload) = 'array' THEN json_array_length(cs.payload) \
-         ELSE json_array_length(cs.payload, '$.ops') END";
+         ELSE json_array_length(cs.payload, '$.ops') END, \
+    cs.note, cs.reject_reason";
 
 const FROM: &str = "FROM org_change_sets cs \
     LEFT JOIN user_accounts au ON au.id = cs.author_user_id \
@@ -212,6 +218,8 @@ fn read_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<ChangeSet> {
         approver_name: r.get(7)?,
         created_at_ms: r.get(8)?,
         op_count: r.get::<_, Option<i64>>(9)?.unwrap_or(0).max(0) as usize,
+        note: r.get(10)?,
+        reject_reason: r.get(11)?,
         payload: String::new(),
     })
 }
@@ -338,6 +346,19 @@ fn check_payload(payload: &str) -> Result<usize> {
     }
 }
 
+/// A free text of a plan: trimmed, `None` when nothing is left.
+fn text_of<'a>(field: &'static str, text: Option<&'a str>) -> Result<Option<&'a str>> {
+    let text = text.map(str::trim).filter(|t| !t.is_empty());
+    if text.is_some_and(|t| t.chars().count() > MAX_TEXT_CHARS) {
+        return Err(OrgStructureError::InvalidValue {
+            field,
+            reason: format!("longer than {MAX_TEXT_CHARS} characters"),
+        }
+        .into());
+    }
+    Ok(text)
+}
+
 /// Creates a draft (`id` `None`) or replaces the content of a draft or pending
 /// one; either way the result is a `draft` whose author is `actor`.
 pub fn save(
@@ -347,6 +368,7 @@ pub fn save(
     id: Option<&str>,
     name: &str,
     effective_date: NaiveDate,
+    note: Option<&str>,
     payload: &str,
 ) -> Result<ChangeSet> {
     let name = validate::require_non_empty("name", name)?;
@@ -357,6 +379,7 @@ pub fn save(
         }
         .into());
     }
+    let note = text_of("note", note)?;
     let op_count = check_payload(payload)?;
     let day = validate::format_date(effective_date);
     write(pool, |tx| {
@@ -368,9 +391,9 @@ pub fn save(
                 }
                 tx.execute(
                     "UPDATE org_change_sets SET name = ?3, effective_date = ?4, state = 'draft', \
-                     author_user_id = ?5, approver_user_id = NULL, payload = ?6 \
-                     WHERE org_id = ?1 AND id = ?2",
-                    params![org_id, existing, name, day, actor, payload],
+                     author_user_id = ?5, approver_user_id = NULL, payload = ?6, note = ?7, \
+                     reject_reason = NULL WHERE org_id = ?1 AND id = ?2",
+                    params![org_id, existing, name, day, actor, payload, note],
                 )?;
                 (
                     existing.to_string(),
@@ -382,8 +405,8 @@ pub fn save(
                 let new_id = Uuid::new_v4().to_string();
                 tx.execute(
                     "INSERT INTO org_change_sets (id, org_id, name, effective_date, state, \
-                     author_user_id, approver_user_id, created_at_ms, payload) \
-                     VALUES (?1, ?2, ?3, ?4, 'draft', ?5, NULL, ?6, ?7)",
+                     author_user_id, approver_user_id, created_at_ms, payload, note) \
+                     VALUES (?1, ?2, ?3, ?4, 'draft', ?5, NULL, ?6, ?7, ?8)",
                     params![
                         new_id,
                         org_id,
@@ -391,7 +414,8 @@ pub fn save(
                         day,
                         actor,
                         chrono::Utc::now().timestamp_millis(),
-                        payload
+                        payload,
+                        note
                     ],
                 )?;
                 (new_id, "org.change_set.create", SqlWriteAction::Insert)
@@ -415,8 +439,8 @@ pub fn submit(pool: &DbPool, org_id: &str, actor: &str, id: &str) -> Result<Chan
         }
         ensure_not_past(tx, org_id, &current)?;
         tx.execute(
-            "UPDATE org_change_sets SET state = 'pending' \
-             WHERE org_id = ?1 AND id = ?2 AND state = 'draft'",
+            "UPDATE org_change_sets SET state = 'pending', approver_user_id = NULL, \
+             reject_reason = NULL WHERE org_id = ?1 AND id = ?2 AND state = 'draft'",
             params![org_id, id],
         )?;
         capture(tx, org_id, actor, id, SqlWriteAction::Update)?;
@@ -430,6 +454,47 @@ pub fn submit(pool: &DbPool, org_id: &str, actor: &str, id: &str) -> Result<Chan
             json!({}),
         )?;
         Ok(submitted)
+    })
+}
+
+/// pending -> draft with the reason: the plan goes back to its author, who
+/// changes it and sends it again. The one who sent it takes it back with
+/// `withdraw` or by editing it, so a rejection is another administrator's.
+pub fn reject(
+    pool: &DbPool,
+    org_id: &str,
+    actor: &str,
+    id: &str,
+    reason: &str,
+) -> Result<ChangeSet> {
+    let reason = text_of("reason", Some(reason))?.ok_or(OrgStructureError::InvalidValue {
+        field: "reason",
+        reason: "empty".to_string(),
+    })?;
+    write(pool, |tx| {
+        let current = get_in(tx, org_id, id)?;
+        if current.state != State::Pending {
+            return Err(state_error(&current, "rejected"));
+        }
+        if current.author_user_id == actor {
+            return Err(ChangeSetError::SelfApproval);
+        }
+        tx.execute(
+            "UPDATE org_change_sets SET state = 'draft', approver_user_id = ?3, \
+             reject_reason = ?4 WHERE org_id = ?1 AND id = ?2 AND state = 'pending'",
+            params![org_id, id, actor, reason],
+        )?;
+        capture(tx, org_id, actor, id, SqlWriteAction::Update)?;
+        let rejected = get_in(tx, org_id, id)?;
+        audit(
+            tx,
+            org_id,
+            actor,
+            "org.change_set.reject",
+            &rejected,
+            json!({ "reason": reason }),
+        )?;
+        Ok(rejected)
     })
 }
 
@@ -493,7 +558,7 @@ type Row = BTreeMap<String, Json>;
 /// table -> primary key -> row
 pub type Snapshot = BTreeMap<String, BTreeMap<String, Row>>;
 
-fn tables() -> [&'static repl::TableSpec; 7] {
+fn tables() -> [&'static repl::TableSpec; 8] {
     [
         &repl::UNIT_TYPES,
         &repl::UNITS,
@@ -502,6 +567,7 @@ fn tables() -> [&'static repl::TableSpec; 7] {
         &repl::REPORTING_LINES,
         &repl::EXTERNAL_PERSONS,
         &repl::ASSIGNMENTS,
+        &repl::DEPUTIES,
     ]
 }
 
@@ -725,7 +791,12 @@ fn ensure_undoable(current: &Snapshot, undo: &Undo) -> Result<()> {
     Ok(())
 }
 
-fn take_back_in(tx: &Transaction<'_>, org_id: &str, actor: &str, undo: &Undo) -> Result<()> {
+pub(super) fn take_back_in(
+    tx: &Transaction<'_>,
+    org_id: &str,
+    actor: &str,
+    undo: &Undo,
+) -> Result<()> {
     ensure_undoable(&snapshot_in(tx, org_id)?, undo)?;
     for spec in tables() {
         let Some(t) = undo.tables.get(spec.table) else {

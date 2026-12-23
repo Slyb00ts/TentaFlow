@@ -36,6 +36,7 @@ import CatalogScreen from '/js/modules/catalog.js';
 import MeshScreen from '/js/modules/mesh.js';
 import ClustersScreen from '/js/modules/clusters.js';
 import FlowsScreen from '/js/modules/flows.js';
+import MyWorkScreen from '/js/modules/my-work.js';
 import FlowBuilderScreen from '/js/modules/flows-builder.js';
 import ChatScreen from '/js/modules/chat.js';
 import PromptsScreen from '/js/modules/prompts.js';
@@ -72,7 +73,6 @@ import TentaQuantScreen from '/js/modules/tentaquant.js';
 import MlStudioScreen from '/js/modules/ml-studio.js';
 import RobotsScreen from '/js/modules/robots.js';
 import MapsScreen from '/js/modules/maps.js';
-import RolesCatalogScreen from '/js/modules/roles_catalog.js';
 import OrgStructureScreen from '/js/modules/org-structure/index.js';
 import SkillsScreen from '/js/modules/skills.js';
 import AgentsScreen from '/js/modules/agents.js';
@@ -138,7 +138,7 @@ const ADMIN_NAV = [
     headingKey: 'nav.section_workflows',
     icon: 'flow',
     items: [
-      { id: 'flows', labelKey: 'nav.flows', icon: 'flow', userVisible: true },
+      { id: 'flows', labelKey: 'nav.flows', icon: 'workflow', userVisible: true },
       { id: 'scheduler', labelKey: 'nav.scheduler', icon: 'clock' },
       { id: 'rules', labelKey: 'nav.rules', icon: 'rules' },
       { id: 'documents', labelKey: 'nav.documents', icon: 'file-text' },
@@ -198,6 +198,7 @@ const APPS_NAV = {
   icon: 'apps',
   items: [
     { id: 'apps-home', labelKey: 'nav.apps_home', icon: 'apps' },
+    { id: 'my-work', labelKey: 'bpmn.my_work', icon: 'inbox' },
     { id: 'chat', labelKey: 'nav.chat', icon: 'chat' },
     { id: 'translate', labelKey: 'nav.translate', icon: 'globe' },
   ],
@@ -737,6 +738,7 @@ async function renderApp() {
   Router.register('hub', HubScreen);
   Router.register('catalog', CatalogScreen);
   Router.register('prompts', PromptsScreen);
+  Router.register('my-work', MyWorkScreen);
   Router.register('flows', FlowsScreen);
   Router.register('flow-builder', FlowBuilderScreen);
   Router.register('scheduler', SchedulerScreen);
@@ -760,7 +762,6 @@ async function renderApp() {
   Router.register('users', UsersScreen);
   Router.register('access-keys', AccessKeysScreen);
   Router.register('organizations', OrganizationsScreen);
-  Router.register('roles-catalog', RolesCatalogScreen);
   Router.register('org-structure', OrgStructureScreen);
   Router.register('rules', RulesScreen);
   Router.register('documents', DocumentsScreen);
@@ -813,6 +814,7 @@ async function renderApp() {
   // Ekrany, ktore same dodaja/usuwaja zliczane obiekty, nie moga czekac do 30 s
   // na kolejny tick - inaczej badge pokazuje nieistniejacy juz serwis.
   window.addEventListener('tf:nav-counts-stale', () => { refreshNavCounts(); });
+  window.addEventListener('tf:process-task', () => { refreshNavCounts(); });
 
   // Addon lifecycle changes (install/enable/disable/uninstall) happen on the
   // Addons screen, which cannot reach this module-local function; without this
@@ -868,13 +870,15 @@ async function refreshNavCounts() {
   // header (W9, PLAN-APP-PLATFORM.md §3.6) - a cross-instance rollup here
   // would need one `busStatsSnapshotRequest` per installed instance and is
   // deliberately not built (no single "the bus" left to badge).
-  const [svc, mesh, clusters, addons, users] = await Promise.all([
+  const [svc, mesh, clusters, addons, users, work] = await Promise.all([
     ApiBinary.list('serviceListRequest', { arrayKey: 'services' }).catch(() => null),
     ApiBinary.list('meshNodeListRequest', { arrayKey: 'nodes' }).catch(() => null),
     ApiBinary.list('clusterListRequest', { arrayKey: 'clusters' }).catch(() => null),
     ApiBinary.list('addonsListRequest', { arrayKey: 'addons' }).catch(() => null),
     ApiBinary.list('usersListRequest', { arrayKey: 'users' }).catch(() => null),
+    ApiBinary.one('processTaskListRequest', { scope: 'Mine', offset: 0, limit: 1 }).catch(() => null),
   ]);
+  if (work !== null) setCount('my-work', work.total);
   if (svc !== null) setCount('services', len(svc));
   if (mesh !== null) setCount('mesh', len(mesh));
   if (clusters !== null) setCount('clusters', len(clusters));
@@ -904,7 +908,7 @@ const ADDON_ICON_WHITELIST = new Set([
   'record-dot', 'refresh', 'registry', 'rotate', 'rules', 'save', 'search',
   'send',
   'services', 'settings', 'share', 'shield', 'sparkle', 'speaker',
-  'speaker-alt', 'star', 'stop', 'terminal', 'transform', 'trash', 'trend',
+  'speaker-alt', 'star', 'stop', 'terminal', 'transform', 'trash', 'trend', 'trending-up',
   'unlock',
   'user', 'users', 'volume', 'workflow-app', 'x', 'zap',
 ]);

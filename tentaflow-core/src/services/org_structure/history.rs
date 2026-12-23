@@ -20,7 +20,8 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use chrono::NaiveDate;
+use chrono::{NaiveDate, NaiveDateTime};
+use chrono_tz::Tz;
 use rusqlite::Connection;
 use serde_json::Value as Json;
 use tentaflow_protocol::org_history::{OrgDiffItem, OrgFieldChange, OrgHistoryEntry, OrgHistoryOp};
@@ -215,6 +216,12 @@ fn diff_unit(
             );
             sink.field("code", opt_text(&a.code), opt_text(&b.code), (None, None));
             sink.field(
+                "short_name",
+                opt_text(&a.short_name),
+                opt_text(&b.short_name),
+                (None, None),
+            );
+            sink.field(
                 "type_id",
                 opt_text(&a.type_id),
                 opt_text(&b.type_id),
@@ -289,17 +296,21 @@ fn diff_position(
                 Some(b.unit_id.clone()),
                 (la.unit(&a.unit_id), lb.unit(&b.unit_id)),
             );
+            // A manager who follows from the unit changes with the unit or its head,
+            // and that change is listed already: only an entered line is one.
+            let entered = |p: &OrgPosition| {
+                p.primary_parent_position_id
+                    .clone()
+                    .filter(|_| !p.parent_is_default)
+            };
+            let (before, after) = (entered(a), entered(b));
             sink.field(
                 "primary_parent_position_id",
-                opt_text(&a.primary_parent_position_id),
-                opt_text(&b.primary_parent_position_id),
+                opt_text(&before),
+                opt_text(&after),
                 (
-                    a.primary_parent_position_id
-                        .as_deref()
-                        .and_then(|p| la.position(p)),
-                    b.primary_parent_position_id
-                        .as_deref()
-                        .and_then(|p| lb.position(p)),
+                    before.as_deref().and_then(|p| la.position(p)),
+                    after.as_deref().and_then(|p| lb.position(p)),
                 ),
             );
             let join = |ids: &[String]| (!ids.is_empty()).then(|| ids.join(","));
@@ -684,6 +695,8 @@ impl Names {
 struct AuditRow {
     id: i64,
     timestamp: String,
+    /// The day the entry belongs to: the one it takes effect on, else the organization's day it was written.
+    day: String,
     user_id: Option<String>,
     action: String,
     resource: Option<String>,
@@ -773,6 +786,10 @@ fn field_changes(names: &Names, action: &str, details: &Json) -> Vec<OrgFieldCha
                 "share",
                 "is_primary",
             ];
+            if action == "org.reporting_line.end" {
+                let parent = details.get("parent_position_id").and_then(scalar);
+                out.push(change(names, "parent_position_id", parent, None));
+            }
             if action.ends_with(".create") || action.ends_with(".set") {
                 for field in FACTS {
                     if let Some(after) = details.get(field).and_then(scalar) {
@@ -816,6 +833,10 @@ fn operations(names: &Names, details: &Json, privacy: &Privacy<'_>) -> (Vec<OrgH
         ) else {
             continue;
         };
+        // How siblings are sorted is not a change of the organization.
+        if action == "org.order.set" {
+            continue;
+        }
         let (kind, id) = split_target(target);
         let visible = if is_personal_action(action) || kind == "user" {
             match kind.as_str() {
@@ -864,13 +885,17 @@ fn subject_in(details: &Json) -> Option<OrgSubject> {
     }
 }
 
-fn day_of(row: &AuditRow) -> String {
+/// `created` is a UTC stamp of the audit log, but a day is the organization's: 23:30 UTC is already tomorrow in Warsaw.
+fn day_of(details: &Json, created: &str, zone: Tz) -> String {
     for key in ["from", "valid_from", "preview_at", "as_of"] {
-        if let Some(day) = row.details.get(key).and_then(Json::as_str) {
+        if let Some(day) = details.get(key).and_then(Json::as_str) {
             return day.to_string();
         }
     }
-    row.timestamp.chars().take(10).collect()
+    match NaiveDateTime::parse_from_str(created, "%Y-%m-%d %H:%M:%S") {
+        Ok(at) => validate::format_date(at.and_utc().with_timezone(&zone).date_naive()),
+        Err(_) => created.chars().take(10).collect(),
+    }
 }
 
 /// One audit row as a history entry, or `None` when the caller may not see it.
@@ -886,7 +911,7 @@ fn entry_of(row: &AuditRow, names: &Names, privacy: &Privacy<'_>) -> Option<OrgH
             .as_ref()
             .and_then(|u| names.users.get(u).cloned()),
         action: row.action.clone(),
-        effective_date: Some(day_of(row)),
+        effective_date: Some(row.day.clone()),
         ..Default::default()
     };
 
@@ -978,9 +1003,13 @@ fn entry_of(row: &AuditRow, names: &Names, privacy: &Privacy<'_>) -> Option<OrgH
 fn read_audit(
     conn: &Connection,
     org_id: &str,
+    zone: Tz,
     from: Option<NaiveDate>,
     to: Option<NaiveDate>,
 ) -> Result<Vec<AuditRow>> {
+    // The query knows a stamp only by its UTC day, so it reads a day more on both sides.
+    let from_day = from.map(validate::format_date);
+    let to_day = to.map(validate::format_date);
     let sql = format!(
         "WITH a AS (SELECT id, timestamp, user_id, action, resource, \
             CASE WHEN json_valid(details) THEN details ELSE '{{}}' END AS d \
@@ -995,26 +1024,34 @@ fn read_audit(
          ORDER BY eff DESC, id DESC LIMIT {MAX_AUDIT_ROWS}"
     );
     let mut stmt = conn.prepare(&sql)?;
-    let rows = stmt
+    let mut rows = stmt
         .query_map(
             rusqlite::params![
                 org_id,
-                from.map(validate::format_date),
-                to.map(validate::format_date)
+                from.and_then(|d| d.pred_opt()).map(validate::format_date),
+                to.and_then(|d| d.succ_opt()).map(validate::format_date)
             ],
             |r| {
                 let details: String = r.get(5)?;
+                let details = serde_json::from_str(&details).unwrap_or(Json::Null);
+                let timestamp: String = r.get(1)?;
                 Ok(AuditRow {
                     id: r.get(0)?,
-                    timestamp: r.get(1)?,
+                    day: day_of(&details, &timestamp, zone),
+                    timestamp,
                     user_id: r.get(2)?,
                     action: r.get(3)?,
                     resource: r.get(4)?,
-                    details: serde_json::from_str(&details).unwrap_or(Json::Null),
+                    details,
                 })
             },
         )?
         .collect::<rusqlite::Result<Vec<_>>>()?;
+    rows.retain(|row| {
+        from_day.as_ref().is_none_or(|d| row.day >= *d)
+            && to_day.as_ref().is_none_or(|d| row.day <= *d)
+    });
+    rows.sort_by(|a, b| b.day.cmp(&a.day).then(b.id.cmp(&a.id)));
     Ok(rows)
 }
 
@@ -1027,9 +1064,10 @@ pub fn list_changes(
     query: &HistoryQuery,
 ) -> Result<HistoryPage> {
     let conn = pool.read().map_err(|e| E::Db(e.to_string()))?;
-    let today = validate::today_in_zone(&timezone_of(&conn, org_id)?)?;
+    let zone = validate::zone_of(&timezone_of(&conn, org_id)?)?;
+    let today = validate::today_in(zone);
     let names = Names::load(&conn, org_id)?;
-    let rows = read_audit(&conn, org_id, query.from, query.to)?;
+    let rows = read_audit(&conn, org_id, zone, query.from, query.to)?;
     let within = query
         .unit_id
         .as_deref()

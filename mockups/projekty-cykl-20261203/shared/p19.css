@@ -166,3 +166,15 @@
 .p19-toast > .icon { width: 18px; height: 18px; color: var(--success); flex-shrink: 0; }
 .p19-toast span { flex: 1; min-width: 0; }
 .p19-undo { min-height: 44px; padding: 0 12px; border: 0; border-radius: 10px; background: transparent; color: var(--accent-2); font: inherit; font-weight: 800; cursor: pointer; }
+
+/* on a real phone each frame takes the whole width, one under another; the query is the one of phone.css, which pages without the shell do not load */
+@media (max-width: 767px), (max-height: 500px) and (pointer: coarse) {
+  .p19-page .screen-header { display: none; }
+  .p19-stage { display: block; overflow-y: auto; padding: 0 0 24px; }
+  .p19-row { flex-direction: column; align-items: center; gap: 24px; margin: 0 !important; transform: none !important; }
+  .p19-item { width: 100%; max-width: 430px; }
+  .p19-item figcaption { order: -1; margin: 14px 0 10px; }
+  .p19-phone { width: 100%; height: max(560px, min(864px, 100dvh - 40px)); padding: 0; border-width: 1px 0; border-radius: 0; }
+  .pj-page .p19-app { border-radius: 0; }
+  .p19-status { display: none; }
+}

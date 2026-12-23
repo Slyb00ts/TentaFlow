@@ -11,19 +11,18 @@ import { setAttr, setText } from '/js/lib/dom-patch.js';
 import '/js/components/tf-chip.js';
 import { T } from './model.js';
 
-const COLUMN_STYLE = 'display:flex;flex-direction:column;gap:4px;align-items:flex-start';
+const COLUMN_STYLE = 'display:flex;flex-direction:column;gap:3px;align-items:flex-start';
 
 /** The markup of one cell for `view` (see `slaView`); `flowId` ties the nodes to the poll that paints them. */
 export function slaCellHtml(flowId, view) {
   if (view.kind === 'system') {
-    return `<span style="font-size:12px;color:var(--text-3)" title="${escapeAttr(T('cell.system_title'))}">${escapeHtml(T('cell.system'))}</span>`;
+    return `<span class="tf-table__muted" title="${escapeAttr(T('cell.system_title'))}">${escapeHtml(T('cell.system'))}</span>`;
   }
-  if (view.kind === 'none') return '<span style="color:var(--text-3)">-</span>';
-  const nameStyle = view.kind === 'elsewhere' ? 'font-size:13px;color:var(--text-2)' : 'font-size:13px';
+  if (view.kind === 'none') return `<span class="tf-table__muted">${escapeHtml(T('none'))}</span>`;
   return `<div data-sla-flow="${escapeAttr(flowId)}" data-sla-kind="${view.kind}" style="${COLUMN_STYLE}">`
-    + `<span style="${nameStyle}">${escapeHtml(view.name)}</span>`
-    + '<tf-chip data-sla-chip></tf-chip>'
-    + '<span data-sla-detail style="font-size:11px;color:var(--text-3)"></span></div>';
+    + `<span>${escapeHtml(view.name)}</span>`
+    + '<tf-chip variant="soft" data-sla-chip></tf-chip>'
+    + '<span data-sla-detail class="tf-table__cell-sub"></span></div>';
 }
 
 /**

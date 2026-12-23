@@ -1,0 +1,104 @@
+/* ===== File: process-records.css - the records of an application's form: board, list, one record with its steps, task, data, files ===== */
+/* The frame (tools, panel, buttons, windows) is `org-structure-screen.css`, the form of a task `flows-builder.css`. */
+
+.pr-host { flex: 1 1 auto; height: 100%; min-height: 0; }
+.pr-shell .pr-view { flex: 1; min-height: 0; overflow-y: auto; container: prbody / inline-size; scrollbar-width: thin; scrollbar-color: var(--tf-border) transparent; }
+.pr-shell .pr-view:has(> .os-empty) { display: grid; place-items: center; } .pr-view .os-empty p { max-width: 420px; margin: 0; }
+.pr-shell .os-work { display: flex; flex-direction: column; container: oswork / inline-size; }
+.pr-screen-title { margin-right: 4px; } .pr-shell .os-tools .pr-back .tf-btn { width: auto; padding: 0 8px 0 4px; } @media (min-width: 768px) { .pr-shell .os-tools .pr-back .tf-btn > span { display: inline; } }
+.pr-shell .pr-filter .tf-btn { font-size: 11px; font-weight: 700; color: var(--tf-text-2); border-color: color-mix(in srgb, var(--tf-accent-1) 55%, var(--tf-border)); background: color-mix(in srgb, var(--tf-accent-1) 14%, transparent); }
+.pr-shell .tf-segmented { box-sizing: border-box; height: 28px; gap: 2px; padding: 2px; border: 1px solid var(--tf-border); border-radius: 6px; background: var(--tf-bg-3); } .pr-shell .tf-segmented .tf-seg-opt { height: 100%; min-height: 0; padding: 0 10px; border-radius: 4px; font-size: 12px; font-weight: 600; letter-spacing: 0; text-transform: none; } .pr-shell .tf-segmented .tf-seg-opt.active { background: var(--tf-bg); color: var(--tf-text); }
+.pr-pill.is-muted { color: var(--tf-text-3); } .pr-pill.is-accent { color: var(--accent-2); background: color-mix(in srgb, var(--accent-2) 14%, transparent); } .pr-pill.is-pink { color: #f472b6; background: color-mix(in srgb, #f472b6 14%, transparent); }
+
+/* ---- a button that is a row ---- */
+.pr-row { display: flex; } .pr-shell .pr-row > .tf-btn { width: 100%; height: auto; justify-content: flex-start; padding: 6px 9px; border: 0; border-radius: 9px; font-weight: 400; text-align: left; white-space: normal; color: var(--tf-text); }
+.pr-row > .tf-btn > span { flex: 1; min-width: 0; display: flex; align-items: center; gap: 9px; }
+.pr-shell .pr-file > .tf-btn { gap: 9px; min-height: 40px; padding: 4px 6px; } .pr-file .icon { width: 16px; height: 16px; color: var(--tf-text-3); } .pr-file .fb-own-text b { display: block; font-size: 12px; font-weight: 700; }
+
+/* ---- figures ---- */
+.pr-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; }
+.pr-kpi { min-width: 0; display: flex; flex-direction: column; gap: 2px; padding: 9px 12px; border: 1px solid var(--tf-border); border-radius: 10px; background: var(--tf-bg-2); }
+.pr-kpi > span { display: flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 700; color: var(--tf-text-3); } .pr-kpi .icon { width: 13px; height: 13px; }
+.pr-kpi > b { font-size: 22px; line-height: 1.15; font-weight: 800; letter-spacing: -.02em; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .pr-kpi small { margin-left: 5px; font-size: 13px; font-weight: 600; letter-spacing: 0; color: var(--tf-text-3); }
+
+/* ---- board ---- */
+.pr-board { height: 100%; min-height: 360px; display: flex; flex-direction: column; gap: 12px; padding: 12px 0 14px 14px; } .pr-board > tf-kanban { --k-edge: 14px; flex: 1; min-height: 0; } .pr-board > :not(tf-kanban) { margin-right: 14px; }
+.pr-more { display: flex; justify-content: center; }
+
+/* ---- list ---- */
+.pr-list { display: flex; flex-direction: column; gap: 14px; padding: 18px 22px 36px; }
+.pr-box { min-width: 0; padding: 15px 17px; border: 1px solid var(--tf-border); border-radius: 12px; background: var(--tf-bg-card); }
+.pr-shell .tf-avatar { font-weight: 800; letter-spacing: -.01em; } .pr-shell .tf-avatar.colored { border: 0; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tf-avatar-color) 30%, transparent); }
+.pr-shell .tf-avatar.sm { width: 22px; height: 22px; } .pr-shell :is(.pr-list-row, .pr-comment, .fb-before) .tf-avatar.sm { width: 18px; height: 18px; font-size: 9px; } .pr-path .tf-avatar.xs { width: 16px; height: 16px; font-size: 7px; }
+.pr-sect { min-height: 0; } .pr-shell .pr-list .pr-sect { margin-bottom: 6px; } .pr-shell .pr-page .pr-sect { margin-bottom: 10px; } .pr-sect > tf-button { display: flex; height: 14.5px; margin-left: auto; } /* A link in a title is as high as the title, so cards side by side begin their data on one line. */
+.pr-shell .pr-sect :is(.tf-btn, .tf-file-input-dropzone) { position: relative; width: auto; height: 14.5px; min-height: 0; padding: 0; border: 0; background: none; font-size: 11px; font-weight: 600; letter-spacing: 0; text-transform: none; } .pr-shell .pr-sect :is(.tf-btn, .tf-file-input-dropzone)::after { content: ''; position: absolute; inset: -6px; }
+.pr-shell .pr-sect tf-file-input { width: auto; margin-left: auto; } .pr-sect .tf-file-input-label { font-size: 11px; } .pr-sect .tf-file-input-display { display: none; } .pr-files + .pr-files { margin-top: 2px; } .pr-sect > em { margin-left: 2px; }
+.pr-list-row { margin: 0 -9px; } .pr-shell .pr-list-row + .pr-list-row > .tf-btn { padding-top: 5px; border-top: 1px solid var(--os-line); }
+.pr-shell .pr-list-row > .tf-btn > span { display: grid; grid-template-columns: minmax(0, 1.7fr) 96px minmax(0, 1fr) minmax(0, 1fr) 168px; column-gap: 16px; min-height: 40px; font-size: 12.5px; }
+.pr-shell .pr-work-row > .tf-btn > span { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) 168px; }
+.pr-shell :is(.pr-list-row, .pr-next) .fb-own-text :is(b, small) { line-height: 1.3; } .pr-list-row .fb-own-text b { display: block; font-size: 13px; font-weight: 700; } .pr-shell .pr-list-row > .tf-btn { line-height: 1.45; } .pr-step, .pr-who > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pr-way { display: flex; gap: 4px; overflow: hidden; } .pr-way i { flex: 0 1 10px; height: 4px; border-radius: 2px; background: var(--tf-border-hover); } .pr-way .is-done { background: var(--success); } .pr-way .is-current { background: var(--tf-accent-1); }
+.pr-who { display: flex; align-items: center; gap: 7px; min-width: 0; } .pr-who i { font-style: normal; color: var(--warning); } .pr-due { justify-self: end; } .pr-due .os-pill { height: auto; padding: 0 8px; line-height: 20px; } .pr-due small { font-size: 11.5px; color: var(--tf-text-3); }
+
+/* ---- a record: its head and steps ---- */
+.pr-page { display: flex; flex-direction: column; gap: 14px; padding: 18px 22px 36px; } .pr-page > * { width: 100%; max-width: 1120px; margin-inline: auto; }
+.pr-head { display: flex; align-items: flex-start; gap: 20px; } .pr-head > div:first-child { flex: 1; min-width: 0; }
+.pr-head h1 { margin: 0; font-size: 21px; font-weight: 800; line-height: 1.25; overflow-wrap: anywhere; } .pr-head p { margin: 3px 0 0; font-size: 12.5px; color: var(--tf-text-3); }
+.pr-date { flex-shrink: 0; text-align: right; font-size: 11.5px; line-height: 1.4; color: var(--tf-text-3); } .pr-date small { display: block; font-size: 9.6px; } .pr-date b { margin-right: 6px; font-size: 14px; color: var(--tf-text); } .pr-date.is-near :is(b, span) { color: var(--warning); }
+/* wider by the glow of the current step, which the scrolling edge would cut */
+.pr-page > .pr-path { align-self: center; width: calc(100% + 10px); max-width: 1130px; margin-inline: 0; }
+.pr-path { display: flex; padding: 4px 5px 6px; list-style: none; overflow-x: auto; scrollbar-width: none; } .pr-path li { position: relative; flex: 1 1 0; min-width: 108px; padding-right: 12px; font-size: 12px; }
+.pr-path li:not(:last-child)::before { content: ''; position: absolute; left: 24px; right: 2px; top: 11px; height: 2px; background: var(--tf-border); } .pr-path li.is-done:not(:last-child)::before { background: color-mix(in srgb, var(--success) 55%, var(--tf-border)); }
+.pr-dot { position: relative; display: grid; place-items: center; width: 24px; height: 24px; margin-bottom: 7px; border: 2px solid var(--tf-border); border-radius: 50%; background: var(--tf-bg-2); color: var(--tf-text-3); } .pr-dot .icon { width: 11px; height: 11px; }
+.is-done > .pr-dot { border-color: var(--success); color: var(--success); } .is-current > .pr-dot { border-color: var(--tf-accent-1); background: var(--tf-accent-1); color: white; box-shadow: 0 0 0 4px var(--tf-accent-glow); }
+.pr-path b { display: block; font-weight: 600; line-height: 1.3; color: var(--tf-text-2); } .pr-path .is-current b { font-weight: 800; color: var(--tf-text); } .pr-path .is-ahead b { color: var(--tf-text-3); }
+.pr-path small { display: flex; align-items: center; gap: 4px; min-height: 20px; margin-top: 3px; font-size: 11px; color: var(--tf-text-3); } .pr-path small > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ---- a task ---- */
+.pr-stack { display: flex; flex-direction: column; gap: 14px; } .pr-stack:empty { display: none; }
+.pr-task { display: flex; flex-direction: column; gap: 8px; padding: 18px 20px; } .pr-task.is-mine { border-color: color-mix(in srgb, var(--tf-accent-1) 55%, var(--tf-border)); }
+.pr-card-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; } .pr-box h2 { margin: 0; font-size: 16px; font-weight: 800; }
+.pr-people { display: flex; flex-wrap: wrap; gap: 6px 26px; } .pr-people .fb-own-text b { font-weight: 700; } .pr-line { display: flex; align-items: flex-start; gap: 8px; font-size: 11.5px; line-height: 1.5; color: var(--tf-text-3); } .pr-line .icon { width: 13px; height: 13px; margin-top: 2px; } .pr-line.is-warn .icon { color: var(--warning); }
+.pr-side { margin-top: 4px; } .pr-shell .pr-side .tf-btn { height: 25px; min-height: 0; padding: 0 9px; font-size: 11px; } .pr-shell .pr-task .fb-outcomes .tf-btn { height: 33px; min-height: 0; padding: 0 13px; font-size: 12px; }
+.pr-shell .pr-task [data-role="form"] > .fb-in { margin: 7px 0; } .pr-shell .pr-task .fb-outcomes { gap: 7px; margin-top: 14px; }
+.pr-shell .pr-task .fb-in :is(.tf-input-wrap, .tf-select, .tf-combobox-input) { height: 33px; min-height: 0; border-radius: 6px; font-size: 12px; } .pr-shell .pr-task .tf-textarea { min-height: 80px; font-size: 12.5px; } .pr-task .fb-facts { display: flex; flex-wrap: wrap; gap: 10px 36px; margin: 0 0 12px; } .pr-task .fb-facts dt { font-size: 11.5px; font-weight: 400; color: var(--tf-text-3); } .pr-task .fb-facts dd { margin: 2px 0 0; max-width: 620px; font-size: 15px; font-weight: 700; }
+.pr-shell .pr-task .fb-files .tf-file-input-dropzone { display: inline-flex; width: max-content; padding: 0 9px; height: 25px; border: 1px solid var(--tf-border); border-radius: 6px; background: var(--tf-bg-3); } .pr-task .fb-files .tf-file-input-label { font-size: 11px; color: var(--tf-text-2); } .pr-task .fb-files .tf-file-input-display { display: none; }
+.pr-task .fb-before { margin: 0 0 12px; border: 0; border-radius: 9px; background: color-mix(in srgb, var(--warning) 9%, var(--tf-bg-card)); } .pr-task .fb-before .fb-own-text small { font-size: 11.5px; }
+.pr-shell .pr-task .fb-in .tf-select { padding: 0 32px 0 11px; } .pr-shell .pr-task .fb-in :is(.tf-input-wrap, .tf-combobox-input) { padding-left: 11px; }
+.pr-shell .pr-task [data-role="form"] { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 18px; } .pr-task [data-role="form"] > * { grid-column: 1 / -1; } .pr-task [data-role="form"] > .fb-in { grid-column: auto; min-width: 0; } .pr-task [data-role="form"] > .fb-in:has(tf-textarea) { grid-column: 1 / -1; }
+.pr-state { display: flex; align-items: center; gap: 16px; padding: 18px 20px; } .pr-state > div { flex: 1; min-width: 0; } .pr-state > .icon { width: 28px; height: 28px; color: var(--tf-text-3); } .pr-state :is(p, q) { display: block; margin: 4px 0 0; font-size: 13px; color: var(--tf-text-2); } .pr-state.is-completed:not(.is-lost) > .icon { color: var(--success); } .pr-state.is-halted > .icon { color: var(--danger); } .pr-state.is-ready > .icon { color: var(--tf-accent-1); }
+
+/* ---- what comes later, what is going on, the data ---- */
+.pr-later { display: grid; gap: 6px; } .pr-later > div { display: flex; align-items: center; gap: 9px; padding: 10px 14px; border: 1px dashed var(--tf-border); border-radius: 10px; font-size: 12px; color: var(--tf-text-3); } .pr-later .icon { width: 14px; height: 14px; } .pr-later b { font-weight: 600; color: var(--tf-text-2); }
+.pr-data { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; align-items: start; } .pr-wide { grid-column: 1 / -1; }
+.pr-shell .pr-data .os-props { grid-template-columns: 124px minmax(0, 1fr); font-size: 12px; } .pr-data .os-props dd { white-space: pre-line; }
+.pr-next { display: flex; align-items: center; gap: 10px; padding: 4px 0 10px; } .pr-next > .icon { width: 15px; height: 15px; margin: 0 1.5px; color: var(--tf-accent-1); } .pr-shell :is(.pr-next, .pr-comment) .fb-own-text b { font-size: 12px; font-weight: 700; line-height: 1.3; } .pr-shell :is(.pr-next, .pr-comment) .fb-own-text small { font-size: 11px; }
+.pr-comment { display: flex; align-items: flex-start; gap: 10px; padding: 9px 0; border-top: 1px solid var(--os-line); } .pr-comment .fb-own-text b { gap: 2px 6px; } .pr-shell .pr-comment .tf-btn { width: 22px; height: 22px; min-height: 0; } .pr-comment .fb-own-text b small { font-weight: 400; } .pr-comment .fb-own-text > span { font-size: 12.5px; line-height: 1.45; color: var(--tf-text-2); white-space: pre-line; }
+.pr-say { display: flex; align-items: center; gap: 8px; margin-top: 6px; } .pr-say tf-input { flex: 1; min-width: 0; } .pr-say .tf-input-group { margin: 0; } .pr-say .tf-input-wrap { height: 35px; min-height: 0; border-radius: 6px; } .pr-shell .pr-say .tf-input-wrap { padding: 0 11px; } .pr-shell .pr-say .tf-input { font-size: 12.5px; }
+
+/* ---- files, history, the preview ---- */
+.fb-files .tf-file-input-dropzone { min-height: 0; flex-direction: row; justify-content: center; gap: 8px; padding: 9px 12px; border-radius: 8px; font-size: 12px; } .fb-files .tf-file-input-dropzone :is(svg, .icon) { width: 14px; height: 14px; }
+.pr-shell .pr-log .fb-course-ico { width: 22px; height: 22px; } .pr-log q { display: block; margin-top: 2px; font-size: 12px; line-height: 1.45; color: var(--tf-text-2); }
+.pr-preview { display: flex; flex-direction: column; gap: 10px; } .pr-preview-bar { display: flex; justify-content: flex-end; } .pr-preview :is(img, pre) { width: 100%; max-height: 72vh; border: 0; border-radius: 8px; background: var(--tf-bg-3); } .pr-pdf { display: grid; justify-items: center; gap: 10px; min-height: 160px; max-height: 72vh; padding: 10px; overflow-y: auto; border-radius: 8px; background: var(--tf-bg-3); scrollbar-width: thin; scrollbar-color: var(--tf-border) transparent; } .pr-pdf canvas { display: block; width: 100%; height: auto; background: white; } .pr-pdf tf-spinner { align-self: center; } .pr-preview img { object-fit: contain; } .pr-preview pre { margin: 0; padding: 12px; overflow: auto; font-size: 12px; white-space: pre-wrap; }
+
+/* ---- the windows a record is written in ---- */
+@media (min-width: 768px) { .pr-window .os-label:has(+ .os-control tf-textarea) { align-self: start; padding-top: 8px; } .pr-window .os-form.is-panel { grid-template-columns: 130px minmax(0, 1fr); gap: 10px 14px; } .os-window.pr-window [slot="footer"] .tf-btn { height: 33px; padding: 0 13px; font-size: 12px; } }
+
+/* ---- less room ---- */
+@container prbody (max-width: 860px) {
+  .pr-shell .pr-list-row > .tf-btn > span { grid-template-columns: minmax(0, 1fr) minmax(0, .7fr) 150px; } .pr-list-row .pr-who, .pr-way { display: none; } .pr-shell .pr-work-row > .tf-btn > span { grid-template-columns: minmax(0, 1fr) 150px; }
+}
+@container prbody (max-width: 640px) { .pr-data { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 767px) {
+  .pr-list, .pr-page { padding: 14px 12px 28px; } .pr-board { padding: 12px 0 12px 12px; min-height: 480px; } .pr-board > tf-kanban { --k-edge: 12px; } .pr-board > :not(tf-kanban) { margin-right: 12px; } .pr-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; } .pr-kpi > b { font-size: 18px; } .pr-kpi:nth-child(3):last-child { grid-column: 1 / -1; flex-direction: row; align-items: center; justify-content: space-between; }
+  :is(.pr-task, .pr-state) { padding: 16px 14px; } .pr-shell .pr-row > .tf-btn { padding: 10px 9px; } .pr-shell .pr-list-row + .pr-list-row > .tf-btn { padding-top: 9px; } .pr-shell .pr-file > .tf-btn { padding: 4px 6px; } .pr-list-row .fb-own-text small { font-size: 11px; } .pr-head h1 { font-size: 19px; } .pr-shell .pr-data .os-props { gap: 10px; font-size: 14px; }
+  .pr-shell :is(.pr-list-row, .pr-work-row) > .tf-btn > span { grid-template-columns: minmax(0, 1fr) auto; gap: 3px 12px; } .pr-list-row .fb-own-text { grid-column: 1 / -1; } .pr-work-row .pr-due { grid-column: 1 / -1; } .pr-list-row .pr-step { font-size: 13px; color: var(--tf-text-2); }
+  .pr-shell .os-tools .pr-materials .tf-btn { width: auto; padding: 0 12px; border: 1px solid var(--tf-border); background: var(--tf-bg-3); } .pr-shell .os-tools .pr-materials .tf-btn > span { display: inline; }
+  .pr-shell .os-tools .pr-back .tf-btn { width: 40px; padding: 0; }
+  .pr-screen-title { display: none; } .pr-shell .tf-segmented { height: 40px; } .pr-head { gap: 12px; } .pr-path li { min-width: 108px; padding-right: 7px; } .pr-path b { overflow-wrap: anywhere; }
+  .pr-shell .pr-task [data-role="form"] { grid-template-columns: minmax(0, 1fr); } .pr-shell .pr-task .fb-in :is(.tf-input-wrap, .tf-select, .tf-combobox-input) { height: 40px; } .pr-shell .pr-task .fb-outcomes tf-button { flex: 1 1 auto; min-width: 0; display: flex; } .pr-shell .pr-task .fb-outcomes .tf-btn { width: 100%; min-height: 44px; justify-content: center; font-size: 14px; }
+  .pr-shell .pr-sect :is(.tf-btn, .tf-file-input-dropzone)::after { inset: -13px -10px; } .pr-shell .pr-side .tf-btn { height: 44px; padding: 0 14px; font-size: 14px; } .pr-shell .pr-comment .tf-btn { width: 34px; height: 34px; } .pr-shell .pr-file > .tf-btn { min-height: 46px; } .pr-shell :is(.pr-file, .pr-people) .fb-own-text small { font-size: 11px; } .pr-shell .pr-filter .tf-btn { font-size: 13px; } .pr-shell .pr-task .fb-files .tf-file-input-dropzone { height: 40px; padding: 0 14px; } .pr-task .fb-files .tf-file-input-label { font-size: 13px; }
+  .pr-shell .pr-task .fb-in :is(.tf-input-wrap, .tf-select, .tf-input, .tf-combobox-input, .tf-textarea), .pr-shell .pr-say .tf-input { font-size: 16px; } .pr-shell .pr-task .fb-instr { font-size: 13px; } .pr-shell .pr-task .fb-in-label { font-size: 12px; } .pr-say .tf-input-wrap { height: 40px; }
+  .pr-state { flex-wrap: wrap; } .pr-state > tf-button { flex: 1 1 100%; display: flex; } .pr-shell .pr-state > tf-button .tf-btn { width: 100%; justify-content: center; }
+  .pr-pdf { padding: 0; }
+}

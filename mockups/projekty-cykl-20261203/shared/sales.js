@@ -90,7 +90,7 @@
   // the last thing that happened on a deal: a done activity of the deal or of its offers
   function lastContact(d) {
     return D.activities.filter(function (a) {
-      return (a.ref === 'deal:' + d.id || d.offers.some(function (o) { return a.ref === 'offer:' + o; })) && a.state !== 'zaplanowana' && a.at <= D.NOW;
+      return (a.deal === d.id || a.ref === 'deal:' + d.id || d.offers.some(function (o) { return a.ref === 'offer:' + o; })) && a.state !== 'zaplanowana' && a.at <= D.NOW;
     }).sort(function (a, b) { return a.at < b.at ? 1 : -1; })[0] || null;
   }
   // d is a deal (or a working copy of one); o.contact is a newer entry of the screen: {at, title}
@@ -107,8 +107,8 @@
     if (sent) add('offer-quiet', 'warn', 'file-text', 'Oferta ' + offer.version + ' wysłana ' + daysWord(gap(offer.date)) + ' temu, bez odpowiedzi', 'po wysyłce nie zapisano żadnego kontaktu z klientem');
     else if (quiet >= QUIET) add('quiet', 'warn', 'phone', 'Brak kontaktu od ' + daysWord(quiet), lastTxt);
     if (gap(d.close) > 0) add('close-past', 'bad', 'flag', 'Planowane zamknięcie minęło ' + daysWord(gap(d.close)) + ' temu', 'data ' + D.fmt.date(d.close) + ' zaniża wiarygodność prognozy');
-    else if (gap(d.close) > -30 && stageIdx(d.stage) < 2) add('close-early', 'warn', 'flag', 'Zamknięcie za ' + daysWord(-gap(d.close)) + ', a szansa jest na etapie ' + stage(d.stage).label, 'przed zamknięciem potrzebna jest jeszcze oferta z akceptacją budżetu');
-    if (offer && (offer.state === 'robocza' || offer.state === 'odrzucona') && gap(offer.date) >= DRAFT_OLD) add('draft-old', 'info', 'edit', 'Oferta ' + offer.version + ' jest wersją roboczą od ' + daysWord(gap(offer.date)), 'klient jeszcze jej nie dostał');
+    else if (gap(d.close) > -30 && stageIdx(d.stage) < 2) add('close-early', 'warn', 'flag', 'Zamknięcie za ' + daysWord(-gap(d.close)) + ', a szansa jest na etapie ' + stage(d.stage).label, 'przed zamknięciem klient musi jeszcze dostać ofertę');
+    if (offer && offer.state === 'robocza' && gap(offer.date) >= DRAFT_OLD) add('draft-old', 'info', 'edit', 'Oferta ' + offer.version + ' jest wersją roboczą od ' + daysWord(gap(offer.date)), 'klient jeszcze jej nie dostał');
     if (stageIdx(d.stage) >= 2 && !(d.people || []).some(function (p) { return p[1] === 'decydent'; })) add('no-decider', 'info', 'contact', 'Nie wiadomo, kto decyduje u klienta', 'na etapie ' + stage(d.stage).label + ' szansa nie ma osoby z rolą decydenta');
     if (age(d) > STUCK && !o.moved) add('stuck', 'info', 'hourglass', daysWord(age(d)) + ' w etapie ' + stage(d.stage).label, 'ponad ' + STUCK + ' dni bez zmiany etapu');
     var rank = { bad: 0, warn: 1, info: 2 };

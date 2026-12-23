@@ -40,21 +40,6 @@
 .p31-title { flex: 1; min-width: 0; }
 .p31-title .pj-page-kicker { margin-bottom: 2px; }
 .p31-title h3 { font-size: 18px; font-weight: 800; line-height: 1.25; letter-spacing: -.01em; }
-.p31-proc { width: 100%; }
-/* the dot and the line to the next step sit on one row, the name of the step under them, so five names fit a narrow pane */
-.p31-psteps { display: flex; align-items: flex-start; min-width: 0; }
-.p31-pstep { flex: 1 1 0; min-width: 0; display: grid; grid-template-columns: 22px minmax(0, 1fr); align-items: center; gap: 5px 8px; font-size: 12px; font-weight: 600; color: var(--text-3); }
-.p31-pstep::after { content: ''; grid-row: 1; grid-column: 2; height: 2px; margin-right: 8px; border-radius: 1px; background: var(--border-hover); }
-.p31-pstep:last-child { flex: 0 0 auto; grid-template-columns: auto; } .p31-pstep:last-child .p31-plabel { padding-right: 0; } .p31-pstep:last-child::after { content: none; }
-.p31-pdot { flex-shrink: 0; width: 22px; height: 22px; display: grid; place-items: center; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--border-hover); font-size: 11px; font-weight: 800; }
-.p31-pdot .icon { width: 12px; height: 12px; stroke-width: 3; }
-.p31-plabel { grid-row: 2; grid-column: 1 / -1; justify-self: start; max-width: 100%; padding-right: 8px; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.p31-pstep.is-done { color: var(--text-2); } .p31-pstep.is-done::after { background: color-mix(in srgb, var(--success) 55%, transparent); }
-.p31-pstep.is-done .p31-pdot { box-shadow: none; background: color-mix(in srgb, var(--success) 20%, var(--bg-3)); color: var(--success); }
-.p31-pstep.is-current { color: var(--text); font-weight: 800; }
-.p31-pstep.is-current .p31-pdot { box-shadow: 0 0 0 2px var(--accent-1); }
-.p31-pstep.is-current .p31-plabel { margin-left: -4px; padding: 2px 9px; border-radius: 10px; background: var(--pj-tint-strong); }
-@container pjwork (max-width: 760px) { .p31-pstep:not(.is-current) .p31-plabel { display: none; } }
 .p31-mine { border-color: color-mix(in srgb, var(--accent-1) 50%, transparent); background: var(--pj-tint); }
 .p31-mine .pj-box-title .icon { color: var(--accent-2); }
 .p31-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); }
@@ -109,18 +94,12 @@
 .p31-pdf-meta { font-size: 11px; }
 
 /* Context: approval history */
-.p31-hist { cursor: default; min-height: 38px; }
-.p31-hist:hover { background: transparent; }
-.p31-hist .cell-title { font-size: 12px; font-weight: 500; white-space: normal; }
 
 /* Send window */
-.p31-send { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 16px; align-items: start; }
-@container pjframe (max-width: 1099px) { .p31-send { grid-template-columns: minmax(0, 1fr); } }
 .p31-send .pj-form > label.p31-top { align-self: start; padding-top: 6px; }
 .p31-msg { min-height: 170px; line-height: 1.55; }
 .p31-attach { display: inline-flex; align-items: center; gap: 6px; }
 .p31-attach .icon { width: 14px; height: 14px; color: var(--danger); }
-.p31-actnote .pj-box-title .icon { color: var(--accent-2); }
 
 @media (prefers-reduced-motion: reduce) {
   .p31-deal, .p31-ver, .p31-act { transition: none; }
@@ -176,3 +155,13 @@ tr:hover > .p31-rowact .pj-icon-btn, .p31-rowact .pj-icon-btn:focus-visible { op
 .p31-tip.is-bad { --t: var(--danger); } .p31-tip.is-warn { --t: var(--warning); }
 .p31-tip .icon { flex-shrink: 0; width: 13px; height: 13px; margin-top: 2px; color: var(--t); }
 .p31-tip:hover { background: color-mix(in srgb, var(--t) 12%, var(--bg-card)); }
+
+.p31-mock { align-self: flex-start; font-size: 11.5px; color: var(--text-3); text-decoration: underline dotted; }
+.p31-said { display: flex; gap: 9px; align-items: flex-start; font-size: 12.5px; }
+.p31-said small { color: var(--text-3); }
+.p31-said q { display: block; margin-top: 2px; line-height: 1.45; }
+.p31-talks { display: grid; gap: 8px; }
+.p31-talk { display: flex; gap: 11px; align-items: flex-start; padding: 11px 13px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg-3); color: var(--text); text-align: left; font: inherit; cursor: pointer; }
+.p31-talk:hover, .p31-talk:focus-visible { border-color: var(--accent-1); }
+.p31-talk .icon { width: 16px; height: 16px; margin-top: 2px; color: var(--accent-2); flex-shrink: 0; }
+.p31-talk b { display: block; font-size: 13px; } .p31-talk small { display: block; margin-top: 2px; font-size: 12px; color: var(--text-2); }

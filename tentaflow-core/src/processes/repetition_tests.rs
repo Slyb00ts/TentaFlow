@@ -19,6 +19,7 @@ pub(super) fn sequential_human_model(owner: &str, count: u8) -> tentaflow_protoc
         kind: ProcessNodeKind::UserTask {
             assignee_user_id: Some(owner.into()),
             output_mapping: Default::default(),
+            work: None,
         },
         repeat: Some(ProcessRepeatSpec::MultiInstance {
             mode: ProcessMultiInstanceMode::Sequential,
@@ -108,7 +109,7 @@ fn sequential_human_ordinals_commit_once_and_forged_item_rolls_back_all_transiti
         }
         if ordinal < 2 {
             let before = super::call_tests::transition_rows(&fixture);
-            assert_eq!(before.len(), 18);
+            assert_eq!(before.len(), 21);
             let mut forged = plan.clone();
             let next = forged.repetition_occurrences.iter_mut()
                 .find(|row| row.ordinal == ordinal + 1).unwrap();
@@ -154,6 +155,7 @@ fn active_occurrence_limit_latches_once_and_closes_every_parallel_wait() {
             kind:ProcessNodeKind::UserTask {
                 assignee_user_id:Some(fixture.owner.user_id.clone()),
                 output_mapping:Default::default(),
+                work: None,
             },
             repeat:Some(ProcessRepeatSpec::MultiInstance {
                 mode:ProcessMultiInstanceMode::Parallel,
@@ -187,6 +189,6 @@ fn active_occurrence_limit_latches_once_and_closes_every_parallel_wait() {
     assert_eq!(blocked.len(), 1);
     assert_eq!(blocked[0].data["phase"], "capacity");
     assert_eq!(blocked[0].data["reason"], "active_occurrences");
-    assert_eq!(super::call_tests::transition_rows(&fixture).len(), 18);
+    assert_eq!(super::call_tests::transition_rows(&fixture).len(), 21);
 }
 

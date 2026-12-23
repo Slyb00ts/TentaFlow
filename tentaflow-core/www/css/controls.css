@@ -255,11 +255,22 @@ tf-window [slot="footer"] {
     0 0 28px rgba(34, 197, 94, 0.25);
 }
 
+/* a link that acts: reads as text among text */
+.tf-btn.tf-btn-link {
+  min-height: 0;
+  padding: 0;
+  border-color: transparent;
+  background: transparent;
+  color: var(--tf-accent-2);
+}
+.tf-btn.tf-btn-link:hover { color: var(--tf-text); }
+
 .tf-btn.tf-btn-sm {
   padding: 5px 12px;
   font-size: 11px;
   min-height: 28px;
 }
+.tf-btn.tf-btn-link.tf-btn-sm { min-height: 0; padding: 0; font-size: inherit; }
 .tf-btn.tf-btn-icon {
   width: 36px;
   padding: 0;
@@ -459,13 +470,16 @@ tf-window [slot="footer"] {
 }
 .tf-input-prefix { margin-right: 6px; }
 .tf-input-suffix { margin-left: 6px; }
+/* The browser's own arrows are out: a stepper has its buttons, and beside a
+   unit they push the number away from it. */
+.tf-input[type="number"] { -moz-appearance: textfield; }
+.tf-input[type="number"]::-webkit-outer-spin-button,
+.tf-input[type="number"]::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
 
 /* Stepper: [−][value][+] - the buttons sit at the field's edges and the value
    is centred between them. */
 .tf-input-wrap.tf-input-wrap-stepper { padding: 0; }
-.tf-input-wrap-stepper .tf-input { text-align: center; -moz-appearance: textfield; }
-.tf-input-wrap-stepper .tf-input::-webkit-outer-spin-button,
-.tf-input-wrap-stepper .tf-input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+.tf-input-wrap-stepper .tf-input { text-align: center; }
 .tf-input-step {
   flex: 0 0 38px;
   align-self: stretch;
@@ -1423,6 +1437,9 @@ tf-tabs:has(> .tf-tabs-fade-right.visible) .tf-tabs-underline { --tf-tabs-cut-ri
     letter-spacing: 0.06em;
     text-transform: uppercase;
   }
+  /* A caption without a value under it says nothing. */
+  .tf-table td[data-label]:empty { display: none; }
+  .tf-table td.num[data-label]::before { font-family: 'Manrope', system-ui, sans-serif; }
   /* The row menu is chrome, not a field: parked in the card's top-right corner
      it costs no vertical space, where a stacked block added ~44px per record. */
   .tf-table tbody tr { position: relative; }
@@ -1562,6 +1579,55 @@ tf-tabs:has(> .tf-tabs-fade-right.visible) .tf-tabs-underline { --tf-tabs-cut-ri
   .tf-table--variant-flush td.fill { max-width: 160px; }
   .tf-table--narrow th.fill,
   .tf-table--narrow td.fill { max-width: 0; }
+}
+
+/* variant="list": the things of a screen, one a row - an icon with the name and a line about it, then a few facts and the
+   buttons of the row. On a phone every row is a card of its own: the name, the facts in pairs, the buttons under a line. */
+.tf-table-wrap--list { border-radius: 11px; overflow: hidden; }
+.tf-table--variant-list { table-layout: fixed; font-size: 12.5px; }
+.tf-table--variant-list th,
+.tf-table--variant-list td { padding: 9px 8px; }
+.tf-table--variant-list :is(th, td):first-child { padding-left: 16px; }
+.tf-table--variant-list :is(th, td):last-child { padding-right: 12px; }
+.tf-table--variant-list thead th { font-size: 11px; line-height: 16px; letter-spacing: 0; text-transform: none; color: var(--tf-text-3); }
+.tf-table--variant-list td { height: 58px; box-sizing: border-box; white-space: normal; color: var(--tf-text-2); overflow-wrap: anywhere; }
+.tf-table--variant-list tbody tr { cursor: pointer; }
+.tf-table--variant-list thead th.tf-table__actions-col { width: 108px; }
+.tf-table__lead { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.tf-table__lead > .icon { flex-shrink: 0; width: 16px; height: 16px; color: var(--tf-accent-2); }
+.tf-table__lead > div { flex: 1; min-width: 0; }
+.tf-table__lead-title { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: 13px; color: var(--tf-text); }
+.tf-table__lead .tf-table__cell-sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; }
+.tf-table__chips { display: flex; flex-wrap: wrap; gap: 4px 6px; }
+.tf-table__line { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; min-height: 28px; }
+.tf-table__person { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+.tf-table--variant-list .tf-table__muted { color: var(--tf-text-3); }
+.tf-table--variant-list .tf-table__row-actions { gap: 4px; }
+.tf-table--variant-list .tf-table__row-actions .tf-btn { min-height: 28px; padding: 0 11px; border-radius: 6px; font-size: 12px; font-weight: 600; box-shadow: none; }
+.tf-table--variant-list .tf-table__row-actions .tf-btn.tf-btn-icon { width: 28px; padding: 0; color: var(--tf-text-3); }
+.tf-table--variant-list .tf-table__row-actions .tf-btn.tf-btn-icon:hover { color: var(--tf-text); }
+.tf-table--variant-list .tf-table__row-actions .tf-btn svg { width: 15px; height: 15px; }
+
+@media (max-width: 720px) {
+  .tf-table-wrap--list { border: 0; border-radius: 0; background: none; }
+  .tf-table--variant-list tbody { display: grid; gap: 10px; }
+  .tf-table--variant-list tbody tr { padding: 12px 12px 8px; border: 1px solid var(--tf-border); border-radius: 12px; background: var(--tf-bg-card); font-size: 13px; }
+  .tf-table--variant-list tbody tr td,
+  .tf-table--variant-list tbody tr td:is(:first-child, :last-child) { flex-direction: row; align-items: center; gap: 12px; height: auto; min-height: 0; padding: 4px 0; }
+  .tf-table--variant-list tbody tr td:first-child { padding: 0 0 6px; }
+  .tf-table--variant-list td[data-label]::before { flex: 0 0 96px; font-size: 13px; font-weight: 400; letter-spacing: 0; text-transform: none; }
+  .tf-table--variant-list td:first-child::before { content: none; }
+  .tf-table--variant-list td:first-child > * { flex: 1; }
+  .tf-table--variant-list .tf-table__lead { align-items: flex-start; }
+  .tf-table--variant-list .tf-table__lead > .icon { margin-top: 3px; }
+  .tf-table--variant-list .tf-table__lead-title { font-size: 15px; }
+  .tf-table--variant-list .tf-table__lead .tf-table__cell-sub { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; font-size: 12.5px; line-height: 1.4; }
+  .tf-table--variant-list tbody tr td.tf-table__actions-cell { position: static; width: 100%; margin-top: 4px; padding: 4px 0 0; border-top: 1px solid var(--tf-border); }
+  .tf-table--variant-list tbody tr:has(> td.tf-table__actions-cell) > td:first-child { padding-right: 0; }
+  .tf-table--variant-list .tf-table__row-actions { gap: 2px; margin-left: -8px; }
+  .tf-table--variant-list .tf-table__row-actions .tf-btn { min-height: 38px; }
+  .tf-table--variant-list .tf-table__row-actions .tf-btn.tf-btn-icon { width: 38px; }
+  .tf-table--variant-list .tf-table__row-actions .tf-btn svg { width: 18px; height: 18px; }
 }
 
 /* =============================================================================
@@ -1714,6 +1780,8 @@ td:has(> .tf-table__row-select) {
   gap: var(--tf-space-xs);
 }
 .tf-table__row-select { flex: 0 0 auto; }
+/* Text of a cell template reads like the plain cells beside it. */
+.tf-table td > .tf-text--style-body { font-size: inherit; line-height: inherit; }
 /* Two-line cell: primary label plus a muted identifier/description below. */
 .tf-table__cell-title { color: var(--tf-text); }
 /* A cell sits in a shadow root, where a link would fall back to the browser's blue. */
@@ -1917,6 +1985,11 @@ tf-chip[data-sdk-chip] .tf-chip {
 .tf-chip.tf-chip--outline.accent { color: var(--tf-accent-3); border-color: rgba(167, 139, 250, 0.35); background: rgba(167, 139, 250, 0.08); }
 .tf-chip.tf-chip--outline.info { color: var(--tf-info); border-color: rgba(96, 165, 250, 0.35); background: rgba(96, 165, 250, 0.08); }
 .tf-chip.tf-chip--outline.neutral { color: var(--tf-text-2); border-color: var(--tf-border-hover); background: var(--tf-bg-3); }
+.tf-chip.tf-chip--soft { flex-shrink: 0; padding: 1px 7px; gap: 5px; border: 0; border-radius: 5px; font-size: 10.5px; font-weight: 600; line-height: 16px; letter-spacing: 0; text-transform: none; }
+.tf-chip.tf-chip--soft.neutral { border: 0; color: var(--tf-text-2); background: var(--tf-bg-3); }
+.tf-chip.tf-chip--soft:has(.tf-chip-dot) { border-radius: 10px; font-size: 11px; line-height: 18px; }
+.tf-chip.tf-chip--soft .tf-chip-dot { width: 6px; height: 6px; animation: none; }
+.tf-chip.tf-chip--soft .tf-chip-dot::after { content: none; }
 /* A chip of a filter bar that is switched on, against its neutral neighbours. */
 .tf-chip.tf-chip--outline.active {
   color: var(--tf-text);
@@ -2275,6 +2348,10 @@ tf-menu[open] .tf-menu-item {
   outline-offset: -2px;
 }
 .tf-menu-item-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+/* A caption over a group of items, and what an item may carry besides an icon. */
+.tf-menu-label { padding: 6px 10px 3px; font-size: 10px; font-weight: 800; letter-spacing: 0.1em; text-transform: uppercase; color: var(--tf-text-3); }
+.tf-menu-item-swatch { flex: 0 0 auto; width: 9px; height: 9px; margin: 0 2.5px; border-radius: 3px; }
+.tf-menu-item-arrow { margin-left: auto; flex: 0 0 auto; color: var(--tf-text-3); }
 /* Keyboard hint of an item (`shortcut`), at the trailing edge as a key cap. */
 .tf-menu-item-check {
   margin-left: auto;
@@ -4091,6 +4168,8 @@ tf-disclosure { display: block; }
   outline-offset: 2px;
 }
 
+.tf-disclosure__note { margin-left: 8px; font-size: 11px; color: var(--tf-text-3); }
+
 .tf-disclosure__body {
   margin-top: 6px;
   font-size: 12px;
@@ -4399,6 +4478,20 @@ tf-slider {
   animation: tf-toast-in 0.3s var(--tf-spring-smooth);
   min-width: 260px;
 }
+/* At the bottom of a phone it would lie on the buttons of a form. */
+@media (max-width: 767px) {
+  .tf-toast-container { inset: calc(8px + env(safe-area-inset-top)) 12px auto; max-width: none; flex-direction: column; }
+  .tf-toast-container > :not(:last-child) { display: none; }
+  /* One low line beside its button: a notice stays for long and must not cover the tools of the screen. */
+  .tf-toast:has(> tf-button) { display: flex; align-items: center; gap: 8px; padding: 4px 36px 4px 14px; }
+  .tf-toast:has(> tf-button) > :is(.tf-toast-title, .tf-toast-message) { flex: 1; min-width: 0; margin: 0; }
+  .tf-toast:has(> tf-button) > .tf-toast-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tf-toast:has(> tf-button) > .tf-toast-title:not([style*="none"]) + .tf-toast-message { display: none; }
+  .tf-toast:has(> tf-button) > .tf-toast-close { top: 50%; translate: 0 -50%; }
+}
+/* The words of the action start where the title and the message start. */
+.tf-toast > tf-button { display: block; margin: 4px 0 -4px -13px; }
+@media (max-width: 767px) { .tf-toast > tf-button { flex-shrink: 0; margin: 0; } }
 .tf-toast.success { border-left: 3px solid var(--tf-success); }
 .tf-toast.danger  { border-left: 3px solid var(--tf-danger); }
 .tf-toast.warning { border-left: 3px solid var(--tf-warning); }
@@ -5883,6 +5976,10 @@ tf-file-input[variant="icon"] { display: inline-block; width: auto; }
 }
 .tf-file-input-icon .tf-file-input-label,
 .tf-file-input-icon .tf-file-input-display { display: none; }
+
+.tf-file-input-dropzone:not(.tf-file-input-icon) > svg { width: 20px; height: 20px; color: var(--tf-accent-2); }
+.tf-file-input-hint { font-size: 11.5px; color: var(--tf-text-3); text-align: center; }
+.tf-file-input-hint[hidden], .tf-file-input-icon .tf-file-input-hint { display: none; }
 
 .tf-file-input-display {
   font-size: 12px;
@@ -13295,198 +13392,6 @@ tf-run-timeline {
 }
 
 /* =============================================================================
-   tf-org-tree - organization chart (SVG). Rules inside the <svg> are by class:
-   the chart re-renders its slice as markup strings, so nothing is styled inline.
-   ============================================================================= */
-
-tf-org-tree {
-  display: block;
-  position: relative;
-  min-height: 420px;
-  height: 100%;
-  overflow: hidden;
-  border: 1px solid var(--tf-border);
-  border-radius: var(--tf-radius-lg);
-  background:
-    radial-gradient(ellipse 70% 60% at 30% 20%, rgba(99, 102, 241, 0.07), transparent 70%),
-    var(--tf-bg-2);
-}
-.tf-orgtree { position: absolute; inset: 0; }
-.tf-orgtree__svg {
-  display: block;
-  width: 100%;
-  height: 100%;
-  cursor: grab;
-  touch-action: none;
-  user-select: none;
-  outline: none;
-}
-.tf-orgtree__svg:focus-visible { box-shadow: inset 0 0 0 2px var(--tf-accent-2); }
-tf-org-tree.tf-orgtree--dragging .tf-orgtree__svg { cursor: grabbing; }
-
-.tf-orgtree__tools {
-  position: absolute;
-  top: 14px;
-  left: 14px;
-  z-index: 2;
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  padding: 4px;
-  border: 1px solid var(--tf-border);
-  border-radius: var(--tf-radius);
-  background: var(--tf-bg-card);
-  box-shadow: var(--tf-shadow-sm);
-}
-.tf-orgtree__minimap {
-  position: absolute;
-  right: 14px;
-  bottom: 14px;
-  z-index: 2;
-  width: 190px;
-  height: 120px;
-  border: 1px solid var(--tf-border-hover);
-  border-radius: var(--tf-radius);
-  background: var(--tf-bg-card);
-  box-shadow: var(--tf-shadow-sm);
-  overflow: hidden;
-  cursor: crosshair;
-}
-.tf-orgtree__minimap svg { display: block; width: 100%; height: 100%; }
-.ot-mini-view { fill: rgba(99, 102, 241, 0.08); stroke: var(--tf-accent-3); }
-.tf-orgtree__hint {
-  position: absolute;
-  left: 50%;
-  bottom: 14px;
-  z-index: 2;
-  transform: translateX(-50%);
-  padding: 4px 12px;
-  border: 1px solid var(--tf-border);
-  border-radius: 999px;
-  background: var(--tf-bg-card);
-  font-size: 11.5px;
-  color: var(--tf-text-3);
-  white-space: nowrap;
-  pointer-events: none;
-}
-
-/* cards */
-.ot-card, .ot-tile, .ot-frame, .ot-lod { cursor: pointer; }
-.ot-card-bg, .ot-tile-bg { fill: var(--tf-bg-card); stroke: var(--tf-border-hover); stroke-width: 1; transition: stroke 0.12s ease; }
-/* A vacancy is drawn without fill, but its whole area is still the card: click and drop land on it. */
-.ot-card-bg, .ot-tile-bg, .ot-frame-bg { pointer-events: all; }
-.ot-card:hover .ot-card-bg, .ot-tile:hover .ot-tile-bg { stroke: var(--tf-accent-2); }
-.ot-name { fill: var(--tf-text); font-weight: 700; letter-spacing: -0.005em; }
-.ot-role { fill: var(--tf-text-3); }
-.ot-vacant .ot-card-bg, .ot-vacant .ot-tile-bg { fill: none; stroke-dasharray: 5 4; }
-.ot-vacant .ot-name { fill: var(--tf-text-3); font-style: italic; }
-.ot-staff .ot-card-bg { stroke: rgba(167, 139, 250, 0.6); }
-.ot-path .ot-card-bg, .ot-path .ot-tile-bg, .ot-path .ot-frame-bg { stroke: rgba(99, 102, 241, 0.7); }
-.ot-match .ot-card-bg, .ot-match .ot-tile-bg { stroke: var(--tf-warning); stroke-width: 1.5; }
-.ot-selected .ot-card-bg, .ot-selected .ot-tile-bg, .ot-selected .ot-frame-bg { stroke: var(--tf-accent-2); stroke-width: 2; }
-.ot-active .ot-card-bg { stroke: var(--tf-text); stroke-dasharray: none; stroke-width: 2; }
-.ot-me .ot-card-bg { stroke: rgba(45, 212, 191, 0.7); }
-/* Import preview: what the file does to a position (added / changed / to be corrected). */
-.ot-mark-added .ot-card-bg { stroke: rgba(34, 197, 94, 0.75); stroke-width: 1.5; }
-.ot-mark-changed .ot-card-bg { stroke: rgba(96, 165, 250, 0.75); stroke-width: 1.5; }
-.ot-mark-error .ot-card-bg { stroke: rgba(239, 68, 68, 0.85); stroke-width: 1.5; }
-.ot-mark-added .ot-frame-bg { stroke: rgba(34, 197, 94, 0.8); stroke-width: 2; }
-.ot-mark-changed .ot-frame-bg { stroke: rgba(96, 165, 250, 0.8); stroke-width: 2; }
-.ot-mark-error .ot-frame-bg { stroke: rgba(239, 68, 68, 0.9); stroke-width: 2; }
-.ot-lod.ot-mark-added rect { stroke: rgba(34, 197, 94, 0.9); stroke-width: 3; }
-.ot-lod.ot-mark-changed rect { stroke: rgba(96, 165, 250, 0.9); stroke-width: 3; }
-.ot-lod.ot-mark-error rect { stroke: rgba(239, 68, 68, 0.95); stroke-width: 3; }
-.ot-av { fill: rgba(99, 102, 241, 0.22); }
-.ot-av-1 { fill: rgba(45, 212, 191, 0.22); }
-.ot-av-2 { fill: rgba(245, 158, 11, 0.22); }
-.ot-av-3 { fill: rgba(244, 114, 182, 0.22); }
-.ot-av-4 { fill: rgba(56, 189, 248, 0.22); }
-.ot-av-5 { fill: rgba(167, 139, 250, 0.26); }
-.ot-av-6 { fill: rgba(52, 211, 153, 0.22); }
-.ot-av-7 { fill: rgba(251, 113, 133, 0.22); }
-.ot-av-text { fill: var(--tf-accent-2); font-weight: 800; pointer-events: none; }
-.ot-av-vac { fill: none; stroke: var(--tf-border-hover); stroke-width: 1.5; stroke-dasharray: 3 3; }
-.ot-glyph { fill: none; stroke: var(--tf-text-3); stroke-width: 2; }
-.ot-name, .ot-role, .ot-av-text, .ot-tag text, .ot-more text, .ot-frame-title, .ot-frame-stats { pointer-events: none; }
-
-/* edit mode: the "⋯" handle, the card being dragged and the outline of a drop target */
-.ot-menu { cursor: pointer; }
-.ot-menu-bg { fill: transparent; stroke: transparent; }
-.ot-menu:hover .ot-menu-bg, .ot-menu:focus-visible .ot-menu-bg { fill: var(--tf-bg-3); stroke: var(--tf-border-hover); }
-.ot-menu-dot { fill: var(--tf-text-2); pointer-events: none; }
-.ot-dragging { opacity: 0.4; }
-.ot-drop-ok .ot-card-bg, .ot-drop-ok .ot-frame-bg { stroke: var(--tf-success); stroke-width: 2.5; stroke-dasharray: none; }
-.ot-drop-bad .ot-card-bg, .ot-drop-bad .ot-frame-bg { stroke: var(--tf-danger); stroke-width: 2.5; stroke-dasharray: 6 4; }
-tf-org-tree.tf-orgtree--card-drag .tf-orgtree__svg { cursor: grabbing; }
-.tf-orgtree__ghost {
-  position: absolute;
-  top: 0;
-  left: 0;
-  z-index: 4;
-  max-width: 260px;
-  padding: 6px 10px;
-  border: 1px solid var(--tf-accent-2);
-  border-radius: var(--tf-radius);
-  background: var(--tf-bg-card);
-  box-shadow: var(--tf-shadow-sm);
-  font-size: 12px;
-  font-weight: 700;
-  color: var(--tf-text);
-  pointer-events: none;
-  overflow-wrap: anywhere;
-}
-.tf-orgtree__ghost[data-state="ok"] { border-color: var(--tf-success); }
-.tf-orgtree__ghost[data-state="bad"] { border-color: var(--tf-danger); }
-
-/* pills: badges, counts, "+N" */
-.ot-tag rect, .ot-more rect { fill: var(--tf-bg-3); stroke: var(--tf-border-hover); }
-.ot-tag text, .ot-more text { fill: var(--tf-text-2); font-weight: 800; letter-spacing: 0.02em; }
-.ot-tag-acting rect { fill: rgba(245, 158, 11, 0.14); stroke: rgba(245, 158, 11, 0.45); }
-.ot-tag-acting text { fill: var(--tf-warning); }
-.ot-tag-deputy rect { fill: rgba(99, 102, 241, 0.18); stroke: rgba(99, 102, 241, 0.5); }
-.ot-tag-deputy text { fill: var(--tf-accent-2); }
-.ot-tag-staff rect { fill: rgba(167, 139, 250, 0.16); stroke: rgba(167, 139, 250, 0.45); }
-.ot-tag-staff text { fill: var(--tf-accent-3); }
-.ot-tag-me rect { fill: rgba(45, 212, 191, 0.14); stroke: rgba(45, 212, 191, 0.5); }
-.ot-tag-me text { fill: #2dd4bf; }
-.ot-tag-absent rect { fill: rgba(239, 68, 68, 0.14); stroke: rgba(239, 68, 68, 0.45); }
-.ot-tag-absent text { fill: var(--tf-danger); }
-.ot-tag-covering rect { fill: rgba(56, 189, 248, 0.14); stroke: rgba(56, 189, 248, 0.45); }
-.ot-tag-covering text { fill: #38bdf8; }
-.ot-count[data-toggle], .ot-more { cursor: pointer; }
-.ot-count[data-toggle]:hover rect, .ot-more:hover rect { stroke: var(--tf-accent-2); }
-
-/* connectors */
-.ot-lines path { fill: none; stroke: var(--tf-border-hover); stroke-width: 1.5; }
-.ot-lines path.hl { stroke: var(--tf-accent-1); stroke-width: 2.5; }
-.ot-lines path.staff { stroke: rgba(167, 139, 250, 0.6); }
-.ot-functional path { fill: none; stroke: var(--tf-warning); stroke-width: 1.5; stroke-dasharray: 2 5; stroke-linecap: round; opacity: 0.85; }
-
-/* unit frames */
-.ot-frame-bg { fill: rgba(19, 23, 54, 0.55); stroke: var(--tf-border-hover); stroke-width: 1; }
-.ot-frame-title { fill: var(--tf-text); font-weight: 800; }
-.ot-frame-stats, .ot-frame-more { fill: var(--tf-text-3); font-weight: 600; }
-.ot-tile.ot-head .ot-tile-bg { fill: var(--tf-bg-3); }
-
-/* level of detail */
-.ot-lod-name { fill: var(--tf-text); font-weight: 800; pointer-events: none; }
-.ot-lod-count { fill: var(--tf-text-2); font-weight: 600; pointer-events: none; }
-.ot-lod.ot-selected rect { stroke: var(--tf-text); stroke-width: 3; }
-.ot-lod.ot-path rect { stroke: var(--tf-accent-1); stroke-width: 3; }
-.ot-lod.ot-active rect { stroke: var(--tf-text); stroke-width: 3; }
-
-/* motion (respects prefers-reduced-motion below) */
-.ot-pulse { animation: ot-pulse 0.6s var(--tf-spring-snappy); }
-@keyframes ot-pulse { 0% { opacity: 0.4; } 60% { opacity: 1; } }
-tf-org-tree.tf-orgtree--settle .ot-cards { animation: ot-settle 0.22s ease-out; }
-@keyframes ot-settle { from { opacity: 0.45; } to { opacity: 1; } }
-@media (prefers-reduced-motion: reduce) {
-  .ot-pulse,
-  tf-org-tree.tf-orgtree--settle .ot-cards { animation: none; }
-  .ot-card-bg, .ot-tile-bg { transition: none; }
-}
-
-/* =============================================================================
    tf-person-picker - searchable listbox of people, groups, projects and agents
    ============================================================================= */
 
@@ -13615,6 +13520,7 @@ tf-share-dialog > div { display: contents; }
 .tf-act__field--wide { grid-column: 1 / -1; }
 .tf-act__label { font-size: 12px; font-weight: 600; color: var(--tf-text-2); }
 .tf-act__field-error { font-size: 12px; color: var(--tf-danger); }
+.tf-act__spacer { flex: 1; }
 .tf-act__checks { display: flex; flex-direction: column; gap: 8px; }
 .tf-act[aria-busy="true"] { opacity: 0.7; }
 

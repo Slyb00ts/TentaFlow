@@ -82,6 +82,14 @@ tf-screen.addon-workspace > .tf-screen-body {
 .addon-app-shell--workspace > :first-child {
   flex: 1 1 auto;
 }
+/* Tabs as the root of a workspace: the strip stays, the tab's content scrolls. */
+.addon-app-shell--workspace > .tf-tabs-container {
+  display: flex;
+  flex-direction: column;
+}
+.addon-app-shell--workspace > .tf-tabs-container > .tf-tabs-content {
+  overflow: auto;
+}
 
 .addon-app-title {
   font-size: 22px;

@@ -187,6 +187,7 @@ const CATALOG_TAGS = new Map([
   [0x070A, 'RuntimeStatusGrid'],
   [0x070B, 'KnowledgeView'],
   [0x070C, 'ShareDialog'],
+  [0x070D, 'ProcessRecords'],
 ]);
 
 // Catalog tags with NO JS renderer yet. This list must ONLY shrink (remove a

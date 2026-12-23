@@ -19,11 +19,13 @@
   PJ.setProject(sc.param('projekt') || 'wd');
   PJ.setMe(sc.param('jako') || 'ak');
 
-  var P = PJ.project(), R = D.pm.req[P.id], bar = doc.querySelector('[data-p39="toolbar"]'), body = doc.querySelector('[data-p39="body"]');
+  // a project from Sprzedaż starts with the documents of its handover; once approved it reads the plan it stored
+  var P = PJ.project(), KEPT = P.id === 'wd' ? null : D.plan(P.id), HAND = P.id === 'wd' ? null : PJ.handPlan(P.id), R = KEPT ? KEPT.req : HAND ? HAND.R : D.pm.req[P.id], KEY = P.key || 'PR', PLAN_URL = 'p07-roadmapa.html?projekt=' + P.id + '&jako=' + D.me, bar = doc.querySelector('[data-p39="toolbar"]'), body = doc.querySelector('[data-p39="body"]');
   var lv = PJ.level('wymagania'), canA = lv === 'A', canW = canA || lv === 'W';
-  var phase = { start: 'start', analiza: 'analiza', zatwierdzony: 'zatwierdzony', zmiana: 'zatwierdzony' }[sc.scene] || 'propozycja';
+  var phase = { start: 'start', analiza: 'analiza', zatwierdzony: 'zatwierdzony', zmiana: 'zatwierdzony' }[sc.scene] || (HAND ? 'start' : 'propozycja');
+  if (HAND && phase === 'zatwierdzony' && !KEPT) phase = 'start'; if (KEPT) phase = 'zatwierdzony';
   var step = phase === 'start' || phase === 'analiza' ? 'dokumenty' : sc.scene === 'zmiana' ? 'zmiana' : sc.scene === 'harmonogram' ? 'harmonogram' : 'wymagania';
-  var picked = {}, run = null, filter = phase === 'zatwierdzony' ? 'wszystkie' : 'decyzja', changeOff = {}, changed = sc.scene === 'zmiana', baseline = 'Plan v1', flash = null, firstPaint = true, lastStep = null;
+  var picked = {}, run = null, filter = phase === 'zatwierdzony' ? 'wszystkie' : 'decyzja', changeOff = {}, changed = sc.scene === 'zmiana' && !!R && !!R.change, baseline = 'Plan v1', flash = null, firstPaint = true, lastStep = null;
   var TYPE_ICON = { pdf: 'file-text', docx: 'file-text', xlsx: 'table' };
   var FUNCTIONS = ['PM', 'Developer', 'Tester', 'Designer', 'DevOps', 'Security / PSO'];
   var MONTHS = ['sty', 'lut', 'mar', 'kwi', 'maj', 'cze', 'lip', 'sie', 'wrz', 'paź', 'lis', 'gru'];
@@ -32,10 +34,11 @@
   var T = [], ST = [], MS = [];
   if (R) {
     R.sources.forEach(function (s) { picked[s.id] = true; });
-    if (phase === 'zatwierdzony') R.list.forEach(function (r) { if (r[7] === 'do decyzji') r[7] = 'przyjęte'; });
-    ST = D.deployment.streams.slice(); MS = D.deployment.milestones;
+    if (phase === 'zatwierdzony' && !HAND) R.list.forEach(function (r) { if (r[7] === 'do decyzji') r[7] = 'przyjęte'; });
     // the draft is a copy: nothing here touches the project until the approval
-    T = D.deploymentTasks.map(function (t, i) {
+    if (HAND) { ST = (KEPT ? KEPT.streams : HAND.ST).slice(); MS = KEPT ? KEPT.milestones : HAND.MS; T = KEPT ? KEPT.draft : HAND.T; }
+    else { ST = D.deployment.streams.slice(); MS = D.deployment.milestones; }
+    if (!HAND) T = D.deploymentTasks.map(function (t, i) {
       var p = D.person(t[5].who), h = workdays(t[3], t[4]) * 6;
       return { id: t[0], key: 'WD-' + (11 + i), stream: t[1], title: t[2], from: t[3], to: t[4], fn: p ? p.functions[0] : 'Developer', est: [Math.round(h * .8 / 4) * 4, Math.round(h * 1.2 / 4) * 4], deps: (t[5].deps || []).slice(), ms: t[5].ms || '' };
     });
@@ -94,7 +97,7 @@
       var tabs = [['wymagania', 'Wymagania', 'clipboard', R.totals.req], ['dokumenty', 'Dokumenty', 'file-text', R.sources.length]].concat(changed ? [['zmiana', 'Zmiana dokumentu', 'refresh', R.change.diff.length]] : []);
       html = '<div class="segmented" role="group" aria-label="Widok">' + tabs.map(function (v) { return '<button type="button" data-p39-step="' + v[0] + '"' + (v[0] === step ? ' class="active"' : '') + '>' + icon(v[2]) + v[1] + '<span class="p39-n">' + v[3] + '</span></button>'; }).join('') + '</div>';
       act = (canA ? '<button class="btn btn-sm btn-ghost" type="button" data-p39="reanalyse" data-tip="Po nowej wersji dokumentu pokaże różnicę w planie">' + icon('refresh') + '<span class="pj-btn-text">Ponowna analiza</span></button>' : '') +
-        '<a class="btn btn-sm" data-tip="Obsada projektu" data-same-tab href="p40-zasoby.html?projekt=' + P.id + '">' + icon('users') + '<span class="pj-btn-text">Obsada</span></a><a class="btn btn-sm btn-primary" data-tip="Otwórz Harmonogram" data-same-tab href="p07-roadmapa.html?scene=wdrozenie">' + icon('roadmap') + '<span class="pj-btn-text">Otwórz Harmonogram</span></a>';
+        '<a class="btn btn-sm" data-tip="Obsada projektu" data-same-tab href="p40-zasoby.html?projekt=' + P.id + '">' + icon('users') + '<span class="pj-btn-text">Obsada</span></a><a class="btn btn-sm btn-primary" data-tip="Otwórz Harmonogram" data-same-tab href="' + PLAN_URL + '">' + icon('roadmap') + '<span class="pj-btn-text">Otwórz Harmonogram</span></a>';
     } else {
       var ready = phase === 'propozycja', steps = [
         ['dokumenty', 'Dokumenty', ready ? R.sources.length + ' ' + PJ.plural(R.sources.length, 'plik przeczytany', 'pliki przeczytane', 'plików przeczytanych') : phase === 'analiza' ? 'analiza w toku' : 'wybierz pliki', ready, true],
@@ -112,7 +115,7 @@
   }
   PJ.registerMenu('p39-more', function () {
     return [{ label: 'Eksportuj zgodność z OPZ', icon: 'download', run: exportMatrix },
-      { sep: true }, { label: 'Odrzuć całą propozycję', icon: 'x-circle', danger: true, run: function () { var was = step; phase = 'start'; step = 'dokumenty'; render(); PJ.toast('Propozycja odrzucona · zostaje w historii analiz', { undo: function () { phase = 'propozycja'; step = was; render(); } }); } }];
+      { sep: true }, { label: 'Odrzuć całą propozycję', icon: 'x-circle', danger: true, run: function () { var was = step; phase = 'start'; step = 'dokumenty'; D.putPlanDraft(P.id, null); render(); PJ.toast('Propozycja odrzucona · zostaje w historii analiz', { undo: function () { phase = 'propozycja'; step = was; render(); } }); } }];
   });
   function exportMatrix() { PJ.toast('Macierz zgodności z OPZ (wymaganie, źródło, zadania, stan) zapisana w Dokumentacji projektu jako xlsx', { icon: 'download' }); }
 
@@ -130,7 +133,7 @@
     return '<section class="pj-box is-agent p39-run"><div class="pj-box-title">' + icon('sparkles') + 'Czytamy dokumenty i układamy plan<span class="pj-spacer"></span><span class="p39-model">' + esc(R.model) + '</span></div>' +
       '<ol class="p39-stages">' + R.stages.map(function (s, i) {
         return '<li class="' + (i < at ? 'is-done' : i === at ? 'is-now' : '') + '"><span class="p39-stage-dot">' + (i < at ? icon('check') : i + 1) + '</span><span class="cell-2"><span class="cell-title">' + s[0] + (i < at ? ' <span class="p39-stage-n">' + esc(s[2]) + '</span>' : '') + '</span><span class="cell-sub">' + esc(s[1]) + '</span></span></li>';
-      }).join('') + '</ol><div class="pj-progress"><i style="--p:' + (at / 5) + '"></i></div><div class="pj-muted p39-run-note">Możesz zamknąć tę kartę: analiza dokończy się w tle, a wynik trafi do Twojej Skrzynki.</div></section>';
+      }).join('') + '</ol><div class="pj-progress"><i style="--p:' + (at / 5) + '"></i></div><div class="pj-muted p39-run-note">Możesz zamknąć tę kartę. Po powrocie zobaczysz postęp albo gotowy wynik.</div></section>';
   }
   function docsHtml() {
     var n = Object.keys(picked).filter(function (k) { return picked[k]; }).length, start = phase === 'start';
@@ -144,11 +147,21 @@
   }
   function startAnalysis() {
     if (!Object.keys(picked).some(function (k) { return picked[k]; })) { PJ.toast('Zaznacz chociaż jeden dokument', { tone: 'warn', icon: 'file-text' }); return; }
-    phase = 'analiza'; step = 'dokumenty'; run = { i: 0 };
+    phase = 'analiza'; step = 'dokumenty'; run = { i: 0 }; D.putPlanDraft(P.id, { started: Date.now(), picked: picked });
+    // from now on the address leads to this analysis, not to a scene of the example
+    try { history.replaceState(null, '', location.pathname.split('/').pop() + '?projekt=' + P.id + '&jako=' + D.me + '&analiza=1'); } catch (e) { /* a file opened from disk may refuse it: the address stays */ }
     render();
     if (reduce) { finish(); return; }
-    run.t = setInterval(function () { run.i++; if (run.i >= 5) finish(); else render(); }, 1100);
+    tick();
   }
+  function tick() { run.t = setInterval(function () { run.i++; if (run.i >= 5) finish(); else render(); }, 1100); }
+  // the analysis and the draft after closing the card: the stage follows from the time that passed, a finished one opens as it was left
+  function resume(x) {
+    picked = x.picked || picked;
+    if (x.T) { T = x.T; ST = x.ST; R.list = x.L; R.questions = x.Q; phase = 'propozycja'; step = x.step || 'wymagania'; render(); return; }
+    var i = Math.floor((Date.now() - x.started) / 1100); phase = 'analiza'; step = 'dokumenty'; run = { i: i }; if (i >= 5) { finish(); return; } render(); tick();
+  }
+  function saveDraft() { if (phase === 'propozycja' && (HAND || D.planDraft(P.id))) D.putPlanDraft(P.id, { picked: picked, T: T, ST: ST, L: R.list, Q: R.questions, step: step }); }
   // the result opens on what needs the PM first, not on the list of files
   function finish() {
     if (run && run.t) clearInterval(run.t);
@@ -187,7 +200,7 @@
     var listHtml;
     if (filter === 'pytania') listHtml = R.questions.map(questionRow).join('');
     else if (filter === 'decyzja') listHtml = und.map(reqRow).join('') || '<div class="pj-empty p39-clear">' + icon('check-circle') + '<b>Wszystkie wymagania rozstrzygnięte</b><span>' + (oq.length ? 'Zostały ' + oq.length + ' ' + PJ.plural(oq.length, 'pytanie', 'pytania', 'pytań') + ' do klienta. Nie blokują planu: odpowiedź, która coś zmieni, pokażemy jako różnicę.' : 'Możesz przejść do szkicu harmonogramu.') + '</span><div class="pj-actions"><button class="btn btn-primary" type="button" data-p39-step="harmonogram">Dalej: szkic harmonogramu' + icon('arrow-r') + '</button></div></div>';
-    else listHtml = all.map(reqRow).join('') + '<div class="pj-muted p39-note">Pokazane ' + all.length + ' z ' + R.totals.req + ' wymagań (przykładowe w makiecie).</div>';
+    else listHtml = all.map(reqRow).join('') + (all.length < R.totals.req ? '<div class="pj-muted p39-note">Pokazane ' + all.length + ' z ' + R.totals.req + ' wymagań (przykładowe w makiecie).</div>' : '');
     return '<div class="p39-page">' + headHtml(draft ? 'Sprawdź wymagania' : 'Wymagania · ' + esc(baseline), draft
         ? 'Z ' + R.sources.length + ' dokumentów wyszło ' + R.totals.req + ' wymagań. ' + sure + ' ma jasne źródło i zadanie w szkicu, więc nie musisz ich przeglądać. ' + (und.length ? '<b>' + und.length + ' ' + PJ.plural(und.length, 'wymaga', 'wymagają', 'wymaga') + ' Twojej decyzji.</b>' : 'Żadne nie czeka na decyzję.')
         : 'Zatwierdzone ' + F.date(R.approved.at.slice(0, 10)) + ' przez ' + esc(D.person(R.approved.by).name) + '. Tutaj zostaje ślad od wymagania do zadania.') +
@@ -238,7 +251,7 @@
   // Step 3: the draft schedule, editable
   // =============================================================================
   function range() {
-    var min = T.reduce(function (m, t) { return t.from < m ? t.from : m; }, '2026-10-12'), max = T.map(function (t) { return t.to; }).concat(MS.map(function (m) { return m.date; })).reduce(function (m, d) { return d > m ? d : m; }, '2027-01-16');
+    var min = T.reduce(function (m, t) { return t.from < m ? t.from : m; }, HAND ? T.length ? T[0].from : D.NOW.slice(0, 10) : '2026-10-12'), max = T.map(function (t) { return t.to; }).concat(MS.map(function (m) { return m.date; })).reduce(function (m, d) { return d > m ? d : m; }, '2027-01-16');
     return { min: addDays(min, -3), days: days(addDays(min, -3), addDays(max, 7)) };
   }
   function planHtml() {
@@ -278,7 +291,7 @@
   // ----- task editor: one window for a new task and for an existing one -----
   function taskWindow(id, preset) {
     preset = preset || {};
-    var t = id ? task(id) : null, base = t || { title: preset.title || '', stream: preset.stream || ST[0], fn: 'Developer', from: preset.from || '2026-12-07', to: preset.to || '2026-12-11', est: [16, 24], deps: [], ms: '' };
+    var t = id ? task(id) : null, base = t || { title: preset.title || '', stream: preset.stream || ST[0], fn: 'Developer', from: preset.from || (HAND ? T.length ? T[0].from : P.start : '2026-12-07'), to: preset.to || (HAND ? addDays(T.length ? T[0].from : P.start, 4) : '2026-12-11'), est: [16, 24], deps: [], ms: '' };
     var others = T.filter(function (o) { return !t || (o.id !== t.id && !dependsOn(o, t)); }), linked = t ? reqsOf(t).map(function (r) { return r.id; }) : preset.req ? [preset.req] : [];
     function opt(v, l, cur) { return '<option value="' + esc(v) + '"' + (v === cur ? ' selected' : '') + '>' + esc(l) + '</option>'; }
     var w = PJ.window({ title: t ? t.key + ' · zmień zadanie' : 'Nowe zadanie w szkicu', icon: t ? 'edit' : 'plus', size: 'md',
@@ -301,7 +314,7 @@
       w.close();
       commit(t ? 'Zmieniono ' + t.key : 'Dodano zadanie do szkicu', function () {
         var x = t ? task(t.id) : null;
-        if (!x) { var n = T.reduce(function (m, o) { return Math.max(m, +o.key.split('-')[1] || 0); }, 0) + 1; x = { id: 'N' + n, key: 'WD-' + n }; T.push(x); flash = x.key; }
+        if (!x) { var n = T.reduce(function (m, o) { return Math.max(m, +o.key.split('-')[1] || 0); }, 0) + 1; x = { id: 'N' + n, key: KEY + '-' + n }; T.push(x); flash = x.key; }
         x.title = f.title; x.stream = f.stream; x.fn = f.fn; x.from = f.from; x.to = f.to; x.ms = f.ms; x.est = [e0, e1];
         // a dependency on something outside the draft (a product release) is not in the list, so it is kept as it was
         x.deps = deps.concat((t ? t.deps : []).filter(function (dd) { return !task(dd); }));
@@ -384,7 +397,16 @@
   // =============================================================================
   // Approve
   // =============================================================================
+  // A contradiction decides what the plan means, so it blocks the approval; open questions only warn.
+  function contradictions() { return reqs().filter(function (r) { return r.state === 'sprzeczne'; }); }
+  function blockedWindow(list) {
+    var w = PJ.window({ title: 'Najpierw rozstrzygnij sprzeczności', icon: 'alert', size: 'sm',
+      body: '<p>Dokumenty mówią dwie różne rzeczy. Dopóki nie wybierzesz jednej, nie wiadomo, co obiecujemy, więc planu nie da się zatwierdzić.</p><ul class="p39-sum">' + list.map(function (r) { return '<li>' + icon('alert') + '<span><b>' + esc(r.id) + '</b> ' + esc(r.quote) + (r.note ? '<small>' + esc(r.note) + '</small>' : '') + '</span></li>'; }).join('') + '</ul>',
+      foot: '<button class="btn btn-ghost" type="button" data-window-close>Wróć do szkicu</button><button class="btn btn-primary" type="button" data-p39-go>Pokaż sprzeczności</button>' });
+    w.el.querySelector('[data-p39-go]').addEventListener('click', function () { w.close(); step = 'wymagania'; filter = 'decyzja'; render(); });
+  }
   function approveWindow() {
+    var bad = contradictions(); if (bad.length) { blockedWindow(bad); return; }
     var und = undecided().length, oq = openQuestions().length, last = MS[MS.length - 1], lates = T.filter(function (t) { return late(t) || (last && t.to > last.date); }).length;
     var w = PJ.window({ title: 'Zatwierdź plan', icon: 'check', size: 'sm',
       body: '<p>Teraz w projekcie powstaną:</p><ul class="p39-sum"><li>' + icon('board') + '<span><b>' + T.length + ' ' + PJ.plural(T.length, 'zadanie', 'zadania', 'zadań') + '</b> w Zadaniach, każde z linkiem do wymagań</span></li><li>' + icon('roadmap') + '<span><b>Harmonogram</b>: ' + ST.length + ' ' + PJ.plural(ST.length, 'strumień', 'strumienie', 'strumieni') + ', ' + MS.length + ' kamienie milowe, zależności i terminy ze szkicu</span></li><li>' + icon('users') + '<span><b>Potrzeby w Obsadzie</b>: funkcje bez przypisanych osób</span></li></ul>' +
@@ -394,13 +416,17 @@
       foot: '<button class="btn btn-ghost" type="button" data-window-close>Wróć do szkicu</button><button class="btn btn-primary" type="button" data-p39-go>' + icon('check') + 'Zatwierdź i utwórz</button>' });
     w.el.querySelector('[data-p39-go]').addEventListener('click', function () {
       var base = w.el.querySelector('#p39-base').checked;
-      w.close(); phase = 'zatwierdzony'; step = 'wymagania'; filter = 'wszystkie'; render();
-      PJ.toast('Plan zatwierdzony: ' + T.length + ' zadań i Harmonogram utworzone' + (base ? ', zapisany Plan v1' : ''), { icon: 'check', action: { label: 'Otwórz Harmonogram', run: function () { location.href = 'p07-roadmapa.html?scene=wdrozenie'; } }, undo: function () { phase = 'propozycja'; step = 'harmonogram'; filter = 'decyzja'; render(); } });
+      w.close(); phase = 'zatwierdzony'; step = 'wymagania'; filter = 'wszystkie'; D.putPlanDraft(P.id, null); var made = HAND ? store() : []; render();
+      PJ.toast('Plan zatwierdzony: ' + T.length + ' zadań i Harmonogram utworzone' + (base ? ', zapisany Plan v1' : ''), { icon: 'check', action: { label: 'Otwórz Harmonogram', run: function () { location.href = PLAN_URL; } }, undo: function () { if (HAND) { made.forEach(function (k) { D.removeTask(k); }); D.removePlan(P.id); R.approved = null; } phase = 'propozycja'; step = 'harmonogram'; filter = 'decyzja'; render(); } });
     });
+  }
+  // the approved plan of a handed project: tasks on the board and the schedule P07 reads
+  function store() {
+    return PJ.storePlan(P.id, { R: R, T: T, ST: ST, MS: MS }, D.me);
   }
   function approvedBox() {
     return '<section class="p39-approved">' + icon('check-circle') + '<div><b>Plan zatwierdzony. Zadania i terminy są teraz w Harmonogramie</b><span>Tam przesuwasz terminy i porównujesz stan z planem bazowym ' + esc(baseline) + '. Osoby do funkcji przypisujesz w Obsadzie.</span></div>' +
-      '<a class="btn btn-sm" data-same-tab href="p40-zasoby.html?projekt=' + P.id + '">' + icon('users') + 'Obsada</a><a class="btn btn-sm btn-primary" data-same-tab href="p07-roadmapa.html?scene=wdrozenie">' + icon('roadmap') + 'Otwórz Harmonogram</a></section>';
+      '<a class="btn btn-sm" data-same-tab href="p40-zasoby.html?projekt=' + P.id + '">' + icon('users') + 'Obsada</a><a class="btn btn-sm btn-primary" data-same-tab href="' + PLAN_URL + '">' + icon('roadmap') + 'Otwórz Harmonogram</a></section>';
   }
 
   // =============================================================================
@@ -419,7 +445,7 @@
     if (step === 'harmonogram') firstPaint = false;
     if (flash) { var f = q('.p39-task.is-flash'); if (f && f.scrollIntoView) f.scrollIntoView({ block: 'center' }); flash = null; }
     PJ.setHomeTab({ title: 'Wymagania' });
-    PJ.hydrate(body);
+    PJ.hydrate(body); saveDraft();
   }
   PJ.app.addEventListener('click', function (e) {
     var t = e.target, n;
@@ -444,6 +470,7 @@
     var c = n && n.getAttribute('data-p39');
     if (c === 'analyse') startAnalysis();
     else if (c === 'approve') approveWindow();
+    else if (c === 'reanalyse' && !R.change) PJ.toast('Dokumenty nie zmieniły się od ostatniej analizy. Nową wersję dodasz w Danych.', { icon: 'check' });
     else if (c === 'reanalyse') { changed = true; step = 'zmiana'; render(); }
     else if (c === 'add-stream') nameWindow('Nowy strumień', '', function (name) { commit('Dodano strumień „' + name + '”', function () { ST.push(name); }); });
     else if (c === 'accept-clear') { var rows = R.list.filter(function (r) { return r[7] === 'do decyzji'; }), was = rows.map(function (r) { return r[7]; }); rows.forEach(function (r) { r[7] = 'przyjęte'; }); render(); PJ.toast('Przyjęto ' + rows.length + ' ' + PJ.plural(rows.length, 'wymaganie', 'wymagania', 'wymagań') + ' · sprzeczne i bez zadania zostają do Twojej decyzji', { undo: function () { rows.forEach(function (r, i) { r[7] = was[i]; }); render(); } }); }
@@ -460,6 +487,7 @@
   });
 
   render();
-  if (sc.scene === 'analiza' && R && canA) startAnalysis();
+  var left = D.planDraft(P.id);
+  if (sc.scene === 'analiza' && R && canA) startAnalysis(); else if (left && R && !KEPT && (HAND || sc.param('analiza'))) resume(left);
   doc.querySelectorAll('.pj-scenes a[data-scene-set]').forEach(function (a) { a.classList.toggle('active', a.getAttribute('data-scene-set') === sc.scene); });
 })();

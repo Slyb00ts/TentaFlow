@@ -161,7 +161,7 @@ test('a profile this node cannot serve is explained, never offered nor replaced,
 
   const node = { id: 'g', type: 'data_protection', config: { mode: 'anonymize', profile: 'bus', scope: 'bus-1', target: 'alarmy', purpose: 'p' } };
   const root = document.body.appendChild(document.createElement('div'));
-  const canvas = { nodes: [node], edges: [], templates: new Map(), _refreshReferenceRows() {} };
+  const canvas = { nodes: [node], edges: [], templates: new Map(), refreshLines() {} };
   const form = new FlowConfig(root, { getCanvas: () => canvas, onConfigChange: () => assert.fail('the saved choice was changed') });
   const open = async () => {
     asked = [];

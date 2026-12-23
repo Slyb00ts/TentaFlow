@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 
 await import('/js/components/index.js');
 const { ApiBinary } = await import('/js/protocol/api-binary-shim.js');
-const { FlowCanvas } = await import('/js/modules/flows-builder/canvas.js');
+const { blockLine, missingSettings } = await import('/js/modules/flows-builder/cards.js');
 const { FlowConfig } = await import('/js/modules/flows-builder/config.js');
 const { explainServiceAccountError } = await import('/js/modules/flows-builder/bus-consumer.js');
 const { celPath, jsonPaths, literalKeys, messageFields, messageOrigin, schemaPaths } = await import('/js/modules/flows-builder/message-fields.js');
@@ -89,9 +89,8 @@ test('the form offers every comparison the server knows, in words', async () => 
   assert.equal(root.querySelector('[data-condition="value"]').getAttribute('value'), '100');
 });
 
-const board = { templates: new Map([['condition', template('condition')]]), _paramsSchema: FlowCanvas.prototype._paramsSchema, _renderSettingRow: (caption, value) => `[${caption}: ${value}]` };
-const missing = (node) => FlowCanvas.prototype._missingRequired.call(board, node);
-const card = (node) => FlowCanvas.prototype._renderNodeSummary.call(board, node);
+const missing = (node) => missingSettings(node, template('condition'));
+const card = (node) => blockLine(node, template('condition')).about;
 
 test('an expression written in the form completes the block and is what its card tells', async () => {
   const node = { id: 'gate', type: 'condition', config: { field: '', operator: 'equals', value: '' } };
@@ -102,7 +101,7 @@ test('an expression written in the form completes the block and is what its card
 
   change(expression, 'payload.kwota > 100');
   assert.deepEqual(missing(node), []);
-  assert.equal(card(node), '[CEL expression: payload.kwota > 100]');
+  assert.equal(card(node), 'CEL expression: payload.kwota > 100');
 });
 
 test('a value is asked for only when the comparison needs one', async () => {
@@ -118,7 +117,7 @@ test('a value is asked for only when the comparison needs one', async () => {
   assert.deepEqual(missing(node), []);
   change(root.querySelector('[data-condition="operator"]'), 'is_empty');
   assert.ok(!root.querySelector('[data-condition="value"]'));
-  assert.equal(card(node), '[Field: payload][Operator: is empty]');
+  assert.equal(card(node), 'Field: payload\nOperator: is empty');
 });
 
 test('an operator the server does not know leaves the block unfinished', () => {
@@ -151,6 +150,6 @@ test('the fields of recent messages are read when the author asks', async (t) =>
 });
 
 test('a refused save names the block and what to do', () => {
-  const text = explainServiceAccountError('protocol error bad_request: flow validation failed: node \'gate\': x [sa:condition_value {"node":"Pilne?","value":"7,5"}]');
-  assert.equal(text, 'Block "Pilne?": "7,5" is neither a number nor a date. Type a number with a dot, e.g. 7.5, or a date, e.g. 2026-12-31.');
+  const text = explainServiceAccountError('protocol error bad_request: flow validation failed: node \'gate\': x [sa:condition_value {"node":"Pilne?","value":"dużo"}]');
+  assert.equal(text, 'Block "Pilne?": "dużo" is neither a number nor a date. Type a number, e.g. 7.5, or a date, e.g. 2026-12-31.');
 });

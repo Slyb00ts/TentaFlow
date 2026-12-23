@@ -69,6 +69,7 @@ fn chain_model(
             ProcessNodeKind::UserTask {
                 assignee_user_id: Some("user-simulation".into()),
                 output_mapping: BTreeMap::new(),
+                work: None,
             },
         ),
         model.nodes.last().expect("starter End").clone(),

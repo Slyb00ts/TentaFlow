@@ -47,11 +47,6 @@ export function settingCaption(key, def) {
   return def?.title_key ? I18n.t(def.title_key) : key;
 }
 
-/** The short word for a kind of block, or '' for a kind that has none. */
-export function getCategoryTag(category) {
-  return category ? translatedOr(`flows_builder.tags.${category}`, '') : '';
-}
-
 // Blok, ktorego konfiguracja NAZYWA to, co uruchamia, przedstawia sie lepiej niz
 // jego typ: trzy bloki `spawn` to trzy rozni agenci, a trzykrotne "Uruchom
 // subagenta" nie mowi o nich nic. Typ zostaje na nodzie (ikona, kolor, znacznik)

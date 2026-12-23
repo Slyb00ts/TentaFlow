@@ -348,7 +348,12 @@ mod serde_array64 {
 // key, so no other message changes. The ALPN of the meeting bot carries no
 // version: the `BackendUpdate` of an older bot still decodes, because unknown
 // keys are skipped, while a Core before v36 refuses the one of a newer bot.
-pub const SCHEMA_VERSION: u16 = 36;
+//
+// v37: the photos of people in the organization structure replicate as
+// `core.org_person_photo`, a resource kind a v36 node does not know and would
+// keep as a permanent conflict in its inbox; publishing a process requires a
+// `note`, which a v36 client does not send.
+pub const SCHEMA_VERSION: u16 = 37;
 
 // =============================================================================
 // Message kind discriminants

@@ -3588,6 +3588,9 @@ pub struct RoleCatalogUpdateRequest {
     pub color_hint: Option<Option<String>>,
     pub is_manager: Option<bool>,
     pub default_visibility_scope: Option<String>,
+    /// Makes a deactivated role choosable again; `false` leaves it as it is.
+    #[serde(default)]
+    pub reactivate: bool,
 }
 
 mod serde_nullable_patch_string {

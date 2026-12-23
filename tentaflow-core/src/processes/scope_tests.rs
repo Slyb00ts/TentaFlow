@@ -38,6 +38,7 @@ fn nested_model(
                 kind: ProcessNodeKind::UserTask {
                     assignee_user_id: Some(owner.into()),
                     output_mapping: BTreeMap::from([("answer".into(), "outputs.answer".into())]),
+                    work: None,
                 },
                 repeat: None,
                 activity_io: None,

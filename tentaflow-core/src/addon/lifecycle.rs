@@ -3348,6 +3348,7 @@ pub fn parse_manifest_toml(content: &str) -> Result<AddonManifest> {
     let runtime_overrides = parse_runtime_section(top.get("runtime"))?;
     let robot = parse_robot_section(top.get("robot"));
     let install_steps = crate::addon::install_steps::parse_install_steps(top.get("install_step"))?;
+    let process_forms = crate::addon::process_forms::parse_process_forms(top.get("process_form"))?;
     let local_capabilities = parse_local_capabilities(top.get("local_capabilities"))?;
     let local_tables = parse_local_tables(top.get("local_table"), storage.as_ref())?;
     let knowledge_sources =
@@ -3459,6 +3460,7 @@ pub fn parse_manifest_toml(content: &str) -> Result<AddonManifest> {
         runtime_overrides,
         robot,
         install_steps,
+        process_forms,
         local_capabilities,
         local_tables,
         collab_store,

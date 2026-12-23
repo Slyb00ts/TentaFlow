@@ -54,6 +54,7 @@ pub struct RoleUpdateInput {
     pub color_hint: Option<Option<String>>,
     pub is_manager: Option<bool>,
     pub default_visibility_scope: Option<VisibilityScope>,
+    pub reactivate: bool,
 }
 
 // -----------------------------------------------------------------------------
@@ -518,6 +519,9 @@ pub fn update_role(
     if let Some(scope) = patch.default_visibility_scope {
         binds.push(Box::new(scope.as_db_str().to_string()));
         sets.push(format!("default_visibility_scope = ?{}", binds.len()));
+    }
+    if patch.reactivate && !before.is_active {
+        sets.push("is_active = 1".to_string());
     }
 
     if sets.is_empty() {

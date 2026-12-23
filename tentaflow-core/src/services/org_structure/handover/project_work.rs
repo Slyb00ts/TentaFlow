@@ -384,6 +384,7 @@ impl HandoverProvider for TaskProvider<'_> {
                     project_name: Some(facts.name.clone()),
                     unit_name: None,
                     valid_to: None,
+                    share: None,
                     action: Action::Transfer,
                     suggestion: cx
                         .advice
@@ -661,6 +662,7 @@ impl HandoverProvider for TestItemProvider<'_> {
                     project_name: Some(facts.name.clone()),
                     unit_name: None,
                     valid_to: None,
+                    share: None,
                     action: Action::Transfer,
                     suggestion: cx
                         .advice
@@ -895,6 +897,7 @@ impl HandoverProvider for MembershipProvider<'_> {
                 project_name: Some(facts.name.clone()),
                 unit_name: None,
                 valid_to: None,
+                share: None,
                 action: if owner { Action::Transfer } else { Action::End },
                 suggestion: owner
                     .then(|| {
@@ -974,28 +977,11 @@ impl WorkProvider for MembershipProvider<'_> {
                     .to_string(),
             );
         }
-        if cx.date > cx.today {
-            return Ok(Step::Scheduled(json!({})));
-        }
         self.end_now(cx, project_id, cx.from_user)
     }
 
     fn reverse(&self, _cx: &ApplyCx<'_>, _item: &Recorded) -> Result<Returned> {
         Ok(Returned::Kept("not_temporary"))
-    }
-
-    fn complete(&self, cx: &ApplyCx<'_>, item: &Recorded) -> Result<Step> {
-        let Some(project_id) = item.key.strip_prefix("member:") else {
-            return Ok(Step::Refused("bad_key"));
-        };
-        match self.projects.facts(project_id)? {
-            None => Ok(Step::Refused("project_missing")),
-            Some(facts) if facts.archived => Ok(Step::Refused("project_archived")),
-            Some(facts) if facts.access_of(&item.from_user).is_none() => {
-                Ok(Step::Skipped("no_longer_held"))
-            }
-            Some(_) => self.end_now(cx, project_id, &item.from_user),
-        }
     }
 }
 
@@ -1121,6 +1107,7 @@ mod tests {
             title: "Held while away".into(),
             project_id: Some(id.clone()),
             taker: Some(taker.clone()),
+            share: None,
         };
         let item_plan = Planned {
             key: test_key(&id, &item_id),
@@ -1128,6 +1115,7 @@ mod tests {
             title: "Login".into(),
             project_id: Some(id.clone()),
             taker: Some(taker.clone()),
+            share: None,
         };
         let tasks_of = TaskProvider {
             projects: &directory,

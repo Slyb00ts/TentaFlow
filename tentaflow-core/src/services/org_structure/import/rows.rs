@@ -7,7 +7,9 @@ use chrono::{Days, NaiveDate};
 use super::columns::{fold, Column, Mapping};
 use super::parse::Table;
 use super::report::{Issue, IssueKind};
-use crate::services::org_structure::validate::{MAX_CODE_CHARS, MAX_NAME_CHARS};
+use crate::services::org_structure::validate::{
+    MAX_CODE_CHARS, MAX_NAME_CHARS, MAX_SHORT_NAME_CHARS,
+};
 
 const MAX_CELL_CHARS: usize = 500;
 
@@ -23,6 +25,7 @@ pub struct Row {
     pub unit_name: Option<String>,
     pub parent_code: Option<String>,
     pub unit_type: Option<String>,
+    pub short_name: Option<String>,
     pub position_code: Option<String>,
     pub position: Option<String>,
     pub staff: Option<bool>,
@@ -137,6 +140,7 @@ pub fn parse(table: &Table, mapping: &Mapping) -> (Vec<Row>, Vec<Issue>) {
         let unit_name = bounded(Column::UnitName, MAX_NAME_CHARS);
         let parent_code = bounded(Column::ParentCode, MAX_CODE_CHARS);
         let unit_type = bounded(Column::UnitType, MAX_NAME_CHARS);
+        let short_name = bounded(Column::ShortName, MAX_SHORT_NAME_CHARS);
         let position_code = bounded(Column::PositionCode, MAX_CODE_CHARS);
         let position = bounded(Column::Position, MAX_NAME_CHARS);
         let manager = bounded(Column::Manager, MAX_CODE_CHARS);
@@ -230,6 +234,7 @@ pub fn parse(table: &Table, mapping: &Mapping) -> (Vec<Row>, Vec<Issue>) {
             unit_name,
             parent_code,
             unit_type,
+            short_name,
             position_code,
             position,
             staff,
