@@ -7918,7 +7918,7 @@
     "refused": {
       "last_administrator": "Es el último administrador activo. Da antes este rol a otra persona.",
       "built_in_group": "El nombre y la descripción de este grupo no se pueden cambiar: forma parte del sistema.",
-      "role_group": "Este grupo pertenece a un rol preparado. Cambia el rol de la persona y el grupo cambiará con él.",
+      "role_group": "Este grupo pertenece a un rol preparado, así que no se puede eliminar ni se pueden cambiar aquí sus personas. Para añadir o quitar a alguien, cambia el rol de esa persona.",
       "sso_role_missing": "Elige un rol para las personas a las que este proveedor creará una cuenta."
     },
     "previous_access_count": "En el grupo «Acceso anterior» hay {count} {count|persona|personas}. Este grupo ve también cada modelo y flujo nuevo.",
