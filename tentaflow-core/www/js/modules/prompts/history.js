@@ -20,7 +20,7 @@ function rowHtml(version, page, compared) {
       <div class="prm-version-who">${escapeHtml(written(version))}</div>
       <div class="prm-version-actions">
         <tf-button variant="ghost" size="sm" icon="diff" data-show="${escapeAttr(version.id)}">${escapeHtml(T('show_changes'))}</tf-button>
-        ${newest ? '' : `<tf-button variant="ghost" size="sm" icon="rotate" data-restore="${escapeAttr(version.id)}">${escapeHtml(T('restore'))}</tf-button>`}
+        ${newest ? '' : `<tf-button variant="ghost" size="sm" icon="rotate" data-write data-restore="${escapeAttr(version.id)}">${escapeHtml(T('restore'))}</tf-button>`}
       </div>
     </li>`;
 }
