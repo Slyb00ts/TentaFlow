@@ -29,9 +29,25 @@ export function canCreateTask(access) {
   return access?.hasAccess === true && access?.canCreateTasks === true && !access.archived && !access.ended;
 }
 
-export function projectTabs(access) {
+/**
+ * On which side of the service reports a person is; the same rule as `Side::of` on the server. Whoever may
+ * change tasks repairs, also when the project has its tasks switched off, so the grants of the functions
+ * count and not the areas.
+ */
+export function serviceSide(access, catalogue = []) {
+  if (!access?.hasAccess) return { customer: false, contractor: false, reads: false };
+  const held = access.functions ?? [];
+  const tasks = Math.max(0, ...catalogue.filter((entry) => held.includes(entry.functionId))
+    .map((entry) => PERMISSION_LEVELS.indexOf(entry.grants?.find((grant) => grant.area === 'tasks')?.level)));
+  const customer = held.includes('customer');
+  const contractor = access.projectAdmin === true || tasks >= PERMISSION_LEVELS.indexOf('write');
+  return { customer, contractor, reads: customer || contractor || access.appAdmin === true || tasks >= PERMISSION_LEVELS.indexOf('read') };
+}
+
+export function projectTabs(access, catalogue = []) {
   if (!access?.hasAccess) return [];
   const tabs = ['overview'];
+  if (access.enabledModules?.includes('service') && serviceSide(access, catalogue).reads) tabs.push('service');
   for (const area of ['knowledge', 'tests', 'tasks', 'chat']) {
     if (allowsArea(access, area) || (area === 'tasks' && allowsArea(access, 'board'))) tabs.push(area);
     if (area === 'knowledge' && access.canReadLinkedNotes && allowsArea(access, area)) tabs.push('notes');
