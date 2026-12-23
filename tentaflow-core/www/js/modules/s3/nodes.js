@@ -50,8 +50,7 @@ export function nodesPage(ctx) {
     store = next;
     draw();
   });
-  const refused = (err) => { if (!ctx.lost(err)) ctx.refused(err); };
-  const again = () => { load().catch(refused); };
+  const again = () => ctx.reread(load);
 
   async function onClick(e) {
     const b = e.target.closest?.('[data-act]');
@@ -86,7 +85,7 @@ export function nodesPage(ctx) {
     },
     async refresh() {
       if (!store) return;
-      try { await load(); } catch (err) { refused(err); }
+      await again();
     },
     stop() { readings.stop(); ctx.body.removeEventListener('click', onClick); },
   };

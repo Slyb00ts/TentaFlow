@@ -192,8 +192,26 @@ function createShell(root, instance, all) {
     /** Forgets what the body shows: the next `draw` writes it anew. */
     redraw() { self.drawn = null; },
     /** One message above the body; `null` takes it away. */
-    notice(html) { patchHtml(at('notice'), html || ''); },
+    notice(html) { self.unread = false; patchHtml(at('notice'), html || ''); },
     refused(err) { ctx.notice(err ? errorBox(err) : ''); },
+    /**
+     * Reads an open view again and answers whether it could. A refusal stands above what was read before, and goes
+     * when a reading works again; the word of anything else said there is not touched.
+     */
+    async reread(load) {
+      const mine = self.shown;
+      const here = () => self.alive && mine === self.shown;
+      try {
+        await load();
+        if (here() && self.unread) ctx.notice('');
+        return true;
+      } catch (err) {
+        if (!here() || ctx.lost(err)) return false;
+        ctx.refused(err);
+        self.unread = true;
+        return false;
+      }
+    },
     /** The whole body is a refusal: nothing of the view could be read. */
     failed(err) {
       self.drawn = null;

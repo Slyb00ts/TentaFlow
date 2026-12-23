@@ -362,7 +362,7 @@ export function accessSection(ctx, view, first, page) {
     update(next) { bucket = next; },
     async refresh() {
       if (!access) return;
-      try { await load(); } catch (err) { if (!ctx.lost(err)) ctx.refused(err); }
+      await ctx.reread(load);
     },
     stop() {
       readings.stop();

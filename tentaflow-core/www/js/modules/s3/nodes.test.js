@@ -111,6 +111,21 @@ test('a further node that does not start by itself says what it waits for', asyn
   assert.match(toasts.at(-1), /czeka na klucze/);
 });
 
+test('the word of a lost connection goes when the nodes are read again, the word of a refused start stays', async () => {
+  const store = createStore({ nodes: [host('n1', 'serwer-1'), host('n2', 'serwer-2', { enabled: false, running: false })] });
+  await openScreen({ tab: 'nodes' });
+  const notice = () => document.querySelector('[data-f="notice"]').textContent;
+  store.refuseNext('s3HostListRequest', { code: 'node_unreachable', params: {} });
+  await refresh();
+  assert.notEqual(notice(), '');
+  await refresh();
+  assert.equal(notice(), '');
+  store.wrongWith = () => ({ code: 'port_taken', params: { port: '9000' } });
+  await click('node-on');
+  await refresh();
+  assert.match(notice(), /Port 9000 zajmuje już inny program/);
+});
+
 test('turning a node off names the buckets that go with it, and it comes back with one button', async () => {
   const store = createStore({ nodes: [host('n1', 'serwer-1'), host('n2', 'serwer-2')] });
   store.bucket('wyniki');

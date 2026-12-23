@@ -218,12 +218,8 @@ export function protectionSection(ctx, view, bucket) {
     async refresh() {
       // What somebody is changing here is not replaced under their hands.
       if (!config || unsaved() || busy) return;
-      try {
-        // ... nor what they began to change while the answer was on its way.
-        await readings.read(() => ctx.api.config(name), (next) => { if (!unsaved() && !busy) { config = snapshot(next); draw(); } });
-      } catch (err) {
-        if (!ctx.lost(err)) ctx.refused(err);
-      }
+      // ... nor what they began to change while the answer was on its way.
+      await ctx.reread(() => readings.read(() => ctx.api.config(name), (next) => { if (!unsaved() && !busy) { config = snapshot(next); draw(); } }));
     },
     unsaved,
     stop() {
