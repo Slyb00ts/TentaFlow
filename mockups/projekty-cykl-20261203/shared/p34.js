@@ -40,7 +40,6 @@
 
   // local additions (Kontakty owns persons and the core service owns activities; the mockup keeps them in memory)
   var acts = D.activities.slice();
-  var addedPersons = [];
   var view = sc.param('osoba') || sc.scene === 'osoba' ? { kind: 'osoba', id: sc.param('osoba') || 'grabowski' } : { kind: 'firma', id: sc.param('firma') || 'energetyka' };
   if (view.kind === 'firma' && !D.company(view.id)) view.id = 'energetyka';
   if (view.kind === 'osoba' && !D.person(view.id)) view = { kind: 'firma', id: 'energetyka' };
@@ -49,16 +48,15 @@
   // =============================================================================
   // Data helpers (all derived from PJ_DATA)
   // =============================================================================
-  function personsOf(co) { return (co.persons || []).map(function (id) { return D.person(id); }).filter(Boolean).concat(addedPersons.filter(function (p) { return p.company === co.id; })); }
+  function personsOf(co) { return (co.persons || []).map(function (id) { return D.person(id); }).filter(Boolean); }
   function contractsOf(co) { return D.contracts.filter(function (c) { return c.client === co.id; }); }
   function dealsOf(co) { return D.deals.filter(function (d) { return d.company === 'company:' + co.id; }); }
   function projectsOf(co) { return D.projects.filter(function (p) { return p.clientId === co.id; }); }
   function ticketsOf(co) { return D.tickets.filter(function (t) { return t.client === co.id; }); }
   function installsOf(co) { return D.installs.filter(function (i) { return i.client === co.id; }); }
   function invoicesOf(co) {
-    var out = [];
-    projectsOf(co).forEach(function (p) { var b = D.budgets[p.id]; if (b) b.invoices.forEach(function (x) { out.push({ no: x[0], date: x[1], title: x[2], amount: x[3], state: x[4], project: p }); }); });
-    return out;
+    // finance and the head of the company see every invoice, others those of their projects and deals
+    var RB = window.RB; return RB.M.sales.filter(function (x) { return x.co === co.id && RB.seesSale(D.me, x); }).map(function (x) { return { id: x.id, no: x.no, date: x.issued, title: x.lines[0].what, amount: RB.grossOf(x), left: x.fix ? 0 : RB.leftOf(x), state: RB.saleState(x), project: D.project(x.project) }; });
   }
   function activitiesOf(co) { return acts.filter(function (a) { return a.company === 'company:' + co.id; }).sort(function (a, b) { return a.at < b.at ? 1 : -1; }); }
   function documentsOf(co) {
@@ -87,7 +85,6 @@
     if (p.modules.indexOf('sla') >= 0 && p.type === 'utrzymanie') return 'p15-sla.html?projekt=' + p.id;
     return 'p03-dane.html?projekt=' + p.id;
   }
-  function ownerToast(app, what) { PJ.toast(what + ' otwiera się w aplikacji ' + app + ' (nowa karta). ' + app + ' nie ma ekranu w tym zestawie mockupów.', { tone: 'info', icon: app === 'Sprzedaż' ? 'trending-up' : 'receipt' }); }
 
   // =============================================================================
   // Panel of Kontakty (instead of the project panel)
@@ -188,7 +185,7 @@
       kpi('Zgłoszenia', 'briefcase', t.length, 'otwarte · ' + (['zagrozone', 'przekroczone', 'pauza'].filter(function (r) { return riskCount(t, r); }).map(function (r) { return riskCount(t, r) + ' ' + RISK[r][1]; }).join(' · ') || 'w terminie'), { tone: riskCount(t, 'przekroczone') ? 'bad' : riskCount(t, 'zagrozone') ? 'warn' : '' }) +
       (co.slaLast ? kpi('SLA', 'gauge', esc(co.slaLast.value), esc(co.slaLast.month) + ' · cel ' + esc(plan ? plan.target.split(' ')[0] : '-') + (isRep ? ' · kredyt <span data-bind="report.credit">' + esc(D.slaReport.credit) + '</span>' : ''), { tone: co.slaLast.ok ? 'ok' : 'bad', bind: isRep ? 'report.pct' : null }) : '') +
       (can.sprzedaz ? kpi('Szanse', 'trending-up', F.int(openDeals.reduce(function (a, d) { return a + d.weighted; }, 0)) + ' <small>zł</small>', openDeals.length + ' ' + PJ.plural(openDeals.length, 'aktywna', 'aktywne', 'aktywnych') + ' · wartość ważona · Sprzedaż') : '') +
-      (can.rozliczenia ? kpi('Faktury', 'receipt', F.int(inv.filter(function (x) { return x.state !== 'zapłacona'; }).reduce(function (a, x) { return a + x.amount; }, 0)) + ' <small>zł</small>', (function (n) { return 'do zapłaty · ' + n + ' ' + PJ.plural(n, 'zapłacona', 'zapłacone', 'zapłaconych'); })(inv.filter(function (x) { return x.state === 'zapłacona'; }).length) + ' · Rozliczenia') : '') +
+      (can.rozliczenia ? kpi('Faktury', 'receipt', F.int(inv.reduce(function (a, x) { return a + Math.max(0, x.left); }, 0)) + ' <small>zł</small>', (function (n) { return n ? 'do zapłaty, ' + n + ' po terminie' : 'do zapłaty'; })(inv.filter(function (x) { return x.state === 'po terminie'; }).length), inv.some(function (x) { return x.state === 'po terminie'; }) ? { tone: 'bad' } : undefined) : '') +
       '</div>';
 
     var osoby = section('osoby', ps.map(function (p) {
@@ -238,9 +235,9 @@
     }).join('') || '<div class="pj-muted p34-small">Brak instalacji.</div>', { n: inst.length });
 
     var faktury = section('faktury', inv.map(function (x) {
-      return row({ attrs: 'data-p34-invoice="' + esc(x.no) + '"', ico: icon('receipt'), q: x.no + ' ' + x.title,
-        title: esc(x.title), sub: '<span class="pj-key">' + esc(x.no) + '</span> · ' + F.date(x.date) + ' · ' + esc(x.project.fullName),
-        meta: '<b class="p34-amount">' + F.int(x.amount) + ' zł</b>' + PJ.st(x.state === 'zapłacona' ? 'ok' : 'info', x.state) });
+      return row({ attrs: 'data-p34-invoice="' + x.id + '"', ico: icon('receipt'), q: x.no + ' ' + x.title,
+        title: esc(x.title), sub: '<span class="pj-key">' + esc(x.no) + '</span> · ' + F.date(x.date) + (x.project ? ' · ' + esc(x.project.name) : ''),
+        meta: '<b class="p34-amount">' + F.int(x.amount) + ' zł</b>' + PJ.st(window.RB.saleTone[x.state], x.state) });
     }).join('') + (k && k.commercial ? '<div class="p34-note">' + icon('refresh', 'icon-sm') + ' Abonament serwisowy ' + esc(k.id) + ': ' + esc(k.commercial.invoicing.split(';')[0]) + ' (harmonogram w Rozliczeniach).</div>' : ''),
       { n: inv.length, action: '<button class="pj-link" type="button" data-p34="open-billing">Otwórz w Rozliczeniach ' + icon('external', 'icon-sm') + '</button>' });
 
@@ -294,7 +291,7 @@
       var ks = contractsOf(co);
       out.push({ id: 'company:' + co.id, kind: 'firma', archived: !!co.archived, name: co.name, sub: 'NIP ' + co.nip, firm: co.group || '-', roles: '', deal: '', contract: ks.length ? ks[0].id : '', contact: ks.length ? ks[0].id + ' · ' + D.plans[ks[0].plan].name : 'bez umowy', n: personsOf(co).length });
     });
-    D.persons.concat(addedPersons).forEach(function (p) {
+    D.persons.forEach(function (p) {
       var cr = contractRoles(p.id), dr = can.sprzedaz ? dealRoles(p.id) : [];
       out.push({ id: 'person:' + p.id, kind: 'osoba', name: p.name, sub: p.title, firm: D.company(p.company).name, roles: cr.map(function (x) { return x.role; }).join(', '), deal: dr.map(function (x) { return x.role; }).join(', '), contract: '', contact: p.email, n: null });
     });
@@ -332,7 +329,7 @@
     if (kind === 'person') return quickPerson(id);
   }
   function quickPerson(id) {
-    var p = D.person(id) || addedPersons.filter(function (x) { return x.id === id; })[0];
+    var p = D.person(id);
     if (!p) return;
     var cr = contractRoles(id), dr = can.sprzedaz ? dealRoles(id) : [], rep = reportedBy(id);
     PJ.ctx({ type: 'Osoba · ' + D.company(p.company).short, icon: 'user', title: p.name, sub: esc(p.title), openTab: { id: 'kontakt:osoba:' + id, icon: 'user', title: p.name, render: function (h) { renderCardInto(h, { kind: 'osoba', id: id }); } },
@@ -456,22 +453,10 @@
       confirm: 'Pseudonimizuj', confirmIcon: 'eye-off', typeName: p.name, onConfirm: function () { PJ.toast('Dane osobowe usunięte; identyfikator zostaje w dowodach', { icon: 'eye-off' }); } });
   }
   function newPerson(coId) {
-    var co = D.company(coId);
-    var w = PJ.window({ title: 'Nowa osoba · ' + co.short, icon: 'user-plus', size: 'sm', body: '<div class="pj-form"><label>Imię i nazwisko</label><input class="input" name="name" placeholder="np. Joanna Nowicka" autofocus>' +
-      '<label>Stanowisko</label><input class="input" name="title" placeholder="np. Administrator systemów">' +
-      '<label>E-mail</label><input class="input" name="email" type="email" placeholder="imie.nazwisko@firma.pl">' +
-      '<label>Telefon</label><input class="input" name="phone" placeholder="+48 …"><span class="pj-form-hint">Rolę w umowie (techniczny, eskalacyjny, bezpieczeństwa) nadaje się w Umowach i SLA: rola należy do umowy, nie do osoby.</span></div>',
-      foot: '<button class="btn btn-ghost" type="button" data-window-close>Anuluj</button><button class="btn btn-primary" type="button" data-p34w="add">' + icon('check') + 'Dodaj osobę</button>',
-      onOpen: function (bd) {
-        bd.querySelector('[data-p34w="add"]').addEventListener('click', function () {
-          var n = bd.querySelector('[name="name"]'), e = bd.querySelector('[name="email"]');
-          if (n.value.trim().split(/\s+/).length < 2) { n.classList.add('is-invalid'); PJ.toast('Podaj imię i nazwisko', { tone: 'warn' }); return; }
-          if (!/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i.test(e.value.trim())) { e.classList.add('is-invalid'); PJ.toast('Podaj poprawny adres e-mail', { tone: 'warn' }); return; }
-          var name = n.value.trim(), p = { id: 'nowa-' + (addedPersons.length + 1), kind: 'contact', name: name, initials: initials(name), company: co.id, title: bd.querySelector('[name="title"]').value.trim() || 'osoba kontaktowa', email: e.value.trim(), phone: bd.querySelector('[name="phone"]').value.trim() || null };
-          addedPersons.push(p); w.close(); render(); if (table) table.setRows(listRows());
-          PJ.toast('Dodano: ' + name + ' (' + co.short + ')', { undo: function () { addedPersons.splice(addedPersons.indexOf(p), 1); render(); if (table) table.setRows(listRows()); } });
-        });
-      } });
+    PJ.newPerson({ company: coId, done: function (p) {
+      render(); if (table) table.setRows(listRows());
+      PJ.toast('Dodano: ' + p.name + ' (' + D.company(p.company).short + ')', { undo: function () { D.removePerson(p.id); render(); if (table) table.setRows(listRows()); } });
+    } });
   }
   function newCompany() {
     var w = PJ.window({ title: 'Nowa firma', icon: 'building', size: 'sm', body: '<div class="pj-form"><label>NIP</label><input class="input" name="nip" placeholder="np. 527-000-11-22" autofocus><span class="pj-form-hint">Nazwę, adres i kraj pobierzemy z rejestru firm po NIP</span>' +
@@ -521,7 +506,7 @@
   body.appendChild(cardHost);
   function renderCardInto(host, v) {
     host.classList.add('p34-card-tab');
-    host.innerHTML = '<div class="p34-inner">' + (v.kind === 'osoba' ? personHtml(D.person(v.id) || addedPersons.filter(function (x) { return x.id === v.id; })[0]) : companyHtml(D.company(v.id))) + '</div>';
+    host.innerHTML = '<div class="p34-inner">' + (v.kind === 'osoba' ? personHtml(D.person(v.id)) : companyHtml(D.company(v.id))) + '</div>';
     PJ.hydrate(host);
   }
   PJ.tabRenderer('kontakt:', function (host, tab) { var p = String(tab.id).split(':'); renderCardInto(host, { kind: p[1], id: p[2] }); });
@@ -548,7 +533,7 @@
       table.fit();
     } else {
       if (tableHost) tableHost.hidden = true;
-      var obj = view.kind === 'osoba' ? D.person(view.id) || addedPersons.filter(function (x) { return x.id === view.id; })[0] : D.company(view.id);
+      var obj = view.kind === 'osoba' ? D.person(view.id) : D.company(view.id);
       cardHost.innerHTML = '<div class="p34-inner">' + (view.kind === 'osoba' ? personHtml(obj) : companyHtml(obj)) + '</div>';
       PJ.hydrate(cardHost);
     }
@@ -560,7 +545,7 @@
     doc.querySelector('[data-p34="search"]').placeholder = isList ? 'Szukaj firm i osób' : 'Szukaj w karcie';
   }
   function titleOf() {
-    if (view.kind === 'osoba') { var p = D.person(view.id) || addedPersons.filter(function (x) { return x.id === view.id; })[0]; return { title: p.name, icon: 'user' }; }
+    if (view.kind === 'osoba') { var p = D.person(view.id); return { title: p.name, icon: 'user' }; }
     if (view.kind === 'firma') return { title: D.company(view.id).name, icon: 'building' };
     var l = LISTS.filter(function (x) { return 'lista:' + x.id === view.id; })[0];
     return { title: l ? l.label : { wszystkie: 'Wszystkie kontakty', firmy: 'Firmy', osoby: 'Osoby', zarchiwizowane: 'Zarchiwizowane firmy' }[view.id], icon: l ? l.icon : view.id === 'firmy' ? 'building' : view.id === 'osoby' ? 'user' : 'contact' };
@@ -594,10 +579,10 @@
     if ((n = t.closest('[data-p34-person]'))) { quickPerson(n.getAttribute('data-p34-person')); return; }
     if ((n = t.closest('[data-p34-act]'))) { quickActivity(n.getAttribute('data-p34-act')); return; }
     if ((n = t.closest('[data-p34-deal]'))) { location.href = 'p37-szansa.html?szansa=' + n.getAttribute('data-p34-deal'); return; }
-    if ((n = t.closest('[data-p34-invoice]'))) { ownerToast('Rozliczenia', 'Faktura ' + n.getAttribute('data-p34-invoice')); return; }
+    if ((n = t.closest('[data-p34-invoice]'))) { location.href = 'r01-rozliczenia.html?faktura=' + n.getAttribute('data-p34-invoice') + '&jako=' + D.me; return; }
     if ((n = t.closest('[data-p34-ref]'))) { var r = n.getAttribute('data-p34-ref'); if (/^(deal|offer):/.test(r)) location.href = PJ.entityInfo(r).screen; else PJ.showEntity(r); return; }
     if ((n = t.closest('[data-p34="open-sales"]'))) { location.href = 'p30-szanse.html'; return; }
-    if ((n = t.closest('[data-p34="open-billing"]'))) { ownerToast('Rozliczenia', 'Lista faktur firmy'); return; }
+    if ((n = t.closest('[data-p34="open-billing"]'))) { var fc = D.company(view.id); location.href = 'r01-rozliczenia.html?widok=sprzedaz&szukaj=' + encodeURIComponent(fc.short || fc.name) + '&jako=' + D.me; return; }
     if ((n = t.closest('[data-p34="add-person"]'))) { newPerson(n.getAttribute('data-ref')); return; }
     if (t.closest('[data-p34="new-activity"]')) { newActivity(view.kind === 'osoba' ? view.id : null); return; }
     if ((n = t.closest('[data-p34="docs-more"]'))) { var s = n.closest('.p34-sec-card'); s.classList.toggle('is-all'); n.textContent = s.classList.contains('is-all') ? 'Pokaż mniej' : 'Pokaż wszystkie (' + s.querySelectorAll('.p34-r').length + ')'; applySearch(); }

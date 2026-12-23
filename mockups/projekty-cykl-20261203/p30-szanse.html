@@ -14,14 +14,14 @@
 <section class="screen">
   <div class="screen-header">
     <span class="num">P30</span><h2>Szanse</h2>
-    <div class="desc">Aplikacja Sprzedaż: wszystkie szanse organizacji (tablica etapów albo lista, wartość ważona, panel szansy). Szansa nie jest modułem projektu; projekt powstaje po wygranej albo niezależnie. Scena „przekaż”: stan po akceptacji budżetu i wygranej.</div>
+    <div class="desc">Aplikacja Sprzedaż: wszystkie szanse organizacji (tablica etapów albo lista, wartość ważona, panel szansy). Szansa nie jest modułem projektu; projekt powstaje po wygranej albo niezależnie. Etap szansy zmienia się razem ze sprawą kwalifikacji. Scena „wygrana”: klient przyjął ofertę.</div>
     <!-- mockup only: scenes are URLs (?scene=) -->
     <nav class="pj-scenes" aria-label="Sceny (tylko mockup)">
       <span class="pj-scenes-label">Scena</span>
       <a href="?scene=domyslna" data-scene-set="domyslna">tablica</a>
       <a href="?scene=lista" data-scene-set="lista">lista</a>
       <a href="?scene=szansa" data-scene-set="szansa">panel szansy</a>
-      <a href="?scene=przekaz" data-scene-set="przekaz" data-scenario="stan po akceptacji budżetu i wygranej; dziś szansa jest na etapie oferty">wygrana: utwórz projekt</a>
+      <a href="?scene=przekaz" data-scene-set="przekaz" data-scenario="klient przyjął ofertę; w przykładzie szansa jest dziś na etapie oferty">wygrana: utwórz projekt</a>
       <a href="?scene=energetyka" data-scene-set="energetyka">Energetyka: odnowienie</a>
     </nav>
     <button class="btn btn-ghost btn-sm pj-reset" type="button" data-cmd="layout.reset"><svg class="icon"><use href="#i-refresh"/></svg>Przywróć układ</button>
@@ -48,8 +48,14 @@
   </div>
 </section>
 <script src="shared/data.js?v=1"></script>
+<script src="shared/org-model.js?v=1"></script>
 <script src="shared/pj.js?v=1"></script>
+<script src="shared/people.js?v=1"></script>
 <script src="shared/sales.js?v=1"></script>
+<script src="shared/bpm-model.js?v=1"></script>
+<script src="shared/links-model.js?v=1"></script>
+<script src="shared/case-model.js?v=1"></script>
+<script src="shared/newdeal.js?v=1"></script>
 <script src="shared/p30.js?v=1"></script>
 </body>
 </html>

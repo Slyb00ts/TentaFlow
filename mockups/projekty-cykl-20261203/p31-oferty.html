@@ -14,7 +14,7 @@
 <section class="screen">
   <div class="screen-header">
     <span class="num">P31</span><h2>Oferty</h2>
-    <div class="desc">Aplikacja Sprzedaż: lista ofert widocznych według struktury organizacyjnej i karta oferty - wersje, kalkulacja z marżą (tylko funkcje z dostępem do finansów), porównanie wersji, PDF z szablonu, akceptacja budżetu jako procedura w aplikacji i wysyłka zapisana jako aktywność. Scena „wysyłka”: stan po akceptacji budżetu przez MK.</div>
+    <div class="desc">Aplikacja Sprzedaż: lista ofert widocznych według struktury organizacyjnej i karta oferty - wersje, kalkulacja z marżą (tylko funkcje z dostępem do finansów), porównanie wersji, PDF z szablonu, zgoda na wysłanie według procesu, wysyłka i odpowiedź klienta. Kto daje zgodę, wynika z zadania w procesie.</div>
     <!-- mockup only: scenes are URLs (?scene=) -->
     <nav class="pj-scenes" aria-label="Sceny (tylko mockup)">
       <span class="pj-scenes-label">Scena</span>
@@ -22,8 +22,8 @@
       <a href="?scene=domyslna" data-scene-set="domyslna">karta oferty</a>
       <a href="?scene=porownanie" data-scene-set="porownanie">porównanie v1 i v2</a>
       <a href="?scene=pdf" data-scene-set="pdf">PDF z szablonu</a>
-      <a href="?scene=akceptacja" data-scene-set="akceptacja">akceptacja (MK)</a>
-      <a href="?scene=wysylka" data-scene-set="wysylka" data-scenario="wysyłka po akceptacji budżetu przez MK; dziś oferta v2 czeka na akceptację">wysyłka</a>
+      <a href="?scene=akceptacja" data-scene-set="akceptacja">zgoda na wysłanie</a>
+      <a href="?scene=wysylka" data-scene-set="wysylka">wysłanie do klienta</a>
       <a href="?scene=bez-finansow" data-scene-set="bez-finansow">bez dostępu do finansów</a>
     </nav>
     <button class="btn btn-ghost btn-sm pj-reset" type="button" data-cmd="layout.reset"><svg class="icon"><use href="#i-refresh"/></svg>Przywróć układ</button>
@@ -50,8 +50,14 @@
   </div>
 </section>
 <script src="shared/data.js?v=1"></script>
+<script src="shared/org-model.js?v=1"></script>
 <script src="shared/pj.js?v=1"></script>
+<script src="shared/people.js?v=1"></script>
 <script src="shared/sales.js?v=1"></script>
+<script src="shared/bpm-model.js?v=1"></script>
+<script src="shared/links-model.js?v=1"></script>
+<script src="shared/case-model.js?v=1"></script>
+<script src="shared/newdeal.js?v=1"></script>
 <script src="shared/p31.js?v=1"></script>
 </body>
 </html>

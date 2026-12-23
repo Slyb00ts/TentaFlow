@@ -1,12 +1,12 @@
 // ===== File: p30.js - P30 Szanse: deals of the Sprzedaż application (board of stages or list), weighted value, deal panel, the way to the deal card (P37) =====
 // Deals, offers and activities are PJ_DATA (D.deals, D.offers, D.activities): the module shows them and never copies them. Every change
 // (stage, next step, new deal) is an action of Sprzedaż: it is applied to a local overlay and confirmed by a toast with "Cofnij".
-// Scenes: domyslna (board) | lista | szansa (panel of "Szpital - moduł BMS 2027") | przekaz (state after budget approval and win, panel open
-// with the "Utwórz projekt" button) | energetyka (the renewal deal of Energetyka Centrum and its 90-day signal).
+// Scenes: domyslna (board) | lista | szansa (panel of "Szpital - moduł BMS 2027") | przekaz (the client accepted the offer, panel open
+// with the "Przekaż do projektu" button) | energetyka (the renewal deal of Energetyka Centrum and its 90-day signal).
 // Deep link: ?szansa=<deal id>.
 (function () {
   'use strict';
-  var PJ = window.PJ, D = PJ.D, F = D.fmt, esc = PJ.esc, icon = PJ.icon, doc = document;
+  var PJ = window.PJ, D = PJ.D, F = D.fmt, esc = PJ.esc, icon = PJ.icon, doc = document, CS = window.CASE;
   var sc = PJ.scene();
 
   var bar = doc.querySelector('[data-p30="toolbar"]'), body = doc.querySelector('[data-p30="body"]');
@@ -37,16 +37,15 @@
   function dv(d) {
     var o = ov[d.id] || {}, stage = o.stage || d.stage, off = lastOffer(d);
     var prob = stage === 'wygrana' ? 100 : stage === 'przegrana' ? 0 : d.probability;
-    var pending = !!(off && off.approval && off.approval.state === 'czeka' && !o.approved);
-    return { id: d.id, d: d, stage: stage, prob: prob, weighted: Math.round(d.value * prob / 100), offer: off, pending: pending, approved: !!o.approved || !!(off && off.approval && off.approval.state !== 'czeka'),
-      next: o.next || d.next, lostWhy: o.lostWhy || d.lostWhy || null };
+    return { id: d.id, d: d, stage: stage, prob: prob, weighted: Math.round(d.value * prob / 100), offer: off, pending: !!off && off.state === 'czeka na zgodę',
+      next: d.next, lostWhy: o.lostWhy || d.lostWhy || null };
   }
   function dealsHere() { return D.deals.filter(PJ.sales.inScope).map(dv); }
   function open(v) { return v.stage !== 'wygrana' && v.stage !== 'przegrana'; }
   function companyName(ref) { var c = D.company(ref); return c ? c.name : ref; }
   function companyShort(ref) { var c = D.company(ref); return c ? c.short : ref; }
   var stageChip = PJ.sales.chip;
-  function cardUrl(id) { return 'p37-szansa.html?szansa=' + id; }
+  function cardUrl(id) { return 'p37-szansa.html?szansa=' + id + '&jako=' + D.me; }
   function activityOf(ref) { return ref && ref.indexOf('activity:') === 0 ? D.entity(ref) : null; }
 
   // =============================================================================
@@ -113,12 +112,12 @@
     main.innerHTML = '<div class="p30-board" role="list" aria-label="Etapy szans">' + cols.map(function (c) {
       var s = c.s, col = c.col, sum = c.sum;
       return '<section class="p30-col' + (col.length ? ' has-cards' : '') + '" data-stage="' + s[0] + '" role="listitem" aria-label="' + esc(s[1]) + '"><header class="p30-col-head"><b>' + esc(s[1]) + '</b><span class="pj-panel-count">' + col.length + '</span><span class="pj-spacer"></span><span class="p30-col-sum">' + (col.length ? F.int(sum) + ' zł' : '') + '</span><i class="p30-col-bar" style="--w:' + (sum / top).toFixed(3) + '"></i></header>' +
-        '<div class="p30-col-body">' + (col.length ? col.map(cardHtml).join('') : '<div class="p30-col-empty">' + (s[0] === 'wygrana' ? 'Po wygranej „Utwórz projekt” zamraża przyjętą ofertę jako budżet bazowy' : s[0] === 'przegrana' ? 'Przegrane zostają z powodem w historii firmy' : 'Brak szans na tym etapie') + '</div>') + '</div></section>';
+        '<div class="p30-col-body">' + (col.length ? col.map(cardHtml).join('') : '<div class="p30-col-empty">' + (s[0] === 'wygrana' ? 'Po wygranej „Przekaż do projektu” zamraża przyjętą ofertę jako budżet bazowy' : s[0] === 'przegrana' ? 'Przegrane zostają z powodem w historii firmy' : 'Brak szans na tym etapie') + '</div>') + '</div></section>';
     }).join('') + '</div>';
   }
   function cardHtml(v) {
     var d = v.d, off = v.offer, act = activityOf(v.next && v.next.ref);
-    var offerLine = off ? '<span class="p30-offer' + (v.pending ? ' is-wait' : '') + '">' + icon('file-text') + 'oferta ' + esc(off.version) + ' · ' + (v.pending ? 'czeka na akceptację budżetu (' + esc(D.person(off.approval.approver).initials) + ')' : v.approved && off.approval ? 'budżet zaakceptowany' : esc(off.state)) + '</span>' : '';
+    var offerLine = off ? '<span class="p30-offer' + (v.pending ? ' is-wait' : '') + '">' + icon('file-text') + 'oferta ' + esc(off.version) + ' · ' + esc(CS.offerSt(off)[1]) + '</span>' : '';
     return '<article class="pj-card p30-card' + (activeId === d.id ? ' is-active' : '') + '" data-stage="' + v.stage + '" draggable="true" tabindex="0" data-p30-deal="' + d.id + '" aria-label="' + esc(d.title) + '">' +
       '<div class="pj-card-top">' + icon('building') + '<span class="p30-co"' + ' data-peek="' + esc(d.company) + '"' + '>' + esc(companyShort(d.company)) + '</span><span class="pj-spacer"></span><span class="p30-close" data-tip="Planowane zamknięcie">' + icon('calendar') + F.date(d.close) + '</span></div>' +
       '<div class="pj-card-title">' + esc(d.title) + '</div>' +
@@ -173,18 +172,18 @@
       .sort(function (a, b) { return a.at < b.at ? 1 : -1; });
   }
   function createProjectButton(v, cls) {
-    var why = v.stage !== 'wygrana' ? 'Wymaga wygranej szansy' + (v.pending ? ' i zaakceptowanego budżetu oferty ' + v.offer.version + ' (zatwierdza: ' + D.person(v.offer.approval.approver).name + ')' : '') : '';
-    // the win opens the new-project wizard filled from the deal; the project is created under the client's project
-    return why ? '<button class="btn ' + (cls || 'btn-sm') + '" type="button" aria-disabled="true" data-tip="' + esc(why) + '">' + icon('rocket') + 'Utwórz projekt</button>' : '<a data-same-tab class="btn ' + (cls || 'btn-sm') + '" href="p35-nowy-projekt.html?szansa=' + v.id + '">' + icon('rocket') + 'Utwórz projekt</a>';
+    var why = v.stage !== 'wygrana' ? 'Projekt z szansy powstaje po wygranej' : '';
+    // a won deal goes to a project through its handover: the project manager accepts it or gives it back
+    return why ? '<button class="btn ' + (cls || 'btn-sm') + '" type="button" aria-disabled="true" data-tip="' + esc(why) + '">' + icon('rocket') + 'Przekaż do projektu</button>' : '<button class="btn ' + (cls || 'btn-sm') + '" type="button" data-hand-start="' + v.id + '">' + icon('rocket') + (CS.handOf(v.id) ? 'Otwórz przekazanie' : 'Przekaż do projektu') + '</button>';
   }
   function detailsHtml(v) {
     var d = v.d, fin = canFinance(), act = activityOf(v.next && v.next.ref);
     var out = '<div class="p30-ctx-val"><div><span class="pj-kpi-label">Wartość</span><b>' + F.int(d.value) + ' zł' + (d.valueNote ? '<small>/rok</small>' : '') + '</b></div><div><span class="pj-kpi-label">Prawd.</span><b>' + v.prob + '%</b></div><div><span class="pj-kpi-label">Ważona</span><b>' + F.int(v.weighted) + ' zł</b></div></div>';
-    if (v.pending) out += '<div class="pj-box is-warn"><div class="pj-box-title">' + icon('hourglass') + 'Oferta ' + esc(v.offer.version) + ' czeka na akceptację budżetu</div><div class="pj-box-text">Procedura „' + esc(v.offer.approval.proc) + '”: zatwierdza ' + esc(D.person(v.offer.approval.approver).name) + ' w aplikacji, od ' + F.dt(v.offer.approval.since) + '.</div><div class="pj-box-acts"><a data-same-tab class="btn btn-sm" href="p31-oferty.html?oferta=' + v.offer.id + '">' + icon('file-text') + 'Otwórz kartę oferty</a></div></div>';
+    out += PJ.caseBox(d.id);
     out += '<dl class="pj-props"><dt>Etap</dt><dd>' + stageChip(v.stage) + (v.lostWhy ? '<span class="pj-muted">' + esc(v.lostWhy) + '</span>' : '') + '</dd>' +
       '<dt>Firma</dt><dd>' + ('<span class="pj-link" data-peek="' + esc(d.company) + '" tabindex="0">' + esc(companyName(d.company)) + '</span><button class="pj-icon-btn is-sm" type="button" data-p30-contacts="' + esc(d.company) + '" aria-label="Otwórz w Kontaktach" data-tip="Otwórz w Kontaktach">' + icon('external') + '</button>') + '</dd>' +
-      '<dt>Projekt</dt><dd>' + (d.project ? esc(D.project(d.project).fullName) : '<span class="pj-muted">brak - powstanie po wygranej</span>') + '</dd>' +
-      '<dt>Zamknięcie</dt><dd>planowane ' + F.date(d.close) + '</dd>' +
+      '<dt>Projekt</dt><dd>' + (d.project ? esc(D.project(d.project).fullName) : '<span class="pj-muted">' + (v.stage === 'wygrana' ? 'jeszcze go nie ma' : 'powstanie po wygranej') + '</span>') + '</dd>' +
+      '<dt>Zamknięcie</dt><dd>' + (open(v) ? 'planowane ' : '') + F.date(d.close) + '</dd>' +
       '<dt>Właściciel</dt><dd>' + PJ.who(d.owner) + '</dd>' +
       (d.signal ? '<dt>Źródło</dt><dd>' + esc(d.signal) + '</dd>' : '') +
       (v.offer ? '<dt>Oferta</dt><dd>' + esc(v.offer.version) + ' · ' + (fin ? money(v.offer.revenue) : '<span class="pj-muted" data-tip="Kwoty kalkulacji widzą funkcje z dostępem do finansów">kwota ukryta</span>') + '</dd>' : '') + '</dl>';
@@ -199,16 +198,16 @@
     out += '<section>' + secTitle('Zespół szansy', 'users', (d.team || []).length, '<a data-same-tab class="pj-link" href="' + cardUrl(d.id) + '">Edytuj na karcie</a>') + (d.team || []).map(function (t) {
       return '<div class="pj-row p30-person">' + PJ.avatar(t[0], { size: 'sm' }) + '<span class="cell-2"><span class="cell-title">' + esc(D.person(t[0]).name) + '</span><span class="cell-sub">funkcja z katalogu ról</span></span>' + PJ.st('info', t[1]) + '</div>';
     }).join('') + '</section>';
-    out += '<div class="pj-actions">' + '<a data-same-tab class="btn btn-sm btn-primary" href="' + cardUrl(d.id) + '">' + icon('maximize') + 'Otwórz kartę szansy</a>' + createProjectButton(v) + '</div>';
+    out += '<div class="pj-actions">' + '<a data-same-tab class="btn btn-sm' + (v.stage === 'wygrana' && !d.project ? '' : ' btn-primary') + '" href="' + cardUrl(d.id) + '">' + icon('maximize') + 'Otwórz kartę szansy</a>' + (d.project ? '' : createProjectButton(v, v.stage === 'wygrana' ? 'btn-sm btn-primary' : 'btn-sm')) + '</div>';
     return out;
   }
   function offersHtml(v, offs) {
     var d = v.d, fin = canFinance();
-    if (!offs.length) return '<div class="pj-empty">' + icon('file-text') + '<b>Brak ofert</b><span>Szansa na etapie „' + esc(STAGE[v.stage].label.toLowerCase()) + '”. Oferta ma wersje z kalkulacją; przyjęta wersja zostaje budżetem bazowym projektu.</span><div class="pj-actions"><a data-same-tab class="btn btn-sm" href="p31-oferty.html?nowa=' + d.id + '">' + icon('plus') + 'Nowa oferta</a></div></div>';
+    if (!offs.length) return '<div class="pj-empty">' + icon('file-text') + '<b>Brak ofert</b><span>Szansa na etapie „' + esc(STAGE[v.stage].label.toLowerCase()) + '”. Oferta powstaje w sprawie; przyjęta wersja jest potem budżetem projektu.</span><div class="pj-actions"><a data-same-tab class="btn btn-sm" href="p31-oferty.html?nowa=' + d.id + '">' + icon('plus') + 'Nowa oferta</a></div></div>';
     return offs.slice().reverse().map(function (o) {
-      var wait = o.approval && o.approval.state === 'czeka' && !(ov[d.id] || {}).approved;
-      return '<a class="pj-row" href="p31-oferty.html?oferta=' + o.id + '" data-same-tab><span class="cell-ico">' + icon('file-text') + '</span><span class="cell-2"><span class="cell-title">Oferta ' + esc(o.version) + ' · ' + F.date(o.date) + '</span><span class="cell-sub">' + (fin ? money(o.revenue) + ' · marża ' + pct(o.margin) : 'przychód ' + money(o.revenue)) + ' · ' + esc(D.person(o.author).name) + '</span></span>' +
-        '<span class="pj-row-meta">' + (wait ? PJ.st('warn', 'czeka na akceptację') : o.approval ? PJ.st('ok', 'zaakceptowana') : PJ.st('muted', o.state)) + '</span></a>';
+      var os = CS.offerSt(o);
+      return '<a class="pj-row" href="p31-oferty.html?oferta=' + o.id + '&jako=' + D.me + '" data-same-tab><span class="cell-ico">' + icon('file-text') + '</span><span class="cell-2"><span class="cell-title">Oferta ' + esc(o.version) + ' · ' + F.date(o.date) + '</span><span class="cell-sub">' + (fin ? money(o.revenue) + ' · marża ' + pct(o.margin) : 'przychód ' + money(o.revenue)) + ' · ' + esc(D.person(o.author).name) + '</span></span>' +
+        '<span class="pj-row-meta">' + PJ.st(os[0], os[1]) + '</span></a>';
     }).join('') + (fin ? '' : '<div class="pj-muted p30-small">Marża i koszty kalkulacji są widoczne tylko funkcjom z dostępem do finansów.</div>');
   }
   var TYPE_ICON = { email: 'mail', meeting: 'users', call: 'phone', note: 'note', task: 'check-square' };
@@ -223,7 +222,7 @@
   }
   function deliveryHtml(v) {
     var d = v.d, p = d.project ? D.project(d.project) : null;
-    if (!p) return '<div class="pj-muted p30-small">Szansa nie ma jeszcze projektu. Po wygranej „Utwórz projekt” otworzy kreator wypełniony z szansy; projekt realizacji powstanie pod projektem klienta.</div><div class="pj-actions">' + createProjectButton(v) + '</div>';
+    if (!p) return '<div class="pj-muted p30-small">Szansa nie ma jeszcze projektu. Po wygranej „Przekaż do projektu” przygotuje przekazanie; projekt realizacji powstanie pod projektem klienta.</div><div class="pj-actions">' + createProjectButton(v) + '</div>';
     return '<div class="pj-muted p30-small">Projekt powstały z tej szansy:</div>' + PJ.rowHtml('project:' + p.id, { why: p.next });
   }
   function secTitle(label, ic, n, right) { return '<div class="pj-sec-title">' + icon(ic) + esc(label) + (n !== undefined && n !== null ? '<span class="n">' + n + '</span>' : '') + (right ? '<span class="pj-spacer"></span>' + right : '') + '</div>'; }
@@ -251,40 +250,19 @@
   // the stage and the loss reason belong to the deal itself (kept for the other screens of Sprzedaż); the rest is the overlay of this screen
   function setOv(id, patch) {
     var o = ov[id] = ov[id] || {}, own = {};
-    for (var k in patch) { if (k === 'stage' || k === 'lostWhy') own[k] = patch[k]; else o[k] = patch[k]; }
+    for (var k in patch) { if (k === 'stage' || k === 'lostWhy' || k === 'next') own[k] = patch[k]; else o[k] = patch[k]; }
     if (own.stage) { own.since = D.NOW.slice(0, 10); if (own.stage === 'przegrana') own.lostAt = D.deal(id).stage; if (own.stage === 'wygrana' || own.stage === 'przegrana') { own.probability = own.stage === 'wygrana' ? 100 : 0; own.close = own.since; } }
     if (Object.keys(own).length) D.patchDeal(id, own);
   }
-  function snapshot(id) { var d = D.deal(id); return { ov: JSON.parse(JSON.stringify(ov[id] || {})), deal: { stage: d.stage, lostWhy: d.lostWhy, lostAt: d.lostAt, since: d.since, probability: d.probability, close: d.close } }; }
+  function snapshot(id) { var d = D.deal(id); return { ov: JSON.parse(JSON.stringify(ov[id] || {})), deal: { stage: d.stage, lostWhy: d.lostWhy, lostAt: d.lostAt, next: d.next, since: d.since, probability: d.probability, close: d.close } }; }
   function restore(id, snap) { ov[id] = snap.ov; D.patchDeal(id, snap.deal); render(); refreshCtx(); }
-  function moveStage(id, stage) {
-    var d = raw(id), v = dv(d);
-    if (!d || v.stage === stage) return;
-    if ((stage === 'commit' || stage === 'wygrana') && v.pending) { toast('Etap „' + STAGE[stage].label + '” wymaga zaakceptowanego budżetu oferty ' + v.offer.version + ' (zatwierdza: ' + D.person(v.offer.approval.approver).name + ')', { tone: 'warn', icon: 'lock' }); return; }
-    if ((stage === 'commit' || stage === 'wygrana') && !v.offer) { toast('Etap „' + STAGE[stage].label + '” wymaga oferty z kalkulacją', { tone: 'warn', icon: 'lock' }); return; }
-    if (stage === 'przegrana') { lostWindow(id); return; }
-    var snap = snapshot(id), from = STAGE[v.stage].label;
-    setOv(id, { stage: stage });
-    render(); refreshCtx();
-    toast('Etap: ' + from + ' → ' + STAGE[stage].label + ' · ' + d.title, { undo: function () { restore(id, snap); } });
-  }
-  function lostWindow(id) {
-    var d = raw(id);
-    var w = PJ.window({ title: 'Oznacz szansę jako przegraną', icon: 'x-circle', size: 'sm',
-      body: '<p>„' + esc(d.title) + '” zostanie oznaczona jako przegrana. Powód trafia do analizy lejka; szansa zostaje w historii firmy.</p><div class="pj-form"><label for="p30-why">Powód</label><select class="select" id="p30-why"><option>Cena</option><option>Wybór konkurencji</option><option>Brak budżetu u klienta</option><option>Projekt wstrzymany przez klienta</option><option>Inny</option></select>' +
-        '<label for="p30-note">Komentarz</label><input class="input" id="p30-note" placeholder="np. wygrał dostawca z niższą ceną"></div>',
-      foot: '<button class="btn btn-ghost" type="button" data-window-close>Anuluj</button><button class="btn btn-danger" type="button" data-p30-lost-go>' + icon('x-circle') + 'Oznacz jako przegraną</button>' });
-    w.el.querySelector('[data-p30-lost-go]').addEventListener('click', function () {
-      var why = w.el.querySelector('#p30-why').value, snap = snapshot(id);
-      setOv(id, { stage: 'przegrana', lostWhy: why });
-      w.close(); render(); refreshCtx();
-      toast('Przegrana: ' + d.title + ' · powód: ' + why, { undo: function () { restore(id, snap); } });
-    });
-  }
+  function moved(text, undo) { render(); refreshCtx(); toast(text, { undo: function () { undo(); render(); refreshCtx(); } }); }
+  function moveStage(id, stage) { PJ.moveDeal(id, stage, function (text, undo) { delete ov[id]; moved(text, undo); }); }
+  function lostWindow(id) { PJ.loseDeal(id, moved); }
   function nextStepWindow(id) {
     var d = raw(id);
     var w = PJ.window({ title: 'Zaplanuj następny krok', icon: 'calendar', size: 'sm',
-      body: '<div class="pj-form"><label for="p30-nw">Co</label><input class="input" id="p30-nw" value="Telefon: decyzja po akceptacji budżetu" autofocus><label for="p30-nt">Rodzaj</label><select class="select" id="p30-nt"><option value="call">Telefon</option><option value="meeting">Spotkanie</option><option value="email">E-mail</option><option value="task">Zaplanowany krok</option></select>' +
+      body: '<div class="pj-form"><label for="p30-nw">Co</label><input class="input" id="p30-nw" value="Telefon: czy oferta doszła" autofocus><label for="p30-nt">Rodzaj</label><select class="select" id="p30-nt"><option value="call">Telefon</option><option value="meeting">Spotkanie</option><option value="email">E-mail</option><option value="task">Zaplanowany krok</option></select>' +
         '<label for="p30-nd">Termin</label><input class="input" id="p30-nd" type="date" value="2026-12-09"></div><p class="pj-form-hint p30-hint">Krok zapisze się jako zaplanowana aktywność (usługa Aktywności) przy szansie i projekcie.</p>',
       foot: '<button class="btn btn-ghost" type="button" data-window-close>Anuluj</button><button class="btn btn-primary" type="button" data-p30-next-go>' + icon('check') + 'Zaplanuj</button>' });
     w.el.querySelector('[data-p30-next-go]').addEventListener('click', function () {
@@ -301,22 +279,10 @@
     toast('Wykonany: ' + what + '. Zaplanuj następny krok, żeby szansa nie została bez ruchu.', { undo: function () { restore(id, snap); }, action: { label: 'Zaplanuj', run: function () { nextStepWindow(id); } } });
   }
   function newDealWindow() {
-    var comp = D.companies[0] && D.companies[0].id;
-    var w = PJ.window({ title: 'Nowa szansa', icon: 'trending-up',
-      body: '<p>Szansa zaczyna się od firmy. Projekt nie jest potrzebny: powstanie po wygranej albo powiążesz istniejący.</p><div class="pj-form">' +
-        '<label for="p30-t">Nazwa</label><input class="input" id="p30-t" value="' + esc(D.company('company:' + comp) ? D.company('company:' + comp).short + ' - ' : '') + 'rozszerzenie 2027" autofocus>' +
-        '<label for="p30-c">Firma</label><select class="select" id="p30-c">' + D.companies.map(function (c) { return '<option value="' + c.id + '"' + (c.id === comp ? ' selected' : '') + '>' + esc(c.name) + '</option>'; }).join('') + '</select>' +
-        '<label for="p30-v">Wartość (zł)</label><input class="input" id="p30-v" type="number" min="0" step="1000" value="120000">' +
-        '<label for="p30-s">Etap</label><select class="select" id="p30-s"><option value="lead">Lead</option><option value="kwalifikacja" selected>Kwalifikacja</option></select>' +
-        '<label for="p30-d">Zamknięcie</label><input class="input" id="p30-d" type="date" value="2027-03-31"></div>',
-      foot: '<button class="btn btn-ghost" type="button" data-window-close>Anuluj</button><button class="btn btn-primary" type="button" data-p30-new-go>' + icon('plus') + 'Utwórz szansę</button>' });
-    w.el.querySelector('[data-p30-new-go]').addEventListener('click', function () {
-      var t = w.el.querySelector('#p30-t').value.trim() || 'Nowa szansa', c = w.el.querySelector('#p30-c').value, val = Math.max(0, +w.el.querySelector('#p30-v').value || 0), st = w.el.querySelector('#p30-s').value;
-      var nd = { id: 'nowa-' + (D.deals.length + 1), kind: 'deal', title: t, company: 'company:' + c, project: null, stage: st, value: val, probability: st === 'lead' ? 10 : 30, close: w.el.querySelector('#p30-d').value || '2027-03-31', owner: 'kw', team: [['kw', 'Handlowiec'], [D.me, 'PM']], people: [], offers: [], next: null };
-      D.addDeal(nd);
-      w.close(); render(); openDeal(nd.id);
-      toast('Utworzono szansę: ' + t + ' · ' + money(val), { undo: function () { D.removeDeal(nd.id); if (activeId === nd.id) { activeId = null; PJ.ctx(null); } render(); } });
-    });
+    PJ.newDeal({ done: function (d, c) {
+      render(); openDeal(d.id);
+      toast('Szansa dodana: ' + d.title, { undo: function () { PJ.dropDeal(d); if (activeId === d.id) { activeId = null; PJ.ctx(null); } render(); }, action: c ? { label: 'Zarejestruj zapytanie', run: function () { location.href = 's01-kwalifikacja.html?sprawa=' + c.id + '&jako=' + D.me; } } : undefined });
+    } });
   }
 
   // =============================================================================
@@ -324,14 +290,14 @@
   // =============================================================================
   function dealMenu(id) {
     var d = raw(id), v = dv(d);
-    var why = v.stage !== 'wygrana' ? 'Wymaga wygranej szansy' + (v.pending ? ' i zaakceptowanego budżetu' : '') : null;
+    var why = v.stage !== 'wygrana' ? 'Projekt z szansy powstaje po wygranej' : null;
     return [
       { label: 'Pokaż w panelu', icon: 'panel-right', run: function () { openDeal(id); } },
       { label: 'Otwórz kartę szansy', icon: 'maximize', run: function () { location.href = cardUrl(id); } },
       { sep: true },
-      { label: 'Zmień etap', icon: 'board', items: STAGES.map(function (s) { return { label: s[1], checked: v.stage === s[0], run: function () { moveStage(id, s[0]); } }; }) },
+      { label: 'Zmień etap', icon: 'board', items: STAGES.map(function (s) { return { label: s[1], checked: v.stage === s[0], disabled: v.stage === s[0] ? undefined : CS.stageBlock(id, s[0]) || undefined, run: function () { moveStage(id, s[0]); } }; }) },
       { label: 'Zaplanuj następny krok', icon: 'calendar', run: function () { nextStepWindow(id); } },
-      { label: 'Utwórz projekt', icon: 'rocket', disabled: why || undefined, run: function () { location.href = 'p35-nowy-projekt.html?szansa=' + id; } },
+      { label: d.project ? 'Otwórz projekt' : 'Przekaż do projektu', icon: d.project ? 'folder' : 'rocket', disabled: why || undefined, run: function () { if (d.project) location.href = 'p02-projekty.html?projekt=' + d.project; else PJ.openHand(id); } },
       { sep: true },
       { label: 'Kopiuj link', icon: 'link', run: function () { PJ.copy(new URL(cardUrl(id), location.href).href, 'Link do szansy skopiowany'); } },
       { label: 'Oznacz jako przegraną', icon: 'x-circle', danger: true, disabled: v.stage === 'przegrana' ? 'Szansa jest już przegrana' : undefined, run: function () { lostWindow(id); } }
@@ -408,7 +374,7 @@
   // =============================================================================
   // Scenes
   // =============================================================================
-  if (sc.scene === 'przekaz') { D.deal('sz-bms').stage = 'wygrana'; setOv('sz-bms', { approved: true }); }
+  if (sc.scene === 'przekaz') { CS.demo('koniec'); CS.answer(D.offer('sb-v2'), true); D.patchDeal('sz-bms', { stage: 'wygrana', probability: 100, close: D.NOW.slice(0, 10), next: null }); CS.save(); }
   render();
   markScene();
   var deep = sc.param('szansa');

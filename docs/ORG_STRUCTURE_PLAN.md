@@ -231,14 +231,15 @@ Budowa struktury 200–500 osób ręcznie na płótnie jest niepraktyczna. Impor
   osoby, część etatu, przełożony (kod stanowiska), zastępca kierownika (kolejność), od kiedy,
 - **tryb próbny** zawsze najpierw: raport „dodane / zmienione / błędy” (nieznany login, cykl,
   brak nadrzędnej, dwa stanowiska główne) i podgląd drzewa przed zapisem,
-- zapis w **jednej transakcji** (wszystko albo nic), z wpisem w audycie ze źródłem `import`,
+- plik wczytuje się do **szkicu edytora**; zapisuje go administrator jak każdą inną zmianę, w jednej
+  transakcji (wszystko albo nic),
 - eksport w tym samym formacie, żeby dało się zrobić „eksport → poprawka w Excelu → import”.
 
 **Format pliku i tryby (zrealizowane, `services/org_structure/import/`):**
 - jeden wiersz = jeden posiadacz stanowiska; wakat i jednostka bez stanowisk mają własny wiersz. Do kolumn
   z listy dochodzą trzy, bez których struktura nie wraca z pliku: **kod stanowiska** (klucz dopasowania,
   kolumna `code` w `org_positions`), **kierownik jednostki** (tak/nie) i **stanowisko główne** (tak/nie,
-  puste = samo). Kolumny „osoba” i „e-mail” są informacyjne (e-mail zastępuje login, gdy ten pusty).
+  puste = samo). **Krótka nazwa** jednostki jest nieobowiązkowa. Kolumny „osoba” i „e-mail” są informacyjne (e-mail zastępuje login, gdy ten pusty).
   Nagłówki polskie i angielskie (bez wielkości liter, znaków diakrytycznych i interpunkcji) są zdefiniowane
   w jednym miejscu (`columns.rs`); eksport pisze polskie.
 - jednostka i stanowisko bez zapisanego kodu (założone w edytorze) mają w eksporcie kod pochodny od
@@ -249,16 +250,17 @@ Budowa struktury 200–500 osób ręcznie na płótnie jest niepraktyczna. Impor
   a pusta komórka czyści. `replace`, którego plik nie pasuje do żadnej istniejącej jednostki, jest odrzucany.
 - dzień: `as_of` (domyślnie dziś w strefie organizacji) i „od kiedy” w wierszu. Zmiany istniejących
   encji wchodzą od `max(od kiedy, as_of)`; nowe encje powstają od najwcześniejszego dnia, jaki ich dotyczy
-  (kierownik nie później niż podwładni, jednostka nie później niż jej stanowiska). Wiersz sprzed dziś
-  wymaga `confirm_backdated`.
-- **próba i zapis to ten sam przebieg**: próba wykonuje wszystkie operacje w transakcji, którą porzuca,
-  więc raport (dodane / zmienione / bez zmian / błędy, wiersze, podgląd drzewa) jest tym, co da zapis.
-  Zapis zatwierdza go tylko przy braku błędów. Błędy mają numer wiersza, kolumnę, typ i - gdzie się da -
-  podpowiedź (nieznany login → najbliższe konto). Decyzje administratora (`use_suggested_login`,
-  `leave_vacant`, `skip_row`) idą z żądaniem zapisu i próby.
-- audyt i zdarzenia: jedno zdarzenie `org.structure_imported` z licznikami. Projekcja jest liczona
-  raz, na końcu. **Źródło pola nie jest zapisywane w strukturze** (tabeli `org_field_provenance` jeszcze
-  nie ma) - ślad „import” jest tylko w audycie.
+  (kierownik nie później niż podwładni, jednostka nie później niż jej stanowiska). Daty sprzed dziś zachowuje
+  tylko pierwszy import do pustej struktury; później data w wierszu bywa datą poprzedniej osoby z eksportu,
+  więc nic nie zaczyna się przed `as_of`.
+- **próba oddaje operacje**: `ImportDryRunRequest` wykonuje wszystko w transakcji, którą porzuca, i zwraca
+  raport (dodane / zmienione / błędy, wiersze, podgląd) oraz `ops` - listę operacji `BatchRequest`, która
+  prowadzi do tego podglądu. Ekran wkłada ją do szkicu: administrator widzi strukturę na schemacie, może ją
+  poprawić, cofnąć jednym ruchem i zapisać od dziś albo jako plan. Osobnego zapisu importu nie ma. Lista
+  powstaje tylko przy braku błędów i mieści się w `MAX_OPS` (3000 operacji w jednym zapisie). Błędy mają
+  numer wiersza, kolumnę, typ i - gdzie się da - podpowiedź (nieznany login → najbliższe konto); decyzje
+  administratora (`use_suggested_login`, `leave_vacant`, `skip_row`) idą z następną próbą.
+- operacja z „od kiedy” późniejszym niż dzień szkicu zachowuje własny dzień także po zmianie dnia szkicu.
 - plik: CSV (UTF-8, UTF-16 z BOM lub Windows-1250 z polskiego Excela; separator `;`, `,` lub tabulator
   rozpoznawany z nagłówka) albo XLSX (pierwszy niepusty arkusz; dane na innych arkuszach dają ostrzeżenie,
   a raport niesie nazwę wczytanego arkusza). Kodowanie bez BOM: poprawne UTF-8, albo Windows-1250 wyłącznie
@@ -273,14 +275,8 @@ Budowa struktury 200–500 osób ręcznie na płótnie jest niepraktyczna. Impor
   odrzuciło - ekran sprawdza rozmiar przed wysłaniem** (`ORG_IMPORT_MAX_FILE_BYTES` w `codec.js`; serwer
   podaje limity w `StructureResponse` i w raporcie). Większy plik dostaje `file_too_large` tam, gdzie
   transport go przepuści (iroh).
-- **replace wymaga potwierdzenia**: raport wylicza w `ended`, co się kończy (jednostki, stanowiska z ich
-  posiadaczami, pojedynczych posiadaczy), a `assignmentsEnded` liczy też przypisania kończone razem ze
-  stanowiskiem. Zapis (i próba) bez `confirm_ended: true` daje błąd `ended_confirmation_required`.
-  Encje, które zaczęły się w dniu importu lub później, są wycofywane (usuwane), nie „kończone”:
-  poprawka błędnego importu tego samego dnia działa.
-- audyt: **jeden wpis** `org.structure.import` (źródło `import`, liczniki i lista operacji jako
-  `[akcja, cel]`), bo wpis na operację trzymałby połączenie zapisu przez tysiące wstawień do łańcucha
-  skrótów. Próba wykonuje także końcowy etap (przechwycenia, projekcja, audyt) w transakcji, którą porzuca.
+- **replace** pokazuje na liście zmian wszystko, co się kończy, zanim cokolwiek trafi do szkicu. Encje,
+  które zaczęły się w dniu importu lub później, są wycofywane (usuwane), nie „kończone”.
 - eksport mogą pobrać wszyscy członkowie (strukturę i tak widzą); kolumny login i e-mail są tylko
   w pliku administratora.
 
@@ -291,15 +287,18 @@ Zakończenie przypisania (`valid_to`) nie usuwa niczego, ale:
   trafiają na listę „Do przekazania” jej przełożonego i PM-ów projektów, z propozycją odbiorcy
   (zastępca kierownika / zastępstwo / główna osoba modułu),
 - jej stanowisko staje się wakatem (widocznym na drzewie),
-- **ekran „Do przekazania”** (mockup F07) pokazuje te sprawy pogrupowane z podpowiedzią odbiorcy
+- **okno „Odejście z firmy”** (makieta O01) ustala ostatni dzień i dla każdego stanowiska, zastępstwa
+  i sprawy to, kto je przejmuje. **Do ostatniego dnia nic się nie zmienia**, a zaplanowane odejście można
+  odwołać (`HandoverCancelRequest`): struktura wraca dokładnie do stanu sprzed planu,
+- **ekran „Do przekazania”** (mockup F07) pokazuje pracę w projektach pogrupowaną z podpowiedzią odbiorcy
   i pozwala przekazać wszystko albo zaznaczone jednym ruchem, z wymaganą notatką dla przejmujących.
-  Ten sam ekran obsługuje nieobecność (przekazanie czasowe, praca wraca po powrocie) i usunięcie
+  Obsługuje nieobecność (przekazanie czasowe, praca wraca po powrocie) i usunięcie
   z projektu (tylko elementy tego projektu) - `PROJECT_STUDIO_WORKFLOW_PLAN.md` §4.5,
 - dezaktywacja konta w platformie bez zakończenia przypisania daje ostrzeżenie w widoku
   struktury (niespójność do wyjaśnienia).
 
-**Realizacja (S3, `services/org_structure/handover.rs` + `handover/`, ekran
-`www/js/modules/org-structure/handover-*.js`):**
+**Realizacja (S3, `services/org_structure/handover.rs` + `handover/`, ekrany
+`www/js/modules/org-structure/departure-window.js` i `handover-*.js`):**
 - **Kategorie tylko z realnymi danymi:** zadania (`tasks.assigned_to`, otwarte), otwarte pozycje
   trwających uruchomień testów (`test_run_items`), członkostwa w projektach (`project_members`),
   stanowiska (przypisania w strukturze) i zastępstwa (`org_deputies`, osoba jako zastępca albo
@@ -320,6 +319,12 @@ Zakończenie przypisania (`valid_to`) nie usuwa niczego, ale:
   UPDATE-em (`WHERE assigned_to = <osoba> AND niezamknięte`), a porażka jednego jest zapisana i nie
   zatrzymuje reszty. Odpowiedź podaje stan każdej pozycji, `HandoverRetry` kończy nieudane z zapisu,
   a powtórzenie kroku po awarii znajduje pracę już przeniesioną i uznaje ją za wykonaną.
+- **Odejście czeka na swój dzień:** pozycje struktury zapisują się od razu jako datowane wiersze razem
+  z opisem cofnięcia (`org_handovers.undo`), a praca w projektach jest `scheduled` i rusza w pierwszym dniu
+  bez tej osoby (`due::run_due`). Odwołanie przed tym dniem cofa zapis struktury i ustawia
+  `cancelled_at_ms`; od tego dnia odejście poprawia się zwykłymi zmianami (`change_set_started`).
+  Stanowisko i zastępstwo domyślnie nie przechodzą na nikogo; przejmujący stanowisko dostaje wybraną część
+  etatu (`share`).
 - **Nieobecność jest czasowa:** pozycje wracają do osoby w dniu powrotu (pętla `due::run_due`,
   co noc na każdym węźle jak przeliczenie profili), chyba że przejmujący zamknął zadanie
   (`kept: closed`), ktoś zmienił wykonawcę (`kept: changed`) albo osoba nie jest już w projekcie.
@@ -354,42 +359,29 @@ Zakończenie przypisania (`valid_to`) nie usuwa niczego, ale:
 - **Statystyki w nagłówku jednostki:** liczba osób, wakaty, średnia rozpiętość kierowania.
 - **Motyw:** tokeny z `design/tokens/tokens.json`, pełny motyw jasny i ciemny, ikony SVG, bez emoji.
 
-**Zdjęcia profilowe (faza S5):** użytkownik sam dodaje, zmienia i usuwa swoje zdjęcie w profilu.
-Serwer tworzy miniatury (np. 64/128/256 px), usuwa metadane (EXIF z lokalizacją) i przycina do
-kwadratu z podglądem kadru. Administrator może zdjęcie usunąć (np. nieodpowiednie), ale go nie
-ustawia. Przy dodawaniu użytkownik widzi informację, że zdjęcie zobaczą wszyscy z dostępem do
-struktury. To samo zdjęcie trafia wszędzie, gdzie platforma pokazuje awatar.
+**Zdjęcia:** osoba dodaje, zmienia i usuwa swoje zdjęcie w panelu osoby; administrator może to zrobić za nią.
+Przeglądarka przycina obraz do kwadratu i koduje go od nowa jako JPEG do 32 KiB (EXIF z lokalizacją więc
+znika). Zdjęcie widzi każdy, kto widzi strukturę, i replikuje się razem z nią.
 
 ### 3.2 Tryb edycji (tylko `org.admin`)
 
-Na tym samym płótnie:
-- ustawianie kierownika i **zastępców kierownika** jednostki oraz oznaczanie stanowisk sztabowych,
-- wczytanie szablonu startowego struktury,
-- przeciąganie karty na nowego przełożonego (z walidacją cyklu i potwierdzeniem „zmienisz
-  przełożonego dla N osób”),
-- przeciąganie osoby z listy na wakat,
-- dodawanie stanowisk i jednostek z panelu,
-- inspektor po prawej (dane stanowiska, historia, źródło każdego pola),
-- cofnij/ponów,
-- **data obowiązywania zmiany** (dziś albo przyszła - reorganizacja planowana).
-
-Paleta ról z mockupu O1 zostaje, ale bez portów na kartach: relację ustawia się przeciągnięciem
-albo polem „raportuje do”.
+Zrealizowany według makiety O01 (`mockups/projekty-cykl-20261203/o01-struktura.html`), na tym samym płótnie
+co podgląd, na komputerze i telefonie:
+- **szkic**: każda zmiana to operacja `BatchRequest` dopisana do listy, a serwer liczy podgląd próbą bez
+  zapisu. Cofnij i Ponów chodzą po wcześniejszych listach. Szkic leży na węźle (`org_structure_drafts`), nie
+  replikuje się i przeżywa zamknięcie przeglądarki; operacja, która już nie pasuje, wypada z komunikatem,
+- plusy przy karcie, wpisywanie „Stanowisko: osoba” wprost na schemacie, przeciąganie osób, stanowisk,
+  jednostek i zaznaczonej grupy, menu karty, klawiatura, wklejenie listy z wcięciami, trzy szablony startowe,
+  import pliku,
+- kierownik, uporządkowani zastępcy, stanowiska poza linią, linie funkcjonalne, krótka nazwa i kolejność
+  jednostek, stanowisk i typów (`OrderSetRequest`, bez daty: obowiązuje dla każdego dnia),
+- zapis od dziś albo jako plan od wybranego dnia (§2.4), z listą zmian i ostrzeżeniami, które nie blokują,
+- kto co zatwierdza i od jakiej kwoty ustala **wyłącznie proces BPMN**; struktura podaje tylko osoby.
 
 ### 3.3 Technika
 
-- **Renderowanie SVG** - ostre w każdej skali, eksport za darmo, zdarzenia DOM bez problemów
-  z nakładaniem płótna na interfejs (z doświadczeń NextApp: płótno Konvy przepuszczało kliknięcia
-  do nasłuchów DOM okna). Dla dużych drzew: renderowanie tylko widocznych i rozwiniętych gałęzi.
-- **Układ:** komponent `tf-org-tree` z planu O1. Algorytm tidy tree z węzłami o różnej wielkości to
-  niewielki, ale łatwy do zepsucia kod. Do wyboru: własna implementacja z testami na przypadkach
-  brzegowych (głębokie i szerokie drzewa, węzły różnej szerokości) albo dołączenie `d3-hierarchy`
-  / `d3-flextree` (małe, na licencji ISC/WTFPL) wyłącznie do liczenia układu. **Decyzja przy
-  implementacji, po pomiarze na syntetycznym drzewie 500 i 2000 osób (4 poziomy rozwinięte):
-  czas pierwszego rysowania (cel < 300 ms), płynność przesuwania i zoomu (cel 60 kl./s na
-  typowym laptopie), liczba elementów SVG, czas eksportu PDF.** Jeśli SVG nie spełni celów przy
-  2000 osób, rysowanie przechodzi na canvas z eksportem SVG generowanym osobno. Dziś w `www/js/vendor` nie ma żadnej
-  biblioteki grafów.
+- **Układ:** komponent `tf-org-chart` z układem w `components/org-chart/layout.js`. Karty są HTML-em, linie SVG;
+  rysowane jest tylko to, co widać i jest rozwinięte.
 - **Eksport PDF:** po stronie przeglądarki z wygenerowanego SVG (druk do PDF z podziałem na
   strony wg jednostek). Serwer nie renderuje.
 - **Dostępność:** nawigacja klawiaturą po węzłach (strzałki = rodzic/dziecko/rodzeństwo, Enter =
@@ -398,12 +390,13 @@ albo polem „raportuje do”.
 - Istniejące komponenty do reużycia: `tf-tree` (widok listy), wzorce zoom/pan z `mesh-diagram.js`
   i `flows-builder/canvas.js`.
 
-### 3.4 Zakładki (odblokowanie `roles_catalog.js:270-279`)
+### 3.4 Widoki
 
-**Drzewo** (3.1/3.2) · **Lista** (tabela: osoba, stanowisko, jednostka, przełożony, od kiedy, źródło;
-eksport CSV) · **Widoczność** (inspektor „kto co widzi” - dla wybranej osoby: czyje dane widzi
-i dlaczego, np. „poddrzewo: dział Realizacja”) · **Historia** (zmiany z diffem, widok „stan na
-dzień”) · **Katalog ról** (bez zmian).
+Panel po lewej: **Schemat** (jednostki albo osoby, wybrana gałąź, minimapa, prezentacja) · **Lista** (osoby
+i stanowiska z filtrami, eksport) · **Zastępstwa** (oś czasu nieobecności i zastępstw, planowane odejścia) ·
+**Historia** (zmiany po dniach, plany do zatwierdzenia, „stan na dzień” i przywrócenie) · słowniki **Role**
+i **Typy jednostek**. „Kto widzi moje dane” otwiera się z panelu osoby. Pracownik widzi schemat, listę
+i zastępstwa bez edycji.
 
 ## 4. Użycie w Projektach
 

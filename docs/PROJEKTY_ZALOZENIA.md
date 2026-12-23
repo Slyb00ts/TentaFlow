@@ -715,6 +715,10 @@ Szczegółowe luki silnika procesów wynikające z procedur są w `mockups/proje
 
 ## 22. Projekty w całości platformy: aplikacje, właściciele bytów, sprzedaż
 
+> Nowsze ustalenia o strukturze organizacyjnej, kwalifikacji szansy, podziale na program i addony oraz o tym,
+> kto zatwierdza (ustawiane w zadaniu BPMN), są w `KONCEPCJA_ORGANIZACJA_SPRZEDAZ_PROJEKTY.md`. Przy różnicy
+> obowiązuje tamten dokument.
+
 Szczegóły i uzasadnienia: `docs/robocze/projekty-analiza/crm-kontakty-projekty-integracja.md`.
 Plany Sprzedaży: `tentaflow-core/addons/crm/plans/`. Gdy plany CRM różnią się od tego dokumentu,
 wiąże ten dokument.
