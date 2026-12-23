@@ -49,9 +49,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   których obowiązkowych danych w nich brakuje. W nowej regule celu i przy zadaniu
   można wskazać tylko aktywną i uzupełnioną czynność; dotychczasowe odwołania
   zostają.
-- Baza każdego bucketu S3 przechodzi do schematu v9, gdy uruchomiona instancja
+- Baza każdego bucketu S3 przechodzi do schematu v12, gdy uruchomiona instancja
   pierwszy raz otworzy wolumen. Starsza wersja TentaFlow już jej nie otworzy,
-  więc przed aktualizacją zrób migawkę wolumenu.
+  więc przed aktualizacją zrób migawkę wolumenu. Rodzaj plików, które już są
+  w bucketach, ustala się potem w tle. Do końca tej pracy szukanie może je
+  pomijać i mówi o tym.
 - Organizacja bez własnych zasad synchronizacji replikuje rdzeń według zasad
   organizacji domyślnej, czyli na każdy zaufany węzeł tego samego środowiska.
   Wcześniej organizacja utworzona na jednym węźle zostawała tylko na nim.
@@ -215,6 +217,20 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   i ile jest go razem. Węzeł można wyłączyć i włączyć; przed wyłączeniem okno
   wymienia buckety, które przestaną być dostępne. Tak samo pyta przełącznik
   w Addons.
+- Magazyn rozpoznaje przy zapisie, czym jest plik: FASTQ, BAM, CRAM, VCF i BCF,
+  także spakowane, DICOM i popularne obrazy. Decyduje zawartość, a nie nazwa.
+  Plik uszkodzony albo udający inny też się zapisuje, jako „nierozpoznany”,
+  z podanym powodem.
+- Pliki można opisywać: typ analizy, źródło materiału, platforma, operator
+  i własne pola bucketu, w konsoli i nagłówkami `x-amz-meta-*`. Strona pliku
+  pokazuje historię zmian opisu.
+- Zakładka „Szukaj” znajduje pliki we wszystkich bucketach po nazwie, rodzaju,
+  dacie, rozmiarze i opisie. Programy szukają tak samo przez `GET /_search` pod
+  adresem magazynu, swoim kluczem S3 (`docs/S3_SZUKANIE_PLIKOW.md`). Każdy widzi
+  tylko pliki, które może otworzyć. Spis do wyszukiwania jest osobnym plikiem na
+  węźle albo bazą PostgreSQL, do wyboru w zakładce „Węzły”.
+- Wartości `x-amz-meta-*` z polskimi literami konsola pokazuje normalnie. Wcześniej
+  pokazywała je w postaci zakodowanej (`=?UTF-8?...`).
 - Pliki o tej samej nazwie można odróżnić w Katalogu danych, na karcie zasobu,
   przy powiązaniach w rejestrach oraz na liście, w filtrze i w danych wejściowych
   „Zadań AI”. Pod nazwą stoi projekt, źródło i folder, a dla innych zasobów projekt
