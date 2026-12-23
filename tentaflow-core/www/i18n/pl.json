@@ -9125,7 +9125,7 @@
       "section_shared": "Udostępnione mi",
       "section_shared_sub": "projekty, do których zaprosił Cię właściciel - działasz wg nadanej roli",
       "owner_you": "Właściciel: Ty",
-      "owner_other": "Właściciel: inny użytkownik",
+      "owner_named": "Właściciel: {name}",
       "share_project": "Udostępnij projekt",
       "no_description": "Bez opisu.",
       "stat_datasets": "datasety",

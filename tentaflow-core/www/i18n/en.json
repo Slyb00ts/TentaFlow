@@ -9063,7 +9063,7 @@
       "section_shared": "Shared with me",
       "section_shared_sub": "projects the owner invited you to - you act within the role you were given",
       "owner_you": "Owner: you",
-      "owner_other": "Owner: another user",
+      "owner_named": "Owner: {name}",
       "share_project": "Share project",
       "no_description": "No description.",
       "stat_datasets": "datasets",

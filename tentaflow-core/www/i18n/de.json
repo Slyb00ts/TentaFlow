@@ -9030,7 +9030,7 @@
       "section_shared": "Für mich freigegeben",
       "section_shared_sub": "Projekte, zu denen der Eigentümer Sie eingeladen hat - Sie arbeiten gemäß der zugewiesenen Rolle",
       "owner_you": "Eigentümer: Sie",
-      "owner_other": "Eigentümer: anderer Benutzer",
+      "owner_named": "Eigentümer: {name}",
       "share_project": "Projekt freigeben",
       "no_description": "Keine Beschreibung.",
       "stat_datasets": "Datasets",

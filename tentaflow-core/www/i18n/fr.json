@@ -9030,7 +9030,7 @@
       "section_shared": "Partagés avec moi",
       "section_shared_sub": "projets auxquels le propriétaire vous a invité - vous agissez selon le rôle attribué",
       "owner_you": "Propriétaire : vous",
-      "owner_other": "Propriétaire : un autre utilisateur",
+      "owner_named": "Propriétaire : {name}",
       "share_project": "Partager le projet",
       "no_description": "Sans description.",
       "stat_datasets": "jeux de données",

@@ -115,7 +115,10 @@ fn to_detail(summary: ProjectSummary) -> MlStudioProjectDetail {
     }
 }
 
-fn to_summary(summary: ProjectSummary) -> MlStudioProjectSummary {
+fn to_summary(
+    summary: ProjectSummary,
+    names: &std::collections::HashMap<String, String>,
+) -> MlStudioProjectSummary {
     let model_count = summary.model_count;
     let dataset_count = summary.dataset_count;
     let training_count = summary.training_count;
@@ -133,6 +136,8 @@ fn to_summary(summary: ProjectSummary) -> MlStudioProjectSummary {
         training_count,
         role,
         is_owner,
+        owner_name: names.get(&p.owner_user_id).cloned(),
+        owner_user_id: p.owner_user_id,
         created_at: p.created_at,
         updated_at: p.updated_at,
     }
@@ -186,10 +191,15 @@ pub fn ml_studio_projects_list(
         }
     }
     let org = require_read(ctx)?;
-    let projects = repository::list_projects(&org.user_id)
-        .map_err(db_err)?
+    let rows = repository::list_projects(&org.user_id).map_err(db_err)?;
+    let owners: Vec<String> = rows
+        .iter()
+        .map(|row| row.project.owner_user_id.clone())
+        .collect();
+    let names = repository::resolve_display_names(&owners);
+    let projects = rows
         .into_iter()
-        .map(to_summary)
+        .map(|row| to_summary(row, &names))
         .collect();
     Ok(MessageBody::MlStudioBody(
         MlStudioPayload::ProjectsListResponse(MlStudioProjectsListResponse { projects }),

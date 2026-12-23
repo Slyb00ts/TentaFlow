@@ -1622,6 +1622,11 @@ pub struct MlStudioProjectSummary {
     pub role: String,
     /// Convenience flag for the UI: the requesting user owns this project.
     pub is_owner: bool,
+    #[serde(default)]
+    pub owner_user_id: String,
+    /// Missing when the account is no longer in the user directory.
+    #[serde(default)]
+    pub owner_name: Option<String>,
     pub created_at: String,
     pub updated_at: String,
     // Live training KPIs (progress/loss/ETA) come from training_runs in later slices

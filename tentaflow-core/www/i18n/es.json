@@ -9030,7 +9030,7 @@
       "section_shared": "Compartidos conmigo",
       "section_shared_sub": "proyectos a los que le invitó el propietario: actúa según el rol asignado",
       "owner_you": "Propietario: usted",
-      "owner_other": "Propietario: otro usuario",
+      "owner_named": "Propietario: {name}",
       "share_project": "Compartir proyecto",
       "no_description": "Sin descripción.",
       "stat_datasets": "datasets",
