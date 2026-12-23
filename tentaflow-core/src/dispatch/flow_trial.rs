@@ -94,6 +94,7 @@ mod tests {
         find_stream_handler, SubscriptionEvent, SubscriptionKey, SubscriptionRegistry,
     };
     use super::*;
+    use crate::db::repository::resource_permissions;
     use sha2::{Digest, Sha256};
     use tentaflow_protocol::{FlowInputValue, FlowInvokeRequest};
     use tokio::time::{sleep, timeout, Duration};
@@ -104,6 +105,9 @@ mod tests {
     fn start(state: &Arc<AppState>, role: &str, key: u64) -> mpsc::Receiver<SubscriptionEvent> {
         let (sub, events) = SubscriptionRegistry::new().create(SubscriptionKey::new(0, key), None);
         let ctx = super::super::test_handler_context(state.clone(), Some(role), None);
+        super::super::seed_session_account(&ctx);
+        let user = user_id_to_uuid(&require_user_id(&ctx).unwrap());
+        resource_permissions::set(&state.db, "flow", "f", "user", &user, "allow").unwrap();
         let request = FlowInvokeRequest {
             flow_id: Some("f".into()),
             model: String::new(),

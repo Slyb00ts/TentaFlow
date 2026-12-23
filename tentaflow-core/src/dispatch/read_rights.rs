@@ -9,7 +9,7 @@
 // =============================================================================
 
 use rusqlite::Connection;
-use tentaflow_protocol::{ProtocolError, ProtocolErrorCode};
+use tentaflow_protocol::ProtocolError;
 
 use super::handlers::session_is_admin;
 use super::model_rights::person;
@@ -26,10 +26,9 @@ pub(crate) fn require(ctx: &HandlerContext, right: &str) -> Result<(), ProtocolE
     if may_read(ctx, right) {
         return Ok(());
     }
-    Err(ProtocolError::new(
-        ProtocolErrorCode::PolicyDenied,
-        format!("only an administrator or a role with the right '{right}' may read this"),
-    ))
+    Err(super::no_right(format!(
+        "only an administrator or a role with the right '{right}' may read this"
+    )))
 }
 
 /// Of `rows`, those the caller may see: all of them for an administrator and an

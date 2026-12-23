@@ -793,6 +793,10 @@ mod tests {
         .expect("rule");
     }
 
+    fn row(db: &DbPool, created: &BridgeCreated) -> DbBusBridge {
+        get(db, INSTANCE, ORG, &created.bridge_id).unwrap().unwrap()
+    }
+
     fn count(db: &DbPool, sql: &str) -> i64 {
         db.read().unwrap().query_row(sql, [], |r| r.get(0)).unwrap()
     }
@@ -918,6 +922,7 @@ mod tests {
         )
         .unwrap();
 
+        let was = row(&db, &created);
         let generation_before = crate::services::bus_authorizer::acl_generation();
         let removed = delete_bridge(&db, INSTANCE, ORG, &created.bridge_id, actor()).unwrap();
         assert_eq!(removed.rights_removed, 3);
@@ -947,7 +952,7 @@ mod tests {
             ),
             0
         );
-        assert!(secret_meta(&db, &created).unwrap().is_empty());
+        assert!(secret_meta(&db, &was).unwrap().is_empty());
         // The bystander keeps everything.
         assert!(get(&db, INSTANCE, ORG, &bystander.bridge_id)
             .unwrap()
@@ -968,7 +973,8 @@ mod tests {
             ),
             1
         );
-        assert_eq!(secret_meta(&db, &bystander).unwrap().len(), 1);
+        let kept = secret_meta(&db, &row(&db, &bystander)).unwrap();
+        assert_eq!(kept.len(), 1);
         // Tombstones were captured for the rights and the rules.
         assert_eq!(count(&db, "SELECT COUNT(*) FROM __tentaflow_core_sync_captures WHERE resource_type = 'core.resource_permission' AND action = 'delete'"), 3);
         let audit: String = db
@@ -1022,6 +1028,7 @@ mod tests {
                 .unwrap();
             keep_secret_places(&conn).unwrap();
         }
+        let bridge = row(&db, &bridge);
         let kept = secret_get(&db, &cipher, &bridge, "password").unwrap();
         assert_eq!(kept.unwrap().expose(), SECRET);
     }
@@ -1032,6 +1039,7 @@ mod tests {
         let cipher = cipher();
         let a = create_bridge(&db, INSTANCE, ORG, &config("a"), actor(), &[]).unwrap();
         let b = create_bridge(&db, INSTANCE, ORG, &config("b"), actor(), &[]).unwrap();
+        let (a, b) = (row(&db, &a), row(&db, &b));
         secret_set(
             &db,
             &cipher,

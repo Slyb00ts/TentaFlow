@@ -220,11 +220,11 @@ const READ_ONLY_VARIANTS: &[&str] = &[
     "NetworkRelayStatusRequest",
     "NgcStatusRequest",
     "NimCatalogListRequest",
+    "OrgStructureCoverRangeRequest",
     "OrgStructureHandoverListRequest",
     "OrgStructureHistoryListRequest",
     "OrgStructureMemberListRequest",
     "OrgStructurePhotoListRequest",
-    "OrgStructureCoverRangeRequest",
     "ProcessDefinitionGetRequest",
     "ProcessDefinitionListRequest",
     "ProcessInstanceGetRequest",
@@ -726,3 +726,18 @@ async fn execute_remote_side_inner(
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Regression: one name out of order hid itself and its neighbour from the
+    /// lookup, so every poll of them was a row of the audit log.
+    #[test]
+    fn every_listed_read_is_found() {
+        let missed: Vec<_> = READ_ONLY_VARIANTS
+            .iter()
+            .filter(|name| !is_read_only_variant(name))
+            .collect();
+        assert!(missed.is_empty(), "out of order: {missed:?}");
+    }
+}

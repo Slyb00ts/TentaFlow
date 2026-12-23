@@ -175,7 +175,7 @@ mod tests {
                 cpu_cores: Some(cores),
                 ..Default::default()
             };
-            apply_edit(&db, "node", service, &edit)
+            apply_edit(&db, &By::program("node"), service, &edit)
         };
         assert!(!cores(1, 0).unwrap().restart_wanted(true));
         let applied = cores(1, 1).unwrap();

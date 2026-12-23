@@ -1074,10 +1074,7 @@ pub fn generated_list(
         return Err(ProtocolError::bad_request("expected GeneratedListRequest"));
     };
     if *all && !is_admin(ctx) {
-        return Err(ProtocolError::new(
-            ProtocolErrorCode::PolicyDenied,
-            "admin only",
-        ));
+        return Err(super::no_right("admin only"));
     }
     let uid =
         user_id(ctx).ok_or_else(|| ProtocolError::bad_request("a user session is required"))?;

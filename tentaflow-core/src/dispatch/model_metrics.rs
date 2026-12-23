@@ -41,10 +41,7 @@ fn require_org(ctx: &HandlerContext) -> Result<&OrgContext, ProtocolError> {
 fn require_read(ctx: &HandlerContext) -> Result<&OrgContext, ProtocolError> {
     let org = require_org(ctx)?;
     if !org.has(PERM_READ) {
-        return Err(ProtocolError::new(
-            ProtocolErrorCode::PolicyDenied,
-            "metrics.read permission required",
-        ));
+        return Err(super::no_right("metrics.read permission required"));
     }
     Ok(org)
 }
@@ -52,10 +49,7 @@ fn require_read(ctx: &HandlerContext) -> Result<&OrgContext, ProtocolError> {
 fn require_write(ctx: &HandlerContext) -> Result<&OrgContext, ProtocolError> {
     let org = require_org(ctx)?;
     if !org.has(PERM_WRITE) {
-        return Err(ProtocolError::new(
-            ProtocolErrorCode::PolicyDenied,
-            "metrics.write permission required",
-        ));
+        return Err(super::no_right("metrics.write permission required"));
     }
     Ok(org)
 }

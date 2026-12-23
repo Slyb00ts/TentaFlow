@@ -71,6 +71,8 @@ pub struct Described {
     pub version_id: Option<String>,
     pub name: String,
     pub old: Option<String>,
+    /// The version `old` was in; `None`: the one the change was made in.
+    pub old_version: Option<String>,
     pub new: Option<String>,
 }
 
@@ -167,6 +169,9 @@ pub fn validate(fields: &[Field]) -> Result<()> {
             return refuse(format!(
                 "a field name has 1 to {MAX_NAME} characters a-z, 0-9, - and _: {name:?}"
             ));
+        }
+        if *name == super::keeping::KEEP_DAYS {
+            return refuse(format!("{name} says how long a file stays"));
         }
         if fields[..i].iter().any(|g| g.name == *name) {
             return refuse(format!("the field {name} is there twice"));

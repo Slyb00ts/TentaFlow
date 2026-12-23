@@ -3,14 +3,16 @@
 import { I18n } from '/js/i18n.js';
 import { assess, assessFormer, assessmentChip, assessmentLink, entryOf, seesAssessments } from '/js/modules/data-assessment.js';
 import { T, fileIcon, fileName, fmtDay, fmtNumber, fmtSize, fmtTimeAmong, fmtWhen, fmtWhenAmong, folderOf, isPicture, isText, isUnreachable, pathOf, TEXT_MAX } from '/js/modules/s3/format.js';
-import { isClosed, localError, reasonCode } from '/js/modules/s3/errors.js';
+import { errorText, isClosed, localError, reasonCode } from '/js/modules/s3/errors.js';
 import { fileButtons, guardOf, guardText } from '/js/modules/s3/rights.js';
 import { readBucket, readRights } from '/js/modules/s3/bucket-page.js';
 import { linkToShown, openDelete, openLink, openProtection, openPurge } from '/js/modules/s3/file-windows.js';
 import { createReadings, snapshot } from '/js/modules/s3/snapshot.js';
 import { openTags } from '/js/modules/s3/tags-window.js';
-import { fieldLabel, fits, kindText, kindWhy, valueOf, valueText } from '/js/modules/s3/describe-model.js';
+import { KEEP_DAYS, fieldLabel, fits, kindText, kindWhy, valueOf, valueText } from '/js/modules/s3/describe-model.js';
 import { openDescription, openHistory } from '/js/modules/s3/describe-window.js';
+import { fileText } from '/js/modules/s3/keep-model.js';
+import { openFileTerm } from '/js/modules/s3/keep-window.js';
 import { btn, card, chip, common, copyText, disclosure, esc, hint, ico, item, list, mono, tag, text, textHtml, vrow, vrows, warning, whyOff } from '/js/modules/s3/ui.js';
 
 const OBJECT_TAGS_MAX = 10;
@@ -138,6 +140,19 @@ export function filePage(ctx, view) {
     return card('shield', T('protect.card'), body, canChange ? btn(T('common.change'), { size: 'sm', act: 'protect', aria: T('protect.title') }) : '');
   }
 
+  /** How long the file stays. An earlier version has no time of its own: the bucket says how long those are kept. */
+  function keepCard() {
+    if (isOld()) return '';
+    const { keeping, expiresAtMs } = file;
+    if (!keeping) {
+      const where = bucket.manage && !expiresAtMs ? ` <a class="s3p-link" href="${ctx.href({ bucket: bucketName, section: 'settings' })}">${esc(T('keep.where'))}</a>` : '';
+      return card('clock', T('keep.card'), textHtml(esc(expiresAtMs ? T('keep.file_delete', { day: fmtDay(Number(expiresAtMs)) }) : T('keep.file_forever')) + where));
+    }
+    const late = keeping.dueMs != null && Number(keeping.dueMs) <= Date.now();
+    const why = late && keeping.problem ? `<div class="s3p-hint is-warn">${esc(errorText({ reason: keeping.problem }))}</div>` : '';
+    return card('clock', T('keep.card'), text(fileText(keeping)) + why, buttons().describe ? btn(T('common.change'), { size: 'sm', act: 'keep', aria: T('keep.title') }) : '');
+  }
+
   /** What the file is, told from its content, and what people and programs say about it. */
   function describeCard() {
     const { kind } = entry();
@@ -199,7 +214,6 @@ export function filePage(ctx, view) {
       file.sha256 ? vrow(T('tech.checksum', { name: 'SHA-256' }), mono(file.sha256)) : '',
       file.checksumHex && file.checksumHex !== file.sha256 ? vrow(T('tech.checksum', { name: file.checksumAlgorithm }), mono(file.checksumHex)) : '',
       file.encryption ? vrow(T('tech.encryption'), esc(T('tech.encrypted'))) : '',
-      file.expiresAtMs ? vrow(T('tech.expires'), esc(fmtDay(Number(file.expiresAtMs)))) : '',
       vrow(T('tech.version'), mono(e.versionId)),
       vrow(T('tech.address'), mono(`s3://${bucketName}/${key}`), { action: btn(common('copy'), { size: 'sm', variant: 'ghost', icon: 'copy', act: 'copy-address', aria: T('common.copy_what', { what: T('tech.address') }) }) }),
     ), { role: 'details' });
@@ -212,7 +226,7 @@ export function filePage(ctx, view) {
     if (look?.of !== contentOf(e)) look = null;
     const drawn = ctx.draw(JSON.stringify([file, versions, buttons(), bucket.manage, bucket.info.objectLock, !e.deleted && assessed()]), () => (e.deleted ? deletedCard()
       : `<div class="s3p-two is-file"><div class="section-card"><div class="s3-preview" data-role="preview"></div>${details()}</div>
-        <div class="tb-overview">${describeCard()}${protectionCard()}${assessmentCard()}${isOld() ? '' : versionsCard()}</div></div>`));
+        <div class="tb-overview">${keepCard()}${describeCard()}${protectionCard()}${assessmentCard()}${isOld() ? '' : versionsCard()}</div></div>`));
     if (!e.deleted) showAssessment();
     if (!drawn) return;
     if (open) ctx.body.querySelector('[data-role="details"]')?.setAttribute('open', '');
@@ -417,6 +431,17 @@ export function filePage(ctx, view) {
           return null;
         },
         kept: () => { ctx.said(T('met.kept_theirs')); act(load); },
+      });
+    },
+    keep() {
+      const { entry: e, file: seen } = what();
+      openFileTerm({
+        subtitle: name, keeping: seen.keeping, writtenMs: Number(e.modifiedAtMs),
+        async save(days) {
+          const value = days == null ? null : days ? String(days) : 'forever';
+          await ctx.api.slow('ObjectDescribe', { bucket: bucketName, key, versionId: e.versionId, set: [{ name: KEEP_DAYS, value }], expectedEtag: e.etag });
+          act(load);
+        },
       });
     },
     async history() {

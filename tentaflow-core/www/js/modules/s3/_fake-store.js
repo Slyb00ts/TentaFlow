@@ -19,6 +19,7 @@ globalThis.setTimeout = (run, ms, ...args) => later(run, Math.min(ms || 0, 5), .
 const { ApiBinary } = await import('../../protocol/api-binary-shim.js');
 const { default: S3Screen } = await import('../s3.js');
 const { allowedAt } = await import('./rights.js');
+const { goodName, partsLeft } = await import('./names-model.js');
 
 export const refuse = (code, params = {}) => Object.assign(new Error(`raw ${code}`), { reason: { code, params } });
 const NODE = 'n1';
@@ -67,10 +68,24 @@ export function createStore({ admin = true, directory = true, users = [], groups
       deleted: v.marker ? { byName: v.by, lastVersionId: last?.versionId || null, restorableUntilMs: null } : null,
     };
   };
-  const revised = (b) => ({ ...structuredClone(b.config), cleanupRevision: sum(b.config.cleanup), tagsRevision: sum(b.config.tags), corsRevision: sum(b.config.cors), fieldsRevision: sum(b.config.fields) });
+  const revised = (b) => ({ ...structuredClone(b.config), cleanupRevision: sum(b.config.cleanup), tagsRevision: sum(b.config.tags), corsRevision: sum(b.config.cors), fieldsRevision: sum(b.config.fields), transferRevision: sum(b.config.transfer), namingRevision: sum(b.config.naming), keepingRevision: sum(b.config.keeping) });
   const accessOf = (b) => ({ ...structuredClone(b.access), revision: sum([b.access.grants, b.access.policy]) });
-  const infoOf = (b) => ({ name: b.name, homeNode: b.node, bytes: 10, quota: { bytes: 1000, objects: null }, projectId: '', ownerName: 'Anna', template: 'other', versioning: b.config.versioning, objectLock: b.config.objectLock, used: { bytes: 10 * [...b.files.values()].flat().length, objects: [...b.files.values()].flat().length }, objects: [...b.files.values()].filter(([top]) => !top.marker).length, unreadable: b.broken });
+  const infoOf = (b) => ({ name: b.name, homeNode: b.node, bytes: 10, quota: { bytes: 1000, objects: null }, projectId: '', ownerName: 'Anna', template: b.template, versioning: b.config.versioning, objectLock: b.config.objectLock, used: { bytes: 10 * [...b.files.values()].flat().length, objects: [...b.files.values()].flat().length }, objects: [...b.files.values()].filter(([top]) => !top.marker).length, unreadable: b.broken, damaged: b.sent.filter((t) => t.outcome === 'mismatch').length });
   const mustBe = (asked, is, code) => { if (asked != null && asked !== is) throw refuse(code); };
+
+  // ---- how long files stay ----
+  const ownDays = (v) => (v.meta?.['keep-days'] == null ? null : Number(v.meta['keep-days']) || 0);
+  /** Of a file without one of its own. */
+  const KIND = 'unrecognised';
+  const termOf = (keeping, kind, own) => own ?? keeping.kinds.find((k) => k.kind === kind)?.days ?? keeping.days;
+  const alikeIn = (b) => [...b.files.values()].map(([top]) => top).filter((v) => !v.marker).map((v) => ({ kind: v.kind?.kind || KIND, days: ownDays(v), locked: v.hold === true || v.until > Date.now(), sealed: v.sealed === true, files: v.many || 1, bytes: v.size, oldestMs: v.at }));
+  function keptOf({ config: { keeping } }, v) {
+    if (!keeping || v.marker) return null;
+    const own = ownDays(v);
+    const kind = v.kind?.kind || KIND;
+    const days = termOf(keeping, kind, own);
+    return { ownDays: own, usualDays: termOf(keeping, kind, null), days, dueMs: days ? Math.max(v.at + days * 86_400_000, keeping.startsMs) : null, startsMs: store.startsMs(), archive: Boolean(keeping.archive), locked: v.hold === true, problem: null, ...v.kept };
+  }
 
   function purge(b, { key, versionIds, bypassGovernance, dryRun, confirm, plan }) {
     const all = versionsOf(b, key);
@@ -121,13 +136,28 @@ export function createStore({ admin = true, directory = true, users = [], groups
     s3InstanceOverviewRequest: () => ({ addresses: hosts.map((h, i) => ({ nodeId: h.nodeId, name: h.name, url: i ? `https://${h.name}.example:9000` : 'https://s3.example:9000', running: serves(h), region: 'us-east-1' })), pathStyle: true, administers: admin }),
     s3NodeStatusRequest: () => ({ unreadableSettings: [...buckets.values()].filter((b) => b.broken).map((b) => ({ bucket: b.name })) }),
     s3SpaceTemplateListRequest: () => ({ templates: templates || [{ id: 'other', quotaBytes: null }] }),
-    s3SpaceCreateRequest({ spec }) { const b = store.bucket(spec.name); return { bucket: infoOf(b) }; },
+    s3SpaceCreateRequest({ spec }) {
+      if (buckets.has(spec.name)) throw refuse('bucket_exists', { bucket: spec.name });
+      const grants = spec.groupId ? ['read', 'write'].map((action) => ({ subjectType: 'group', subjectId: spec.groupId, action, effect: 'allow' })) : [];
+      const b = Object.assign(store.bucket(spec.name, { grants }), { template: spec.template });
+      b.access.owner = 'user:00000000-0000-0000-0000-000000000000';
+      return { bucket: infoOf(b) };
+    },
+    iamCreateGroupRequest({ name }) {
+      if (groups.some((g) => g.name === name)) throw refuse('group_exists');
+      groups.push({ id: `g-${name}`, name, memberCount: 0 });
+      return { groupId: `g-${name}` };
+    },
+    addonPermissionMatrixRequest: () => ({ rows: structuredClone(store.appRights), defaults: [] }),
+    addonPermissionSetRequest({ addonId, ...row }) { store.appRights.push(row); return {}; },
+    addonVisibilityListRequest: () => ({ rows: groups.map((g) => ({ groupId: g.id, groupName: g.name, visible: store.seenBy.has(g.id) })) }),
+    addonVisibilitySetRequest({ groupId, visible }) { if (visible) store.seenBy.add(groupId); else store.seenBy.delete(groupId); return {}; },
     s3BucketListRequest: () => ({ buckets: admin ? [...buckets.values()].map(infoOf) : [], away: [] }),
     s3SharedBucketListRequest: () => ({ buckets: [...buckets.values()].map((b) => {
       const { quota, used, projectId, bytes, objects, ...shown } = infoOf(b);
       return { ...shown, read: b.rights.read, write: b.rights.write, admin: b.rights.settings.allowed ? { quota, used, projectId } : null };
     }), away: [], incomplete: false }),
-    s3BucketRightsRequest: ({ bucket }) => { const b = readable(bucketOf(bucket)); return { usable: true, rights: Object.entries(b.rights).map(([action, r]) => ({ action, ...r })) }; },
+    s3BucketRightsRequest: ({ bucket }) => { const b = readable(bucketOf(bucket)); return { usable: true, rights: Object.entries(b.rights).map(([action, r]) => ({ action, ...r })), naming: b.config.naming.enabled ? structuredClone(b.config.naming) : null }; },
     s3BucketConfigGetRequest: ({ bucket }) => ({ config: revised(bucketOf(bucket)) }),
     s3BucketSecurityGetRequest: () => ({ security: { encryption: 'none', policyIsPublic: false, effectivePublicAccessBlock: {} } }),
     s3BucketEventsGetRequest: () => ({ events: null }),
@@ -170,6 +200,45 @@ export function createStore({ admin = true, directory = true, users = [], groups
       b.config.fields = structuredClone(fields);
       return { bucket, config: revised(b) };
     },
+    s3BucketTransferSetRequest({ bucket, transfer, revision }) {
+      const b = bucketOf(bucket);
+      mustBe(revision, revised(b).transferRevision, 'transfer_changed');
+      b.config.transfer = structuredClone(transfer);
+      return { bucket, config: revised(b) };
+    },
+    s3BucketNamingSetRequest({ bucket, naming, revision }) {
+      const b = bucketOf(bucket);
+      mustBe(revision, revised(b).namingRevision, 'naming_changed');
+      b.config.naming = structuredClone(naming);
+      return { bucket, config: revised(b) };
+    },
+    s3BucketKeepingGetRequest({ bucket, count }) {
+      const b = bucketOf(bucket);
+      return { bucket, files: count ? alikeIn(b) : [], startsMs: store.startsMs(), progress: b.progress };
+    },
+    s3BucketKeepingSetRequest({ bucket, keeping, understood, revision }) {
+      const b = bucketOf(bucket);
+      const to = keeping.archive && buckets.get(keeping.archive);
+      if (keeping.archive && to?.config.versioning !== 'enabled') throw refuse(to ? 'archive_unversioned' : 'archive_gone');
+      const removed = keeping.archive ? 0 : alikeIn(b).filter((f) => termOf(keeping, f.kind, f.days)).reduce((n, f) => n + f.files, 0);
+      if (removed && !understood) throw refuse('keeping_removes', { count: String(removed) });
+      mustBe(revision, revised(b).keepingRevision, 'keeping_changed');
+      b.config.keeping = { ...structuredClone(keeping), startsMs: store.startsMs() };
+      return { bucket, config: revised(b) };
+    },
+    s3TransferListRequest({ bucket, text, refused, before, limit }) {
+      const { sent, checking } = bucketOf(bucket);
+      const lines = sent.filter((t) => (!refused || ['mismatch', 'missing'].includes(t.outcome)) && (before == null || t.id < before)).sort((a, b) => b.id - a.id);
+      const read = lines.slice(0, store.linesAtOnce);
+      const found = read.filter((t) => !text || `${t.key} ${t.sourceId || ''}`.toLowerCase().includes(text.toLowerCase()));
+      const next = found.length > limit ? found[limit - 1].id : lines.length > read.length ? read.at(-1).id : null;
+      return { transfers: found.slice(0, limit), next, checking: before == null && !refused && !text ? checking : [] };
+    },
+    s3BucketSumsRequest({ bucket, run }) {
+      const { sums } = bucketOf(bucket);
+      if (run != null) sums.running = run;
+      return { bucket, ...sums };
+    },
     s3SubjectFindRequest: ({ text }) => {
       if (text.length < 2) throw refuse('invalid', { field: 'name' });
       const all = [...users.map((u) => ({ subjectType: 'user', subjectId: u.userId, name: u.displayName, login: u.username, members: null, arn: `arn:aws:iam::${ORG}:user/${u.username}` })),
@@ -197,7 +266,7 @@ export function createStore({ admin = true, directory = true, users = [], groups
       if (b.currentOnly && v !== all[0]) throw refuse('access_denied');
       // Of a deleted file only its versions are left, for whoever may list them.
       if (v.marker && b.versionsHidden) throw refuse('object_deleted');
-      return { object: { entry: entryOf(b, key, v), contentType: 'text/plain', tags: structuredClone(v.tags), metadata: Object.entries(v.meta || {}).map(([name, value]) => ({ name, value })), fields: structuredClone(b.config.fields), sha256: v.sha256 || null, checksumHex: '', encryption: null, expiresAtMs: null,
+      return { object: { entry: entryOf(b, key, v), contentType: 'text/plain', tags: structuredClone(v.tags), metadata: Object.entries(v.meta || {}).map(([name, value]) => ({ name, value })), fields: structuredClone(b.config.fields), sha256: v.sha256 || null, checksumHex: '', encryption: null, expiresAtMs: v.expires || null, keeping: v === all[0] ? keptOf(b, v) : null,
         catalogue: v.marker ? null : { bucketId: `id-${bucket}`, nativeId: `${v.object}/${key}`, sourceVersion: v.write } } };
     },
     s3ObjectOpenableRequest({ bucketId, key, sourceVersions }) {
@@ -217,6 +286,9 @@ export function createStore({ admin = true, directory = true, users = [], groups
       return { versions: all.slice(from, from + limit).map((v) => entryOf(b, key, v)), nextCursor: all.length > from + limit ? String(from + limit) : null };
     },
     s3ObjectPresignRequest({ bucket, key, operation, versionId, ttlSecs, onlyNew, expectedEtag }) {
+      const { naming } = bucketOf(bucket).config;
+      const { left } = partsLeft(naming, key.slice(0, key.lastIndexOf('/') + 1));
+      if (operation === 'upload' && left.length) throw refuse('name_refused', { name: key, part: left[0].label, values: left[0].values.join(', '), example: goodName(naming.parts) });
       const url = `https://s3.example:9000/${bucket}/${key}?op=${operation}${versionId ? `&versionId=${versionId}` : ''}`;
       links.push(url);
       return { links: [{ url, method: operation === 'upload' ? 'PUT' : 'GET', headers: [...(onlyNew ? [{ name: 'If-None-Match', value: '*' }] : []), ...(expectedEtag ? [{ name: 'If-Match', value: expectedEtag }] : [])], partNumber: 0 }], expiresAtMs: Date.now() + ttlSecs * 1000 };
@@ -323,9 +395,15 @@ export function createStore({ admin = true, directory = true, users = [], groups
   const store = {
     /** The databases a node offers for its list of files, and what a search says beside the files. */
     indexDbs: [], searchSays: {}, describe,
+    /** What groups may do in the application, and those chosen to see it (nobody: everybody does). */
+    appRights: [], seenBy: new Set(),
     log, links, keys, hosts, put, mark, slowPurge: false,
     /** A further node starts by itself only after the list was read so many times. */
     slowStart: 0,
+    /** So many lines of the files sent are read for one question. */
+    linesAtOnce: 200_000,
+    /** When the first file may go, of a time set now. */
+    startsMs: () => Math.ceil((Date.now() + 86_400_000) / 3_600_000) * 3_600_000,
     /** What a node finds wrong with settings, `{ code, params }`; nothing unless a test says so. */
     wrongWith: () => null,
     /** One write through the S3 address, under its conditions; the code of a refusal, or nothing. */
@@ -345,8 +423,12 @@ export function createStore({ admin = true, directory = true, users = [], groups
     },
     bucket(name, { versioning = 'off', cleanup = [], rights = {}, grants = [], names = [], broken = false, node = NODE, fields = USUAL } = {}) {
       const b = {
-        name, broken, node, files: new Map(),
-        config: { versioning, objectLock: false, defaultRetention: null, cleanup, tags: [], systemTags: [], cors: [], complianceArchive: false, fields: structuredClone(fields) },
+        name, broken, node, template: 'other', files: new Map(),
+        /** The journal of files sent here, those being put together, and older files without a checksum. */
+        sent: [], checking: [], sums: { files: 0, bytes: 0, running: false },
+        config: { versioning, objectLock: false, defaultRetention: null, cleanup, tags: [], systemTags: [], cors: [], complianceArchive: false, fields: structuredClone(fields), transfer: { checksumRequired: false, refuseSameContent: false }, naming: { enabled: false, parts: [] }, keeping: null },
+        /** What `carry` said of the last files that went to the archive. */
+        progress: null,
         access: { owner: 'user:u0', ownerName: 'Anna', names, grants, policy: null },
         rights: { ...Object.fromEntries(RIGHTS.map((r) => [r, right(true)])), ...rights },
       };

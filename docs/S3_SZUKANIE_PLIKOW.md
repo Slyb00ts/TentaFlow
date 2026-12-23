@@ -11,7 +11,7 @@ ani osobnego klucza nie ma.
 | --- | --- |
 | Rodzaj | Rozpoznany z zawartości przy zapisie. Nazwa pliku i `Content-Type` o nim nie decydują. |
 | Opis | Nagłówki `x-amz-meta-*` wysłane przez program albo pola wypełnione w konsoli. To te same wartości. |
-| SHA-256 zawartości | Policzona przy zapisie pliku wysłanego w całości. Pliki wysłane częściami, zapisane przed aktualizacją i zaszyfrowane kluczem klienta (SSE-C) jej nie mają. |
+| SHA-256 zawartości | Policzona przy zapisie, a dla pliku wysłanego częściami chwilę później, w tle. Plikom sprzed aktualizacji liczy ją przycisk w ustawieniach bucketu, a zaszyfrowane kluczem klienta (SSE-C) jej nie mają. Więcej: `S3_ZGODNOSC_PRZESYLU.md`. |
 | Rozmiar, data zapisu, ETag, wersja, etykiety | Jak w każdym S3. |
 
 ### Rodzaje
@@ -64,7 +64,8 @@ programów składa się z małych liter, cyfr, `-` i `_`.
   zostaje przyjęty. Pola pilnują tylko tego, co ludzie wpisują w konsoli.
 - Opis zmienia się w konsoli na stronie pliku („Opis”, przycisk „Zmień”).
   Zawartość, wersja i data zapisu pliku zostają bez zmian, a „Historia zmian”
-  mówi kto, kiedy i co zmienił. Program zmienia opis jak w każdym S3: kopiuje
+  mówi kto, kiedy i co zmienił. Zmiany poprzednich wersji widzi tylko ktoś, kto
+  może te wersje otworzyć (`s3:GetObjectVersion`). Program zmienia opis jak w każdym S3: kopiuje
   plik na jego własne miejsce (`x-amz-metadata-directive: REPLACE`).
 - Opis widzi każdy, kto może otworzyć plik. Nie wpisuj w nim danych pacjentów.
 

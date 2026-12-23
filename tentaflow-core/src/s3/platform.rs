@@ -46,6 +46,7 @@ use tentaflow_s3::forward::{
 };
 use tentaflow_s3::platform::OutboxEntry;
 use tentaflow_s3::search::{Asked, Found, Place};
+use tentaflow_s3::store::engine::TRANSFER_REFUSED;
 use tentaflow_s3::store::lock::BucketConfig;
 use tentaflow_s3::store::quota::{QuotaAlert, QuotaLimits, QuotaScope};
 use tentaflow_s3::store::security::encrypts_by_default;
@@ -197,6 +198,7 @@ pub struct CorePlatform {
     made_there: Mutex<HashMap<String, (Kept, Instant)>>,
     space: Mutex<HashMap<String, (u64, Instant)>>,
     index: Option<Arc<Index>>,
+    notices: super::notices::Notices,
 }
 
 fn now_ms() -> i64 {
@@ -384,6 +386,7 @@ impl CorePlatform {
             made_there: Mutex::new(HashMap::new()),
             space: Mutex::new(HashMap::new()),
             index: None,
+            notices: Default::default(),
         }
     }
 
@@ -1301,6 +1304,25 @@ impl Platform for CorePlatform {
         Ok(found.map(|(entry, _, _)| entry))
     }
 
+    /// Requests of the engine for a person are signed with the key of their
+    /// console session.
+    async fn key_of(
+        &self,
+        owner_id: &str,
+    ) -> tentaflow_s3::Result<Option<(String, zeroize::Zeroizing<String>)>> {
+        let (Some(user), Some(cipher)) = (owner_id.strip_prefix("user:"), &self.cipher) else {
+            return Ok(None);
+        };
+        let key = blocking(|| -> anyhow::Result<_> {
+            let org = repo::s3_instance_org(&self.db, &self.instance_id)?;
+            let (Some(org), true) = (org, self.user_active(user)?) else {
+                return Ok(None);
+            };
+            super::console::signing_key(&self.db, cipher, &self.instance_id, &org, user).map(Some)
+        });
+        key.map_err(internal)
+    }
+
     async fn authorize(&self, req: &AuthzRequest<'_>) -> tentaflow_s3::Result<()> {
         match self.authorize_grant(req).await? {
             Grant::Allowed => Ok(()),
@@ -1697,7 +1719,13 @@ impl Platform for CorePlatform {
                     details,
                     node_id: &self.node_id,
                 },
-            )
+            )?;
+            if let (TRANSFER_REFUSED, Some(key)) = (ev.action.as_str(), &ev.key) {
+                let (db, checker) = (&self.db, &self.checker);
+                self.notices
+                    .damaged(db, checker, &self.instance_id, &ev.bucket, key);
+            }
+            Ok(())
         })
         .map_err(internal)
     }

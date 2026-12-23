@@ -259,6 +259,22 @@ pub fn all_handlers() -> impl Iterator<Item = &'static HandlerMeta> {
 
 const PASSWORD_CHANGE_REQUIRED: &str = "password change required";
 
+/// The reason of a refusal that says no more than that the person lacks the
+/// right. The console knows what it asked for and says it in words.
+const NO_RIGHT: &str = "no_right";
+
+/// Refuses a person who lacks a right; `message` names it for the log.
+pub(crate) fn no_right(message: impl Into<String>) -> ProtocolError {
+    ProtocolError::new(ProtocolErrorCode::PolicyDenied, message).because(NO_RIGHT, [("", ""); 0])
+}
+
+/// Refuses a person whom not an administrator but the owner of the project or
+/// the workspace can let do this.
+pub(crate) fn ask_owner(message: impl Into<String>) -> ProtocolError {
+    ProtocolError::new(ProtocolErrorCode::PolicyDenied, message)
+        .because("ask_owner", [("", ""); 0])
+}
+
 /// Writes in the audit log that this session was refused `operation`. An answer
 /// that is no refusal of a right is left out, also the one that only sends the
 /// person to change their password first.
@@ -273,7 +289,7 @@ pub(crate) fn record_refusal(ctx: &HandlerContext, operation: &str, error: &Prot
     let (user, reason) = match &ctx.session {
         SessionAuth::UserSession { user_id, .. } => (
             Some(uuid::Uuid::from_bytes(*user_id).to_string()),
-            "no_right",
+            NO_RIGHT,
         ),
         _ => (None, "not_signed_in"),
     };
@@ -410,13 +426,10 @@ pub async fn dispatch(body: &MessageBody, ctx: &HandlerContext) -> (MessageBody,
     };
 
     if !handler.required_auth.session_satisfies(&ctx.session) {
-        let error = ProtocolError::new(
-            ProtocolErrorCode::PolicyDenied,
-            format!(
-                "{} requires {:?} session",
-                variant_name, handler.required_auth
-            ),
-        );
+        let error = no_right(format!(
+            "{} requires {:?} session",
+            variant_name, handler.required_auth
+        ));
         record_refusal(ctx, variant_name, &error);
         return (MessageBody::Error(error), true);
     }
@@ -3715,6 +3728,18 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
                 S::ObjectDescribedResponse { .. } => "S3ObjectDescribedResponse",
                 S::BucketFieldsSetRequest { .. } => "S3BucketFieldsSetRequest",
                 S::BucketFieldsSetResponse { .. } => "S3BucketFieldsSetResponse",
+                S::BucketTransferSetRequest { .. } => "S3BucketTransferSetRequest",
+                S::BucketTransferSetResponse { .. } => "S3BucketTransferSetResponse",
+                S::TransferListRequest { .. } => "S3TransferListRequest",
+                S::TransferListResponse { .. } => "S3TransferListResponse",
+                S::BucketSumsRequest { .. } => "S3BucketSumsRequest",
+                S::BucketSumsResponse { .. } => "S3BucketSumsResponse",
+                S::BucketNamingSetRequest { .. } => "S3BucketNamingSetRequest",
+                S::BucketNamingSetResponse { .. } => "S3BucketNamingSetResponse",
+                S::BucketKeepingGetRequest { .. } => "S3BucketKeepingGetRequest",
+                S::BucketKeepingGetResponse { .. } => "S3BucketKeepingGetResponse",
+                S::BucketKeepingSetRequest { .. } => "S3BucketKeepingSetRequest",
+                S::BucketKeepingSetResponse { .. } => "S3BucketKeepingSetResponse",
             }
         }
     }

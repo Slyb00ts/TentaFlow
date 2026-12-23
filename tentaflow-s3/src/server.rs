@@ -649,9 +649,15 @@ fn link_cors(origin: String) -> CorsConfig {
             allowed_origins: vec![origin],
             allowed_methods: ["GET", "PUT", "POST", "DELETE"].map(String::from).to_vec(),
             allowed_headers: vec!["*".into()],
-            expose_headers: ["ETag", "x-amz-version-id", "x-amz-request-id"]
-                .map(String::from)
-                .to_vec(),
+            expose_headers: [
+                "ETag",
+                "x-amz-version-id",
+                "x-amz-request-id",
+                "x-tentaflow-stored-key",
+                "x-tentaflow-name-example",
+            ]
+            .map(String::from)
+            .to_vec(),
             max_age_secs: Some(600),
         }],
     }
@@ -1074,6 +1080,8 @@ mod tests {
     use crate::forward::tests::{read, signed};
     use crate::platform::StaticPlatform;
     use crate::store::engine::failpoints;
+    use crate::store::meta::ConfigChange;
+    use crate::store::transfer::TransferRules;
     use crate::store::EngineConfig;
     use tokio::io::AsyncWriteExt;
 
@@ -1112,6 +1120,25 @@ mod tests {
     async fn ask(engine: &Arc<Engine>, method: &str, uri: &str, body: &str) -> (u16, String) {
         let answer = front(engine).serve(signed(method, uri, body)).await;
         read(answer.ok().unwrap()).await
+    }
+
+    /// An upload of the one part `kept`: its id and the body that completes it.
+    async fn one_part(engine: &Arc<Engine>, key: &str) -> (String, String) {
+        let between = |text: &str, from: &str, to: &str| {
+            let start = text.find(from).unwrap() + from.len();
+            text[start..start + text[start..].find(to).unwrap()].to_string()
+        };
+        let (_, made) = ask(engine, "POST", &format!("/box/{key}?uploads="), "").await;
+        let id = between(&made, "<UploadId>", "</UploadId>");
+        let part = format!("/box/{key}?partNumber=1&uploadId={id}");
+        assert_eq!(ask(engine, "PUT", &part, "kept").await.0, 200);
+        let (_, parts) = ask(engine, "GET", &format!("/box/{key}?uploadId={id}"), "").await;
+        let list = format!(
+            "<CompleteMultipartUpload><Part><PartNumber>1</PartNumber><ETag>{}</ETag></Part>\
+             </CompleteMultipartUpload>",
+            between(&parts, "<ETag>", "</ETag>")
+        );
+        (id, list)
     }
 
     async fn idle(engine: &Arc<Engine>, limit: Duration) -> bool {
@@ -1180,20 +1207,7 @@ mod tests {
     async fn an_upload_put_together_without_its_client_keeps_the_places_of_the_request() {
         let vol = Volume::new().await;
         let engine = vol.open().unwrap();
-        let between = |text: &str, from: &str, to: &str| {
-            let start = text.find(from).unwrap() + from.len();
-            text[start..start + text[start..].find(to).unwrap()].to_string()
-        };
-        let (_, made) = ask(&engine, "POST", "/box/k?uploads=", "").await;
-        let id = between(&made, "<UploadId>", "</UploadId>");
-        let part = format!("/box/k?partNumber=1&uploadId={id}");
-        assert_eq!(ask(&engine, "PUT", &part, "kept").await.0, 200);
-        let (_, parts) = ask(&engine, "GET", &format!("/box/k?uploadId={id}"), "").await;
-        let list = format!(
-            "<CompleteMultipartUpload><Part><PartNumber>1</PartNumber><ETag>{}</ETag></Part>\
-             </CompleteMultipartUpload>",
-            between(&parts, "<ETag>", "</ETag>")
-        );
+        let (id, list) = one_part(&engine, "k").await;
 
         // With the writes paused the Complete waits before its first one.
         let paused = engine.quiesce(Duration::from_secs(5)).await.unwrap();
@@ -1524,6 +1538,95 @@ mod tests {
         drop(taken);
         assert_eq!(put(true).await.0, 200);
         assert_eq!(all.available_permits(), 1);
+        engine.close();
+    }
+
+    async fn one_of_each(engine: &Arc<Engine>) {
+        let rules = TransferRules {
+            refuse_same_content: true,
+            ..Default::default()
+        };
+        let change = ConfigChange::Transfer(Some(rules));
+        let set = engine.change_config("box", change, None, None).await;
+        set.unwrap();
+    }
+
+    /// GEN 11: who sends a file the bucket has already learns which one it is
+    /// when they may read it, and otherwise only that it is there.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_file_sent_twice_is_named_only_to_who_may_read_it() {
+        let vol = Volume::new().await;
+        let engine = vol.open().unwrap();
+        one_of_each(&engine).await;
+        assert_eq!(ask(&engine, "PUT", "/box/dane/o.txt", "x").await.0, 200);
+        let again = || async {
+            let answer = front(&engine).serve(signed("PUT", "/box/k", "x")).await;
+            let answer = answer.ok().unwrap();
+            let named = answer.headers().get("x-tentaflow-stored-key").cloned();
+            let (status, text) = read(answer).await;
+            assert_eq!((status, text.contains("ObjectAlreadyStored")), (409, true));
+            (named, text.contains("o.txt"))
+        };
+        let key = http::HeaderValue::from_static("dane/o.txt");
+        assert_eq!(again().await, (Some(key), true));
+        let closed = r#"{"Version":"2012-10-17","Statement":[{"Effect":"Deny",
+            "Principal":"*","Action":"s3:GetObject","Resource":"arn:aws:s3:::box/dane/*"}]}"#;
+        let set = engine.put_bucket_policy("box", Some(closed), None).await;
+        set.unwrap();
+        assert_eq!(again().await, (None, false));
+        engine.close();
+    }
+
+    /// A file of many parts takes long to put together and compare: its
+    /// client gets an answer that goes on, and at its end the result, also
+    /// when that is a refusal.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_long_complete_keeps_its_client() {
+        let vol = Volume::new().await;
+        let engine = vol.open().unwrap();
+        one_of_each(&engine).await;
+        for (key, end) in [
+            ("a", "</CompleteMultipartUploadResult>"),
+            ("b", "<Code>ObjectAlreadyStored</Code>"),
+        ] {
+            let (id, list) = one_part(&engine, key).await;
+            let paused = engine.quiesce(Duration::from_secs(5)).await.unwrap();
+            let request = signed("POST", &format!("/box/{key}?uploadId={id}"), &list);
+            let answer = front(&engine).serve(request).await.ok().unwrap();
+            assert_eq!(answer.status(), 200);
+            drop(paused);
+            let (_, text) = read(answer).await;
+            assert!(text.contains(end), "{text}");
+        }
+        engine.close();
+    }
+
+    /// ST-O 8: a program reads from the refusal how the file should be named.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_refused_name_is_answered_with_a_good_one() {
+        let vol = Volume::new().await;
+        let engine = vol.open().unwrap();
+        let part = |label: &str, values: &[&str]| crate::store::naming::NamePart {
+            label: label.into(),
+            values: values.iter().map(|v| v.to_string()).collect(),
+        };
+        let rules = crate::store::naming::NameRules {
+            enabled: true,
+            parts: vec![part("Projekt", &[]), part("Okolica", &["głowa", "klatka"])],
+        };
+        let change = ConfigChange::Naming(Some(rules));
+        let set = engine.change_config("box", change, None, None).await;
+        set.unwrap();
+        let answer = front(&engine).serve(signed("PUT", "/box/onko/noga/a%20b.dcm", "x"));
+        let answer = answer.await.ok().unwrap();
+        let example = answer.headers()["x-tentaflow-name-example"].clone();
+        assert_eq!(example, "onko/g%C5%82owa/a%20b.dcm");
+        let (status, text) = read(answer).await;
+        assert_eq!(status, 400);
+        assert!(text.contains("<Code>InvalidObjectName</Code>"), "{text}");
+        assert!(text.contains("głowa, klatka"), "{text}");
+        let good = format!("/box/{}", example.to_str().unwrap());
+        assert_eq!(ask(&engine, "PUT", &good, "x").await.0, 200);
         engine.close();
     }
 }

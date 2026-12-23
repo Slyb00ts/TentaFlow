@@ -152,10 +152,7 @@ fn gate_admin(ctx: &HandlerContext) -> Result<Gate, ProtocolError> {
     let g = gate(ctx, PERM_ADMIN)?;
     let is_org_admin = ctx.org_context.as_ref().is_some_and(|o| o.has("org.admin"));
     if !is_org_admin {
-        return Err(ProtocolError::new(
-            ProtocolErrorCode::PolicyDenied,
-            "org Admin role required",
-        ));
+        return Err(super::no_right("org Admin role required"));
     }
     Ok(g)
 }
@@ -3911,6 +3908,7 @@ async fn target_create(ctx: &HandlerContext, req: &P) -> Result<MessageBody, Pro
                 tentanas::jobs::helper_error_line(&out.stderr, "the volume could not be created"),
             ));
         }
+        tentanas::targets::volume_ready(source).await;
     }
     let row_target_id = row.target_id.clone();
     // Stamped with the creating organisation (owner decision 2026-09-22).

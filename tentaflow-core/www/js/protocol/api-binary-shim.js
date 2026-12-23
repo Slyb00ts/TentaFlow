@@ -216,7 +216,7 @@ function dispatch(kind, ...args) {
   const timeoutMs = requestedTimeout(args);
   const call = (async () => {
     const client = await getClient();
-    const result = await client.request(kind, ...args).catch((err) => { throw inWords(err, I18n.t); });
+    const result = await client.request(kind, ...args).catch((err) => { throw inWords(err, I18n.t, kind); });
     if (result.envelope.isError || result.body._variant === 'Error') {
       const err = new Error(result.body.message ?? `protocol error in ${kind}`);
       err.code = result.body.code;
@@ -276,7 +276,7 @@ export const ApiBinary = {
     const removeListener = client.subscribe(correlationId, ({ envelope, body }) => {
       if (envelope.isError) {
         answered();
-        onError?.(body);
+        onError?.(inWords(body, I18n.t, kind));
       } else if (envelope.isStreamEnd) {
         answered();
         onEnd?.(body);

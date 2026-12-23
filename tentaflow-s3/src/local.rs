@@ -1,4 +1,4 @@
-//! A key's S3 requests made inside the node that keeps the bucket, without a
+//! A key's S3 requests made inside a node of the instance, without a
 //! connection: signed, and then served by the same service as a client's, so
 //! every check, event and access log entry is the same.
 
@@ -75,6 +75,10 @@ impl Answer {
     }
 }
 
+fn internal(e: &dyn std::fmt::Display) -> Error {
+    Error::Internal(format!("own request: {e}"))
+}
+
 /// One key's requests about one bucket.
 pub struct LocalClient {
     pub service: S3Service,
@@ -107,35 +111,62 @@ impl LocalClient {
         body: Vec<u8>,
         expected: Option<Expected>,
     ) -> Result<Answer> {
-        let internal = |e: &dyn std::fmt::Display| Error::Internal(format!("own request: {e}"));
-        let uri = self
-            .signer()
-            .presign(req, crate::store::volume::now_ms(), SIGNED_FOR_SECS)?;
-        let mut head = http::Request::builder()
-            .method(req.method)
-            .uri(uri)
-            .header(http::header::HOST, req.host)
-            .header(http::header::USER_AGENT, self.agent)
-            .header(http::header::CONTENT_LENGTH, body.len());
-        for (k, v) in &req.headers {
-            head = head.header(k, v);
-        }
-        let mut request = head
-            .body(s3s::Body::from(Bytes::from(body)))
-            .map_err(|e| internal(&e))?;
+        let length = body.len() as u64;
+        let mut request = self.request(req, Bytes::from(body).into(), length)?;
         let bucket = self.bucket.as_ref().filter(|(name, _)| name == req.bucket);
         let own = Own(bucket.map(|(_, id)| id.clone()));
         request.extensions_mut().insert(own);
         if let Some(expected) = expected {
             request.extensions_mut().insert(expected);
         }
+        self.answer(request).await
+    }
+
+    /// Sends a request to wherever its bucket is kept, as a client of this
+    /// node does. The body is not held in memory.
+    pub async fn pass(&self, req: &Unsigned<'_>, body: s3s::Body, length: u64) -> Result<Answer> {
+        self.answer(self.request(req, body, length)?).await
+    }
+
+    /// Like [`Self::pass`] for an answer of any length, left unread.
+    pub async fn open(&self, req: &Unsigned<'_>) -> Result<s3s::HttpResponse> {
+        self.serve(self.request(req, s3s::Body::empty(), 0)?).await
+    }
+
+    fn request(
+        &self,
+        req: &Unsigned<'_>,
+        body: s3s::Body,
+        length: u64,
+    ) -> Result<http::Request<s3s::Body>> {
+        let now = crate::store::volume::now_ms();
+        let uri = self.signer().presign(req, now, SIGNED_FOR_SECS)?;
+        let mut head = http::Request::builder()
+            .method(req.method)
+            .uri(uri)
+            .header(http::header::HOST, req.host)
+            .header(http::header::USER_AGENT, self.agent)
+            .header(http::header::CONTENT_LENGTH, length);
+        for (k, v) in &req.headers {
+            head = head.header(k, v);
+        }
+        head.body(body).map_err(|e| internal(&e))
+    }
+
+    async fn serve(&self, request: http::Request<s3s::Body>) -> Result<s3s::HttpResponse> {
         let service = GuardedService::new(
             self.service.clone(),
             self.engine.clone(),
             Self::connection(),
         );
-        let answer = service.serve(request).await.map_err(|e| internal(&e))?;
-        let (parts, body) = answer.into_parts();
+        // On the heap: a request made while another one is served would take
+        // the stack of both.
+        let served = Box::pin(service.serve(request)).await;
+        served.map_err(|e| internal(&e))
+    }
+
+    async fn answer(&self, request: http::Request<s3s::Body>) -> Result<Answer> {
+        let (parts, body) = self.serve(request).await?.into_parts();
         let body = http_body_util::Limited::new(body, MAX_ANSWER)
             .collect()
             .await

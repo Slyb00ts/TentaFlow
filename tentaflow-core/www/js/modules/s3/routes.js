@@ -1,7 +1,7 @@
 // ===== File: modules/s3/routes.js - the address of "Magazyn danych": which instance, tab and thing the screen shows =====
 //
 // `#/s3?instance=…&tab=nodes`, `#/s3?instance=…&tab=search&find=…`,
-// `#/s3?instance=…&tab=keys&access=…` and
+// `#/s3?instance=…&tab=keys&access=…`, `#/s3?instance=…&make=units&units=…` and
 // `#/s3?instance=…&bucket=…&section=…&prefix=…&key=…&version=…`.
 // Written with the router's own `replaceParams`/`pushParams`, read back by
 // `mount(params)`, so a reload or a pasted link opens the same view. A link
@@ -10,7 +10,7 @@
 
 /** `nodes` is for administrators of the store only. */
 export const TABS = ['buckets', 'search', 'keys', 'nodes'];
-export const SECTIONS = ['files', 'access', 'protection', 'settings'];
+export const SECTIONS = ['files', 'transfers', 'access', 'protection', 'settings'];
 
 const text = (v) => (v == null || v === '' ? null : String(v));
 
@@ -32,11 +32,13 @@ export function parseRoute(params = {}) {
   const tab = access ? 'keys' : TABS.includes(params.tab) ? params.tab : TABS[0];
   // What is looked for, as `search-model.js` writes it: back from a file the same results are there.
   const find = tab === 'search' ? text(params.find) : null;
-  return { instance, tab, bucket: null, section: null, prefix: '', key: null, version: null, write: null, access, find };
+  // The buckets of units being made, as `units-model.js` writes them: work broken off goes on from there.
+  const make = tab === 'buckets' && params.make === 'units' ? 'units' : null;
+  return { instance, tab, bucket: null, section: null, prefix: '', key: null, version: null, write: null, access, find, make, units: make ? text(params.units) : null };
 }
 
 /** Router params of a view; defaults are left out so the address stays short. */
-export function routeParams({ instance, tab, bucket, section, prefix, key, version, write, access, find }) {
+export function routeParams({ instance, tab, bucket, section, prefix, key, version, write, access, find, make, units }) {
   const out = {};
   if (instance) out.instance = instance;
   if (bucket) {
@@ -52,6 +54,10 @@ export function routeParams({ instance, tab, bucket, section, prefix, key, versi
   if (access) { out.tab = 'keys'; out.access = access; return out; }
   if (tab && tab !== TABS[0]) out.tab = tab;
   if (tab === 'search' && find) out.find = find;
+  if (make) {
+    out.make = make;
+    if (units) out.units = units;
+  }
   return out;
 }
 

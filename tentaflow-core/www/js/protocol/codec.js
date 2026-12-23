@@ -12146,6 +12146,30 @@ export const encode = {
   s3BucketFieldsSetRequest(correlationId, payload = {}, sequence = 1) {
     return s3Frame(requests.encodeS3BucketFieldsSetRequest, payload, correlationId, sequence);
   },
+  // wire: S3Body::BucketTransferSetRequest
+  s3BucketTransferSetRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeS3BucketTransferSetRequest, payload, correlationId, sequence);
+  },
+  // wire: S3Body::BucketNamingSetRequest
+  s3BucketNamingSetRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeS3BucketNamingSetRequest, payload, correlationId, sequence);
+  },
+  // wire: S3Body::BucketKeepingGetRequest
+  s3BucketKeepingGetRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeS3BucketKeepingGetRequest, payload, correlationId, sequence);
+  },
+  // wire: S3Body::BucketKeepingSetRequest
+  s3BucketKeepingSetRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeS3BucketKeepingSetRequest, payload, correlationId, sequence);
+  },
+  // wire: S3Body::TransferListRequest
+  s3TransferListRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeS3TransferListRequest, payload, correlationId, sequence);
+  },
+  // wire: S3Body::BucketSumsRequest
+  s3BucketSumsRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeS3BucketSumsRequest, payload, correlationId, sequence);
+  },
   // wire: S3Body::BucketAccessGetRequest
   s3BucketAccessGetRequest(correlationId, payload = {}, sequence = 1) {
     return s3Frame(requests.encodeS3BucketAccessGetRequest, payload, correlationId, sequence);

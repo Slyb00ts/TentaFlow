@@ -27,6 +27,7 @@ use tentaflow_s3::policy::Facts;
 use tentaflow_s3::search::{self, Query};
 use tentaflow_s3::sign::{Unsigned, MAX_LINK_SECS};
 use tentaflow_s3::store::fields::Described;
+use tentaflow_s3::store::keeping::Kept;
 use tentaflow_s3::store::lock::BucketConfig;
 use tentaflow_s3::store::meta::Expects;
 use tentaflow_s3::store::states::VersionState;
@@ -50,7 +51,7 @@ const LIVES_MS: i64 = SIGNS_MS + MAX_LINK_SECS as i64 * 1000 + DAY_MS;
 const HERE: &str = "console";
 
 /// The person's key on this node, made when there is none to sign with.
-fn signing_key(
+pub(super) fn signing_key(
     db: &DbPool,
     cipher: &Arc<SettingsCipher>,
     instance_id: &str,
@@ -308,6 +309,18 @@ impl Person {
         let engine = &self.client.engine;
         let write = engine.describe_object(bucket, key, version_id, set, Some(who), expects);
         self.client.bound(write).await
+    }
+
+    /// How long the current version of a file stays; `None` when this is no
+    /// such version or the cleanup rules decide.
+    pub async fn kept(
+        &self,
+        bucket: &str,
+        key: &str,
+        version_id: &str,
+    ) -> tentaflow_s3::Result<Option<Kept>> {
+        let read = self.client.engine.kept(bucket, key, version_id);
+        self.client.bound(read).await
     }
 
     /// How the description of a file changed, the newest first.

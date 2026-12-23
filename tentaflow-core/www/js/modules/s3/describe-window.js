@@ -1,7 +1,7 @@
 // ===== File: modules/s3/describe-window.js - filling in the description of a file, and how it changed =====
 
 import { T, fmtWhenAmong } from '/js/modules/s3/format.js';
-import { fieldInput, fieldLabel, fits, typedValue, valueText } from '/js/modules/s3/describe-model.js';
+import { KEEP_DAYS, fieldInput, fieldLabel, fits, typedValue, valueText } from '/js/modules/s3/describe-model.js';
 import { decide, mergeMap } from '/js/modules/s3/merge.js';
 import { btn, cancelBtn, choicesIn, closeBtn, common, esc, hint, mark, meetingBox, openWindow, resultHtml, text, vrow, vrows } from '/js/modules/s3/ui.js';
 
@@ -83,7 +83,8 @@ export function openHistory({ subtitle, fields, changes }) {
   }
   const one = (c) => {
     // A field that was taken off the list of fields since keeps its name here.
-    const f = fields.find((x) => x.name === c.name) || { name: c.name, label: null, holds: 'text', options: [] };
+    const f = c.name === KEEP_DAYS ? { name: c.name, label: T('keep.title'), holds: 'term' }
+      : fields.find((x) => x.name === c.name) || { name: c.name, label: null, holds: 'text', options: [] };
     const was = c.old == null ? '' : valueText(f, c.old);
     const now = c.new == null ? '' : valueText(f, c.new);
     const what = was && now ? T('describe.changed', { was, now }) : now ? T('describe.added', { now }) : T('describe.removed', { was });

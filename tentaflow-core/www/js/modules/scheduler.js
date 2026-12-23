@@ -14,6 +14,7 @@ import { I18n } from '/js/i18n.js';
 import { Router } from '/js/router.js';
 import { confirmDialog } from '/js/lib/confirm-dialog.js';
 import { failureReason } from '/js/lib/failure-reason.js';
+import { lockForReaders, readsOnly } from '/js/lib/read-only.js';
 import { blockTypeName } from '/js/lib/run-events.js';
 import {
   inWeekOrder, LAST_SAFE_DAY, moment, NEW_TIMES, ownZone, ruleOf, timesInWords, timesOf, UNITS, weekdayName, WHENS,
@@ -36,6 +37,7 @@ const T = (key, params) => I18n.t(`scheduler.${key}`, params);
 const FLOW = 'flow';
 const ADDON = 'addon_action';
 const KINDS = [FLOW, ADDON];
+const FIELDS = 'tf-input, tf-select, tf-toggle, tf-checkbox, tf-segmented';
 
 const RUNS_SHOWN = 20;
 const POLL_MS = 3000;
@@ -108,6 +110,7 @@ const SchedulerScreen = {
 
   async mount(params = {}) {
     root = document.querySelector('[data-role="scheduler"]');
+    lockForReaders(root, FIELDS);
     try {
       await read();
     } catch (error) {
@@ -140,7 +143,7 @@ function drawFailure(params) {
 
 function drawList() {
   root.classList.remove('is-page');
-  const add = `<tf-button variant="primary" icon="plus" data-act="add">${escapeHtml(T('new_job'))}</tf-button>`;
+  const add = `<tf-button data-write variant="primary" icon="plus" data-act="add">${escapeHtml(T('new_job'))}</tf-button>`;
   root.innerHTML = `
     <div class="page-header">
       <div>
@@ -211,12 +214,12 @@ function drawPage() {
     </div>
     <div data-role="problem" aria-live="polite"></div>
     ${open.runs_here ? '' : `<tf-alert tone="info" title="${escapeAttr(T('other_server', { server: serverName(open) }))}" message="${escapeAttr(T('other_server_hint'))}">
-      <div slot="actions"><tf-button size="sm" variant="secondary" data-act="take-over">${escapeHtml(T('take_over'))}</tf-button></div></tf-alert>`}
+      <div slot="actions"><tf-button data-write size="sm" variant="secondary" data-act="take-over">${escapeHtml(T('take_over'))}</tf-button></div></tf-alert>`}
     ${fixed ? `<tf-alert tone="info" message="${escapeAttr(T('system_hint'))}"></tf-alert>` : renderForm()}
     <div class="scheduler-actions">
-      ${fixed ? '' : `<tf-button variant="primary" icon="check" data-act="save">${escapeHtml(I18n.t('common.save'))}</tf-button>`}
-      ${stored && open.runs_here ? `<tf-button variant="secondary" icon="play" data-act="run">${escapeHtml(T('run_now'))}</tf-button>` : ''}
-      ${stored ? `<tf-button variant="ghost" icon="trash" data-act="delete">${escapeHtml(I18n.t('common.delete'))}</tf-button>` : ''}
+      ${fixed ? '' : `<tf-button data-write variant="primary" icon="check" data-act="save">${escapeHtml(I18n.t('common.save'))}</tf-button>`}
+      ${stored && open.runs_here ? `<tf-button data-write variant="secondary" icon="play" data-act="run">${escapeHtml(T('run_now'))}</tf-button>` : ''}
+      ${stored ? `<tf-button data-write variant="ghost" icon="trash" data-act="delete">${escapeHtml(I18n.t('common.delete'))}</tf-button>` : ''}
     </div>
     ${stored && open.runs_here ? card(T('recent_runs'), `<div data-role="runs">${escapeHtml(I18n.t('common.loading'))}</div>`) : ''}`;
   bindPage();
@@ -261,6 +264,10 @@ function dataText(job) {
   return typeof value === 'string' ? value : JSON.stringify(value, null, 2);
 }
 
+// The server keeps the data from whoever only reads, so an empty field would lie.
+const dataField = (words, rows, own) => (readsOnly() ? '' : `
+  <tf-input data-f="data" multiline rows="${rows}" label="${escapeAttr(T(words))}" hint="${escapeAttr(T(`${words}_hint`))}" value="${escapeAttr(own ? dataText(open) : '')}"></tf-input>`);
+
 function renderTarget(kind) {
   const own = kind === open.target_type;
   if (kind === FLOW) {
@@ -269,7 +276,7 @@ function renderTarget(kind) {
     if (!flows.some(([id]) => id === chosen)) flows.unshift([chosen, chosen ? T('flow_missing') : T('pick_flow')]);
     return `
       ${select('flow', T('flow'), flows, chosen, T('flow_hint'))}
-      <tf-input data-f="data" multiline rows="4" label="${escapeAttr(T('flow_data'))}" hint="${escapeAttr(T('flow_data_hint'))}" value="${escapeAttr(own ? dataText(open) : '')}"></tf-input>`;
+      ${dataField('flow_data', 4, own)}`;
   }
   const actions = choices.filter((choice) => choice.target_type === ADDON);
   if (!actions.length) return `<tf-alert tone="info" message="${escapeAttr(T('no_addon_actions'))}"></tf-alert>`;
@@ -279,7 +286,7 @@ function renderTarget(kind) {
   return `
     ${select('action', T('addon_action'), options, chosen)}
     <div class="form-hint" data-role="action-about"></div>
-    <tf-input data-f="data" multiline rows="6" label="${escapeAttr(T('action_data'))}" hint="${escapeAttr(T('action_data_hint'))}" value="${escapeAttr(own ? dataText(open) : '')}"></tf-input>`;
+    ${dataField('action_data', 6, own)}`;
 }
 
 function renderTimes({ when, time, weekdays, day, count, unit, at }) {
@@ -507,23 +514,29 @@ function renderRun(run) {
   if (run.started_at && started - planned > LATE_MS) notes.push(T('run_late', { time: moment(run.started_at) }));
   if (run.started_at && run.finished_at && run.status !== 'interrupted') notes.push(T('run_took', { time: duration(new Date(run.finished_at) - started) }));
   if (run.status === 'skipped' || run.status === 'interrupted') notes.push(T(`run_${run.status}`));
-  if (run.error) notes.push(failureInWords(run));
+  if (run.error || run.status === 'failed') notes.push(failureInWords(run));
   // The Events screen has the steps and the answer, for those who may read them.
   const seen = open.target_type === FLOW && run.started_at && !codeOf(run.error);
   return `<li>
     <tf-chip status="${status}">${escapeHtml(label)}</tf-chip>
     <span class="scheduler-run-time">${escapeHtml(moment(run.scheduled_for))}</span>
-    <span class="scheduler-run-notes"${run.error && !codeOf(run.error) ? ` title="${escapeAttr(run.error)}"` : ''}>${escapeHtml(notes.join(' · '))}</span>
+    <span class="scheduler-run-notes"${run.error?.includes(' ') ? ` title="${escapeAttr(run.error)}"` : ''}>${escapeHtml(notes.join(' · '))}</span>
     ${seen ? `<a href="#/events?correlation=${encodeURIComponent(run.id)}">${escapeHtml(T('run_details'))}</a>` : ''}
   </li>`;
 }
 
-/** Why a run failed. What an addon says is its own text; the text of the engine is only a tooltip. */
+/**
+ * Why a run failed. What an addon says is its own text; the text of the engine is only a tooltip.
+ * Who only reads the settings gets no text, because it may hold data, but a code at most.
+ */
 function failureInWords(run) {
   if (codeOf(run.error)) return scheduleErrorText(run.error);
-  if (open.target_type === ADDON) return T('run_addon_failed', { error: run.error });
+  const reason = failureReason(run.error ?? '');
+  if (open.target_type === ADDON) {
+    const error = reason || run.error;
+    return error ? T('run_addon_failed', { error }) : T('run_addon_failed_only');
+  }
   const step = JSON.parse(run.result_json ?? 'null')?.failed_step;
-  const reason = failureReason(run.error);
   if (!step) return reason || T('run_flow_failed');
   const name = step.label || blockTypeName(step.kind);
   return reason ? T('run_step', { step: name, reason }) : T('run_step_failed', { step: name });

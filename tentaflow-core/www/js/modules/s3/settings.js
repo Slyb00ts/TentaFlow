@@ -1,15 +1,20 @@
 // ===== File: modules/s3/settings.js - "Ustawienia" of a bucket: its limit, cleanup, labels, the advanced ones, and deleting it =====
 
-import { T, fmtList, fmtNumber, fmtSize, limitText, limitUnit, parseSize } from '/js/modules/s3/format.js';
+import { T, fmtList, fmtNumber, fmtSize, fmtWhenIn, limitText, limitUnit, parseSize } from '/js/modules/s3/format.js';
 import { nodeOf, overFree, roomOf, roomText } from '/js/modules/s3/bucket-model.js';
 import { cleanupChanges, cleanupOf, parseDays, withDays } from '/js/modules/s3/cleanup-model.js';
-import { reasonCode } from '/js/modules/s3/errors.js';
+import { errorText, reasonCode } from '/js/modules/s3/errors.js';
 import { decide, mergeSet, mergeValue } from '/js/modules/s3/merge.js';
 import { openPolicy } from '/js/modules/s3/access.js';
 import { createReadings, snapshot } from '/js/modules/s3/snapshot.js';
 import { openTags } from '/js/modules/s3/tags-window.js';
 import { fieldLabel } from '/js/modules/s3/describe-model.js';
 import { openFields } from '/js/modules/s3/fields-window.js';
+import { checksText, openChecks, openSums } from '/js/modules/s3/checks-window.js';
+import { IMAGE_KINDS, namesText } from '/js/modules/s3/names-model.js';
+import { openNames } from '/js/modules/s3/names-window.js';
+import { goesAny, keepText, kindsText, whenText } from '/js/modules/s3/keep-model.js';
+import { openKeeping, openStaying } from '/js/modules/s3/keep-window.js';
 import { bar, btn, cancelBtn, choicesIn, common, copyText, dangerZone, disclosure, dzRow, esc, field, input, mark, meetingBox, mono, openWindow, resultHtml, retype, retyped, select, tag, text, vrow, vrows, warning } from '/js/modules/s3/ui.js';
 import '/js/components/tf-tag-input.js';
 
@@ -18,12 +23,12 @@ const READ_METHODS = ['GET', 'HEAD'];
 const WRITE_METHODS = ['GET', 'HEAD', 'PUT', 'POST', 'DELETE'];
 const CORS_EXPOSED = ['ETag', 'Content-Length', 'x-amz-version-id'];
 
-/** "niedokończone wysyłki po 7 dniach, pliki po 30 dniach" */
-export function cleanupText(rules) {
-  const c = cleanupOf(rules);
+/** "niedokończone wysyłki po 7 dniach, pliki po 30 dniach"; no rule takes a file away where its time is set. */
+export function cleanupText({ cleanup, keeping }) {
+  const c = cleanupOf(cleanup);
   return [
     c.abortUploadsDays != null ? T('cleanup.uploads', { n: c.abortUploadsDays }) : '',
-    c.expireDays != null ? T('cleanup.files', { n: c.expireDays }) : '',
+    c.expireDays != null && !keeping ? T('cleanup.files', { n: c.expireDays }) : '',
     c.others ? T('cleanup.others', { n: c.others }) : '',
   ].filter(Boolean).join(', ') || T('cleanup.none');
 }
@@ -61,9 +66,13 @@ export function settingsSection(ctx, view, first, page) {
     const free = nodeOf(info.homeNode, bucket.store).free;
     const rows = [
       vrow(T('limit.room'), `${esc(room)}${share != null ? bar(Math.min(100, share * 100), share >= 0.9 ? 'warning' : 'accent') : ''}`, { hint: overFree(limit, used, free) ? T('limit.free_left', { size: fmtSize(free) }) : '', action: bucket.admin ? change('limit', T('limit.room')) : '' }),
-      vrow(T('cleanup.title'), esc(cleanupText(config.cleanup)), { hint: cleanupOf(config.cleanup).expireDays == null ? T('cleanup.files_stay') : '', action: change('cleanup', T('cleanup.title')) }),
+      vrow(T('keep.title'), esc(keepText(config)), { hint: kindsText(config) || T('keep.hint'), action: change('keep', T('keep.title')) }),
+      goneRow(),
+      vrow(T('cleanup.title'), esc(cleanupText(config)), { hint: config.keeping ? T('cleanup.files_keep') : cleanupOf(config.cleanup).expireDays == null ? T('cleanup.files_stay') : '', action: change('cleanup', T('cleanup.title')) }),
       vrow(T('tags.title'), config.tags.length ? config.tags.map((t) => tag(`${t.name}: ${t.value}`)).join('') : none, { action: change('tags', T('tags.title')) }),
       vrow(T('fields.title'), config.fields.length ? config.fields.map((f) => tag(fieldLabel(f))).join('') : none, { hint: T('fields.what'), action: change('fields', T('fields.title')) }),
+      vrow(T('names.title'), esc(namesText(config.naming)), { hint: T('names.hint'), action: change('names', T('names.title')) }),
+      vrow(T('checks.title'), esc(checksText(config.transfer)), { hint: T('checks.hint'), action: change('checks', T('checks.title')) }),
       // Which machine holds it matters to the one who runs the store, and says nothing to anybody else.
       bucket.store.admin ? vrow(T('bucket.node'), esc(nodeOf(info.homeNode, bucket.store).name || T('common.unknown'))) : '',
     ];
@@ -75,12 +84,39 @@ export function settingsSection(ctx, view, first, page) {
       vrow(T('cors.title'), config.cors.length ? esc(fmtList([...new Set(config.cors.flatMap((r) => r.origins))])) : none, { action: change('cors', T('cors.title')) }),
       extra.events ? vrow(T('settings.events'), esc(extra.events.events ? T('settings.events_to', { topic: extra.events.events.topic }) : T('common.off_plural')), { hint: T('settings.ro_admin') }) : '',
       extra.security ? vrow(T('settings.keyless'), esc(pub()), { hint: T('settings.keyless_hint') }) : '',
+      sumsRow(),
       vrow(T('settings.archive'), esc(T(config.complianceArchive ? 'common.yes' : 'common.no')), { hint: T('settings.ro_admin') }),
       address() ? vrow(T('settings.address'), mono(address()), { action: btn(common('copy'), { size: 'sm', variant: 'ghost', icon: 'copy', act: 'copy-address', aria: T('common.copy_what', { what: T('settings.address') }) }) }) : '',
       info.bucketId ? vrow(T('settings.id'), mono(info.bucketId)) : '',
     ];
     const danger = bucket.admin ? dangerZone(T('remove.title'), removeRow()) : '';
     ctx.draw(`settings:${rows.join('')}${advanced.join('')}${danger}`, () => `<div class="section-card">${vrows(...rows)}${disclosure(T('settings.advanced'), vrows(...advanced), { role: 'advanced', open })}</div>${danger}`);
+  }
+
+  /** How many files went when their time was over, and what the others wait for. */
+  function goneRow() {
+    const { keeping } = config;
+    if (!keeping) return '';
+    const p = extra.keeping?.progress;
+    const [title, none, gone] = keeping.archive ? ['keep.archive_name', 'keep.none_moved', 'keep.p_moved'] : ['keep.removal', 'keep.none_deleted', 'keep.p_deleted'];
+    const said = p ? [[gone, p.gone], ['keep.p_waiting', p.waiting], ['keep.p_staying', p.staying]].filter(([, n]) => Number(n)).map(([key, n]) => T(key, { n: Number(n), count: fmtNumber(Number(n)) })) : [];
+    // One file may have a time in a bucket where the others have none.
+    if (!goesAny(keeping, []) && !said.length) return '';
+    if (!p && Number(keeping.startsMs) > Date.now()) return vrow(T(title), esc(T('keep.first_check', { when: whenText(Number(keeping.startsMs)) })));
+    const trouble = p?.problem ? `<div class="s3p-hint is-warn">${esc(errorText({ reason: p.problem }))}</div>` : '';
+    return vrow(T(title), esc(said.join(', ') || T(none)) + trouble, {
+      hint: p ? T('keep.checked', { when: fmtWhenIn(Number(p.ranMs)) }) : '', action: Number(p?.staying) ? btn(T('keep.see'), { size: 'sm', act: 'staying' }) : '',
+    });
+  }
+
+  /** Nothing is said of older files once each of them has its checksum. */
+  function sumsRow() {
+    const { sums } = extra;
+    if (!Number(sums?.files)) return '';
+    const size = fmtSize(sums.bytes);
+    return vrow(T('sums.title'), esc(sums.running ? T('sums.running', { size }) : T('sums.left', { n: Number(sums.files), size })), {
+      hint: T('sums.hint'), action: btn(T(sums.running ? 'sums.stop' : 'sums.start'), { size: 'sm', act: sums.running ? 'sums-stop' : 'sums' }),
+    });
   }
 
   /** What stands in the way is known only when the bucket's node has said it; otherwise the server says when asked. */
@@ -96,12 +132,12 @@ export function settingsSection(ctx, view, first, page) {
   }
 
   async function load() {
-    const read = () => Promise.allSettled([ctx.api.config(name), ctx.api.access(name), ctx.api.ask('BucketSecurityGet', { bucket: name }), ctx.api.ask('BucketEventsGet', { bucket: name })]);
-    await readings.read(read, ([c, access, security, events]) => {
+    const read = () => Promise.allSettled([ctx.api.config(name), ctx.api.access(name), ctx.api.ask('BucketSecurityGet', { bucket: name }), ctx.api.ask('BucketEventsGet', { bucket: name }), ctx.api.unsummed(name), ctx.api.keeping(name)]);
+    await readings.read(read, ([c, access, security, events, sums, keeping]) => {
       if (c.status === 'rejected') throw c.reason;
       config = c.value;
       // A row whose setting could not be read is left out, never shown as "none".
-      extra = { access: access.value, security: security.value?.security, events: events.value };
+      extra = { access: access.value, security: security.value?.security, events: events.value, sums: sums.value, keeping: keeping.value };
       draw();
     });
   }
@@ -163,7 +199,8 @@ export function settingsSection(ctx, view, first, page) {
 
   function openCleanup() {
     let seen = snapshot(config);
-    const FIELDS = ['abortUploadsDays', 'expireDays'];
+    // Where the time of files is set no rule takes them away, so there is nothing to say about them here.
+    const FIELDS = seen.keeping ? ['abortUploadsDays'] : ['abortUploadsDays', 'expireDays'];
     const wasIn = (held) => { const c = cleanupOf(held.cleanup); return Object.fromEntries(FIELDS.map((f) => [f, String(c[f] ?? '')])); };
     let was = wasIn(seen);
     const asked = (w, f) => w.role(f).value.trim();
@@ -209,7 +246,7 @@ export function settingsSection(ctx, view, first, page) {
     openWindow({
       title: T('cleanup.title'), subtitle: name, icon: 'trash', width: 520,
       body: `${input('abortUploadsDays', T('cleanup.uploads_field'), was.abortUploadsDays, { type: 'number', min: 1, suffix: T('cleanup.days'), hint: T('cleanup.uploads_hint') })}
-        ${input('expireDays', T('cleanup.files_field'), was.expireDays, { type: 'number', min: 1, suffix: T('cleanup.days'), hint: T(seen.versioning === 'enabled' ? 'cleanup.files_hint_versions' : 'cleanup.files_hint') })}
+        ${seen.keeping ? text(T('cleanup.files_keep')) : input('expireDays', T('cleanup.files_field'), was.expireDays, { type: 'number', min: 1, suffix: T('cleanup.days'), hint: T(seen.versioning === 'enabled' ? 'cleanup.files_hint_versions' : 'cleanup.files_hint') })}
         <p class="s3p-text" data-role="others">${esc(others())}</p>`,
       footer: cancelBtn() + btn(common('save'), { variant: 'primary', act: 'save', main: true }),
       wire(w) { for (const f of FIELDS) w.role(f).addEventListener('change', () => mark(w.role(f), Number.isNaN(typed(w, f)) ? T('error.invalid_field', { field: T('field.days') }) : '')); },
@@ -333,20 +370,19 @@ export function settingsSection(ctx, view, first, page) {
     });
   }
 
-  /** Puts the same fields into the other buckets; what the files are described with already stays with them. */
-  async function spreadFields(fields) {
-    const others = (await ctx.api.bucketList()).buckets.map((b) => b.name).filter((other) => other !== name);
+  /** Makes the same change in the other buckets that `fits` lets through, and says where it could not be made. */
+  async function spread(request, fieldsOf, done, fits = () => true) {
+    const others = (await ctx.api.bucketList()).buckets.filter((b) => b.name !== name && fits(b)).map((b) => b.name);
     const left = [];
     for (const other of others) {
       try {
-        const { fieldsRevision } = await ctx.api.config(other);
-        await ctx.api.slow('BucketFieldsSet', { bucket: other, fields, revision: fieldsRevision });
+        await ctx.api.slow(request, { bucket: other, ...fieldsOf(await ctx.api.config(other)) });
       } catch {
         left.push(other);
       }
     }
     if (left.length) ctx.notice(warning(T('fields.not_everywhere', { list: fmtList(left), n: left.length })));
-    else ctx.said(T('fields.everywhere_done'));
+    else ctx.said(done);
   }
 
   function openFieldList() {
@@ -357,10 +393,35 @@ export function settingsSection(ctx, view, first, page) {
         const same = JSON.stringify(fields) === JSON.stringify(seen.fields.map(({ name: header, label, holds, options }) => ({ name: header, label, holds, options })));
         const done = same || await save(null, 'BucketFieldsSet', { fields, revision: seen.fieldsRevision }, 'fields_changed', (now) => { seen = now; });
         if (!done) return seen.fields;
-        if (everywhere) await spreadFields(fields);
+        if (everywhere) await spread('BucketFieldsSet', (there) => ({ fields, revision: there.fieldsRevision }), T('fields.everywhere_done'));
         return null;
       },
       kept: () => saved(T('met.kept_theirs')),
+    });
+  }
+
+  /** What is in the bucket now is counted first: the window says how many files the setting reaches. */
+  async function openKeep() {
+    const seen = snapshot(config);
+    const [held, buckets] = await Promise.all([ctx.api.keeping(name, true), ctx.api.buckets(bucket.admin)]);
+    if (!readings.open) return;
+    openKeeping(ctx, name, seen, {
+      held, buckets, saved: () => page.changed(),
+      serverOf: (b) => (b.homeNode && b.homeNode !== bucket.info.homeNode ? nodeOf(b.homeNode, bucket.store).name : ''),
+    });
+  }
+
+  function openNaming() {
+    let seen = snapshot(config);
+    const isImages = (info) => IMAGE_KINDS.includes(info.template);
+    openNames({
+      subtitle: name, naming: seen.naming, kind: bucket.info.template, everywhere: bucket.admin && isImages(bucket.info),
+      async save(naming, everywhere) {
+        const done = await save(null, 'BucketNamingSet', { naming, revision: seen.namingRevision }, 'naming_changed', (now) => { seen = now; });
+        if (!done) return seen.naming;
+        if (everywhere) await spread('BucketNamingSet', (there) => ({ naming, revision: there.namingRevision }), T('names.everywhere_done'), isImages);
+        return null;
+      },
     });
   }
 
@@ -379,6 +440,12 @@ export function settingsSection(ctx, view, first, page) {
       });
     },
     fields: openFieldList,
+    names: openNaming,
+    keep: () => ctx.reread(openKeep),
+    staying: () => openStaying({ name, ...snapshot(extra.keeping.progress), hrefOf: (key) => ctx.href({ bucket: name, key }) }),
+    checks: () => openChecks(ctx, name, snapshot(config), { saved: () => page.changed() }),
+    sums: () => openSums(ctx, name, extra.sums, fmtSize, () => ctx.reread(load)),
+    'sums-stop': () => ctx.reread(async () => { await ctx.api.slow('BucketSums', { bucket: name, run: false }); await load(); }),
     project: openProject,
     policy: () => openPolicy(ctx, bucket, { onSaved: () => page.changed() }),
     cors: openCors,
