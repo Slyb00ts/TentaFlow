@@ -26,7 +26,10 @@ use std::sync::{mpsc, Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
 use cel::{Context, Program, Value as CelValue};
-use cel::common::ast::{operators, EntryExpr, Expr, IdedExpr};
+use cel::common::ast::{
+    operators, CallExpr, ComprehensionExpr, EntryExpr, Expr, IdedEntryExpr, IdedExpr, ListExpr,
+    LiteralValue, MapEntryExpr, MapExpr,
+};
 
 use super::blob_store::BlobRef;
 use super::envelope::FlowValue;
@@ -177,7 +180,21 @@ pub fn evaluate(
     scope: &ExprScope,
     timeout: Option<Duration>,
 ) -> Result<serde_json::Value, ExprError> {
-    let value = evaluate_cel(expr, scope, timeout)?;
+    to_json(expr, evaluate_cel(expr, scope, timeout, Fields::Lenient)?)
+}
+
+/// [`evaluate`] for a value that leaves this server. The crate answers `false`
+/// for a field of something that has no fields (a text, a missing payload), and
+/// a call would then ask another system about "false"; here it is an error.
+pub fn evaluate_checked(
+    expr: &str,
+    scope: &ExprScope,
+    timeout: Option<Duration>,
+) -> Result<serde_json::Value, ExprError> {
+    to_json(expr, evaluate_cel(expr, scope, timeout, Fields::Checked)?)
+}
+
+fn to_json(expr: &str, value: CelValue) -> Result<serde_json::Value, ExprError> {
     value
         .json()
         .map_err(|e| ExprError::new(expr, format!("result is not representable as JSON: {e}")))
@@ -190,7 +207,7 @@ pub fn evaluate_bool(
     scope: &ExprScope,
     timeout: Option<Duration>,
 ) -> Result<bool, ExprError> {
-    match evaluate_cel(expr, scope, timeout)? {
+    match evaluate_cel(expr, scope, timeout, Fields::Lenient)? {
         CelValue::Bool(b) => Ok(b),
         other => Err(ExprError::new(
             expr,
@@ -392,10 +409,75 @@ pub fn unknown_name(expr: &str, known: &[&str]) -> Result<Option<String>, ExprEr
     Ok(unknown.first().map(|name| name.to_string()))
 }
 
+/// What `a.b` is when `a` has no fields: `false` or an error.
+#[derive(Clone, Copy)]
+enum Fields {
+    Lenient,
+    Checked,
+}
+
+/// The same expression with every `a.b` written as `a["b"]`, which refuses an
+/// `a` without fields. `has(a.b)` stays: it asks whether there is one.
+fn with_checked_fields(node: &IdedExpr) -> IdedExpr {
+    let all = |nodes: &[IdedExpr]| nodes.iter().map(with_checked_fields).collect();
+    let expr = match &node.expr {
+        Expr::Select(select) if !select.test => Expr::Call(CallExpr {
+            func_name: operators::INDEX.into(),
+            target: None,
+            args: vec![
+                with_checked_fields(&select.operand),
+                IdedExpr {
+                    id: node.id,
+                    expr: Expr::Literal(LiteralValue::String(select.field.as_str().into())),
+                },
+            ],
+        }),
+        Expr::Call(call) => Expr::Call(CallExpr {
+            func_name: call.func_name.clone(),
+            target: call.target.as_deref().map(|target| Box::new(with_checked_fields(target))),
+            args: all(&call.args),
+        }),
+        Expr::List(list) => Expr::List(ListExpr {
+            elements: all(&list.elements),
+            optional_indices: list.optional_indices.clone(),
+        }),
+        Expr::Map(map) => Expr::Map(MapExpr {
+            entries: map
+                .entries
+                .iter()
+                .map(|entry| IdedEntryExpr {
+                    id: entry.id,
+                    expr: match &entry.expr {
+                        EntryExpr::MapEntry(pair) => EntryExpr::MapEntry(MapEntryExpr {
+                            key: with_checked_fields(&pair.key),
+                            value: with_checked_fields(&pair.value),
+                            optional: pair.optional,
+                        }),
+                        other => other.clone(),
+                    },
+                })
+                .collect(),
+        }),
+        Expr::Comprehension(each) => Expr::Comprehension(Box::new(ComprehensionExpr {
+            iter_range: with_checked_fields(&each.iter_range),
+            iter_var: each.iter_var.clone(),
+            iter_var2: each.iter_var2.clone(),
+            accu_var: each.accu_var.clone(),
+            accu_init: with_checked_fields(&each.accu_init),
+            loop_cond: with_checked_fields(&each.loop_cond),
+            loop_step: with_checked_fields(&each.loop_step),
+            result: with_checked_fields(&each.result),
+        })),
+        other => other.clone(),
+    };
+    IdedExpr { id: node.id, expr }
+}
+
 fn evaluate_cel(
     expr: &str,
     scope: &ExprScope,
     timeout: Option<Duration>,
+    fields: Fields,
 ) -> Result<CelValue, ExprError> {
     let timeout = timeout.unwrap_or(Duration::from_millis(DEFAULT_EVAL_TIMEOUT_MS));
     let program = compile_checked(expr, Some(timeout))?;
@@ -414,9 +496,13 @@ fn evaluate_cel(
                 for (name, value) in bindings {
                     ctx.add_variable_from_value(name, value);
                 }
-                program
-                    .execute(&ctx)
-                    .map_err(|e| format!("evaluation failed: {e}"))
+                let outcome = match fields {
+                    Fields::Lenient => program.execute(&ctx),
+                    Fields::Checked => {
+                        CelValue::resolve(&with_checked_fields(program.expression()), &ctx)
+                    }
+                };
+                outcome.map_err(|e| format!("evaluation failed: {e}"))
             }
         },
         EvalPolicy::General(timeout),
@@ -739,6 +825,37 @@ mod tests {
     // --- vars (incl. nested json) ---
 
     // --- payload ---
+
+    #[test]
+    fn a_checked_field_of_something_without_fields_is_an_error() {
+        let mut fx = Fixture::new();
+        fx.payload = FlowValue::Text("7".into());
+        let list = json!({ "id": "8", "rows": [{ "n": 1 }, { "n": 2 }] });
+        fx.vars.insert("t".into(), FlowValue::Json(list));
+        let scope = fx.scope(&[]);
+        for expr in [
+            "payload.id",
+            "'/a/' + string(payload.id)",
+            "vars.t.id.x",
+            "vars.t.rows.map(row, row.n.x)",
+            "{'id': payload.id}",
+            "[payload.id]",
+        ] {
+            assert!(evaluate_checked(expr, &scope, None).is_err(), "{expr}");
+        }
+        for expr in [
+            "payload",
+            "vars.t.id + payload",
+            "vars.t.rows.map(row, row.n)",
+            "vars.t.rows.filter(row, row.n > 1)[0].n",
+            "{'id': vars.t.id, 'n': [vars.t.rows[1].n]}",
+            "has(payload.id) ? payload.id : payload",
+            "has(vars.t.id) && vars.t.id == '8'",
+        ] {
+            let checked = evaluate_checked(expr, &scope, None);
+            assert_eq!(checked.unwrap(), evaluate(expr, &scope, None).unwrap(), "{expr}");
+        }
+    }
 
     // --- artifacts / meta ---
 
