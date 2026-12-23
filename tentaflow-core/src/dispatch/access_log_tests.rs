@@ -439,4 +439,18 @@ async fn the_filters_of_the_log_look_at_all_of_it() {
     assert_eq!(count(between(-5, 5)).await, 30);
     assert_eq!(count(between(-10, -5)).await, 0);
     assert_eq!(count(between(5, 10)).await, 0);
+
+    // What a module does inside is there, but not among the main entries.
+    let kind = |name: Option<&str>| AuditLogFilters {
+        kind: name.map(str::to_string),
+        ..Default::default()
+    };
+    let main = count(kind(Some("main"))).await;
+    let all = count(kind(None)).await;
+    let (db, notes) = (&node.state.db, Some("notes-1"));
+    for action in ["sql.query", "directory.users"] {
+        repository::log_audit(db, None, notes, action, None, None, None, None).unwrap();
+    }
+    assert_eq!(count(kind(Some("main"))).await, main);
+    assert_eq!(count(kind(None)).await, all + 2);
 }

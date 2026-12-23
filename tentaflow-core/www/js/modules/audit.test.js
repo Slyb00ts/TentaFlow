@@ -53,10 +53,16 @@ test('an entry says what happened, to whom, from what to what and why', () => {
   const toModel = { name: 'Goście', subject: 'group:g', resource: 'model:bielik', right: '*', level: { from: null, to: 'allow' } };
   assert.equal(whatAbout(entry('iam.permission.set', toModel, { resource: 'model:bielik' })), 'Goście · bielik · brak → zezwolenie');
   assert.equal(whatAbout(entry('iam.permission.set', toModel, { resource: 'model:*' })), 'Goście · wszystkie · brak → zezwolenie');
+  const ofModule = { subject_name: 'Anna', resource_name: 'Notatki', permission_id: '*', grant_mode_old: 'mixed', grant_mode_new: 'allow' };
+  assert.equal(whatAbout(entry('addon_permission_set', ofModule)), 'Anna · Notatki · wszystkie prawa · różne → zezwolenie');
   assert.equal(whatAbout(entry('apikey.scope.set', { ...toModel, name: 'Klucz A' }, { resource: 'apikey:k1' })), 'Klucz A · bielik · brak → zezwolenie');
 
   const refused = entry('access.denied', { reason: 'no_right', message: 'admin', count: 1 }, { resource: 'operation:IamListUsersRequest' });
-  assert.equal(whatAbout(refused), 'IamListUsers · brak uprawnienia');
+  assert.equal(whatAbout(refused), 'Użytkownicy: podgląd · brak uprawnienia');
+  const operation = (name) => whatAbout(entry('access.denied', {}, { resource: `operation:${name}` }));
+  assert.equal(operation('ServiceListRequest'), 'Serwisy: podgląd');
+  assert.equal(operation('SettingsUpdateRequest'), 'Ustawienia: zmiana');
+  assert.equal(operation('SomethingNewRequest'), 'SomethingNew');
   const byKey = entry('access.denied', { by: 'Klucz A', reason: 'no_right', count: 1 }, { resource: 'model:bielik' });
   assert.equal(whatAbout(byKey), 'bielik · brak uprawnienia');
   assert.equal(whoDidIt(byKey), 'klucz Klucz A');

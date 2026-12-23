@@ -1383,8 +1383,8 @@ pub struct AuditLogFilters {
     /// Part of a name, or an id: entries by this person and about them.
     #[serde(default)]
     pub person: Option<String>,
-    /// `logins`, `refusals`, `changes` (of accounts, keys and rights) or
-    /// `rights` (the last two together).
+    /// `logins`, `refusals`, `changes` (of accounts, keys and rights), `rights`
+    /// (the last two together) or `main` (all but what modules do inside).
     #[serde(default)]
     pub kind: Option<String>,
     /// `user:<id>` or `group:<id>`: the changes of its rights and what it was

@@ -9,6 +9,7 @@
 
 import { I18n } from '/js/i18n.js';
 import { ROLES, roleName } from '/js/lib/ready-roles.js';
+import { operationName } from '/js/modules/audit/operations.js';
 
 const t = (key, vars) => I18n.t(`audit.${key}`, vars);
 
@@ -107,7 +108,7 @@ const REASONS = new Set([
 ]);
 
 /** Values of a right that have words under `audit.level`. */
-const LEVELS = new Set(['allow', 'deny', 'inherit', 'admin', 'power_user', 'user', 'private', 'restricted', 'public', 'owner', 'editor', 'viewer', 'lab']);
+const LEVELS = new Set(['allow', 'deny', 'inherit', 'mixed', 'admin', 'power_user', 'user', 'private', 'restricted', 'public', 'owner', 'editor', 'viewer', 'lab']);
 
 /** The details of an entry as an object; text that is no object stays text. */
 export function detailsOf(entry) {
@@ -154,20 +155,31 @@ export function subjectOf(entry, details) {
   if (name) return String(name);
   const [kind, ...rest] = String(entry.resource ?? '').split(':');
   const id = rest.join(':');
-  if (kind === 'operation') return id.replace(/Request$/, '');
+  if (kind === 'operation') return operationName(id);
   if (['auth', 'login', 'many', 'user', 'apikey', 's3_key'].includes(kind) && !id) return '';
   return id || kind;
 }
 
 /** What a changed right is a right to, by name. */
 function rightTo(entry, details) {
-  if (!details.subject) return '';
   if (details.resource_name) return String(details.resource_name);
+  if (!details.subject) return '';
   // The rights of a key are written under the key.
   const about = String(entry.resource ?? '').startsWith('apikey:') ? details.resource : entry.resource;
   // An id of several parts ends with the name.
   const id = String(about ?? '').split('\u001f').pop().replace(/^[a-z0-9_]+:/, '');
   return id === '*' ? t('every') : id;
+}
+
+/** Which right of a module or a topic a change is about. */
+function whichRight(details) {
+  if (details.permission_id === '*') return t('every_right');
+  return details.permission_name || details.permission_id || (details.right !== '*' && details.right) || '';
+}
+
+/** The person or thing and, of a changed right, what it is a right to. */
+export function aboutOf(entry, details) {
+  return [subjectOf(entry, details), rightTo(entry, details), whichRight(details)].filter(Boolean).join(' · ');
 }
 
 /** One line under the name of what happened. */
@@ -182,7 +194,7 @@ export function whatAbout(entry) {
     typeof details.role === 'string' ? level(details.role) : '',
     names(details.added) && t('added', { names: names(details.added) }),
     names(details.removed) && t('removed', { names: names(details.removed) }),
-    details.permission_id || (details.right && details.right !== '*' ? details.right : ''),
+    whichRight(details),
     change ? `${change.from} → ${change.to}` : '',
     details.previous_access_ended ? t('previous_access_ended') : '',
     reasonOf(details),

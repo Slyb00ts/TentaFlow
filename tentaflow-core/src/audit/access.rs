@@ -31,6 +31,9 @@ pub enum Kind {
     Changes,
     /// Refusals and changes together.
     Rights,
+    /// All but the everyday work of the modules inside: each query of their own
+    /// database, their state, the names they look up.
+    Main,
 }
 
 impl Kind {
@@ -40,6 +43,7 @@ impl Kind {
             "refusals" => Some(Self::Refusals),
             "changes" => Some(Self::Changes),
             "rights" => Some(Self::Rights),
+            "main" => Some(Self::Main),
             _ => None,
         }
     }
@@ -50,6 +54,11 @@ impl Kind {
             Self::Rights => {
                 let (refusals, changes) = (Self::Refusals.condition(), Self::Changes.condition());
                 return format!("({refusals} OR {changes})");
+            }
+            Self::Main => {
+                "NOT (a.severity = 'info' AND (a.action GLOB 'sql.*' \
+                 OR a.action GLOB 'directory.*' OR a.action GLOB 'state.*' \
+                 OR a.action IN ('alias.get', 'user.get_current')))"
             }
             Self::Logins => {
                 "a.action IN ('user.login', 'user.logout', 'user.login_failed', 'sso.login', \

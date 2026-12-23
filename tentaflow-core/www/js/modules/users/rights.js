@@ -4,8 +4,8 @@
 //          list of modules, models, aliases, flows, topics and buckets, with
 //          the answer and where it comes from (a role, a group, an exception).
 //          A click opens the rights of one thing, and there an administrator
-//          changes them. Under the list: what was refused and changed lately.
-// Example: mountRights(host, { subjectType: 'user', subjectId: u.id, name: u.username })
+//          changes them.
+// Example: mountRights(host, { subjectType: 'user', subjectId: u.id })
 // =============================================================================
 
 import { ApiBinary } from '/js/protocol/api-binary-shim.js';
@@ -14,7 +14,6 @@ import { I18n } from '/js/i18n.js';
 import { TfWindow } from '/js/components/tf-window.js';
 import { groupName, isRoleGroup } from '/js/lib/ready-roles.js';
 import { readsOnly } from '/js/lib/read-only.js';
-import { entryRowHtml, showEntry } from '/js/modules/audit/entry.js';
 import { groundText, scopeLines } from '/js/modules/s3/rights.js';
 import { href as bucketHref } from '/js/modules/s3/routes.js';
 import '/js/components/tf-button.js';
@@ -24,7 +23,6 @@ import '/js/components/tf-select.js';
 import '/js/components/tf-table.js';
 
 const KINDS = ['module', 'model', 'alias', 'flow', 'topic', 'bucket'];
-const LATEST = 10;
 /** An instance of the S3 store among the modules. */
 const STORE = /^s3-[0-9a-f]{8}$/;
 
@@ -70,6 +68,23 @@ export function sourceOf(thing, subjectType) {
   return [...new Set(told)].join('; ');
 }
 
+/** Whether a thing only repeats what the row for all of its kind says already. */
+export function followsAll(thing, things) {
+  const all = things.find((x) => x.kind === thing.kind && x.id === '*');
+  return thing.id !== '*' && Boolean(all) && thing.rights.every((right) => {
+    if (right.every) return true;
+    // Nothing was said about either.
+    const ofAll = all.rights.find((r) => r.right === right.right);
+    return ['none', 'module'].includes(right.from) && right.from === ofAll?.from && right.allowed === ofAll.allowed;
+  });
+}
+
+/** What was set for this subject on every right alike; '' when they differ. */
+export function commonOwn(thing) {
+  const own = new Set(thing.rights.map((right) => right.own || 'inherit'));
+  return own.size === 1 ? [...own][0] : '';
+}
+
 function rowOf(thing, index, subjectType) {
   const [tone, answer] = answerOf(thing);
   return {
@@ -82,10 +97,10 @@ function rowOf(thing, index, subjectType) {
   };
 }
 
-/** Sends the change of one right and waits until all of it is stored. */
+/** Sends the change of one right, `*` for all of a module, and waits until all of it is stored. */
 async function change(thing, right, level, subject) {
   if (thing.kind === 'module') {
-    await ApiBinary.action('addonPermissionSetRequest', { addonId: thing.id, permissionId: right.right, grantMode: level, ...subject });
+    await ApiBinary.action('addonPermissionSetRequest', { addonId: thing.id, permissionId: right, grantMode: level, ...subject });
     return;
   }
   if (thing.kind === 'topic' && thing.id !== '*') {
@@ -95,7 +110,7 @@ async function change(thing, right, level, subject) {
     const { payload } = await ApiBinary.action('busAclListRequest', where);
     const row = subjectRows(payload.AclListResponse.entries)
       .find((r) => r.subjectType === subject.subjectType && r.subjectId === subject.subjectId);
-    const next = { ...(row ? currentRights(row) : {}), [right.right]: level === 'inherit' ? '' : level };
+    const next = { ...(row ? currentRights(row) : {}), [right]: level === 'inherit' ? '' : level };
     for (const request of buildAclRequests(where.instanceId, where.topic, subject, row, next)) {
       await ApiBinary.action('busAclSetRequest', request);
     }
@@ -121,7 +136,7 @@ const bucketsOf = async (instances, person) => {
 };
 
 /** Draws the rights of a person or a group into `host`. */
-export async function mountRights(host, { subjectType, subjectId, name }) {
+export async function mountRights(host, { subjectType, subjectId }) {
   const subject = { subjectType, subjectId };
   const filters = { text: '', kind: '', may: '' };
   let things = [];
@@ -140,11 +155,13 @@ export async function mountRights(host, { subjectType, subjectId, name }) {
     return rights;
   }
 
-  const say = (text) => { host.innerHTML = `<p class="perm-header-hint">${escapeHtml(text)}</p><div data-part="latest"></div>`; };
-
   function paintList() {
     const text = filters.text.toLowerCase();
-    const wanted = things.map((thing, index) => ({ thing, index })).filter(({ thing }) => {
+    // Next to "All models" only the exceptions are news. Whoever picks a kind or
+    // types a name looks for one of them, so then each is there.
+    const each = Boolean(text || filters.kind);
+    const listed = things.map((thing, index) => ({ thing, index })).filter(({ thing }) => each || !followsAll(thing, things));
+    const wanted = listed.filter(({ thing }) => {
       if (filters.kind && thing.kind !== filters.kind) return false;
       const may = thing.kind === 'bucket' || thing.rights.some((r) => r.allowed);
       if (filters.may && (filters.may === 'yes') !== may) return false;
@@ -154,11 +171,12 @@ export async function mountRights(host, { subjectType, subjectId, name }) {
     table.rows = wanted.map(({ thing, index }) => rowOf(thing, index, subjectType));
     table.hidden = !wanted.length;
     host.querySelector('[data-part="empty"]').hidden = wanted.length > 0;
+    host.querySelector('[data-part="follow"]').hidden = listed.length === things.length;
   }
 
-  function rightHtml(thing, right) {
+  function rowHtml({ right, label, answer, from, own }) {
     const control = readsOnly() ? '' : `
-      <tf-segmented size="sm" value="${escapeAttr(right.own || 'inherit')}" data-right="${escapeAttr(right.right)}" aria-label="${escapeAttr(rightName(thing, right))}">
+      <tf-segmented size="sm" value="${escapeAttr(own)}" data-right="${escapeAttr(right)}" aria-label="${escapeAttr(label)}">
         <option value="inherit" variant="neutral">${escapeHtml(t(subjectType === 'group' ? 'level.none' : 'level.inherit'))}</option>
         <option value="allow" variant="ok">${escapeHtml(t('level.allow'))}</option>
         <option value="deny" variant="err">${escapeHtml(t('level.deny'))}</option>
@@ -166,17 +184,38 @@ export async function mountRights(host, { subjectType, subjectId, name }) {
     return `
       <div class="perm-row">
         <div class="meta">
-          <div class="name">${escapeHtml(rightName(thing, right))}: ${escapeHtml(t(right.allowed ? 'may' : 'may_not').toLowerCase())}</div>
-          <div class="descr">${escapeHtml(whereFrom(right, thing, subjectType))}</div>
+          <div class="name">${escapeHtml(label)}: ${escapeHtml(answer.toLowerCase())}</div>
+          <div class="descr">${escapeHtml(from)}</div>
         </div>
         ${control}
       </div>`;
   }
 
+  const rightHtml = (thing, right) => rowHtml({
+    right: right.right,
+    label: rightName(thing, right),
+    answer: t(right.allowed ? 'may' : 'may_not'),
+    from: whereFrom(right, thing, subjectType),
+    own: right.own || 'inherit',
+  });
+
+  /** A module has up to a dozen rights: one switch for all, each one folded. */
+  function rightsHtml(thing, unfolded) {
+    if (thing.kind !== 'module' || thing.rights.length < 2) return thing.rights.map((right) => rightHtml(thing, right)).join('');
+    return `${rowHtml({
+      right: '*', label: t('whole_module'), answer: answerOf(thing)[1], from: sourceOf(thing, subjectType), own: commonOwn(thing),
+    })}
+      <details class="perm-more"${unfolded ? ' open' : ''}>
+        <summary>${escapeHtml(t('each_right', { n: thing.rights.length }))}</summary>
+        ${thing.rights.map((right) => rightHtml(thing, right)).join('')}
+      </details>`;
+  }
+
   function paintWindow() {
     const thing = things.find((x) => x.kind === shown.kind && x.id === shown.id);
     const hint = readsOnly() ? '' : `<p class="form-hint">${escapeHtml(t(subjectType === 'group' ? 'hint_group' : 'hint_person'))}</p>`;
-    shown.body.innerHTML = `${hint}${thing.rights.map((right) => rightHtml(thing, right)).join('')}`;
+    const unfolded = Boolean(shown.body.querySelector('.perm-more')?.open);
+    shown.body.innerHTML = `${hint}${rightsHtml(thing, unfolded)}`;
   }
 
   function open(thing) {
@@ -186,12 +225,11 @@ export async function mountRights(host, { subjectType, subjectId, name }) {
     }
     shown = { kind: thing.kind, id: thing.id, body: document.createElement('div') };
     shown.body.addEventListener('change', async (e) => {
-      const control = e.target.closest('tf-segmented[data-right]');
+      const control = e.target.closest('tf-segmented');
       if (!control) return;
       const now = things.find((x) => x.kind === shown.kind && x.id === shown.id);
-      const right = now.rights.find((r) => r.right === control.dataset.right);
       try {
-        await change(now, right, e.detail.value, subject);
+        await change(now, control.dataset.right, e.detail.value, subject);
         toast(t('saved'), 'success');
       } catch (err) {
         toast(err.message || t('not_saved'), 'error');
@@ -201,51 +239,10 @@ export async function mountRights(host, { subjectType, subjectId, name }) {
       await load();
       paintWindow();
       paintList();
-      latest.load();
     });
     paintWindow();
     TfWindow.open({ title: nameOf(thing), width: 640, body: shown.body });
   }
-
-  const latest = {
-    kind: 'rights',
-    entries: [],
-    async load() {
-      const part = host.querySelector('[data-part="latest-rows"]');
-      if (!part) return;
-      try {
-        const said = await ApiBinary.one('auditLogListRequest', { subject: `${subjectType}:${subjectId}`, kind: latest.kind, offset: 0, limit: LATEST });
-        latest.entries = said.entries ?? [];
-        part.innerHTML = latest.entries.length
-          ? latest.entries.map(entryRowHtml).join('')
-          : `<div class="users-empty">${escapeHtml(t('latest_none'))}</div>`;
-      } catch (err) {
-        part.innerHTML = `<div class="users-empty" role="alert">${escapeHtml(err.message)}</div>`;
-      }
-    },
-    mount() {
-      host.querySelector('[data-part="latest"]').innerHTML = `
-        <div class="perm-section-head" data-finds>
-          <span>${escapeHtml(t('latest'))}</span>
-          <tf-select data-f="latest" value="rights">
-            <option value="rights">${escapeHtml(t('latest_all'))}</option>
-            <option value="refusals">${escapeHtml(I18n.t('audit.kind_refusals'))}</option>
-            <option value="changes">${escapeHtml(t('latest_changes'))}</option>
-          </tf-select>
-        </div>
-        <div data-part="latest-rows"></div>
-        ${subjectType === 'user' ? `<p><a href="#/audit?${new URLSearchParams({ person: name })}">${escapeHtml(t('latest_more'))}</a></p>` : ''}`;
-      host.querySelector('[data-part="latest-rows"]').addEventListener('click', (e) => {
-        const row = e.target.closest('.audit-row');
-        if (row) showEntry(latest.entries[Number(row.dataset.idx)]);
-      });
-      host.querySelector('[data-f="latest"]').addEventListener('change', (e) => {
-        latest.kind = e.detail.value;
-        latest.load();
-      });
-      latest.load();
-    },
-  };
 
   let rights;
   try {
@@ -255,8 +252,7 @@ export async function mountRights(host, { subjectType, subjectId, name }) {
     return;
   }
   if (rights.administrator || !rights.active) {
-    say(t(rights.active ? 'administrator' : 'account_off'));
-    latest.mount();
+    host.innerHTML = `<p class="perm-header-hint">${escapeHtml(t(rights.active ? 'administrator' : 'account_off'))}</p>`;
     return;
   }
   host.innerHTML = `
@@ -279,9 +275,9 @@ export async function mountRights(host, { subjectType, subjectId, name }) {
       <tf-column key="from" label="${escapeAttr(t('col_from'))}" renderer="html"></tf-column>
     </tf-table>
     <p class="users-empty" data-part="empty" hidden>${escapeHtml(t('nothing_found'))}</p>
+    <p class="form-hint" data-part="follow" hidden>${escapeHtml(t('follow_all'))}</p>
     ${away.length ? `<p class="form-hint">${escapeHtml(t('buckets_away', { names: away.join(', ') }))}</p>` : ''}
-    <p class="form-hint">${escapeHtml(t(subjectType === 'user' ? 'buckets_hint' : 'buckets_hint_group'))}</p>
-    <div data-part="latest"></div>`;
+    <p class="form-hint">${escapeHtml(t(subjectType === 'user' ? 'buckets_hint' : 'buckets_hint_group'))}</p>`;
   host.querySelector('[data-finds]').addEventListener('change', (e) => {
     if (!(e.target.dataset?.f in filters) || !e.detail) return;
     filters[e.target.dataset.f] = String(e.detail.value ?? '');
@@ -290,5 +286,4 @@ export async function mountRights(host, { subjectType, subjectId, name }) {
   host.querySelector('tf-searchbox').addEventListener('search', (e) => { filters.text = e.detail.value.trim(); paintList(); });
   host.querySelector('[data-part="list"]').addEventListener('row-click', (e) => open(things[e.detail.row._index]));
   paintList();
-  latest.mount();
 }

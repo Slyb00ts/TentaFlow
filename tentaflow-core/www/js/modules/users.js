@@ -11,6 +11,7 @@ import { ApiBinary } from '/js/protocol/api-binary-shim.js';
 import { byId, escapeHtml, escapeAttr, toast } from '/js/utils.js';
 import { I18n } from '/js/i18n.js';
 import { showDataAccess } from './users-data-access.js';
+import { mountLatest } from './users/latest.js';
 import { mountRights } from './users/rights.js';
 import { lockForReaders, readsOnly } from '/js/lib/read-only.js';
 import { holds } from '/js/lib/session-rights.js';
@@ -396,7 +397,7 @@ function renderUserDetailScreen(root, u) {
   const chev = '<svg viewBox="0 0 24 24"><polyline points="9 18 15 12 9 6"/></svg>';
 
   const chip = (status, label) => `<tf-chip status="${status}" label="${escapeAttr(label)}"></tf-chip>`;
-  const badges = chip(u.readyRole ? 'info' : 'warn', roleName(u.readyRole))
+  const badges = chip(u.readyRole ? 'info' : 'neutral', roleName(u.readyRole))
     + chip(u.isActive ? 'ok' : 'neutral', I18n.t(u.isActive ? 'users.status_active' : 'users.status_inactive'))
     + chip(u.ssoProvider ? 'info' : 'neutral', sourceLabel(u))
     + chip('neutral', userGroups.length ? I18n.t('users.count_groups', { n: userGroups.length }) : I18n.t('users.no_groups'));
@@ -426,6 +427,7 @@ function renderUserDetailScreen(root, u) {
         <tf-tab id="profile" icon="user">${escapeHtml(I18n.t('users.tab_profile'))}</tf-tab>
         <tf-tab id="groups" icon="users" count="${userGroups.length}">${escapeHtml(I18n.t('users.tab_groups'))}</tf-tab>
         <tf-tab id="perms" icon="shield">${escapeHtml(I18n.t('users.rights.of_person'))}</tf-tab>
+        <tf-tab id="latest" icon="clock">${escapeHtml(I18n.t('users.rights.latest_all'))}</tf-tab>
         ${readsOnly() ? '' : `<tf-tab id="access" icon="database">${escapeHtml(I18n.t('member_access.tab'))}</tf-tab>`}
       </tf-tabs>
       <div id="ud-main">${renderUserDetailPanel(u)}</div>
@@ -448,6 +450,8 @@ function roleSelect(value, none) {
   const options = ROLES.map((key) => [key, roleName(key)]);
   return describedSelect('u-role', 'users.field_role', value, value ? options : [['', none], ...options]);
 }
+
+const latestPanel = () => `<div class="tf-section-card" id="latest-body"><div class="users-empty">${escapeHtml(I18n.t('common.loading'))}</div></div>`;
 
 function renderUserDetailPanel(u) {
   const selectedGroupIds = new Set(u.groupIds || []);
@@ -500,10 +504,11 @@ function renderUserDetailPanel(u) {
       </div>
     `;
   }
+  if (detailTab === 'latest') return latestPanel();
   return `
     <div class="tf-section-card">
       <h3>${escapeHtml(I18n.t('users.rights.of_person'))}</h3>
-      <p>${escapeHtml(roleSays(u.readyRole))}</p>
+      <p class="section-sub">${escapeHtml(roleSays(u.readyRole))}</p>
       <div id="ud-perms-body"><div class="users-empty">${escapeHtml(I18n.t('common.loading'))}</div></div>
     </div>
   `;
@@ -512,7 +517,8 @@ function renderUserDetailPanel(u) {
 function wireUserDetail(host, u) {
   const selectedGroupIds = new Set(u.groupIds || []);
   const loadTab = () => {
-    if (detailTab === 'perms') mountRights(host.querySelector('#ud-perms-body'), { subjectType: 'user', subjectId: u.id, name: u.username });
+    if (detailTab === 'perms') mountRights(host.querySelector('#ud-perms-body'), { subjectType: 'user', subjectId: u.id });
+    if (detailTab === 'latest') mountLatest(host.querySelector('#latest-body'), { subjectType: 'user', subjectId: u.id, name: u.username });
     if (detailTab === 'access') showDataAccess(host.querySelector('#ud-access'), u, me.orgId);
   };
 
@@ -625,6 +631,7 @@ function renderGroupDetailScreen(root, g) {
         <tf-tab id="info" icon="info">${escapeHtml(I18n.t('users.tab_info'))}</tf-tab>
         <tf-tab id="members" icon="users" count="${membersCount}">${escapeHtml(I18n.t('users.tab_members'))}</tf-tab>
         <tf-tab id="perms" icon="shield">${escapeHtml(I18n.t('users.rights.of_group'))}</tf-tab>
+        <tf-tab id="latest" icon="clock">${escapeHtml(I18n.t('users.rights.latest_all'))}</tf-tab>
       </tf-tabs>
       <div id="gd-main">${renderGroupDetailPanel(g)}</div>
     </tf-screen>
@@ -669,6 +676,7 @@ function renderGroupDetailPanel(g) {
       </div>
     `;
   }
+  if (detailTab === 'latest') return latestPanel();
   return `
     <div class="tf-section-card">
       <h3>${escapeHtml(I18n.t('users.rights.of_group'))}</h3>
@@ -687,6 +695,8 @@ function wireGroupDetail(host, g) {
       await loadGroupMembers(g.id, main.querySelector('#gd-members-list'));
     } else if (detailTab === 'perms') {
       await mountRights(main.querySelector('#gd-perms-body'), { subjectType: 'group', subjectId: g.id });
+    } else if (detailTab === 'latest') {
+      await mountLatest(main.querySelector('#latest-body'), { subjectType: 'group', subjectId: g.id });
     }
   };
   tabsEl?.addEventListener('change', async (e) => {
@@ -726,8 +736,8 @@ function wireGroupDetail(host, g) {
     }
   });
 
-  // Pre-fetch jesli wchodzimy od razu na taby members/perms.
-  if (detailTab === 'members' || detailTab === 'perms') mount();
+  // The tab chosen before a refresh is drawn again.
+  if (detailTab !== 'info') mount();
 }
 
 // ---- Modals (create user / create group) ----

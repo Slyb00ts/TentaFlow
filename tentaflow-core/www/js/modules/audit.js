@@ -29,7 +29,7 @@ const REFRESH_MS = 10_000;
 let entries = [];
 let totalCount = 0;
 let offset = 0;
-const NO_FILTERS = { kind: '', severity: '', person: '', search: '', fromDate: '', toDate: '' };
+const NO_FILTERS = { kind: 'main', severity: '', person: '', search: '', fromDate: '', toDate: '' };
 let filters = { ...NO_FILTERS };
 let refresher = null;
 let unsubscribePush = null;
@@ -44,7 +44,7 @@ const AuditScreen = {
 
   /** `#/audit?person=anna&kind=refusals` opens the log narrowed to them. */
   render(params = {}) {
-    filters = { ...NO_FILTERS, person: params.person ?? '', kind: params.kind ?? '' };
+    filters = { ...NO_FILTERS, person: params.person ?? '', kind: params.kind ?? NO_FILTERS.kind };
     return `
       <div class="page-header">
         <div>
@@ -71,10 +71,11 @@ const AuditScreen = {
         <div class="audit-filters">
           <tf-searchbox id="audit-f-search" placeholder="${escapeAttr(I18n.t('audit.filter_search'))}" debounce="300"></tf-searchbox>
           <tf-select id="audit-f-kind" value="${escapeAttr(filters.kind)}">
-            <option value="">${escapeHtml(I18n.t('audit.kind_all'))}</option>
+            <option value="main">${escapeHtml(I18n.t('audit.kind_main'))}</option>
             <option value="logins">${escapeHtml(I18n.t('audit.kind_logins'))}</option>
             <option value="refusals">${escapeHtml(I18n.t('audit.kind_refusals'))}</option>
             <option value="changes">${escapeHtml(I18n.t('audit.kind_changes'))}</option>
+            <option value="">${escapeHtml(I18n.t('audit.kind_all'))}</option>
           </tf-select>
           <tf-input id="audit-f-person" value="${escapeAttr(filters.person)}" placeholder="${escapeAttr(I18n.t('audit.filter_person'))}"></tf-input>
           <tf-select id="audit-f-severity" value="">
@@ -183,14 +184,14 @@ function attachFilterHandlers() {
     filters = { ...NO_FILTERS };
     for (const id of ['audit-f-search', 'audit-f-severity', 'audit-f-kind', 'audit-f-person', 'audit-f-from', 'audit-f-to']) {
       const el = byId(id);
-      if (el) el.setAttribute('value', '');
+      if (el) el.setAttribute('value', id === 'audit-f-kind' ? NO_FILTERS.kind : '');
     }
     apply();
   });
 }
 
 function filtersAreEmpty() {
-  return Object.values(filters).every((value) => !value);
+  return Object.keys(filters).every((name) => filters[name] === NO_FILTERS[name]);
 }
 
 // Buduje payload dla binary requesta. Wartosci puste = null po stronie protokolu.

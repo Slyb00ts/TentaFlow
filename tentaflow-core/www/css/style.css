@@ -1105,6 +1105,7 @@ input, textarea, select {
   border-bottom: 1px solid var(--border);
   margin-bottom: 6px;
 }
+.perm-section-head tf-select { flex: 0 0 220px; }
 .perm-section-head .counter {
   color: var(--text-3); font-weight: 600;
   font-family: 'JetBrains Mono', ui-monospace, monospace;
@@ -1888,7 +1889,14 @@ input, textarea, select {
 }
 .audit-facts { display: grid; grid-template-columns: 140px 1fr; gap: 8px 16px; font-size: 13px; }
 .audit-facts > :nth-child(odd) { color: var(--text-3); }
-.audit-facts > :nth-child(even) { font-family: 'SF Mono', monospace; word-break: break-all; }
+.audit-facts > :nth-child(even) { overflow-wrap: anywhere; }
+.audit-more .audit-facts > :nth-child(even) { font-family: 'SF Mono', monospace; }
+.audit-more, .perm-more { margin-top: 14px; }
+.audit-more > summary, .perm-more > summary { cursor: pointer; color: var(--text-3); font-size: 12px; margin-bottom: 10px; }
+.audit-more pre {
+  background: var(--bg-2); padding: 10px; border-radius: 6px; margin-top: 12px;
+  max-height: 320px; overflow: auto; font-size: 12px; white-space: pre-wrap; word-break: break-all;
+}
 .audit-row:last-child { border-bottom: none; }
 .audit-row:hover { background: var(--bg-card-hover); }
 .audit-row .audit-about { color: var(--text-3); overflow-wrap: anywhere; }
@@ -2142,9 +2150,8 @@ input, textarea, select {
 }
 .nsight-form .field { display: flex; flex-direction: column; }
 .nsight-form .field.hidden { display: none; }
-.nsight-form .form-error {
-  color: var(--danger); font-size: 12px; min-height: 16px;
-}
+.form-error { color: var(--danger); font-size: 12px; }
+.nsight-form .form-error { min-height: 16px; }
 
 /* Active recording badge w topbar */
 .nsight-rec-wrap {
@@ -4323,7 +4330,7 @@ textarea {
 /* What changes something is not offered to who only reads (lib/read-only.js). */
 body[data-read-only] [data-write] { display: none; }
 
-.role-pill.role-none { background: rgba(245, 158, 11, 0.14); color: var(--warning, #f59e0b); }
+.role-pill.role-none { background: rgba(148, 163, 184, 0.14); color: var(--text-2); }
 
 .status-pill {
   display: inline-block;

@@ -5256,7 +5256,6 @@
     "severity": "Wichtigkeit",
     "event": "Was ist passiert",
     "actor": "Wer",
-    "details": "Vollständiger Eintrag",
     "user": "Kontonummer",
     "addon": "Anwendung",
     "action": "Ereigniscode",
@@ -5266,7 +5265,7 @@
     "page_of": "Seite {page} von {pages}",
     "prev": "Zurück",
     "next": "Weiter",
-    "detail_title": "Eintragsdetails #{id}",
+    "detail_title": "Eintragsdetails",
     "sev_info": "normal",
     "sev_warn": "Achtung",
     "sev_err": "Fehler",
@@ -5274,7 +5273,7 @@
     "correlation": "Korrelation",
     "open_events": "Lauf in Ereignissen zeigen",
     "filter_person": "Person (Name oder Login)",
-    "kind_all": "Alle Ereignisse",
+    "kind_all": "Alle, auch technische",
     "kind_logins": "Anmeldungen",
     "kind_refusals": "Ablehnungen",
     "kind_changes": "Änderungen an Konten und Rechten",
@@ -5380,7 +5379,8 @@
       "owner": "Eigentümer",
       "editor": "Bearbeiten",
       "viewer": "Ansehen",
-      "lab": "das ganze Labor"
+      "lab": "das ganze Labor",
+      "mixed": "gemischt"
     },
     "tab_events": "Ereignisse",
     "tab_files": "Dateivorgänge (S3)",
@@ -5432,7 +5432,14 @@
         "settings_write": "Bucket-Einstellungen geändert",
         "search": "Dateisuche"
       }
-    }
+    },
+    "kind_main": "Wichtigste Ereignisse",
+    "more": "Technische Details",
+    "resource_id": "Kennung der Ressource",
+    "number": "Eintragsnummer",
+    "every_right": "alle Rechte",
+    "operation_view": "{place}: Ansicht",
+    "operation_change": "{place}: Änderung"
   },
   "mesh": {
     "title": "Mesh",
@@ -6709,7 +6716,7 @@
     "rights": {
       "of_person": "Was diese Person darf",
       "of_group": "Was diese Gruppe darf",
-      "administrator": "Ein Administrator darf alles. Kein Eintrag schränkt ihn ein.",
+      "administrator": "Ein Administrator darf alles. Diese Rechte lassen sich nicht einschränken.",
       "account_off": "Dieses Konto ist ausgeschaltet, daher darf diese Person derzeit nichts. Schalten Sie es im Reiter Profil ein, um die Rechte zu sehen.",
       "search": "Nach Namen suchen…",
       "kind_all": "Alles",
@@ -6736,10 +6743,10 @@
         "topic": "Alle Topics, auch neue"
       },
       "by_every": {
-        "model": "Eintrag für alle Modelle",
-        "alias": "Eintrag für alle Aliase",
-        "flow": "Eintrag für alle Abläufe",
-        "topic": "Eintrag für alle Topics"
+        "model": "gilt für alle Modelle",
+        "alias": "gilt für alle Aliase",
+        "flow": "gilt für alle Abläufe",
+        "topic": "gilt für alle Topics"
       },
       "may": "Darf",
       "may_not": "Darf nicht",
@@ -6753,7 +6760,7 @@
       },
       "from": {
         "own": "Ausnahme für diese Person",
-        "own_group": "Eintrag dieser Gruppe",
+        "own_group": "für diese Gruppe eingestellt",
         "role": "Rolle {name}",
         "group": "Gruppe {name}",
         "default": "Voreinstellung des Moduls",
@@ -6764,7 +6771,7 @@
       },
       "level": {
         "inherit": "Aus Rolle und Gruppen",
-        "none": "Kein Eintrag",
+        "none": "Nicht eingestellt",
         "allow": "Erlauben",
         "deny": "Verbieten"
       },
@@ -6784,7 +6791,10 @@
       "latest_all": "Ablehnungen und Änderungen",
       "latest_changes": "Änderungen",
       "latest_none": "Solche Einträge gibt es im Protokoll nicht.",
-      "latest_more": "Alle Einträge dieser Person im Protokoll"
+      "latest_more": "Alle Einträge dieser Person im Protokoll",
+      "whole_module": "Ganzes Modul",
+      "each_right": "Alle Rechte des Moduls ({n})",
+      "follow_all": "Modelle und Abläufe, die hier fehlen, folgen der Zeile „Alle“. Um sie zu sehen, wählen Sie eine Art oder geben Sie einen Namen ein."
     }
   },
   "member_access": {
@@ -7796,11 +7806,11 @@
     "administrator": "Administrator",
     "administrator_desc": "Verwaltet Konten, Dienste und Einstellungen. Darf alles.",
     "analyst": "Analyst",
-    "analyst_desc": "Chattet mit Modellen, baut Flows, trainiert Modelle und sieht Statistiken. Liest die angegebenen S3-Buckets und Topics.",
+    "analyst_desc": "Chattet mit Modellen, baut Flows, trainiert Modelle und sieht Statistiken. Liest die angegebenen S3-Buckets und TentaBus-Topics.",
     "researcher": "Forscher",
     "researcher_desc": "Chattet mit Modellen, führt Projekte, trainiert Modelle und startet Quantenberechnungen. Liest die angegebenen S3-Buckets.",
     "biobank_operator": "Biobank-Operator",
-    "biobank_operator_desc": "Liest und schreibt Dateien in den angegebenen S3-Buckets und liest die angegebenen Topics. Ohne Modelle und Training.",
+    "biobank_operator_desc": "Liest und schreibt Dateien in den angegebenen S3-Buckets und liest die angegebenen TentaBus-Topics. Ohne Modelle und Training.",
     "auditor": "Prüfer",
     "auditor_desc": "Liest das Protokoll, die Rechte und die Einstellungen. Ändert nichts und sieht keine Dateninhalte.",
     "previous_access": "Bisheriger Zugriff",

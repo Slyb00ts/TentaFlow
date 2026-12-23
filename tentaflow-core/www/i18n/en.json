@@ -5041,7 +5041,6 @@
     "severity": "Severity",
     "event": "What happened",
     "actor": "Who",
-    "details": "Full entry",
     "user": "Account number",
     "addon": "Application",
     "action": "Event code",
@@ -5051,7 +5050,7 @@
     "page_of": "Page {page} of {pages}",
     "prev": "Previous",
     "next": "Next",
-    "detail_title": "Entry details #{id}",
+    "detail_title": "Entry details",
     "sev_info": "normal",
     "sev_warn": "attention",
     "sev_err": "error",
@@ -5059,7 +5058,7 @@
     "correlation": "Correlation",
     "open_events": "Show the run in Events",
     "filter_person": "Person (name or login)",
-    "kind_all": "All events",
+    "kind_all": "All, technical ones too",
     "kind_logins": "Logins",
     "kind_refusals": "Refusals",
     "kind_changes": "Account and permission changes",
@@ -5165,7 +5164,8 @@
       "owner": "owner",
       "editor": "edit",
       "viewer": "view",
-      "lab": "the whole laboratory"
+      "lab": "the whole laboratory",
+      "mixed": "mixed"
     },
     "tab_events": "Events",
     "tab_files": "File operations (S3)",
@@ -5217,7 +5217,14 @@
         "settings_write": "Bucket settings changed",
         "search": "File search"
       }
-    }
+    },
+    "kind_main": "Main events",
+    "more": "Technical details",
+    "resource_id": "Resource identifier",
+    "number": "Entry number",
+    "every_right": "all rights",
+    "operation_view": "{place}: view",
+    "operation_change": "{place}: change"
   },
   "mesh": {
     "title": "Mesh",
@@ -6494,7 +6501,7 @@
     "rights": {
       "of_person": "What this person can do",
       "of_group": "What this group can do",
-      "administrator": "An administrator can do everything. No entry limits them.",
+      "administrator": "An administrator can do everything. These rights cannot be limited.",
       "account_off": "This account is switched off, so this person can do nothing now. Switch it on in the Profile tab to see its rights.",
       "search": "Search by name…",
       "kind_all": "Everything",
@@ -6521,10 +6528,10 @@
         "topic": "All topics, new ones too"
       },
       "by_every": {
-        "model": "entry for all models",
-        "alias": "entry for all aliases",
-        "flow": "entry for all flows",
-        "topic": "entry for all topics"
+        "model": "covers all models",
+        "alias": "covers all aliases",
+        "flow": "covers all flows",
+        "topic": "covers all topics"
       },
       "may": "Can",
       "may_not": "Cannot",
@@ -6538,7 +6545,7 @@
       },
       "from": {
         "own": "exception for this person",
-        "own_group": "entry of this group",
+        "own_group": "set for this group",
         "role": "role {name}",
         "group": "group {name}",
         "default": "default of the module",
@@ -6549,7 +6556,7 @@
       },
       "level": {
         "inherit": "From role and groups",
-        "none": "No entry",
+        "none": "Not set",
         "allow": "Allow",
         "deny": "Forbid"
       },
@@ -6569,7 +6576,10 @@
       "latest_all": "Refusals and changes",
       "latest_changes": "Changes",
       "latest_none": "There are no such entries in the log.",
-      "latest_more": "All entries of this person in the log"
+      "latest_more": "All entries of this person in the log",
+      "whole_module": "Whole module",
+      "each_right": "All rights of the module ({n})",
+      "follow_all": "Models and flows not shown here follow the “All” row. To see them, pick a kind or type a name."
     }
   },
   "member_access": {
@@ -7829,11 +7839,11 @@
     "administrator": "Administrator",
     "administrator_desc": "Manages accounts, services and settings. May do everything.",
     "analyst": "Analyst",
-    "analyst_desc": "Talks to models, builds flows, trains models and sees statistics. Reads the S3 buckets and topics you point out.",
+    "analyst_desc": "Talks to models, builds flows, trains models and sees statistics. Reads the S3 buckets and TentaBus topics you point out.",
     "researcher": "Researcher",
     "researcher_desc": "Talks to models, runs projects, trains models and starts quantum computations. Reads the S3 buckets you point out.",
     "biobank_operator": "Biobank operator",
-    "biobank_operator_desc": "Reads and writes files in the S3 buckets you point out and reads the topics you point out. No models and no training.",
+    "biobank_operator_desc": "Reads and writes files in the S3 buckets you point out and reads the TentaBus topics you point out. No models and no training.",
     "auditor": "Auditor",
     "auditor_desc": "Reads the log, the permissions and the settings. Changes nothing and does not see the contents of data.",
     "previous_access": "Previous access",

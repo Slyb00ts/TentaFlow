@@ -384,7 +384,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   jedna lista modułów, modeli, aliasów, przepływów, topików i bucketów S3
   z odpowiedzią i źródłem prawa (rola, grupa, wyjątek). Po kliknięciu
   administrator zmienia prawo, także od razu do wszystkich modeli, przepływów
-  albo topików. Pod listą są ostatnie odmowy i zmiany uprawnień.
+  albo topików, albo do całego modułu jednym przełącznikiem. Lista pokazuje
+  wiersz „Wszystkie modele” i wyjątki od niego. Ostatnie odmowy i zmiany
+  uprawnień są w zakładce obok, „Odmowy i zmiany”.
 - Listy, które wcześniej czytał każdy zalogowany, pokazują teraz tylko to, do
   czego osoba ma prawo: przepływy i ich uruchomienia, agenci, aliasy, modele
   i prompty. Ustawienia węzła, usługi, węzły, parowania, kontenery i rejestry
@@ -398,7 +400,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   i klucza, każdą zmianę prawa ze starą i nową wartością oraz odmowy, z adresem,
   z którego przyszły. Powtórzone próby są jednym wpisem z liczbą. Ekran
   „Dziennik audytu” mówi to zdaniami i filtruje po osobie, rodzaju, wadze
-  i dacie.
+  i dacie. Na początku nie pokazuje tego, co moduły robią same dla siebie, na
+  przykład zapytań do ich baz; filtr „Wszystkie, także techniczne” to włącza.
+  Zapis tego samego prawa drugi raz nie tworzy wpisu.
 - Pomiar łączy między węzłami klastra i PIN trwającego parowania są tylko dla
   administratora. Wcześniej miał do nich dostęp każdy zalogowany.
 - Synteza mowy ukrywa dane osobowe, zanim usunie z tekstu znaki, których lektor
