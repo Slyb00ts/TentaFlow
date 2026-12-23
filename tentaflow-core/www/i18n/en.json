@@ -7851,7 +7851,7 @@
     "refused": {
       "last_administrator": "This is the last active administrator. Give this role to somebody else first.",
       "built_in_group": "The name and the description of this group cannot be changed: it is part of the system.",
-      "role_group": "This group belongs to a ready role. Change the role of the person and the group changes with it.",
+      "role_group": "This group belongs to a ready role, so it cannot be deleted and its people cannot be changed here. To add or remove somebody, change the role of that person.",
       "sso_role_missing": "Choose a role for the people this provider will create accounts for."
     },
     "previous_access_count": "{count} {count|person is|people are} in the “Previous access” group. This group also sees every new model and flow.",

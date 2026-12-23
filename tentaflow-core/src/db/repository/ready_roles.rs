@@ -228,7 +228,10 @@ mod tests {
             assert!(groups.iter().any(|id| id == group.id), "{}", group.name);
         }
         assert!(!groups.iter().any(|id| id == previous_access::GROUP_ID));
-        assert!(names(&db, "SELECT group_id FROM group_members").is_empty());
+        // The first administrator is in the group of administrators, which is
+        // not one of a ready role.
+        let held = names(&db, "SELECT group_id FROM group_members");
+        assert!(held.iter().all(|id| ready_roles::by_group(id).is_none()));
         // The auditor is let into nothing.
         assert!(names(
             &db,

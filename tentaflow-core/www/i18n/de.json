@@ -7818,7 +7818,7 @@
     "refused": {
       "last_administrator": "Das ist der letzte aktive Administrator. Geben Sie diese Rolle zuerst jemand anderem.",
       "built_in_group": "Name und Beschreibung dieser Gruppe lassen sich nicht ändern, sie gehört zum System.",
-      "role_group": "Diese Gruppe gehört zu einer fertigen Rolle. Ändern Sie die Rolle der Person, dann ändert sich die Gruppe mit.",
+      "role_group": "Diese Gruppe gehört zu einer fertigen Rolle. Sie lässt sich nicht löschen, und ihre Personen lassen sich hier nicht ändern. Um jemanden hinzuzufügen oder zu entfernen, ändern Sie die Rolle dieser Person.",
       "sso_role_missing": "Wählen Sie eine Rolle für die Personen, denen dieser Anbieter ein Konto anlegt."
     },
     "previous_access_count": "In der Gruppe „Bisheriger Zugriff“ {count|ist|sind} {count} {count|Person|Personen}. Diese Gruppe sieht auch jedes neue Modell und jeden neuen Ablauf.",

@@ -7913,7 +7913,7 @@
     "refused": {
       "last_administrator": "To ostatni czynny administrator. Najpierw nadaj tę rolę komuś innemu.",
       "built_in_group": "Nazwy i opisu tej grupy nie można zmienić, bo jest częścią systemu.",
-      "role_group": "Ta grupa należy do gotowej roli. Zmień rolę osoby, a grupa zmieni się razem z nią.",
+      "role_group": "Ta grupa należy do gotowej roli, więc nie można jej usunąć ani zmieniać w niej osób. Żeby kogoś dodać lub usunąć, zmień rolę tej osoby.",
       "sso_role_missing": "Wybierz rolę dla osób, którym ten dostawca założy konto."
     },
     "previous_access_count": "W grupie „Dotychczasowy dostęp” {count|jest|są|jest} {count} {count|osoba|osoby|osób}. Ta grupa widzi też każdy nowy model i przepływ.",

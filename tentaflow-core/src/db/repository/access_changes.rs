@@ -65,7 +65,7 @@ pub enum NotAllowed {
     /// The product looks this group up by its number.
     BuiltInGroup,
     /// Joining the group of a ready role alone would leave the account with
-    /// half of the role.
+    /// half of the role, and without the group the role would open nothing.
     RoleGroup,
 }
 
@@ -84,17 +84,18 @@ impl std::fmt::Display for NotAllowed {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
             Self::LastAdministrator => "this is the last administrator who can sign in",
-            Self::BuiltInGroup => {
-                "a group the product brings cannot be renamed, and that of a ready role not deleted"
+            Self::BuiltInGroup => "a group the product brings cannot be renamed",
+            Self::RoleGroup => {
+                "the group of a ready role stays, and its people change only with their role"
             }
-            Self::RoleGroup => "the group of a ready role changes only with the role",
         })
     }
 }
 
 impl std::error::Error for NotAllowed {}
 
-/// Refuses to put people in and out of the groups of the ready roles.
+/// Refuses to delete the groups of the ready roles and to put people in and out
+/// of them.
 pub(super) fn refuse_role_groups<'a>(ids: impl IntoIterator<Item = &'a str>) -> Result<()> {
     match ids.into_iter().any(|id| role_of_group(id).is_some()) {
         true => Err(NotAllowed::RoleGroup.into()),
@@ -414,9 +415,7 @@ pub fn update_group(
 /// `false` when there is no such group. The entry names who was in it, because
 /// they lose its rights with it.
 pub fn delete_group(pool: &DbPool, by: By<'_>, id: &str) -> Result<bool> {
-    if role_of_group(id).is_some() {
-        return Err(NotAllowed::BuiltInGroup.into());
-    }
+    refuse_role_groups([id])?;
     with_writer_tx(pool, |tx| {
         let name = group_name(tx, id)?;
         let members = {
