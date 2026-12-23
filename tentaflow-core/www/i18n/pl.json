@@ -25295,7 +25295,7 @@
       "index_file": "w pliku na tym węźle",
       "index_pg": "PostgreSQL: {name} ({address})",
       "index_gone": "baza, której już nie ma",
-      "index_hint": "Po zmianie spis powstanie od nowa. Bazę PostgreSQL dodaje się w TentaBus jako dziennik wiadomości.",
+      "index_hint": "Po zmianie spis powstanie od nowa. Bazę PostgreSQL dodaje się w TentaBus, w zakładce „Mostki”, jako „Dziennik komunikatów”. Mostek musi być włączony.",
       "index_script": "Najpierw administrator bazy uruchamia ten skrypt:",
       "indexing": "Spis plików do wyszukiwania jeszcze powstaje ({n} {n|bucket|buckety|bucketów})."
     },
@@ -25311,7 +25311,7 @@
       "customer_key": "Program zaszyfrował ten plik swoim kluczem, więc magazyn nie może zajrzeć do środka."
     },
     "usual": {
-      "analysis_type": "Rodzaj analizy",
+      "analysis_type": "Typ analizy",
       "material_source": "Źródło materiału",
       "platform": "Platforma",
       "operator": "Operator"

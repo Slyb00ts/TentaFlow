@@ -25295,7 +25295,7 @@
       "index_file": "en un archivo de este nodo",
       "index_pg": "PostgreSQL: {name} ({address})",
       "index_gone": "una base de datos que ya no existe",
-      "index_hint": "Después de un cambio la lista se crea de nuevo. Una base PostgreSQL se añade en TentaBus como diario de mensajes.",
+      "index_hint": "Después de un cambio la lista se crea de nuevo. Una base PostgreSQL se añade en TentaBus, en «Puentes», como «Registro de mensajes». El puente tiene que estar activado.",
       "index_script": "Primero el administrador de la base ejecuta este script:",
       "indexing": "La lista de archivos para la búsqueda todavía se está creando ({n} {n|bucket|buckets})."
     },

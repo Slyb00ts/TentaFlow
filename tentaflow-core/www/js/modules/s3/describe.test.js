@@ -4,7 +4,7 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { button, choose, click, closeScreen, createStore, openScreen, page, quiet, right, role, said, toasts, top, type } from './_fake-store.js';
 
-const { fits, kindWhy, typedValue } = await import('./describe-model.js');
+const { fits, kindWhy, typedValue, valueText } = await import('./describe-model.js');
 const { nameFrom } = await import('./fields-window.js');
 const has = (act) => Boolean(button(act));
 const off = (act) => button(act).hasAttribute('disabled');
@@ -46,13 +46,13 @@ test('a description is filled in, checked, and its changes are told', async () =
   assert.equal(Boolean(top()), false);
   const [sent] = store.asked('s3ObjectDescribeRequest');
   assert.deepEqual(sent.set, [{ name: 'run', value: '3.5' }], 'only what was changed is sent, so the odd value of a program stays');
-  assert.match(page(), /Numer 3\.5/);
+  assert.match(page(), /Numer 3,5/);
   await click('describe');
   await choose('f:platform', '');
   await click('save');
   assert.deepEqual(store.files('b', 'a.vcf')[0].meta, { other: '1', run: '3.5' });
   await click('history');
-  assert.match(said(), /Anna Platforma: usunięto „HiSeq” .*Numer: wpisano „3\.5”/);
+  assert.match(said(), /Anna Platforma: usunięto „HiSeq” .*Numer: wpisano „3,5”/);
 });
 
 test('of two people who describe a file at once only what both changed is asked about', async () => {
@@ -87,7 +87,7 @@ test('a bucket gets a field of its own, and the other buckets the same ones when
   const store = createStore();
   const [a, b] = [store.bucket('a'), store.bucket('b')];
   await openScreen({ bucket: 'a', section: 'settings' });
-  assert.match(page(), /Rodzaj analizy Źródło materiału Platforma Operator/);
+  assert.match(page(), /Typ analizy Źródło materiału Platforma Operator/);
   await click('fields');
   await click('add');
   const last = () => [...top().querySelectorAll('[data-field]')].at(-1);
@@ -144,5 +144,6 @@ test('a value fits what its field holds', () => {
   assert.deepEqual(['2026-12-01', '1.12.2026'].map((v) => fits(field('date'), v)), [true, false]);
   assert.equal(fits(field('list', ['A']), 'a'), false);
   assert.deepEqual([typedValue(field('number'), ' 2,5 '), typedValue(field('text'), ' 2,5 ')], ['2.5', '2,5']);
+  assert.deepEqual([valueText(field('number'), '2.5'), valueText(field('number'), 'v2.5'), valueText(field('text'), '2.5')], ['2,5', 'v2.5', '2.5']);
   assert.equal(nameFrom('Źródło: łożysko (2)'), 'zrodlo-lozysko-2');
 });

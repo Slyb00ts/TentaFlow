@@ -25295,7 +25295,7 @@
       "index_file": "in einer Datei auf diesem Knoten",
       "index_pg": "PostgreSQL: {name} ({address})",
       "index_gone": "eine Datenbank, die es nicht mehr gibt",
-      "index_hint": "Nach einer Änderung entsteht das Verzeichnis neu. Eine PostgreSQL-Datenbank wird in TentaBus als Nachrichtenjournal hinzugefügt.",
+      "index_hint": "Nach einer Änderung entsteht das Verzeichnis neu. Eine PostgreSQL-Datenbank wird in TentaBus unter „Brücken“ als „Nachrichtenjournal“ hinzugefügt. Die Brücke muss eingeschaltet sein.",
       "index_script": "Zuerst führt der Administrator der Datenbank dieses Skript aus:",
       "indexing": "Das Dateiverzeichnis für die Suche entsteht noch ({n} {n|Bucket|Buckets})."
     },

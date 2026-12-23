@@ -25295,7 +25295,7 @@
       "index_file": "in a file on this node",
       "index_pg": "PostgreSQL: {name} ({address})",
       "index_gone": "a database that is gone",
-      "index_hint": "After a change the list is made anew. A PostgreSQL database is added in TentaBus as a message journal.",
+      "index_hint": "After a change the list is made anew. A PostgreSQL database is added in TentaBus, on the “Bridges” tab, as a “Message journal”. The bridge has to be turned on.",
       "index_script": "First the administrator of the database runs this script:",
       "indexing": "The list of files for the search is still being made ({n} {n|bucket|buckets})."
     },

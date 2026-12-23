@@ -1,6 +1,6 @@
 // ===== File: modules/s3/describe-model.js - what a file is, told from its content, and the fields it is described with =====
 
-import { T, fmtDay } from '/js/modules/s3/format.js';
+import { T, decimalMark, fmtDay } from '/js/modules/s3/format.js';
 import { dateField, esc, ico, input, select } from '/js/modules/s3/ui.js';
 import { escapeAttr } from '/js/utils.js';
 
@@ -50,6 +50,7 @@ export function fits(field, value) {
 }
 /** A value as a person reads it. */
 export function valueText(field, value) {
+  if (field.holds === 'number' && NUMBER.test(value)) return value.replace('.', decimalMark());
   const day = field.holds === 'date' && DAY.exec(value);
   return day ? fmtDay(new Date(Number(day[1]), Number(day[2]) - 1, Number(day[3])).getTime()) : value;
 }
@@ -70,5 +71,5 @@ export function fieldInput(field, value, { none = T('common.none'), hint = '' } 
   }
   // A date that is none would show as an empty field, and be taken away by a save.
   if (field.holds === 'date' && (!value || DAY.test(value))) return dateField(role, label, value, { hint });
-  return input(role, label, value, { hint, maxlength: 1024 });
+  return input(role, label, valueText(field, value), { hint, maxlength: 1024 });
 }

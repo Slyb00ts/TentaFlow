@@ -25295,7 +25295,7 @@
       "index_file": "dans un fichier sur ce nœud",
       "index_pg": "PostgreSQL : {name} ({address})",
       "index_gone": "une base de données qui n’existe plus",
-      "index_hint": "Après un changement, la liste est refaite. Une base PostgreSQL s’ajoute dans TentaBus comme journal de messages.",
+      "index_hint": "Après un changement, la liste est refaite. Une base PostgreSQL s’ajoute dans TentaBus, sous « Ponts », comme « Journal des messages ». Le pont doit être activé.",
       "index_script": "L’administrateur de la base exécute d’abord ce script :",
       "indexing": "La liste des fichiers pour la recherche est encore en cours de création ({n} {n|bucket|buckets})."
     },

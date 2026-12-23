@@ -26,6 +26,8 @@ const WRONG = { size: 'find.wrong_size', less: 'find.wrong_less', earlier: 'find
 export function searchPage(ctx, view) {
   const readings = createReadings();
   let find = readFind(view.find);
+  /** Whether all the conditions are shown. */
+  let wide = asksMore(find);
   /** What the files on the screen were looked for with. */
   let asked = writeFind(find);
   let store = null;
@@ -70,7 +72,7 @@ export function searchPage(ctx, view) {
         ${input('min', T('find.min'), find.min, { suffix: SIZE_UNIT })}${input('max', T('find.max'), find.max, { suffix: SIZE_UNIT })}
         ${names.length > 1 ? select('bucket', T('find.bucket'), [['', T('find.any_bucket')], ...names.map((n) => [n, n])], find.bucket) : ''}
         <div data-role="fields"></div></div>
-      <div class="s3p-bar"><span class="s3-switch">${toggle('versions', find.versions, T('find.versions'))}<span>${esc(T('find.versions'))}</span></span><span class="s3p-space"></span>${btn(T('find.clear'), { act: 'clear', size: 'sm', variant: 'ghost' })}</div>`, { role: 'more', open: asksMore(find) })}
+      <div class="s3p-bar"><span class="s3-switch">${toggle('versions', find.versions, T('find.versions'))}<span>${esc(T('find.versions'))}</span></span><span class="s3p-space"></span>${btn(T('find.clear'), { act: 'clear', size: 'sm', variant: 'ghost' })}</div>`, { role: 'more', open: wide })}
     <div data-role="warnings"></div>
     <div data-role="found">${loading()}</div>
     <div class="s3p-pager" data-role="rest"></div>`;
@@ -173,6 +175,8 @@ export function searchPage(ctx, view) {
     more: further,
     clear() {
       find = readFind('');
+      // The button stands among the conditions: they are filled in anew.
+      wide = true;
       asked = '';
       ctx.address({ tab: 'search' });
       ctx.redraw();
