@@ -4498,6 +4498,7 @@
     "share_on": "activé",
     "share_off": "désactivé",
     "share_model_hint": "D'autres programmes appellent le flux comme un modèle.",
+    "share_rest_hint": "D'autres systèmes appellent le flux à sa propre adresse.",
     "share_tool": "Outil pour les agents",
     "share_tool_hint": "Les agents peuvent lancer ce flux eux-mêmes.",
     "share_change": "Modifier le partage",

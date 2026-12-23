@@ -4498,6 +4498,7 @@
     "share_on": "activado",
     "share_off": "desactivado",
     "share_model_hint": "Otros programas llaman al flujo como a un modelo.",
+    "share_rest_hint": "Otros sistemas llaman al flujo en su propia dirección.",
     "share_tool": "Herramienta de agentes",
     "share_tool_hint": "Los agentes pueden iniciar este flujo por sí mismos.",
     "share_change": "Cambiar cómo se comparte",
