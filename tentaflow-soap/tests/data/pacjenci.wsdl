@@ -1,0 +1,153 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The shape an ASP.NET (ASMX) service publishes: one file, both versions of
+     SOAP, a header with a login and arrays as `ArrayOf...`. Made up. -->
+<wsdl:definitions xmlns:soap="http://schemas.xmlsoap.org/wsdl/soap/" xmlns:soap12="http://schemas.xmlsoap.org/wsdl/soap12/" xmlns:http="http://schemas.xmlsoap.org/wsdl/http/" xmlns:s="http://www.w3.org/2001/XMLSchema" xmlns:tns="http://szpital.example/pacjenci/" targetNamespace="http://szpital.example/pacjenci/" xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/">
+  <wsdl:types>
+    <s:schema elementFormDefault="qualified" targetNamespace="http://szpital.example/pacjenci/">
+      <s:element name="ZnajdzPacjenta">
+        <s:complexType>
+          <s:sequence>
+            <s:element minOccurs="1" maxOccurs="1" name="pesel" type="tns:Pesel">
+              <s:annotation><s:documentation>PESEL pacjenta</s:documentation></s:annotation>
+            </s:element>
+            <s:element minOccurs="0" maxOccurs="1" name="dataWizyty" type="s:date" />
+            <s:element minOccurs="1" maxOccurs="1" name="oddzial" nillable="true" type="s:int" />
+            <s:element minOccurs="0" maxOccurs="1" name="tylkoAktywni" type="s:boolean" />
+          </s:sequence>
+        </s:complexType>
+      </s:element>
+      <s:simpleType name="Pesel">
+        <s:restriction base="s:string"><s:length value="11"/><s:pattern value="[0-9]{11}"/></s:restriction>
+      </s:simpleType>
+      <s:element name="ZnajdzPacjentaResponse">
+        <s:complexType>
+          <s:sequence>
+            <s:element minOccurs="0" maxOccurs="1" name="ZnajdzPacjentaResult" type="tns:ArrayOfPacjent" />
+          </s:sequence>
+        </s:complexType>
+      </s:element>
+      <s:complexType name="ArrayOfPacjent">
+        <s:sequence>
+          <s:element minOccurs="0" maxOccurs="unbounded" name="Pacjent" nillable="true" type="tns:Pacjent" />
+        </s:sequence>
+      </s:complexType>
+      <s:complexType name="Osoba">
+        <s:sequence>
+          <s:element minOccurs="0" maxOccurs="1" name="Imie" type="s:string" />
+          <s:element minOccurs="0" maxOccurs="1" name="Nazwisko" type="s:string" />
+        </s:sequence>
+        <s:attribute name="id" type="s:long" use="required" />
+      </s:complexType>
+      <s:complexType name="Pacjent">
+        <s:complexContent mixed="false">
+          <s:extension base="tns:Osoba">
+            <s:sequence>
+              <s:element minOccurs="1" maxOccurs="1" name="Plec" type="tns:Plec" />
+              <s:element minOccurs="1" maxOccurs="1" name="Waga" type="s:decimal" />
+              <s:element minOccurs="0" maxOccurs="1" name="Telefony" type="tns:ArrayOfString" />
+              <s:element minOccurs="0" maxOccurs="1" name="Opiekun" type="tns:Pacjent" />
+            </s:sequence>
+          </s:extension>
+        </s:complexContent>
+      </s:complexType>
+      <s:simpleType name="Plec">
+        <s:restriction base="s:string"><s:enumeration value="K" /><s:enumeration value="M" /></s:restriction>
+      </s:simpleType>
+      <s:complexType name="ArrayOfString">
+        <s:sequence>
+          <s:element minOccurs="0" maxOccurs="unbounded" name="string" nillable="true" type="s:string" />
+        </s:sequence>
+      </s:complexType>
+      <s:element name="Dostep" type="tns:Dostep" />
+      <s:complexType name="Dostep">
+        <s:sequence>
+          <s:element minOccurs="0" maxOccurs="1" name="Jednostka" type="s:string" />
+        </s:sequence>
+        <s:anyAttribute />
+      </s:complexType>
+      <s:element name="Wersja"><s:complexType /></s:element>
+      <s:element name="WersjaResponse">
+        <s:complexType>
+          <s:sequence><s:element minOccurs="0" maxOccurs="1" name="WersjaResult" type="s:string" /></s:sequence>
+        </s:complexType>
+      </s:element>
+    </s:schema>
+  </wsdl:types>
+  <wsdl:message name="ZnajdzPacjentaSoapIn"><wsdl:part name="parameters" element="tns:ZnajdzPacjenta" /></wsdl:message>
+  <wsdl:message name="ZnajdzPacjentaSoapOut"><wsdl:part name="parameters" element="tns:ZnajdzPacjentaResponse" /></wsdl:message>
+  <wsdl:message name="ZnajdzPacjentaDostep"><wsdl:part name="Dostep" element="tns:Dostep" /></wsdl:message>
+  <wsdl:message name="WersjaSoapIn"><wsdl:part name="parameters" element="tns:Wersja" /></wsdl:message>
+  <wsdl:message name="WersjaSoapOut"><wsdl:part name="parameters" element="tns:WersjaResponse" /></wsdl:message>
+  <wsdl:message name="WersjaHttpGetIn" />
+  <wsdl:message name="WersjaHttpGetOut"><wsdl:part name="Body" element="tns:WersjaResponse" /></wsdl:message>
+  <wsdl:portType name="PacjenciSoap">
+    <wsdl:operation name="ZnajdzPacjenta">
+      <wsdl:documentation xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/">Szuka pacjenta
+        po numerze PESEL.</wsdl:documentation>
+      <wsdl:input message="tns:ZnajdzPacjentaSoapIn" />
+      <wsdl:output message="tns:ZnajdzPacjentaSoapOut" />
+    </wsdl:operation>
+    <wsdl:operation name="Wersja">
+      <wsdl:input message="tns:WersjaSoapIn" />
+      <wsdl:output message="tns:WersjaSoapOut" />
+    </wsdl:operation>
+  </wsdl:portType>
+  <wsdl:portType name="PacjenciHttpGet">
+    <wsdl:operation name="Wersja">
+      <wsdl:input message="tns:WersjaHttpGetIn" />
+      <wsdl:output message="tns:WersjaHttpGetOut" />
+    </wsdl:operation>
+  </wsdl:portType>
+  <wsdl:binding name="PacjenciSoap" type="tns:PacjenciSoap">
+    <soap:binding transport="http://schemas.xmlsoap.org/soap/http" />
+    <wsdl:operation name="ZnajdzPacjenta">
+      <soap:operation soapAction="http://szpital.example/pacjenci/ZnajdzPacjenta" style="document" />
+      <wsdl:input>
+        <soap:body use="literal" />
+        <soap:header message="tns:ZnajdzPacjentaDostep" part="Dostep" use="literal" />
+      </wsdl:input>
+      <wsdl:output><soap:body use="literal" /></wsdl:output>
+    </wsdl:operation>
+    <wsdl:operation name="Wersja">
+      <soap:operation soapAction="http://szpital.example/pacjenci/Wersja" style="document" />
+      <wsdl:input><soap:body use="literal" /></wsdl:input>
+      <wsdl:output><soap:body use="literal" /></wsdl:output>
+    </wsdl:operation>
+  </wsdl:binding>
+  <wsdl:binding name="PacjenciSoap12" type="tns:PacjenciSoap">
+    <soap12:binding transport="http://schemas.xmlsoap.org/soap/http" />
+    <wsdl:operation name="ZnajdzPacjenta">
+      <soap12:operation soapAction="http://szpital.example/pacjenci/ZnajdzPacjenta" style="document" />
+      <wsdl:input>
+        <soap12:body use="literal" />
+        <soap12:header message="tns:ZnajdzPacjentaDostep" part="Dostep" use="literal" />
+      </wsdl:input>
+      <wsdl:output><soap12:body use="literal" /></wsdl:output>
+    </wsdl:operation>
+    <wsdl:operation name="Wersja">
+      <soap12:operation soapAction="http://szpital.example/pacjenci/Wersja" style="document" />
+      <wsdl:input><soap12:body use="literal" /></wsdl:input>
+      <wsdl:output><soap12:body use="literal" /></wsdl:output>
+    </wsdl:operation>
+  </wsdl:binding>
+  <wsdl:binding name="PacjenciHttpGet" type="tns:PacjenciHttpGet">
+    <http:binding verb="GET" />
+    <wsdl:operation name="Wersja">
+      <http:operation location="/Wersja" />
+      <wsdl:input><http:urlEncoded /></wsdl:input>
+      <wsdl:output />
+    </wsdl:operation>
+  </wsdl:binding>
+  <wsdl:service name="Pacjenci">
+    <wsdl:documentation xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/">Rejestr pacjentów</wsdl:documentation>
+    <wsdl:port name="PacjenciSoap" binding="tns:PacjenciSoap">
+      <soap:address location="https://szpital.example/pacjenci.asmx" />
+    </wsdl:port>
+    <wsdl:port name="PacjenciSoap12" binding="tns:PacjenciSoap12">
+      <soap12:address location="https://szpital.example/pacjenci.asmx" />
+    </wsdl:port>
+    <wsdl:port name="PacjenciHttpGet" binding="tns:PacjenciHttpGet">
+      <http:address location="https://szpital.example/pacjenci.asmx" />
+    </wsdl:port>
+  </wsdl:service>
+</wsdl:definitions>

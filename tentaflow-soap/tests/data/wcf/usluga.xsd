@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<xs:schema elementFormDefault="qualified" targetNamespace="http://lab.example/badania" xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:tns="http://lab.example/badania">
+  <xs:import schemaLocation="dane.xsd" namespace="http://schemas.example/Lab.Dane"/>
+  <xs:element name="Zlec"><xs:complexType><xs:sequence>
+    <xs:element minOccurs="0" name="zlecenie" nillable="true" type="q1:Zlecenie" xmlns:q1="http://schemas.example/Lab.Dane"/>
+  </xs:sequence></xs:complexType></xs:element>
+  <xs:element name="ZlecResponse"><xs:complexType><xs:sequence>
+    <xs:element minOccurs="0" name="ZlecResult" type="xs:long"/>
+  </xs:sequence></xs:complexType></xs:element>
+  <xs:element name="Zapomnij"><xs:complexType><xs:sequence>
+    <xs:element minOccurs="0" name="numer" type="xs:long"/>
+  </xs:sequence></xs:complexType></xs:element>
+</xs:schema>

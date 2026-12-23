@@ -1,0 +1,21 @@
+[package]
+name = "tentaflow-soap"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish = false
+description = "SOAP 1.1/1.2 messages, WSDL 1.1 descriptions, WS-Addressing and WS-Security, without any network access"
+
+[dependencies]
+base64 = { workspace = true }
+chrono = { workspace = true }
+encoding_rs = { workspace = true }
+getrandom = { workspace = true }
+quick-xml = { workspace = true }
+roxmltree = { workspace = true }
+serde_json = { workspace = true, features = ["std"] }
+sha1 = { workspace = true }
+thiserror = { workspace = true }
+url = { workspace = true }
+uuid = { workspace = true, features = ["v4"] }
+zip = { workspace = true, features = ["deflate"] }
