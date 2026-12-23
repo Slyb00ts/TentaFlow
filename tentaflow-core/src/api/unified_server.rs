@@ -361,6 +361,9 @@ pub fn start_unified_server_with_permissions(
         local_node_id.clone(),
     );
 
+    // Deadlines of service reports, which nobody has to click for.
+    crate::project_studio::service::watch::start(db.clone());
+
     // Dated org-structure changes take effect at midnight in each organization's
     // timezone; every node runs the recompute (idempotent, writes only diffs).
     crate::services::org_structure::nightly::start(db.clone());

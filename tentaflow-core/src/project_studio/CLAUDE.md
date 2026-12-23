@@ -305,6 +305,43 @@ tick also runs `auto_runs::reconcile_running`. Gate outcomes are not interchange
 nothing executable, no runner) never advance the failure breaker; 5 consecutive 'error' outcomes
 set `auto_disabled` (resume is manual only).
 
+**Service reports** (`service/`, module `service`, wire `ProjectStudioPayload::Service`). Faults the
+contractor repairs within the times of a contract; one report is one row of `service_reports` plus
+its history (`service_report_entries`) and its warnings and overruns (`service_report_marks`).
+- *Sides.* `Side::of`: the customer is whoever holds the built-in function `customer`, the
+  contractor whoever may write tasks (also with the tasks module off) or administers the project.
+  Nobody is a customer by being an administrator or the owner, and only the owner of the project
+  changes times, working hours and days off. Every step is checked in `steps.rs`; `steps::allowed`
+  is also what the screens show as buttons.
+- *Clock* (`clock.rs`) counts working hours and working days on the calendar of
+  `processes/calendar.rs`; a working day is one whole window of work. The times of the contract are
+  `settings::contract_settings`. A report without a category shows the critical deadlines and warns,
+  but never gets an overrun; the category starts the count again from the beginning.
+- *Marks* are unique per report, round, target and kind, so a restart or two loops at once write
+  nothing twice. `take` and `save_settings` settle the marks due before they change anything, so
+  an overrun nobody noticed yet is not lost with the step that hides it. A workaround is late only
+  when it was given late; none at all is not an overrun.
+- *Watch* (`watch.rs`) uses the registry table `service_clock_hints` like the schedules use theirs.
+  The row is only a hint: it says "now" from before a change of the project (`expect`) until the
+  change is saved (`refresh`), and at every start each project with the module is looked at once, so
+  a crash between the two databases cannot oversleep a deadline. A project without the module has no
+  row and is not opened. `expect` is called before the project lock is taken, `refresh` under it:
+  the order is always project database, then registry.
+- *Copies.* An imported project does not watch its reports until its owner takes the watch over
+  (`WatchTakeRequest`); the original already announced its overruns.
+- *Migrations.* The two schema steps carry their numbers in `SERVICE_CLOCK_VERSION` (`db.rs`) and
+  `SERVICE_REPORTS_VERSION` (`project_db.rs`) and nowhere else.
+- *Screens* are `www/js/modules/project-service/` with `css/project-service.css`; `project-studio.js`
+  only mounts them (`mountServiceReports`). `model.js` decides from the answers what is shown (groups,
+  buttons, the way of a report), `words.js` says it, the other files only draw. Texts live under
+  `service_reports`: every refusal code has its sentence in `refused` and stands in `REFUSALS`, every
+  step has its texts in `step`, `history` and `notice`, and `words.test.js` compares them with the
+  Rust sources. A step is never taken by one click: `steps.js` opens its window first. `serviceSide`
+  in `project-studio-access.js` repeats `Side::of` only to show the tab; the list then says the side.
+- *Overruns in the CSV* (`csv.js`) are exact and as begun hours or days (`startedUnits`), because the
+  contract counts a penalty for each of them; `Clock::minutes_late` therefore includes the begun
+  minute. Amounts of money are never counted nor shown.
+
 **ML Studio link** (`ml_link.rs`): ONE-WAY project→ML permission mirror (5 project roles →
 editor/viewer). It acts as the ML project OWNER and records what IT granted in a project setting
 (`ml_link_granted:<link_id>`), so it never revokes someone else's membership. The Power-User

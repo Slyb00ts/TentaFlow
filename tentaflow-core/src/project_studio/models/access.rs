@@ -10,6 +10,7 @@ use tentaflow_protocol::project_studio::access::{
 };
 
 use super::{MemberInput, MemberRecord, ProjectRecord};
+use crate::project_studio::service::CUSTOMER;
 
 /// Defaults are project-owned rows after creation; changing one project never
 /// changes the template or another project's catalogue.
@@ -45,27 +46,32 @@ pub fn default_project_functions() -> Vec<ProjectFunctionWire> {
             "Observer / Client",
             "Progress and published results",
         ),
+        (
+            CUSTOMER,
+            "Customer",
+            "Reports faults, decides how serious they are and accepts repairs",
+        ),
     ];
     let matrix = [
-        (ProjectArea::Tasks, [A, W, W, W, W, W, R, R, R]),
-        (ProjectArea::Board, [A, W, W, W, W, W, R, R, R]),
-        (ProjectArea::Sprints, [A, R, R, R, R, R, R, R, R]),
-        (ProjectArea::Roadmap, [A, W, R, R, R, R, R, R, R]),
-        (ProjectArea::Modules, [A, R, R, R, R, R, W, R, N]),
-        (ProjectArea::Changelog, [W, W, R, W, W, R, R, A, R]),
-        (ProjectArea::Releases, [W, R, R, R, R, R, R, A, R]),
-        (ProjectArea::Tests, [R, R, N, R, A, W, R, R, N]),
-        (ProjectArea::Environments, [R, N, R, W, W, W, A, R, N]),
-        (ProjectArea::Repos, [N, N, N, W, R, R, A, R, N]),
-        (ProjectArea::Knowledge, [W, W, W, W, R, R, R, R, R]),
-        (ProjectArea::Docs, [W, W, W, W, R, R, R, R, R]),
-        (ProjectArea::Chat, [W, W, W, W, W, W, W, W, W]),
-        (ProjectArea::Security, [R, N, N, R, R, A, R, R, N]),
+        (ProjectArea::Tasks, [A, W, W, W, W, W, R, R, R, N]),
+        (ProjectArea::Board, [A, W, W, W, W, W, R, R, R, N]),
+        (ProjectArea::Sprints, [A, R, R, R, R, R, R, R, R, N]),
+        (ProjectArea::Roadmap, [A, W, R, R, R, R, R, R, R, N]),
+        (ProjectArea::Modules, [A, R, R, R, R, R, W, R, N, N]),
+        (ProjectArea::Changelog, [W, W, R, W, W, R, R, A, R, N]),
+        (ProjectArea::Releases, [W, R, R, R, R, R, R, A, R, N]),
+        (ProjectArea::Tests, [R, R, N, R, A, W, R, R, N, N]),
+        (ProjectArea::Environments, [R, N, R, W, W, W, A, R, N, N]),
+        (ProjectArea::Repos, [N, N, N, W, R, R, A, R, N, N]),
+        (ProjectArea::Knowledge, [W, W, W, W, R, R, R, R, R, N]),
+        (ProjectArea::Docs, [W, W, W, W, R, R, R, R, R, N]),
+        (ProjectArea::Chat, [W, W, W, W, W, W, W, W, W, N]),
+        (ProjectArea::Security, [R, N, N, R, R, A, R, R, N, N]),
         (
             ProjectArea::SecurityConfidential,
-            [N, N, N, N, N, A, N, N, N],
+            [N, N, N, N, N, A, N, N, N, N],
         ),
-        (ProjectArea::Settings, [W, N, N, N, N, N, W, N, N]),
+        (ProjectArea::Settings, [W, N, N, N, N, N, W, N, N, N]),
     ];
     columns
         .iter()
@@ -84,6 +90,43 @@ pub fn default_project_functions() -> Vec<ProjectFunctionWire> {
                 .collect(),
         })
         .collect()
+}
+
+/// What the owner of a project starts with: every function except the
+/// customer's, which belongs to the other party and has to be given.
+pub fn owner_functions(catalogue: &[ProjectFunctionWire]) -> impl Iterator<Item = &str> {
+    catalogue
+        .iter()
+        .map(|function| function.function_id.as_str())
+        .filter(|id| *id != CUSTOMER)
+}
+
+/// The catalogue of a project from before a built-in function was added. The
+/// missing functions join it at the end, and a function somebody had made
+/// under the same identifier moves aside: its holders must not get the rights
+/// of the built-in one.
+pub fn completed_catalogue(mut catalogue: Vec<ProjectFunctionWire>) -> Vec<ProjectFunctionWire> {
+    for builtin in default_project_functions() {
+        let id = builtin.function_id.clone();
+        let taken = catalogue
+            .iter()
+            .position(|function| function.function_id == id);
+        if let Some(position) = taken {
+            if catalogue[position].builtin {
+                continue;
+            }
+            let free = (2..).map(|number| format!("{id}-{number}")).find(|free| {
+                catalogue
+                    .iter()
+                    .all(|function| function.function_id != *free)
+            });
+            if let Some(free) = free {
+                catalogue[position].function_id = free;
+            }
+        }
+        catalogue.push(builtin);
+    }
+    catalogue
 }
 
 pub fn function_level(
@@ -222,9 +265,12 @@ pub fn evaluate_project_access(
         ended,
         can_read_linked_notes,
     };
+    // The customer writes service reports; tasks are the contractor's own.
+    let only_customer = access.functions == [CUSTOMER] && !project_admin && !app_admin;
     access.can_create_tasks = has_access
         && !archived
         && !ended
+        && !only_customer
         && access
             .enabled_modules
             .iter()

@@ -2595,6 +2595,29 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
                         }
                     }
                 }
+                Ps::Service(payload) => {
+                    use tentaflow_protocol::project_studio::service::ProjectServicePayload as Service;
+                    match payload {
+                        Service::ReportsListRequest { .. } => "ProjectStudioServiceReportsListRequest",
+                        Service::ReportsListResponse { .. } => "ProjectStudioServiceReportsListResponse",
+                        Service::ReportGetRequest { .. } => "ProjectStudioServiceReportGetRequest",
+                        Service::ReportGetResponse { .. } => "ProjectStudioServiceReportGetResponse",
+                        Service::ReportCreateRequest { .. } => "ProjectStudioServiceReportCreateRequest",
+                        Service::ReportCreateResponse { .. } => "ProjectStudioServiceReportCreateResponse",
+                        Service::ReportStepRequest { .. } => "ProjectStudioServiceReportStepRequest",
+                        Service::ReportStepResponse { .. } => "ProjectStudioServiceReportStepResponse",
+                        Service::StartPreviewRequest { .. } => "ProjectStudioServiceStartPreviewRequest",
+                        Service::StartPreviewResponse { .. } => "ProjectStudioServiceStartPreviewResponse",
+                        Service::SettingsGetRequest { .. } => "ProjectStudioServiceSettingsGetRequest",
+                        Service::SettingsGetResponse { .. } => "ProjectStudioServiceSettingsGetResponse",
+                        Service::SettingsSaveRequest { .. } => "ProjectStudioServiceSettingsSaveRequest",
+                        Service::SettingsSaveResponse { .. } => "ProjectStudioServiceSettingsSaveResponse",
+                        Service::WatchTakeRequest { .. } => "ProjectStudioServiceWatchTakeRequest",
+                        Service::WatchTakeResult { .. } => "ProjectStudioServiceWatchTakeResult",
+                        Service::ReportsExportRequest { .. } => "ProjectStudioServiceReportsExportRequest",
+                        Service::ReportsExportResponse { .. } => "ProjectStudioServiceReportsExportResponse",
+                    }
+                }
             }
         }
         MessageBody::CodeStudioBody(p) => {

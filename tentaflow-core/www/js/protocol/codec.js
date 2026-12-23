@@ -1227,6 +1227,40 @@ function slaFrame(correlationId, sequence, body) {
   return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
 }
 
+// Service reports of a project (`ProjectServicePayload`): the fields each request carries, with the
+// value that stands for a field left out. `undefined` marks a field the caller has to give.
+const SERVICE_REQUESTS = {
+  ReportsListRequest: { projectId: undefined, closed: false, search: '', limit: 50, offset: 0 },
+  ReportGetRequest: { projectId: undefined, reportId: undefined },
+  ReportCreateRequest: {
+    projectId: undefined, description: undefined, source: 'program', reporter: '', arrivedMs: null, category: null, attachmentsJson: '',
+  },
+  ReportStepRequest: {
+    projectId: undefined, reportId: undefined, step: undefined, text: '', element: '', category: null, attachmentsJson: '',
+  },
+  StartPreviewRequest: { projectId: undefined, arrivedMs: null },
+  SettingsGetRequest: { projectId: undefined },
+  SettingsSaveRequest: { projectId: undefined, settings: undefined },
+  WatchTakeRequest: { projectId: undefined },
+  ReportsExportRequest: { projectId: undefined, offset: 0 },
+};
+
+const serviceTerms = ({ unit, reaction, repair, workaround, workaroundLasts }) => (
+  { unit, reaction, repair, workaround, workaround_lasts: workaroundLasts });
+const serviceSettings = ({ critical, serious, low, calendar }) => (
+  { critical: serviceTerms(critical), serious: serviceTerms(serious), low: serviceTerms(low), calendar: processWorkCalendar(calendar) });
+
+function serviceFrame(correlationId, sequence, variant, payload) {
+  assertReady();
+  const fields = {};
+  for (const [name, absent] of Object.entries(SERVICE_REQUESTS[variant])) {
+    const value = payload[name] ?? absent;
+    if (value === undefined) throw new TypeError(`service request ${variant} requires ${name}`);
+    fields[processFieldKey(name)] = name === 'settings' ? serviceSettings(value) : value;
+  }
+  return bodyFrame(correlationId, sequence, requests.encodeProjectServiceRequest(variant, fields));
+}
+
 export const encode = {
   processOptionsRequest(correlationId, payload = {}, sequence = 1) {
     return processFrame(correlationId, sequence, 'OptionsRequest', payload);
@@ -1313,6 +1347,8 @@ export const encode = {
   },
   ...Object.fromEntries(Object.keys(RECORD_REQUESTS).map((variant) => [`process${variant}`,
     (correlationId, payload, sequence = 1) => recordFrame(correlationId, sequence, variant, payload)])),
+  ...Object.fromEntries(Object.keys(SERVICE_REQUESTS).map((variant) => [`projectStudioService${variant}`,
+    (correlationId, payload, sequence = 1) => serviceFrame(correlationId, sequence, variant, payload)])),
   processUserTaskGetRequest(correlationId, payload, sequence = 1) {
     return processFrame(correlationId, sequence, 'UserTaskGetRequest', payload);
   },

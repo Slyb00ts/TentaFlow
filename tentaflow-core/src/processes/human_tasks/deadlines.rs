@@ -18,8 +18,8 @@ pub(crate) struct Deadlines {
 }
 
 /// Monday to Friday 8-16 without Polish public holidays: what "working time"
-/// means in a process that has no calendar of its own.
-fn default_calendar() -> ProcessWorkCalendar {
+/// means where nobody has set a calendar.
+pub(crate) fn office_hours() -> ProcessWorkCalendar {
     ProcessWorkCalendar {
         name: "Mon-Fri 8-16".into(),
         weekly_windows: (1..=5)
@@ -41,7 +41,7 @@ pub(crate) fn calendar_of(
     if let Some(pin) = pinned {
         return Ok(pin.clone());
     }
-    let calendar = draft.cloned().unwrap_or_else(default_calendar);
+    let calendar = draft.cloned().unwrap_or_else(office_hours);
     calendar::mint_calendar_pin(&calendar, process_timezone.unwrap_or(org_timezone))
 }
 

@@ -371,7 +371,11 @@ fn run_project_migrations(conn: &Connection) -> Result<i64> {
 
 /// Highest per-project schema version this binary knows. An archive produced by
 /// a NEWER node is refused on import rather than migrated blindly.
-pub const LATEST_SCHEMA_VERSION: i64 = 9;
+pub const LATEST_SCHEMA_VERSION: i64 = SERVICE_REPORTS_VERSION;
+
+/// The number of the service reports in the order of migrations. It is written
+/// here and nowhere else.
+const SERVICE_REPORTS_VERSION: i64 = 10;
 
 /// Ordered per-project schema migrations (F4+ tables land as further entries).
 const MIGRATIONS_PROJECT: &[(i64, &str)] = &[
@@ -384,7 +388,86 @@ const MIGRATIONS_PROJECT: &[(i64, &str)] = &[
     (7, PROJECT_SCHEMA_V7),
     (8, PROJECT_SCHEMA_V8),
     (9, PROJECT_SCHEMA_V9),
+    (SERVICE_REPORTS_VERSION, SERVICE_REPORTS_SCHEMA),
 ];
+
+/// Service reports. The moments of a report are kept as they happened and its
+/// deadlines as they were counted, so a list sorts without a calendar. A mark
+/// is one warning or overrun of one count of one deadline, and the unique key
+/// is what makes it single.
+const SERVICE_REPORTS_SCHEMA: &str = "
+CREATE TABLE service_reports (
+    report_id TEXT PRIMARY KEY,
+    report_no INTEGER NOT NULL UNIQUE,
+    title TEXT NOT NULL,
+    description TEXT NOT NULL,
+    source TEXT NOT NULL CHECK(source IN ('program','own','email','phone')),
+    reporter TEXT NOT NULL,
+    author_id TEXT NOT NULL,
+    arrived_ms INTEGER NOT NULL,
+    entered_ms INTEGER NOT NULL,
+    counted_from_ms INTEGER NOT NULL,
+    category TEXT CHECK(category IN ('critical','serious','low')),
+    round INTEGER NOT NULL,
+    repair_round INTEGER NOT NULL,
+    state TEXT NOT NULL CHECK(state IN ('new','repairing','waiting','check','closed')),
+    repairer_id TEXT NOT NULL,
+    received_ms INTEGER,
+    reacted_ms INTEGER,
+    workaround_ms INTEGER,
+    finished_ms INTEGER,
+    outside INTEGER NOT NULL CHECK(outside IN (0,1)),
+    element TEXT NOT NULL,
+    closed_ms INTEGER,
+    reaction_warn_ms INTEGER NOT NULL,
+    reaction_due_ms INTEGER NOT NULL,
+    workaround_due_ms INTEGER NOT NULL,
+    repair_from_ms INTEGER NOT NULL,
+    repair_warn_ms INTEGER NOT NULL,
+    repair_due_ms INTEGER NOT NULL,
+    repair_due_before_workaround_ms INTEGER,
+    next_check_ms INTEGER
+);
+CREATE INDEX idx_service_reports_state ON service_reports(state);
+CREATE INDEX idx_service_reports_next_check ON service_reports(next_check_ms);
+CREATE TABLE service_report_entries (
+    entry_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    report_id TEXT NOT NULL REFERENCES service_reports(report_id) ON DELETE CASCADE,
+    at_ms INTEGER NOT NULL,
+    author_id TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    state TEXT NOT NULL,
+    text TEXT NOT NULL,
+    details_json TEXT NOT NULL,
+    attachments_json TEXT NOT NULL DEFAULT '[]'
+);
+CREATE INDEX idx_service_report_entries_report ON service_report_entries(report_id,entry_id);
+CREATE TABLE service_report_marks (
+    mark_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    report_id TEXT NOT NULL REFERENCES service_reports(report_id) ON DELETE CASCADE,
+    round INTEGER NOT NULL,
+    target TEXT NOT NULL CHECK(target IN ('reaction','workaround','repair')),
+    kind TEXT NOT NULL CHECK(kind IN ('warning','overrun')),
+    category TEXT CHECK(category IN ('critical','serious','low')),
+    due_ms INTEGER NOT NULL,
+    until_ms INTEGER,
+    late_minutes INTEGER,
+    unit TEXT NOT NULL CHECK(unit IN ('working_hours','working_days','calendar_days')),
+    day_minutes INTEGER NOT NULL,
+    recorded_ms INTEGER NOT NULL,
+    announced INTEGER NOT NULL DEFAULT 0 CHECK(announced IN (0,1)),
+    UNIQUE(report_id,round,target,kind),
+    CHECK(kind='warning' OR category IS NOT NULL)
+);
+CREATE INDEX idx_service_report_marks_new ON service_report_marks(mark_id) WHERE announced=0;
+CREATE TABLE service_settings_changes (
+    change_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    at_ms INTEGER NOT NULL,
+    author_id TEXT NOT NULL,
+    before_json TEXT NOT NULL,
+    after_json TEXT NOT NULL
+);
+";
 
 const PROJECT_SCHEMA_V1: &str = "
 CREATE TABLE sources (
@@ -1024,7 +1107,7 @@ mod tests {
         }
         assert_eq!(
             hex::encode(digest.finalize()),
-            "f11cff4cd641c06d0471750c338a45dfc452dbe34a7a7f0a09de517faca50ab5"
+            "1b801c54ecad7d5d4259e60ffafd1a29867c3f6a1de1c0df869e20f63a95d372"
         );
         Ok(())
     }

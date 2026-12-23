@@ -4,7 +4,7 @@ import { window } from '../sdk-runtime/_dom-test-harness.js';
 import test, { after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { PROJECT_AREAS, BUILTIN_FUNCTIONS } from './project-studio-access.js';
+import { PROJECT_AREAS, BUILTIN_FUNCTIONS, projectTabs, serviceSide } from './project-studio-access.js';
 
 for (const name of ['MutationObserver', 'ResizeObserver', 'Document', 'CSS', 'navigator']) {
   if (globalThis[name] === undefined) globalThis[name] = window[name];
@@ -1165,4 +1165,45 @@ test('the activity feed names what happened and never shows raw actions, object 
     'Ada Admin made a change in the project',
   ]);
   assert.deepEqual(texts.map((el) => el.title), texts.map((el) => el.textContent), 'a clipped entry is readable in full');
+});
+
+test('service reports open for the customer and for whoever repairs, and for nobody else', () => {
+  const functions = catalogue().map((definition) => ({ ...definition,
+    grants: definition.grants.map((grant) => (grant.area === 'tasks' ? { ...grant, level: { developer: 'write', observer: 'read' }[definition.functionId] ?? 'none' } : grant)) }));
+  const sideOf = (overrides) => {
+    const { customer, contractor, reads } = serviceSide(access(overrides), functions);
+    return [customer && 'customer', contractor && 'contractor', reads && 'reads'].filter(Boolean).join(' ');
+  };
+  assert.equal(sideOf({ functions: ['customer'] }), 'customer reads');
+  assert.equal(sideOf({ functions: ['developer'], enabledModules: ['service'] }), 'contractor reads', 'also with the tasks of the project switched off');
+  assert.equal(sideOf({ projectAdmin: true }), 'contractor reads');
+  assert.equal(sideOf({ functions: ['observer'] }), 'reads');
+  assert.equal(sideOf({ functions: ['tester'] }), '');
+  const tabs = (overrides) => projectTabs(access(overrides), functions).includes('service');
+  assert.equal(tabs({ functions: ['customer'], enabledModules: ['service'] }), true);
+  assert.equal(tabs({ functions: ['customer'] }), false, 'the module is off');
+  assert.equal(tabs({ functions: ['tester'], enabledModules: ['service'] }), false);
+});
+
+test('a notification about a service report is worded for the reader and opens that report', async () => {
+  const customer = access({ functions: ['customer'], enabledModules: ['service'] });
+  const link = { project_id: 'p0-project', report_id: 'r7', report_no: 7, report_title: 'Labels are not printed', step: 'repair', at_ms: 1 };
+  const asked = () => calls.filter(({ kind }) => kind === 'projectStudioServiceReportGetRequest').map(({ payload }) => payload.reportId);
+  await mount(customer, {
+    projectStudioNotificationsListRequest: { notifications: [{ id: 1, projectId: 'p0-project', kind: 'service_step', title: 'Zmiana w zgłoszeniu', body: 'nr 7', linkJson: JSON.stringify(link), readAt: null, createdAt: '2026-12-01 10:00:00' }], unreadCount: 1 },
+    projectStudioNotificationsMarkReadRequest: { ok: true },
+    projectStudioServiceReportsListRequest: { open: 3 },
+    projectStudioServiceReportGetRequest: () => { throw new Error('enough for this test'); },
+  });
+  const tab = document.querySelector('#ps-project-tabs [id="service"]');
+  assert.equal(tab.getAttribute('count'), '3', 'the number of open reports stands on the tab before it is opened');
+  document.querySelector('#ps-project-view [data-bell]').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+  for (let i = 0; i < 6; i += 1) await flush();
+  const notice = document.querySelector('[data-notif]');
+  assert.match(notice.textContent, /The repair is ready/);
+  assert.match(notice.textContent, /no\. 7: Labels are not printed/);
+  assert.deepEqual(asked(), []);
+  notice.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+  for (let i = 0; i < 8; i += 1) await flush();
+  assert.deepEqual(asked(), ['r7']);
 });

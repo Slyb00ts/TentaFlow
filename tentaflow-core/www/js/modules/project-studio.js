@@ -39,7 +39,9 @@ import { describeTool } from '/js/lib/tool-names.js';
 import { personName } from '/js/lib/user-names.js';
 import { openActionMenu, openConfirmWindow, openHandoverWindow, showUndoToast } from '/js/lib/actions/index.js';
 import { openHandover } from '/js/modules/org-structure/handover-nav.js';
-import { PROJECT_AREAS, PERMISSION_LEVELS, BUILTIN_FUNCTIONS, allowsArea, canCreateTask, projectTabs, catalogueLabel, memberGroup, expiryToInstant, expiryToLocal } from './project-studio-access.js';
+import { PROJECT_AREAS, PERMISSION_LEVELS, BUILTIN_FUNCTIONS, allowsArea, canCreateTask, projectTabs, serviceSide, catalogueLabel, memberGroup, expiryToInstant, expiryToLocal } from './project-studio-access.js';
+import { mountServiceReports } from './project-service/index.js';
+import { serviceNotificationText } from './project-service/notices.js';
 import { TASK_LINK_KINDS, projectKeySuggestion, taskTypeLabel, taskTypeDescription, taskDuration, taskEventValue, taskEventReferences, taskEventAttachments, taskNotificationText, orgNotificationText, activeTaskTypes, parentCandidates } from './project-studio-tasks.js';
 import { projectAncestors, projectRoots, projectTreeNodes, readTaskScope, writeTaskScope } from './project-studio-tree.js';
 import { uploadProjectAttachment, pendingAttachmentUploads, cancelAttachmentUpload, refreshAttachmentUpload, acknowledgeAttachmentUploads, openAttachmentStream, downloadProjectAttachment, downloadSourceOriginal } from './project-studio-media.js';
@@ -106,6 +108,7 @@ const MODULE_DEFS = [
   { id: 'docs', icon: 'file-text' },
   { id: 'chat', icon: 'message' },
   { id: 'tasks', icon: 'check' },
+  { id: 'service', icon: 'inbox' },
 ];
 
 const SOURCE_KINDS = [
@@ -264,6 +267,9 @@ const state = {
   closeCitation: null,
   stopSessionWatch: null,
   stopNotesWatch: null,
+  // The open screen of service reports, and how many reports are open.
+  service: null,
+  serviceOpen: 0,
   chatAccess: null,
   chatBusy: false,
   chatUnsub: null,
@@ -1708,7 +1714,7 @@ function openWizard() {
 
 // `deep` (optional) jumps straight into a tab after opening; used by the
 // notification panel / "my test work" cross-project navigation:
-// { tab, sub? (tests sub-view), runId?, genId?, taskId? }.
+// { tab, sub? (tests sub-view), runId?, genId?, taskId?, reportId? }.
 async function openProject(projectId, deep = null) {
   if (deep?.taskId || deep?.taskKey) {
     try {
@@ -1740,6 +1746,7 @@ async function openProject(projectId, deep = null) {
   state.functions = functions;
   state.partMissing.clear();
   state.kpis = null;
+  state.serviceOpen = 0;
   state.tab = 'overview';
   state.kbView = 'sources';
   forgetKbSearch();
@@ -1761,14 +1768,15 @@ async function openProject(projectId, deep = null) {
   if (!projectView) return;
   projectView.hidden = false;
 
-  if (deep?.tab && projectTabs(projectAccess()).includes(deep.tab)) {
+  if (deep?.tab && projectTabs(projectAccess(), state.functions).includes(deep.tab)) {
     state.tab = deep.tab;
   }
   if (deep?.sub && state.tab === 'tests' && TESTS_SEGMENTS.includes(deep.sub)) {
     state.f2.view = deep.sub;
   }
   renderProjectShell();
-  await switchTab(state.tab);
+  if (state.tab !== 'service') countServiceReports();
+  await switchTab(state.tab, deep);
   if (deep?.runId && state.tab === 'tests') await openRunByType(deep.runId, deep.runType);
   else if (deep?.genId && state.tab === 'tests') await openGenDetail(deep.genId);
   else if (deep?.taskId && state.tab === 'tasks') await openTaskWindow({ taskId: deep.taskId, eventId: deep.eventId, commentId: deep.commentId });
@@ -1777,7 +1785,7 @@ async function openProject(projectId, deep = null) {
 
 function updateProjectRoute(fields = {}) {
   if (!Router.current()) return;
-  Router.replaceParams({ ...Router.currentParams(), projectId: projectId(), tab: state.tab, taskKey: null, eventId: null, commentId: null, ...fields });
+  Router.replaceParams({ ...Router.currentParams(), projectId: projectId(), tab: state.tab, taskKey: null, eventId: null, commentId: null, reportId: null, ...fields });
 }
 
 function closeProject() {
@@ -1791,7 +1799,7 @@ function closeProject() {
   // An answer still on its way was asked for by a tab that is not there any more.
   state.tab = 'overview';
   state.connections = null;
-  if (Router.current()) Router.replaceParams({ ...Router.currentParams(), projectId: null, tab: null, taskKey: null, taskId: null, eventId: null, commentId: null });
+  if (Router.current()) Router.replaceParams({ ...Router.currentParams(), projectId: null, tab: null, taskKey: null, taskId: null, eventId: null, commentId: null, reportId: null });
   const listView = byId('ps-list-view');
   const projectView = byId('ps-project-view');
   if (projectView) { projectView.hidden = true; projectView.innerHTML = ''; }
@@ -1809,7 +1817,7 @@ async function refreshProjectHeader() {
     if (project && projectId() === id) {
       state.project = project;
       state.functions = functions;
-      if (!projectTabs(projectAccess()).includes(state.tab)) state.tab = 'overview';
+      if (!projectTabs(projectAccess(), state.functions).includes(state.tab)) state.tab = 'overview';
       renderProjectShell();
       renderTabsValue();
       await switchTab(state.tab);
@@ -1820,8 +1828,8 @@ async function refreshProjectHeader() {
 }
 
 function enabledTabs() {
-  const icons = { overview: 'chart-line', knowledge: 'database', notes: 'file-text', tests: 'list', tasks: 'check', chat: 'message', connections: 'brain', members: 'users', settings: 'settings' };
-  return projectTabs(projectAccess()).map((id) => ({ id, icon: icons[id] }));
+  const icons = { overview: 'chart-line', service: 'inbox', knowledge: 'database', notes: 'file-text', tests: 'list', tasks: 'check', chat: 'message', connections: 'brain', members: 'users', settings: 'settings' };
+  return projectTabs(projectAccess(), state.functions).map((id) => ({ id, icon: icons[id] }));
 }
 
 // Header subtitle carries the project context the mockup shows: what the
@@ -1933,8 +1941,8 @@ function selectTab(tab) {
   renderTabsValue();
 }
 
-async function switchTab(tab) {
-  if (!projectTabs(projectAccess()).includes(tab)) tab = 'overview';
+async function switchTab(tab, deep = null) {
+  if (!projectTabs(projectAccess(), state.functions).includes(tab)) tab = 'overview';
   stopProjectWatches();
   state.tab = tab;
   updateProjectRoute();
@@ -1949,6 +1957,7 @@ async function switchTab(tab) {
   panel.innerHTML = `<div class="ps-loading">${escapeHtml(t('loading'))}</div>`;
   switch (tab) {
     case 'overview': await renderOverview(); break;
+    case 'service': renderServiceReports(panel, deep?.reportId); break;
     case 'knowledge': await renderKnowledge(); break;
     case 'notes': await renderProjectNotes(panel); break;
     case 'tests': await renderTests(); break;
@@ -1963,6 +1972,38 @@ async function switchTab(tab) {
 
 function projectId() {
   return state.project?.projectId;
+}
+
+function showServiceCount(open) {
+  state.serviceOpen = open;
+  updateTabCounts();
+}
+
+// The number on the tab, before anybody opens it.
+async function countServiceReports() {
+  if (!projectTabs(projectAccess(), state.functions).includes('service')) return;
+  const id = projectId();
+  try {
+    const list = await ApiBinary.one('projectStudioServiceReportsListRequest', { projectId: id, limit: 1 });
+    if (projectId() === id) showServiceCount(list.open);
+  } catch {
+    // The tab stays without a number; opening it says what is wrong.
+  }
+}
+
+function renderServiceReports(panel, reportId = null) {
+  state.service = mountServiceReports(panel, {
+    api: ApiBinary,
+    projectId: projectId(),
+    userId: currentUserId(),
+    side: serviceSide(projectAccess(), state.functions),
+    canAddMembers: canManageMembers(),
+    reportId,
+    route: updateProjectRoute,
+    count: showServiceCount,
+    goMembers: () => selectTab('members'),
+    openFile: ({ sha256, name, mime, sizeBytes }, id) => openAttachmentPreview({ sha256, name, mime, size_bytes: Number(sizeBytes) }, attachmentOwner('service_report', id)),
+  });
 }
 
 // What the screen asks goes through here, because nobody tells it that the reader's access to the open project ended
@@ -2025,6 +2066,7 @@ function tabCount(tabId) {
   const num = (key) => Number(k[key] ?? 0);
   switch (tabId) {
     case 'knowledge': return Number(state.project?.sourceCount ?? 0);
+    case 'service': return state.serviceOpen;
     case 'tests': return num('casesTotal');
     case 'tasks': return num('tasksOpen');
     case 'connections': return num('mlLinks');
@@ -2648,6 +2690,8 @@ function stopProjectWatches() {
   leaveFilePreview();
   state.stopNotesWatch?.();
   state.chatAccess?.dispose();
+  state.service?.dispose();
+  state.service = null;
 }
 
 function clearPrivateContent() {
@@ -2660,7 +2704,7 @@ function clearPrivateContent() {
   forgetKbSearch();
   state.sources = [];
   state.files = freshFiles(null, state.files.mode);
-  if (['chat', 'notes', 'knowledge'].includes(state.tab)) byId('ps-tab-panel')?.replaceChildren();
+  if (['chat', 'notes', 'knowledge', 'service'].includes(state.tab)) byId('ps-tab-panel')?.replaceChildren();
 }
 
 function refreshVisibleContent() {
@@ -6121,6 +6165,10 @@ const NOTIF_KIND_ICON = {
   task_handed_back: 'refresh',
   environment_pending: 'shield',
   environment_decided: 'globe',
+  service_new: 'inbox',
+  service_step: 'inbox',
+  service_warning: 'clock',
+  service_overrun: 'alert',
 };
 
 function chipCell(status, label) {
@@ -13158,6 +13206,9 @@ async function refreshNotifBadge() {
   updateBellBadges();
 }
 
+// The words of a notification that carries facts; null for one with words of its own.
+const notificationText = (notice) => taskNotificationText(notice, t) ?? orgNotificationText(notice, t) ?? serviceNotificationText(notice);
+
 export function installNotifListener() {
   if (notifListenerInstalled) return;
   notifListenerInstalled = true;
@@ -13165,7 +13216,7 @@ export function installNotifListener() {
     client.addUnsolicitedListener(({ body }) => {
       if (!body || body._variant !== 'SystemEventBody.UserNotification') return;
       if (body.kind === DAMAGED_FILE_KIND || PROCESS_NOTICE_KINDS.includes(body.kind)) return;
-      const text = taskNotificationText(body, t) ?? orgNotificationText(body, t);
+      const text = notificationText(body);
       const title = text ? text.title : body.title || t('notif_title');
       const message = text ? text.body : body.body;
       toast(`${title}${message ? ` - ${message}` : ''}`, 'info');
@@ -13203,7 +13254,7 @@ async function openNotifWindow() {
     listEl.innerHTML = `
       ${nw.items.map((n, i) => {
         const unread = !n?.readAt;
-        const text = taskNotificationText(n, t) ?? orgNotificationText(n, t);
+        const text = notificationText(n);
         return `
           <div class="ps-notif-item ${unread ? 'is-unread' : ''}" data-notif="${i}" role="button" tabindex="0">
             <div class="ps-notif-ico">${sprite(NOTIF_KIND_ICON[n.kind] || 'info')}</div>
@@ -13268,10 +13319,16 @@ async function openNotifWindow() {
     const genId = link && link.gen_id;
     const taskId = link && link.task_id;
     const environmentId = link && link.environment_id;
+    const reportId = link && link.report_id;
     const pid = n?.projectId;
-    if (!pid || !(runId || genId || taskId || environmentId)) return;
+    if (!pid || !(runId || genId || taskId || environmentId || reportId)) return;
     cleanup();
     const sameProject = state.project && projectId() === pid;
+    if (reportId) {
+      if (sameProject) await switchTab('service', { reportId });
+      else await openProject(pid, { tab: 'service', reportId });
+      return;
+    }
     // An environment notification lands on the T12 list (admins can jump on to
     // the approval queue from there).
     if (environmentId) {

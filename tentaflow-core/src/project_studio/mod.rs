@@ -33,6 +33,7 @@ pub mod reports;
 pub mod repository;
 pub mod runs;
 pub mod schedules;
+pub mod service;
 pub mod summary;
 pub mod task_index;
 pub mod task_transfer;
@@ -56,7 +57,8 @@ pub const VALID_TEMPLATES: &[&str] = &[
     "maintenance",
     "empty",
 ];
-pub const VALID_MODULES: &[&str] = &["knowledge", "tests", "docs", "chat", "tasks"];
+pub const VALID_MODULES: &[&str] =
+    &["knowledge", "tests", "docs", "chat", "tasks", service::MODULE];
 
 /// Initialises Project Studio: opens `<data>/projects.db`, runs its
 /// migrations, repairs `dir_path` rows left stale by a data-directory

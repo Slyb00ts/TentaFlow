@@ -49,6 +49,11 @@ pub fn attachment_owners(
         (AttachmentOwnerKind::Case, "test_cases", "case_id"),
         (AttachmentOwnerKind::RunItem, "test_run_items", "item_id"),
         (AttachmentOwnerKind::RunStep, "test_run_steps", "item_id"),
+        (
+            AttachmentOwnerKind::ServiceReport,
+            "service_report_entries",
+            "report_id",
+        ),
     ] {
         let sql = if kind == AttachmentOwnerKind::RunStep {
             format!("SELECT {id_col},step_index,attachments_json FROM {table}")

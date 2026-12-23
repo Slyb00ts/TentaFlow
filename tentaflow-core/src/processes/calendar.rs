@@ -1,6 +1,7 @@
 // ============ File: calendar.rs - verified private calendar pins and real UTC working-time arithmetic ============
 
 use std::collections::{BTreeMap, HashSet};
+use std::ops::ControlFlow;
 use std::sync::OnceLock;
 
 use anyhow::{bail, ensure, Context, Result};
@@ -20,6 +21,7 @@ mod data {
 const MAX_CALENDAR_BYTES: usize = 128 * 1024;
 const MAX_DATES: usize = 6500;
 const MAX_INTERSECTIONS: usize = 52000;
+const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 const PIN_DOMAIN: &[u8] = b"tentaflow.process.calendar.pin\0";
 
 #[derive(Deserialize)]
@@ -527,15 +529,17 @@ fn window_intersection(
     Ok((from < until).then_some((from, until)))
 }
 
-pub fn working_due(pin: &ProcessCalendarPin, anchor_at_ms: i64, seconds: u32) -> Result<i64> {
+/// Hands `visit` the stretches of working time from `from_ms` on, in order,
+/// until it breaks. The first one starts at `from_ms` when work is open then.
+fn walk_working_time<T>(
+    pin: &ProcessCalendarPin,
+    from_ms: i64,
+    mut visit: impl FnMut(i64, i64) -> Result<ControlFlow<T>>,
+) -> Result<T> {
     verify_calendar_pin(pin)?;
-    ensure!(
-        (1..=31_536_000).contains(&seconds),
-        "WorkingDuration seconds must be 1..31536000"
-    );
     let coverage_start = date(&pin.legal_release.valid_from)?;
     let coverage_end = date(&pin.legal_release.valid_until)?;
-    let anchor_date = local_date(anchor_at_ms, pinned_offset_at(pin, anchor_at_ms)?)?;
+    let anchor_date = local_date(from_ms, pinned_offset_at(pin, from_ms)?)?;
     ensure!(
         coverage_start <= anchor_date && anchor_date < coverage_end,
         "working timer anchor is outside pinned legal coverage"
@@ -546,9 +550,6 @@ pub fn working_due(pin: &ProcessCalendarPin, anchor_at_ms: i64, seconds: u32) ->
         .iter()
         .map(|closure| date(&closure.date))
         .collect::<Result<HashSet<_>>>()?;
-    let mut remaining = i64::from(seconds)
-        .checked_mul(1000)
-        .context("working duration arithmetic overflow")?;
     let mut visited_dates = 0;
     let mut intersections = 0;
     let mut segment_start = pin.timezone_data.horizon_start_ms;
@@ -561,7 +562,7 @@ pub fn working_due(pin: &ProcessCalendarPin, anchor_at_ms: i64, seconds: u32) ->
             .map_or(pin.timezone_data.horizon_end_ms, |transition| {
                 transition.at_utc_ms
             });
-        let start = segment_start.max(anchor_at_ms);
+        let start = segment_start.max(from_ms);
         if start < segment_end {
             let mut day = local_date(start, offset)?;
             let last_day = local_date(segment_end - 1, offset)?;
@@ -587,13 +588,9 @@ pub fn working_due(pin: &ProcessCalendarPin, anchor_at_ms: i64, seconds: u32) ->
                         if let Some((from, until)) =
                             window_intersection(start, segment_end, offset, day, window)?
                         {
-                            let available = until
-                                .checked_sub(from)
-                                .context("working interval overflow")?;
-                            if remaining <= available {
-                                return from.checked_add(remaining).context("working due overflow");
+                            if let ControlFlow::Break(answer) = visit(from, until)? {
+                                return Ok(answer);
                             }
-                            remaining -= available;
                         }
                     }
                 }
@@ -610,10 +607,110 @@ pub fn working_due(pin: &ProcessCalendarPin, anchor_at_ms: i64, seconds: u32) ->
     bail!("working duration exhausts the pinned legal/timezone horizon")
 }
 
+pub fn working_due(pin: &ProcessCalendarPin, anchor_at_ms: i64, seconds: u32) -> Result<i64> {
+    ensure!(
+        (1..=31_536_000).contains(&seconds),
+        "WorkingDuration seconds must be 1..31536000"
+    );
+    let mut remaining = i64::from(seconds) * 1000;
+    walk_working_time(pin, anchor_at_ms, |from, until| {
+        let available = until - from;
+        if remaining <= available {
+            return Ok(ControlFlow::Break(from + remaining));
+        }
+        remaining -= available;
+        Ok(ControlFlow::Continue(()))
+    })
+}
+
+/// When working time runs again: `at_ms` itself while work is open, else the
+/// next opening. The closing minute is not working time any more.
+pub(crate) fn next_opening(pin: &ProcessCalendarPin, at_ms: i64) -> Result<i64> {
+    walk_working_time(pin, at_ms, |from, _| Ok(ControlFlow::Break(from)))
+}
+
+/// Milliseconds of working time between two instants; 0 when they are not in order.
+pub(crate) fn working_between(
+    pin: &ProcessCalendarPin,
+    from_ms: i64,
+    until_ms: i64,
+) -> Result<i64> {
+    if until_ms <= from_ms {
+        return Ok(0);
+    }
+    let mut total = 0;
+    walk_working_time(pin, from_ms, |from, until| {
+        total += (until.min(until_ms) - from).max(0);
+        Ok(if until >= until_ms {
+            ControlFlow::Break(total)
+        } else {
+            ControlFlow::Continue(())
+        })
+    })
+}
+
+/// The same local time `days` calendar days later.
+pub(crate) fn calendar_days_later(
+    pin: &ProcessCalendarPin,
+    at_ms: i64,
+    days: u32,
+) -> Result<i64> {
+    let offset = pinned_offset_at(pin, at_ms)?;
+    let day = local_date(at_ms, offset)?
+        .checked_add_days(Days::new(u64::from(days)))
+        .context("calendar date overflow")?;
+    let local_ms = (at_ms + i64::from(offset) * 1000).rem_euclid(DAY_MS);
+    instant_of(pin, day, local_ms)
+}
+
+/// When the local day of `at_ms` ends.
+pub(crate) fn end_of_day(pin: &ProcessCalendarPin, at_ms: i64) -> Result<i64> {
+    let tomorrow = local_date(at_ms, pinned_offset_at(pin, at_ms)?)?
+        .checked_add_days(Days::new(1))
+        .context("calendar date overflow")?;
+    instant_of(pin, tomorrow, 0)
+}
+
+/// The local dates from the day of `from_ms` to the day of `until_ms` on which
+/// nobody works.
+pub(crate) fn days_off_between(
+    pin: &ProcessCalendarPin,
+    from_ms: i64,
+    until_ms: i64,
+) -> Result<Vec<NaiveDate>> {
+    let mut day = local_date(from_ms, pinned_offset_at(pin, from_ms)?)?;
+    let last = local_date(until_ms, pinned_offset_at(pin, until_ms)?)?;
+    let mut off = Vec::new();
+    while day <= last {
+        ensure!(off.len() <= MAX_DATES, "working calendar date-visit budget exceeded");
+        if !works_on(pin, day)? {
+            off.push(day);
+        }
+        day = day.checked_add_days(Days::new(1)).context("working calendar date overflow")?;
+    }
+    Ok(off)
+}
+
+/// Whether the calendar has working time on this local date.
+pub(crate) fn works_on(pin: &ProcessCalendarPin, day: NaiveDate) -> Result<bool> {
+    Ok(pin
+        .calendar
+        .weekly_windows
+        .iter()
+        .any(|window| u32::from(window.weekday) == day.weekday().number_from_monday())
+        && !pin
+            .calendar
+            .manual_days_off
+            .iter()
+            .any(|closure| closure.date == day.format("%Y-%m-%d").to_string())
+        && (pin.calendar.holiday_policy == HolidayPolicy::None
+            || !statutory_closed(&pin.legal_release, day)?))
+}
+
 /// What one working day of the calendar holds on average. A calendar with
 /// uneven days has no single answer, and a deadline of "two working days" must
 /// not depend on which weekday the case arrived.
-pub(super) fn working_day_seconds(calendar: &ProcessWorkCalendar) -> u32 {
+pub(crate) fn working_day_seconds(calendar: &ProcessWorkCalendar) -> u32 {
     let minutes: u32 = calendar
         .weekly_windows
         .iter()
@@ -628,12 +725,6 @@ pub(super) fn working_day_seconds(calendar: &ProcessWorkCalendar) -> u32 {
 fn working_day_before(pin: &ProcessCalendarPin, day: NaiveDate, days: u32) -> Result<NaiveDate> {
     let coverage_start = date(&pin.legal_release.valid_from)?;
     let coverage_end = date(&pin.legal_release.valid_until)?;
-    let closures = pin
-        .calendar
-        .manual_days_off
-        .iter()
-        .map(|closure| date(&closure.date))
-        .collect::<Result<HashSet<_>>>()?;
     let mut day = day;
     let mut left = days;
     let mut first = true;
@@ -642,14 +733,7 @@ fn working_day_before(pin: &ProcessCalendarPin, day: NaiveDate, days: u32) -> Re
             coverage_start <= day && day < coverage_end,
             "working day is outside pinned legal coverage"
         );
-        let open = pin
-            .calendar
-            .weekly_windows
-            .iter()
-            .any(|window| u32::from(window.weekday) == day.weekday().number_from_monday())
-            && !closures.contains(&day)
-            && (pin.calendar.holiday_policy == HolidayPolicy::None
-                || !statutory_closed(&pin.legal_release, day)?);
+        let open = works_on(pin, day)?;
         // The day the count starts from is not one of the days before it.
         if open && (!first || days == 0) {
             left = left.saturating_sub(1);
@@ -696,7 +780,7 @@ pub(super) fn close_of_working_day_before(
 pub(super) fn working_days_before(pin: &ProcessCalendarPin, at_ms: i64, days: u32) -> Result<i64> {
     let offset = pinned_offset_at(pin, at_ms)?;
     let day = local_date(at_ms, offset)?;
-    let local_ms = (at_ms + i64::from(offset) * 1000).rem_euclid(24 * 60 * 60 * 1000);
+    let local_ms = (at_ms + i64::from(offset) * 1000).rem_euclid(DAY_MS);
     instant_of(pin, working_day_before(pin, day, days)?, local_ms)
 }
 
@@ -721,6 +805,11 @@ mod tests {
             manual_days_off: Vec::new(),
             holiday_policy: HolidayPolicy::None,
         }
+    }
+
+    fn office() -> ProcessCalendarPin {
+        let calendar = crate::processes::human_tasks::office_hours();
+        mint_calendar_pin(&calendar, "Europe/Warsaw").unwrap()
     }
 
     #[test]
@@ -805,5 +894,49 @@ mod tests {
             .unwrap_err()
             .to_string()
             .contains("horizon"));
+    }
+
+    #[test]
+    fn work_that_arrives_after_closing_time_is_counted_from_the_next_opening() {
+        let pin = office();
+        for (arrived, counted_from) in [
+            // Friday, a minute before closing and at closing.
+            ("2026-12-18T15:59:00+01:00", "2026-12-18T15:59:00+01:00"),
+            ("2026-12-18T16:00:00+01:00", "2026-12-21T08:00:00+01:00"),
+            ("2026-12-19T14:20:00+01:00", "2026-12-21T08:00:00+01:00"),
+            // Christmas and the weekend after it.
+            ("2026-12-23T17:00:00+01:00", "2026-12-28T08:00:00+01:00"),
+            // New Year is a Friday.
+            ("2026-12-31T16:00:00+01:00", "2027-01-04T08:00:00+01:00"),
+            ("2026-12-21T06:15:00+01:00", "2026-12-21T08:00:00+01:00"),
+        ] {
+            assert_eq!(next_opening(&pin, at(arrived)).unwrap(), at(counted_from), "{arrived}");
+        }
+    }
+
+    #[test]
+    fn working_time_between_two_moments_leaves_out_nights_and_days_off() {
+        let pin = office();
+        let hours = |from: &str, until: &str| {
+            working_between(&pin, at(from), at(until)).unwrap() / 3_600_000
+        };
+        assert_eq!(hours("2026-12-23T11:00:00+01:00", "2027-01-04T12:00:00+01:00"), 41);
+        assert_eq!(hours("2026-12-19T09:00:00+01:00", "2026-12-20T18:00:00+01:00"), 0);
+        assert_eq!(hours("2026-12-22T12:00:00+01:00", "2026-12-22T09:00:00+01:00"), 0);
+        assert_eq!(
+            days_off_between(
+                &pin,
+                at("2026-12-23T11:00:00+01:00"),
+                at("2026-12-28T09:00:00+01:00")
+            )
+            .unwrap()
+            .len(),
+            4
+        );
+        // The clock goes forward on 28 March 2027; the local hour stays.
+        assert_eq!(
+            calendar_days_later(&pin, at("2027-03-26T09:30:00+01:00"), 3).unwrap(),
+            at("2027-03-29T09:30:00+02:00")
+        );
     }
 }

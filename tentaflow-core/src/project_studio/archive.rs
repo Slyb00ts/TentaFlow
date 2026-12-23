@@ -1151,6 +1151,9 @@ fn collect_user_names(pool: &DbPool, project_id: &str) -> HashMap<String, String
             "SELECT DISTINCT assigned_to FROM test_run_items",
             "SELECT DISTINCT created_by FROM sources",
             "SELECT DISTINCT actor_user_id FROM activity_log",
+            "SELECT DISTINCT author_id FROM service_reports",
+            "SELECT DISTINCT author_id FROM service_report_entries",
+            "SELECT DISTINCT author_id FROM service_settings_changes",
         ] {
             if let Ok(mut stmt) = conn.prepare(sql) {
                 if let Ok(rows) = stmt.query_map([], |row| row.get::<_, String>(0)) {
@@ -1185,7 +1188,7 @@ pub fn read_manifest(zip_path: &Path) -> Result<ArchiveManifest> {
         .with_context(|| format!("otwarcie archiwum {}", zip_path.display()))?;
     let mut archive = zip::ZipArchive::new(std::io::BufReader::new(file))
         .map_err(|e| anyhow!("plik nie jest poprawnym archiwum ZIP: {e}"))?;
-    let manifest = {
+    let mut manifest = {
         let mut entry = archive
             .by_name(MANIFEST_ENTRY)
             .map_err(|_| anyhow!("archiwum bez {MANIFEST_ENTRY} - to nie jest eksport projektu"))?;
@@ -1209,8 +1212,18 @@ pub fn read_manifest(zip_path: &Path) -> Result<ArchiveManifest> {
             super::project_db::LATEST_SCHEMA_VERSION
         );
     }
+    complete_functions(&mut manifest);
     validate_manifest(&manifest)?;
     Ok(manifest)
+}
+
+/// An archive from before a built-in function was added gets it on import.
+fn complete_functions(manifest: &mut ArchiveManifest) {
+    let functions = std::mem::take(&mut manifest.functions);
+    manifest.functions = super::models::completed_catalogue(functions);
+    for node in &mut manifest.nodes {
+        complete_functions(&mut node.manifest);
+    }
 }
 
 fn validate_manifest(manifest: &ArchiveManifest) -> Result<()> {
@@ -1870,6 +1883,7 @@ fn apply_import(
         let _: HashMap<String, String> = serde_json::from_str(&names)?;
         super::repository::set_setting(&pool, "imported_user_display_names", &names)?;
     }
+    super::service::settings::set_copy(&pool, true)?;
     super::repository::set_setting(&pool,"imported_from",&serde_json::json!({
         "source_node_id":task.manifest.source_node_id,"source_project_id":task.manifest.project.project_id,
         "exported_at":task.manifest.exported_at,"imported_at":chrono::Utc::now().to_rfc3339()}).to_string())?;
@@ -1986,6 +2000,9 @@ fn remap_identities(pool: &DbPool, importer: &str) -> Result<()> {
         "UPDATE ml_links SET created_by = ?1",
         "UPDATE tags SET created_by = ?1",
         "UPDATE activity_log SET actor_user_id = ?1",
+        "UPDATE service_reports SET author_id = ?1",
+        "UPDATE service_report_entries SET author_id = ?1 WHERE author_id <> ''",
+        "UPDATE service_settings_changes SET author_id = ?1",
     ] {
         tx.execute(sql, params![importer])?;
     }
@@ -1999,6 +2016,9 @@ fn remap_identities(pool: &DbPool, importer: &str) -> Result<()> {
          WHERE status IN ('pending', 'in_progress', 'running')",
         [],
     )?;
+    tx.execute("UPDATE service_reports SET repairer_id = ''", [])?;
+    // The original announced its warnings and overruns to its own people.
+    tx.execute("UPDATE service_report_marks SET announced = 1", [])?;
     // ML links cannot follow a project across nodes: the ML project id belongs
     // to the exporting node's ML Studio registry.
     tx.execute("DELETE FROM ml_links", [])?;
@@ -2459,6 +2479,29 @@ mod unit_tests {
             )
             .expect("live env");
         assert_eq!(live, "enc:v1:tajne");
+    }
+
+    /// An archive made before a built-in function existed can still be imported.
+    #[test]
+    fn an_archive_from_before_the_customer_function_gets_it() {
+        let (_tmp, path) = zip_with(&[], None);
+        let mut manifest = read_manifest(&path).expect("manifest");
+        manifest
+            .functions
+            .retain(|function| function.function_id != "customer");
+        let file = std::fs::File::create(&path).expect("create");
+        let mut zip = zip::ZipWriter::new(std::io::BufWriter::new(file));
+        zip.start_file(MANIFEST_ENTRY.to_string(), stored_options())
+            .expect("start manifest");
+        zip.write_all(&serde_json::to_vec(&manifest).expect("json"))
+            .expect("write manifest");
+        zip.finish().expect("finish");
+
+        let read = read_manifest(&path).expect("an older manifest");
+        assert!(read
+            .functions
+            .iter()
+            .any(|function| function.function_id == "customer" && function.builtin));
     }
 
     /// A traversal path, a symlink entry and an entry outside the layout are all

@@ -114,6 +114,9 @@ fn run_migrations(conn: &Connection) -> Result<()> {
                 if *version == 4 {
                     assign_project_key_prefixes(&tx)?;
                 }
+                if *version == SERVICE_CLOCK_VERSION {
+                    complete_project_functions(&tx)?;
+                }
                 tx.execute(
                     "INSERT INTO project_studio_schema_version (version) VALUES (?1)",
                     rusqlite::params![version],
@@ -146,7 +149,68 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (3, CENTRAL_SCHEMA_V3),
     (4, CENTRAL_SCHEMA_V4),
     (5, CENTRAL_SCHEMA_V5),
+    (SERVICE_CLOCK_VERSION, SERVICE_CLOCK_SCHEMA),
 ];
+
+/// The number of the service reports in the order of migrations. It is written
+/// here and nowhere else.
+const SERVICE_CLOCK_VERSION: i64 = 6;
+
+/// When a project has to be looked at because a deadline of a service report
+/// falls due. Only a hint, see `service/watch.rs`: a project without service
+/// reports has no row.
+const SERVICE_CLOCK_SCHEMA: &str = "
+CREATE TABLE service_clock_hints (
+    project_id TEXT PRIMARY KEY REFERENCES projects(project_id) ON DELETE CASCADE,
+    next_check_ms INTEGER
+);
+CREATE INDEX idx_service_clock_hints_due ON service_clock_hints(next_check_ms);
+";
+
+/// Gives the projects that already exist the built-in functions added since.
+/// Nobody holds a new function until somebody gives it.
+fn complete_project_functions(conn: &Connection) -> Result<()> {
+    let projects: Vec<String> = {
+        let mut stmt = conn.prepare("SELECT project_id FROM projects")?;
+        let rows = stmt.query_map([], |row| row.get(0))?;
+        rows.collect::<rusqlite::Result<_>>()?
+    };
+    for project_id in projects {
+        let before = super::repository::list_functions_on(conn, &project_id)?;
+        let after = super::models::completed_catalogue(before.clone());
+        for (position, function) in after.iter().enumerate() {
+            let known = before.get(position).map(|old| old.function_id.as_str());
+            if known == Some(function.function_id.as_str()) {
+                continue;
+            }
+            conn.execute(
+                "INSERT INTO project_functions(project_id,function_id,name,description,builtin,\
+                     grants_json,position) VALUES (?1,?2,?3,?4,?5,?6,\
+                     (SELECT COALESCE(MAX(position),-1)+1 FROM project_functions WHERE project_id=?1))",
+                rusqlite::params![
+                    project_id,
+                    function.function_id,
+                    function.name,
+                    function.description,
+                    function.builtin,
+                    serde_json::to_string(&function.grants)?,
+                ],
+            )?;
+            if let Some(known) = known {
+                conn.execute(
+                    "UPDATE project_member_functions SET function_id=?3 \
+                     WHERE project_id=?1 AND function_id=?2",
+                    rusqlite::params![project_id, known, function.function_id],
+                )?;
+                conn.execute(
+                    "DELETE FROM project_functions WHERE project_id=?1 AND function_id=?2",
+                    rusqlite::params![project_id, known],
+                )?;
+            }
+        }
+    }
+    Ok(())
+}
 
 const CENTRAL_SCHEMA_V5: &str = "
 CREATE TABLE projects_tree (
@@ -598,9 +662,8 @@ fn migrate_project_functions(conn: &Connection) -> Result<()> {
         };
         for (user_id, role) in members {
             let functions = if user_id == owner_user_id || role == "owner" {
-                super::models::default_project_functions()
-                    .into_iter()
-                    .map(|function| function.function_id)
+                super::models::owner_functions(&super::models::default_project_functions())
+                    .map(str::to_string)
                     .collect::<Vec<_>>()
             } else {
                 vec![match role.as_str() {
@@ -628,8 +691,8 @@ fn migrate_project_functions(conn: &Connection) -> Result<()> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn migration_v5_preserves_v4_project_identity_prefix_and_members() {
+    /// An empty registry as it was before the migration `version`.
+    fn registry_before(version: i64) -> (tempfile::TempDir, Connection) {
         let dir = tempfile::tempdir().expect("registry directory");
         let conn = Connection::open(dir.path().join("projects.db")).expect("registry file");
         conn.execute_batch(
@@ -637,22 +700,98 @@ mod tests {
              version INTEGER PRIMARY KEY,applied_at TEXT NOT NULL DEFAULT (datetime('now')));",
         )
         .expect("version table");
-        for (version, sql) in MIGRATIONS.iter().take(4) {
+        for (number, sql) in MIGRATIONS
+            .iter()
+            .take_while(|(number, _)| *number < version)
+        {
             let tx = conn.unchecked_transaction().expect("migration transaction");
             tx.execute_batch(sql).expect("legacy schema");
-            if *version == 3 {
+            if *number == 3 {
                 migrate_project_functions(&tx).expect("v3 function conversion");
             }
-            if *version == 4 {
+            if *number == 4 {
                 assign_project_key_prefixes(&tx).expect("v4 prefix assignment");
             }
             tx.execute(
                 "INSERT INTO project_studio_schema_version(version) VALUES (?1)",
-                [version],
+                [number],
             )
             .expect("migration version");
             tx.commit().expect("legacy commit");
         }
+        (dir, conn)
+    }
+
+    /// The customer's rights belong to the other party of the contract. A
+    /// project from before them gets the function with nobody in it, also when
+    /// it has a function of its own under the same identifier.
+    #[test]
+    fn an_older_project_gets_the_customer_function_with_nobody_in_it() {
+        let (_dir, conn) = registry_before(SERVICE_CLOCK_VERSION);
+        for project in ["plain", "own"] {
+            conn.execute(
+                "INSERT INTO projects(project_id,org_id,name,owner_user_id,dir_path,key_prefix,\
+                 path,depth) VALUES (?1,'org',?1,'owner','/unused',?1,'/'||?1,1)",
+                [project],
+            )
+            .expect("project");
+            seed_project_functions(&conn, project).expect("functions");
+            conn.execute(
+                "INSERT INTO project_members(project_id,user_id,invited_by) \
+                 VALUES (?1,'anna','owner')",
+                [project],
+            )
+            .expect("member");
+        }
+        conn.execute(
+            "DELETE FROM project_functions WHERE project_id='plain' AND function_id='customer'",
+            [],
+        )
+        .expect("a project from before the function");
+        conn.execute(
+            "UPDATE project_functions SET builtin=0,name='Our client' \
+             WHERE project_id='own' AND function_id='customer'",
+            [],
+        )
+        .expect("a function of the project");
+        conn.execute(
+            "INSERT INTO project_member_functions(project_id,user_id,function_id) \
+             VALUES ('own','anna','customer')",
+            [],
+        )
+        .expect("a holder of it");
+
+        run_migrations(&conn).expect("upgrade");
+
+        for project in ["plain", "own"] {
+            let functions =
+                super::super::repository::list_functions_on(&conn, project).expect("catalogue");
+            super::super::repository::validate_function_catalogue(&functions)
+                .expect("a complete catalogue");
+            let holders: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM project_member_functions \
+                     WHERE project_id=?1 AND function_id='customer'",
+                    [project],
+                    |row| row.get(0),
+                )
+                .expect("holders");
+            assert_eq!(holders, 0, "{project}");
+        }
+        let kept: String = conn
+            .query_row(
+                "SELECT f.name FROM project_member_functions m JOIN project_functions f \
+                 USING(project_id,function_id) WHERE m.project_id='own' AND m.user_id='anna'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("the function the person had");
+        assert_eq!(kept, "Our client");
+    }
+
+    #[test]
+    fn migration_v5_preserves_v4_project_identity_prefix_and_members() {
+        let (_dir, conn) = registry_before(5);
         let org = uuid::Uuid::new_v4().to_string();
         let project = uuid::Uuid::new_v4().to_string();
         conn.execute(

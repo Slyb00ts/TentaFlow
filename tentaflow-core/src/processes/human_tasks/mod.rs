@@ -22,6 +22,7 @@ mod view;
 #[cfg(test)]
 pub(crate) mod tests;
 
+pub(crate) use deadlines::office_hours;
 pub(crate) use preview::options_on as people_options_on;
 pub use refusal::TaskRefusal;
 pub(crate) use resolve::OrgDay;
