@@ -13,6 +13,7 @@ pub enum Column {
     UnitName,
     ParentCode,
     UnitType,
+    ShortName,
     PositionCode,
     Position,
     Staff,
@@ -39,7 +40,7 @@ pub struct ColumnSpec {
 }
 
 /// In the order of the export.
-pub const COLUMNS: [ColumnSpec; 16] = [
+pub const COLUMNS: [ColumnSpec; 17] = [
     ColumnSpec {
         column: Column::UnitCode,
         header: "kod jednostki",
@@ -72,6 +73,13 @@ pub const COLUMNS: [ColumnSpec; 16] = [
         header_en: "unit type",
         key: "unit_type",
         aliases: &["typ jednostki", "type", "unit type"],
+    },
+    ColumnSpec {
+        column: Column::ShortName,
+        header: "krótka nazwa",
+        header_en: "short name",
+        key: "short_name",
+        aliases: &["skrót", "nazwa skrócona", "short name", "abbreviation"],
     },
     ColumnSpec {
         column: Column::PositionCode,

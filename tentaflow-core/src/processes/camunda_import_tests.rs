@@ -289,7 +289,7 @@ fn a_realistic_mixed_process_imports_with_the_expected_diagnostics() {
     assert_eq!(model.process_name.as_deref(), Some("Order"));
     assert!(matches!(
         &node(model, "Review_1").kind,
-        ProcessNodeKind::UserTask { assignee_user_id: Some(id), output_mapping } if id == "user-7" && output_mapping.contains_key("verdict")
+        ProcessNodeKind::UserTask { assignee_user_id: Some(id), output_mapping, .. } if id == "user-7" && output_mapping.contains_key("verdict")
     ));
     assert_eq!(
         service_implementation(model, "Charge_1"),

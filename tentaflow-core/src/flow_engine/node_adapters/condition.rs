@@ -427,7 +427,7 @@ fn same_value(actual: &Value, expected: &Value) -> bool {
             }
         }
         (Value::Bool(flag), Value::String(text)) | (Value::String(text), Value::Bool(flag)) => {
-            *text == flag.to_string()
+            text.trim() == flag.to_string()
         }
         _ => actual == expected,
     }
@@ -501,7 +501,11 @@ impl Number {
     fn read(value: &Value) -> Option<Self> {
         let text = match value {
             Value::Number(number) => number.to_string(),
-            Value::String(text) => text.trim().to_string(),
+            // As people type them: `10 000,5`.
+            Value::String(text) => {
+                let text = text.chars().filter(|c| !c.is_whitespace());
+                text.collect::<String>().replace(',', ".")
+            }
             _ => return None,
         };
         if let Ok(whole) = text.parse() {
@@ -694,6 +698,24 @@ mod tests {
         // Text that only looks like a number keeps its zeros.
         assert!(!passes(json!("007"), "equals", json!("7")).await);
         assert!(passes(json!(true), "equals", json!("true")).await);
+    }
+
+    /// The editor saves the value as the text a person typed.
+    #[tokio::test]
+    async fn a_value_typed_as_text_decides() {
+        let kwota = json!(25000);
+        for (operator, value, expected) in [
+            ("equals", "25 000", true),
+            ("not_equals", "25000", false),
+            ("gte", "10 000", true),
+            ("gt", "25000", false),
+            ("lt", "10000,5", false),
+            ("lte", "25000", true),
+        ] {
+            let passed = passes(kwota.clone(), operator, json!(value)).await;
+            assert_eq!(passed, expected, "{operator} {value}");
+        }
+        assert!(passes(json!(true), "equals", json!("true ")).await);
     }
 
     #[tokio::test]

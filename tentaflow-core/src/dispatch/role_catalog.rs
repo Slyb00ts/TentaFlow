@@ -187,6 +187,7 @@ fn update_input_from_protocol(
         color_hint: req.color_hint.clone(),
         is_manager: req.is_manager,
         default_visibility_scope: scope,
+        reactivate: req.reactivate,
     })
 }
 

@@ -10,7 +10,6 @@ use super::codes;
 use super::columns::{Column, HeaderLanguage, COLUMNS};
 use super::parse::leads_into_formula;
 use super::people::Directory;
-use super::report::Issue;
 use super::FileFormat;
 use crate::db::DbPool;
 use crate::services::org_structure::error::{OrgStructureError as E, Result};
@@ -108,8 +107,26 @@ fn unit_order(snap: &Snapshot) -> Vec<&Unit> {
     ordered
 }
 
+/// The unit and everything below it, in the given order.
+fn branch<'a>(ordered: Vec<&'a Unit>, top: &str) -> Vec<&'a Unit> {
+    let mut inside: HashSet<&str> = HashSet::new();
+    ordered
+        .into_iter()
+        .filter(|unit| {
+            let parent = unit.parent_unit_id.as_deref();
+            let kept = unit.unit_id == top || parent.is_some_and(|parent| inside.contains(parent));
+            if kept {
+                inside.insert(unit.unit_id.as_str());
+            }
+            kept
+        })
+        .collect()
+}
+
 struct Context<'a> {
     snap: &'a Snapshot,
+    /// The unit a branch starts at: it has no parent in the file.
+    top: Option<&'a str>,
     directory: &'a Directory,
     type_names: HashMap<&'a str, &'a str>,
     day: NaiveDate,
@@ -163,6 +180,7 @@ impl Context<'_> {
         let parent_code = unit
             .parent_unit_id
             .as_deref()
+            .filter(|_| self.top != Some(unit.unit_id.as_str()))
             .and_then(|id| self.snap.unit(id))
             .map(codes::unit_code)
             .unwrap_or_default();
@@ -179,6 +197,7 @@ impl Context<'_> {
                 Column::UnitName => Cell::text(unit.name.clone()),
                 Column::ParentCode => Cell::text(parent_code.clone()),
                 Column::UnitType => Cell::text(unit_type),
+                Column::ShortName => Cell::text(unit.short_name.clone().unwrap_or_default()),
                 Column::From => Cell::text(validate::format_date(self.day)),
                 _ => match position {
                     None => Cell::empty(),
@@ -208,7 +227,7 @@ impl Context<'_> {
             Column::Share => held.map_or_else(Cell::empty, |a| Cell::Number(a.share)),
             Column::Manager => self
                 .snap
-                .primary_parent_of(&position.position_id)
+                .explicit_parent_of(&position.position_id)
                 .and_then(|id| self.snap.position(id))
                 .map_or_else(Cell::empty, |p| Cell::text(codes::position_code(p))),
             Column::DeputyOrder => self
@@ -226,6 +245,7 @@ fn structure_rows(
     conn: &rusqlite::Connection,
     org_id: &str,
     day: NaiveDate,
+    top: Option<&str>,
     include_contact: bool,
 ) -> Result<Vec<Vec<Cell>>> {
     let snap = Snapshot::load(conn, org_id, day)?;
@@ -233,6 +253,7 @@ fn structure_rows(
     let types = repo::unit_types_in(conn, org_id)?;
     let context = Context {
         snap: &snap,
+        top,
         directory: &directory,
         type_names: types
             .iter()
@@ -241,8 +262,13 @@ fn structure_rows(
         day,
         include_contact,
     };
+    let ordered = unit_order(&snap);
+    let units = match top {
+        Some(top) => branch(ordered, top),
+        None => ordered,
+    };
     let mut rows = Vec::new();
-    for unit in unit_order(&snap) {
+    for unit in units {
         let mut positions: Vec<&Position> = snap
             .positions
             .iter()
@@ -291,6 +317,7 @@ fn header_row(include_contact: bool, language: HeaderLanguage) -> Vec<&'static s
 }
 
 /// The structure on `at` (today in the organization's timezone by default).
+/// `unit` leaves only that unit with everything below it.
 /// `include_contact` adds the login and e-mail columns; `language` picks the
 /// header row (the import reads either).
 pub fn export_structure(
@@ -298,6 +325,7 @@ pub fn export_structure(
     org_id: &str,
     format: FileFormat,
     at: Option<NaiveDate>,
+    unit: Option<&str>,
     include_contact: bool,
     language: HeaderLanguage,
 ) -> Result<ExportFile> {
@@ -306,7 +334,7 @@ pub fn export_structure(
         Some(day) => day,
         None => validate::today_in_zone(&timezone_of(&conn, org_id)?)?,
     };
-    let rows = structure_rows(&conn, org_id, day, include_contact)?;
+    let rows = structure_rows(&conn, org_id, day, unit, include_contact)?;
     let headers = header_row(include_contact, language);
     let stem = format!("org-structure-{}", validate::format_date(day));
     match format {
@@ -389,47 +417,4 @@ fn write_xlsx(headers: &[&str], rows: &[Vec<Cell>]) -> Result<Vec<u8>> {
         }
     }
     workbook.save_to_buffer().map_err(internal)
-}
-
-/// The errors of a dry run as a CSV to fix in a spreadsheet: where (row,
-/// column), what (kind) and what to do about it (message, suggestion).
-pub fn export_errors(errors: &[Issue], as_of: NaiveDate) -> Result<ExportFile> {
-    let headers = [
-        "row",
-        "related rows",
-        "column",
-        "kind",
-        "value",
-        "message",
-        "suggestion",
-    ];
-    let rows: Vec<Vec<String>> = errors
-        .iter()
-        .map(|issue| {
-            vec![
-                issue.row.to_string(),
-                issue
-                    .rows
-                    .iter()
-                    .map(u32::to_string)
-                    .collect::<Vec<_>>()
-                    .join(" "),
-                issue
-                    .column
-                    .map_or_else(String::new, |c| c.spec().header.to_string()),
-                issue.code.unwrap_or(issue.kind.code()).to_string(),
-                guard_formula(issue.value.as_deref().unwrap_or("")),
-                guard_formula(&issue.message),
-                guard_formula(issue.suggestion.as_deref().unwrap_or("")),
-            ]
-        })
-        .collect();
-    Ok(ExportFile {
-        file_name: format!(
-            "org-structure-import-errors-{}.csv",
-            validate::format_date(as_of)
-        ),
-        mime: CSV_MIME,
-        bytes: write_csv(&headers, &rows)?,
-    })
 }

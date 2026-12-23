@@ -1160,6 +1160,7 @@ impl<'a> Transition<'a> {
                 _ => None,
             },
             activity_inputs,
+            work: None,
         };
         ensure_user_task_wire_budget(&task)?;
         if task.kind == ProcessUserTaskKind::Manual {
@@ -8766,8 +8767,10 @@ impl ProcessRuntime {
         let mut send_cursor = super::messages::SendCursor::default();
         let mut last_deferred_recovery = tokio::time::Instant::now();
         let mut deferred_pass: Option<tokio::task::JoinHandle<()>> = None;
+        let mut record_pass: Option<tokio::task::JoinHandle<()>> = None;
         let job_slots = JobSlots::default();
         let mut notice_throttle = super::notices::NoticeThrottle::default();
+        let mut task_notice_throttle = super::notices::NoticeThrottle::default();
         loop {
             if self.stop.is_cancelled() {
                 break;
@@ -8792,6 +8795,26 @@ impl ProcessRuntime {
                                 error_len = error.to_string().len(),
                                 "deferred observed result recovery failed"
                             );
+                        }
+                    }));
+                }
+            }
+            if record_pass.as_ref().is_none_or(|pass| pass.is_finished()) {
+                if let Some(host) =
+                    self.dispatcher.upgrade().and_then(|dispatcher| dispatcher.process_tool_host())
+                {
+                    // The addon's own code runs here: off the async worker, and
+                    // never two passes at once, so an older state cannot arrive last.
+                    let worker = self.clone();
+                    record_pass = Some(tokio::task::spawn_blocking(move || {
+                        let now_ms = chrono::Utc::now().timestamp_millis();
+                        match super::app_forms::delivery::deliver_due(&worker.db, host.as_ref(), now_ms) {
+                            Ok(true) => worker.wake.notify_one(),
+                            Ok(false) => {}
+                            Err(error) => tracing::error!(error = %error, "record delivery pass failed"),
+                        }
+                        if let Err(error) = super::app_forms::files::drop_loose(&worker.db, now_ms) {
+                            tracing::error!(error = %error, "clean-up of unused process files failed");
                         }
                     }));
                 }
@@ -8823,6 +8846,19 @@ impl ProcessRuntime {
                 &crate::dispatch::system_event_broadcast::publish,
             ) {
                 tracing::error!(error_len = error.to_string().len(), "process incident notice delivery failed");
+            }
+            if let Err(error) = super::human_tasks::drain_due(
+                &self.db, chrono::Utc::now().timestamp_millis()) {
+                tracing::error!(error_len = error.to_string().len(), "task deadline pass failed");
+            }
+            if let Err(error) = super::human_tasks::notices::deliver_pending(
+                &self.db,
+                chrono::Utc::now().timestamp_millis(),
+                &crate::dispatch::system_event_broadcast::live_users(NOTICE_SOCKET_SETTLE),
+                &mut task_notice_throttle,
+                &crate::dispatch::system_event_broadcast::publish,
+            ) {
+                tracing::error!(error_len = error.to_string().len(), "task notice delivery failed");
             }
             loop {
                 let slots = job_slots.open();
@@ -8901,7 +8937,7 @@ impl ProcessRuntime {
                 }
             }
         }
-        if let Some(pass) = deferred_pass.take() {
+        for pass in [deferred_pass.take(), record_pass.take()].into_iter().flatten() {
             let _ = pass.await;
         }
         self.stop.cancel();
@@ -9088,6 +9124,7 @@ pub(crate) mod test_support {
                 kind: ProcessNodeKind::UserTask {
                     assignee_user_id: assignee.map(str::to_owned),
                     output_mapping: BTreeMap::from([("answer".into(), "outputs.answer".into())]),
+                    work: None,
                 },
                 repeat: None,
                 activity_io: None,
@@ -9278,6 +9315,7 @@ pub(crate) mod test_support {
             definition.draft_revision,
             &snapshots,
             None,
+            "",
         )
         .expect("publish immutable process")
         .1
@@ -9447,6 +9485,7 @@ mod tests {
                     kind: ProcessNodeKind::UserTask {
                         assignee_user_id: None,
                         output_mapping: BTreeMap::new(),
+                        work: None,
                     },
                     repeat: None,
                     activity_io: None,
@@ -9457,6 +9496,7 @@ mod tests {
                     kind: ProcessNodeKind::UserTask {
                         assignee_user_id: Some(fixture.participant.user_id.clone()),
                         output_mapping: BTreeMap::new(),
+                        work: None,
                     },
                     repeat: None,
                     activity_io: None,
@@ -9602,13 +9642,13 @@ mod tests {
                 kind: ProcessNodeKind::InclusiveGateway { default_flow_id: default.map(str::to_owned) },
                 repeat: None,   activity_io: None,},
             ProcessNode { id: "A".into(), name: "Review A".into(),
-                kind: ProcessNodeKind::UserTask { assignee_user_id: None, output_mapping: BTreeMap::new() },
+                kind: ProcessNodeKind::UserTask { assignee_user_id: None, output_mapping: BTreeMap::new(), work: None },
                 repeat: None,   activity_io: None,},
             ProcessNode { id: "B".into(), name: "Review B".into(),
-                kind: ProcessNodeKind::UserTask { assignee_user_id: None, output_mapping: BTreeMap::new() },
+                kind: ProcessNodeKind::UserTask { assignee_user_id: None, output_mapping: BTreeMap::new(), work: None },
                 repeat: None,   activity_io: None,},
             ProcessNode { id: "C".into(), name: "Review C".into(),
-                kind: ProcessNodeKind::UserTask { assignee_user_id: None, output_mapping: BTreeMap::new() },
+                kind: ProcessNodeKind::UserTask { assignee_user_id: None, output_mapping: BTreeMap::new(), work: None },
                 repeat: None,   activity_io: None,},
             ProcessNode { id: "Join".into(), name: "Selected reviews".into(),
                 kind: ProcessNodeKind::InclusiveGateway { default_flow_id: None },

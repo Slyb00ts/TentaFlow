@@ -2,25 +2,17 @@
 //!
 //! The file has one row per holder of a position (a vacant position and a
 //! unit without positions get a row of their own); `columns` lists the
-//! columns, Polish and English. An import is always tried first: `run` with
-//! `commit == false` executes every operation the file asks for in a
-//! transaction it then drops, so the report - counts, per-row outcomes, errors
-//! with row numbers, the resulting tree - is what an apply would produce.
-//! Apply is the same run, kept only when the file has no error.
+//! columns, Polish and English. `run` executes every operation the file asks
+//! for in a transaction it then drops, so the report - counts, per-row
+//! outcomes, errors with row numbers, the resulting tree - is what loading the
+//! file does. Nothing is saved here: a file without errors is answered with its
+//! operations, which the editor takes into its draft and saves as a batch.
 //!
 //! Modes. `Upsert` (the default) makes what the file says true and touches
 //! nothing else: a position, a person or a link the file does not mention is
 //! left as it is, and an empty cell means "not stated", not "clear". `Replace`
 //! makes the file the whole structure: units, positions and holders it does
 //! not mention end on the import day, and an empty cell clears.
-//!
-//! Provenance. The structure keeps no per-field source (the plan's
-//! `org_field_provenance` table is a later phase), so `import` is recorded
-//! in the audit trail: ONE entry per apply (`org.structure.import`, source
-//! `import`, the counts and the operations as `[action, target]`) - an entry
-//! per operation would cost a hash-chain row each and hold the write
-//! connection for thousands of them. The finishing step (sync captures,
-//! projection, audit) runs for a dry run too, in the transaction it drops.
 
 mod apply;
 pub mod codes;
@@ -49,7 +41,6 @@ use super::error::Result;
 use super::query::{self, StructureView};
 use super::repo::{self, BatchOutcome};
 use super::types::{Subject, Warning, WriteCtx};
-use super::validate;
 use crate::db::DbPool;
 
 /// One frame of the binary protocol carries the file, and the dashboard's
@@ -112,21 +103,15 @@ pub struct ImportRequest<'a> {
     /// compared with; today in the organization's timezone by default.
     pub as_of: Option<NaiveDate>,
     pub resolutions: &'a [Resolution],
-    /// The administrator saw what a replace ends and accepts it.
-    pub confirm_ended: bool,
 }
 
-/// Tries the file (`commit == false`) or applies it. `ctx.confirm_backdated`
-/// allows rows dated before today. Only storage failures are `Err`: a file
-/// that cannot be used and the mistakes in it are in the report.
-pub fn run(
-    pool: &DbPool,
-    ctx: &WriteCtx<'_>,
-    request: &ImportRequest<'_>,
-    commit: bool,
-) -> Result<Report> {
+/// Runs the file against the structure and drops the result: the report says
+/// what it would change and lists the operations that change it. Only storage
+/// failures are `Err`: a file that cannot be used and the mistakes in it are in
+/// the report.
+pub fn run(pool: &DbPool, ctx: &WriteCtx<'_>, request: &ImportRequest<'_>) -> Result<Report> {
     let today = repo::org_today(pool, ctx.org_id)?;
-    let as_of = request.as_of.unwrap_or(today);
+    let as_of = request.as_of.unwrap_or(today).max(today);
     let failed = |error: FileError| Report::failed_file(request.format, request.mode, as_of, error);
 
     let table = match parse::read(request.format, request.bytes) {
@@ -167,10 +152,9 @@ pub fn run(
         pool,
         ctx,
         "import",
-        commit,
+        false,
         repo::BatchMode {
             backdating_checked: true,
-            allow_withdraw: true,
         },
         |s| {
             let tx = s.tx;
@@ -183,8 +167,6 @@ pub fn run(
             let settings = Settings {
                 mode: request.mode,
                 as_of,
-                today,
-                confirm_backdated: ctx.confirm_backdated,
             };
             let mut snapshots = Snapshots::new(tx, org_id);
             let plan = plan::build(
@@ -205,16 +187,6 @@ pub fn run(
             let mut errors = parse_issues;
             errors.extend(resolution_issues);
             errors.extend(plan.errors.iter().cloned());
-            if !plan.ended.is_empty() && !request.confirm_ended {
-                errors.push(Issue::new(
-                    0,
-                    IssueKind::EndedConfirmationRequired,
-                    format!(
-                    "this replace ends {} unit(s), position(s) or holder(s); confirm to end them",
-                    plan.ended.len()
-                ),
-                ));
-            }
             errors.extend(executed.failures.iter().cloned());
             errors.sort_by_key(|issue| issue.row);
 
@@ -225,20 +197,9 @@ pub fn run(
             warnings.sort_by_key(|issue| issue.row);
 
             let (rows_out, counts) = outcomes(&plan, &executed, &errors, &warnings, &table);
-            let keep = commit && errors.is_empty();
-            // Recorded for a dry run too: the batch's finishing step folds the
-            // operations into this entry, and a dry run must run that step.
-            s.record_summary(
-            "org.structure.import",
-            format!("org:{org_id}"),
-            json!({
-                "format": match request.format { FileFormat::Csv => "csv", FileFormat::Xlsx => "xlsx" },
-                "mode": match request.mode { Mode::Upsert => "upsert", Mode::Replace => "replace" },
-                "as_of": validate::format_date(as_of),
-                "counts": counts_json(&counts),
-                "ended": plan.ended.len(),
-            }),
-        );
+            // The finishing step of a batch folds the operations into this entry;
+            // it goes with the transaction.
+            s.record_summary("org.structure.import", format!("org:{org_id}"), json!({}));
             let preview_partial = !errors.is_empty();
             Ok(BatchOutcome {
                 value: Report {
@@ -246,7 +207,6 @@ pub fn run(
                     mode: request.mode,
                     as_of,
                     preview_at: plan.preview_at,
-                    applied: keep,
                     file_error: None,
                     sheet,
                     counts,
@@ -256,31 +216,16 @@ pub fn run(
                     warnings,
                     preview: Some(view),
                     preview_partial,
+                    ops: if preview_partial {
+                        Vec::new()
+                    } else {
+                        plan.ops
+                    },
                 },
-                keep,
+                keep: false,
             })
         },
     )
-}
-
-pub fn counts_json(counts: &Counts) -> serde_json::Value {
-    json!({
-        "rows": counts.rows,
-        "added": counts.added,
-        "changed": counts.changed,
-        "unchanged": counts.unchanged,
-        "errors": counts.errors,
-        "issues": counts.issues,
-        "units_added": counts.units_added,
-        "units_changed": counts.units_changed,
-        "units_ended": counts.units_ended,
-        "positions_added": counts.positions_added,
-        "positions_changed": counts.positions_changed,
-        "positions_ended": counts.positions_ended,
-        "assignments_added": counts.assignments_added,
-        "assignments_changed": counts.assignments_changed,
-        "assignments_ended": counts.assignments_ended,
-    })
 }
 
 /// The decisions the administrator took on a dry run, applied to the rows.
@@ -510,6 +455,7 @@ fn outcomes(
         }
         use plan::OpKind as K;
         match &op.kind {
+            K::CreateUnitType { .. } => {}
             K::CreateUnit { .. } => counts.units_added += 1,
             K::UpdateUnit { unit_id, .. } | K::MoveUnit { unit_id, .. } => {
                 units_changed.insert(unit_id.clone());

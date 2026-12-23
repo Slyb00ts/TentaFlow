@@ -182,6 +182,7 @@ pub enum CoreSyncResourceKind {
     /// Deputies and absences (migration 181).
     OrgDeputy,
     OrgAbsence,
+    OrgPersonPhoto,
     /// A service SLA policy (migration 211, TB-03): limits and thresholds an
     /// administrator edits from any node. Replicated so every node enforces the
     /// same policy; the counters and breaches it produces stay node-local.
@@ -1416,6 +1417,15 @@ pub const CORE_SYNC_DESCRIPTORS: &[CoreSyncDescriptor] = &[
         kind: CoreSyncResourceKind::OrgAbsence,
         table_name: "org_absences",
         resource_type: "core.org_absence",
+        primary_key_column: "id",
+        scope: CoreSyncScope::Organization,
+        retention: CoreSyncRetention::Durable,
+        partition_suffix: "org-structure",
+    },
+    CoreSyncDescriptor {
+        kind: CoreSyncResourceKind::OrgPersonPhoto,
+        table_name: "org_person_photos",
+        resource_type: "core.org_person_photo",
         primary_key_column: "id",
         scope: CoreSyncScope::Organization,
         retention: CoreSyncRetention::Durable,

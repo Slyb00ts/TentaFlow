@@ -389,18 +389,3 @@ export function bounded(promise, ms) {
   const deadline = new Promise((resolve) => { timer = setTimeout(() => resolve(null), ms); });
   return Promise.race([Promise.resolve(promise).catch(() => null), deadline]).finally(() => clearTimeout(timer));
 }
-
-/**
- * Keeps the answer of the newest request only: `begin()` returns a check that stays true until
- * another `begin()` or a `cancel()`, so a late answer for an earlier request draws nothing.
- */
-export function newestRequest() {
-  let ticket = 0;
-  return {
-    begin() {
-      const mine = ++ticket;
-      return () => mine === ticket;
-    },
-    cancel() { ticket += 1; },
-  };
-}

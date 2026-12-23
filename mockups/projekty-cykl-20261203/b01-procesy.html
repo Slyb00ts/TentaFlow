@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>TentaFlow - Flow Builder (B01)</title>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="shared/styles.css?v=1">
+<link rel="stylesheet" href="shared/pj.css?v=1">
+<link rel="stylesheet" href="shared/o01.css?v=1">
+<link rel="stylesheet" href="shared/b01.css?v=1">
+</head>
+<body class="pj-page b01-page" data-scene-default="proces">
+<script src="shared/sprite.js?v=1"></script>
+<section class="screen">
+  <div class="screen-header">
+    <span class="num">B01</span><h2>Flow Builder</h2>
+    <div class="desc">Trzy zakładki: przepływy, procesy BPMN i polityki SLA. Funkcje te same co w programie, wygląd jeden. Wszystkie klocki z opisami są w panelu po lewej, na telefonie w zakładce na dole.</div>
+    <!-- mockup only: scenes are URLs (?scene=); ?jako=kw shows the screen to somebody who does not own processes -->
+    <nav class="pj-scenes" aria-label="Sceny (tylko mockup)">
+      <span class="pj-scenes-label">Scena</span>
+      <a href="?scene=przeplywy" data-scene-set="przeplywy">przepływy</a>
+      <a href="?scene=przeplyw" data-scene-set="przeplyw">edytor przepływu</a>
+      <a href="?scene=blok" data-scene-set="blok">blok</a>
+      <a href="?scene=petla" data-scene-set="petla">pętla</a>
+      <a href="?scene=lista" data-scene-set="lista">procesy</a>
+      <a href="?scene=proces" data-scene-set="proces">edytor procesu</a>
+      <a href="?scene=wiecej" data-scene-set="wiecej">więcej elementów</a>
+      <a href="?scene=stary" data-scene-set="stary">stary proces</a>
+      <a href="?scene=kto" data-scene-set="kto">kto</a>
+      <a href="?scene=widzi" data-scene-set="widzi">co widzi</a>
+      <a href="?scene=formularz" data-scene-set="formularz">co uzupełnia</a>
+      <a href="?scene=bezzadania" data-scene-set="bezzadania">bez zadania</a>
+      <a href="?scene=formatka" data-scene-set="formatka">cała formatka</a>
+      <a href="?scene=termin" data-scene-set="termin">do kiedy</a>
+      <a href="?scene=progi" data-scene-set="progi">progi kwot</a>
+      <a href="?scene=proba" data-scene-set="proba">próba</a>
+      <a href="?scene=sprawy" data-scene-set="sprawy">sprawy</a>
+      <a href="?scene=sla" data-scene-set="sla">polityki SLA</a>
+    </nav>
+    <button class="btn btn-ghost btn-sm pj-reset" type="button" data-cmd="layout.reset"><svg class="icon"><use href="#i-refresh"/></svg>Przywróć układ</button>
+  </div>
+  <div class="screen-frame">
+    <div class="app" data-nt-nav="collapsed">
+      <div class="nav-scrim"></div>
+      <aside class="sidebar" data-active="flow"></aside>
+      <main class="main">
+        <div class="pj-shell" data-side="closed" data-ctx="open" data-nav="flow" data-project="nextapp">
+          <aside class="pj-side b1-sidebar" aria-label="Flow Builder"></aside>
+          <section class="pj-work" aria-label="Obszar pracy">
+            <div class="pj-tabs" data-home-title="Flow Builder" data-home-icon="workflow" data-new="off" data-side-tip="Pokaż listę"></div>
+            <div class="pj-toolbar"></div>
+            <div class="pj-body"></div>
+          </section>
+          <aside class="pj-ctx" aria-label="Szczegóły"></aside>
+        </div>
+      </main>
+    </div>
+  </div>
+</section>
+<script src="shared/data.js?v=1"></script>
+<!-- before pj.js: the people of the structure must exist when ?jako= signs somebody in -->
+<script src="shared/org-model.js?v=1"></script>
+<script src="shared/pj.js?v=1"></script>
+<script src="shared/bpm-model.js?v=1"></script>
+<!-- what applications share with processes, and which of them use a process -->
+<script src="shared/links-model.js?v=1"></script>
+<script src="shared/case-model.js?v=1"></script>
+<!-- avatars and the form kit of O01 -->
+<script src="shared/o01-canvas.js?v=1"></script>
+<script src="shared/o01-windows.js?v=1"></script>
+<!-- where arrows and names go; the canvas; settings of a step -->
+<script src="shared/b01-route.js?v=1"></script>
+<script src="shared/b01-canvas.js?v=1"></script>
+<script src="shared/b01-panel.js?v=1"></script>
+<!-- BPMN files, seldom needed windows, flows and SLA policies -->
+<script src="shared/b01-file.js?v=1"></script>
+<script src="shared/b01-more.js?v=1"></script>
+<script src="shared/b01-lib.js?v=1"></script>
+<script src="shared/b01-flow-data.js?v=1"></script>
+<script src="shared/b01-flow.js?v=1"></script>
+<script src="shared/case-ui.js?v=1"></script>
+<script src="shared/b01-run.js?v=1"></script>
+<script src="shared/b01.js?v=1"></script>
+</body>
+</html>

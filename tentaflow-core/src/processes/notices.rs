@@ -98,51 +98,88 @@ pub fn deliver_pending(
         }
         pending_notices(&conn, live_users, now_ms)?
     };
-    let mut default_orgs: HashMap<String, Option<String>> = HashMap::new();
+    let mut orgs = DefaultOrgs::default();
     let mut deliverable: Vec<(usize, bool)> = Vec::with_capacity(pending.len());
     for (index, notice) in pending.iter().enumerate() {
-        let verdict = if notice.resolved || now_ms - notice.queued_at_ms > STALE_AFTER_MS {
-            Ok(false)
-        } else {
-            let in_default_org = default_orgs
-                .entry(notice.user_id.clone())
-                .or_insert_with(|| default_org(db, &notice.user_id))
-                .as_deref()
-                == Some(notice.org_id.as_str());
-            if in_default_org {
-                db.read().map_err(anyhow::Error::from).and_then(|conn| {
-                    super::repository::incident_notice_reader_on(
-                        &conn,
-                        &notice.org_id,
-                        &notice.user_id,
-                        &notice.instance_id,
-                    )
-                })
-            } else {
-                Ok(false)
-            }
-        };
-        match verdict {
-            Ok(deliver) => deliverable.push((index, deliver)),
-            Err(error) => {
-                tracing::warn!(
-                    error_len = error.to_string().len(),
-                    "process incident notice check failed"
-                );
-                deliverable.push((index, false));
-            }
-        }
+        let deliver = !notice.resolved
+            && now_ms - notice.queued_at_ms <= STALE_AFTER_MS
+            && reads_in_default_org(db, &mut orgs, &notice.user_id, &notice.org_id, |conn| {
+                super::repository::incident_notice_reader_on(
+                    conn,
+                    &notice.org_id,
+                    &notice.user_id,
+                    &notice.instance_id,
+                )
+            });
+        deliverable.push((index, deliver));
     }
+    let readable: Vec<_> = deliverable
+        .iter()
+        .filter(|(_, deliver)| *deliver)
+        .map(|(index, _)| &pending[*index])
+        .map(|notice| (notice.user_id.as_str(), notice.org_id.as_str(), notice))
+        .collect();
+    let pushed = push_grouped(&readable, now_ms, throttle, publish, event, summary_event);
 
-    let mut groups: HashMap<(&str, &str), Vec<&PendingNotice>> = HashMap::new();
+    let mut conn = db.write()?;
+    let tx = conn.transaction()?;
     for (index, deliver) in &deliverable {
-        if *deliver {
-            let notice = &pending[*index];
-            groups
-                .entry((notice.user_id.as_str(), notice.org_id.as_str()))
-                .or_default()
-                .push(notice);
-        }
+        let notice = &pending[*index];
+        tx.execute(
+            "UPDATE bpmn_incident_notices SET notified_at_ms=?1, suppressed=?2 WHERE incident_id=?3 AND user_id=?4",
+            params![now_ms, i64::from(!*deliver), notice.incident_id, notice.user_id],
+        )?;
+    }
+    tx.commit()?;
+    Ok(pushed)
+}
+
+/// Whether the notice can lead its recipient anywhere: the dashboard opens the
+/// organization it is about, and `may_read` still holds there. A check that
+/// fails counts as no, so one broken row never blocks the queue.
+pub(super) fn reads_in_default_org(
+    db: &DbPool,
+    orgs: &mut DefaultOrgs,
+    user_id: &str,
+    org_id: &str,
+    may_read: impl FnOnce(&Connection) -> Result<bool>,
+) -> bool {
+    let default = orgs
+        .0
+        .entry(user_id.to_string())
+        .or_insert_with(|| default_org(db, user_id));
+    if default.as_deref() != Some(org_id) {
+        return false;
+    }
+    db.read()
+        .map_err(anyhow::Error::from)
+        .and_then(|conn| may_read(&conn))
+        .unwrap_or_else(|error| {
+            tracing::warn!(
+                error_len = error.to_string().len(),
+                "process notice check failed"
+            );
+            false
+        })
+}
+
+/// The default organization of each recipient of one pass.
+#[derive(Default)]
+pub(super) struct DefaultOrgs(HashMap<String, Option<String>>);
+
+/// Pushes the notices of one pass, given as (person, organization, notice):
+/// each person gets a few of their own and one summary of the rest.
+pub(super) fn push_grouped<N>(
+    readable: &[(&str, &str, &N)],
+    now_ms: i64,
+    throttle: &mut NoticeThrottle,
+    publish: &dyn Fn(SystemEventPayload),
+    event: impl Fn(&N) -> SystemEventPayload,
+    summary_event: impl Fn(&str, &str, &[&N]) -> SystemEventPayload,
+) -> usize {
+    let mut groups: HashMap<(&str, &str), Vec<&N>> = HashMap::new();
+    for (user_id, org_id, notice) in readable {
+        groups.entry((*user_id, *org_id)).or_default().push(*notice);
     }
     let mut pushed = 0;
     for ((user_id, org_id), notices) in &groups {
@@ -158,21 +195,20 @@ pub fn deliver_pending(
         }
     }
     throttle.forget_idle(now_ms);
-
-    let mut conn = db.write()?;
-    let tx = conn.transaction()?;
-    for (index, deliver) in &deliverable {
-        let notice = &pending[*index];
-        tx.execute(
-            "UPDATE bpmn_incident_notices SET notified_at_ms=?1, suppressed=?2 WHERE incident_id=?3 AND user_id=?4",
-            params![now_ms, i64::from(!*deliver), notice.incident_id, notice.user_id],
-        )?;
-    }
-    tx.commit()?;
-    Ok(pushed)
+    pushed
 }
 
-fn is_private_simulation(conn: &Connection) -> Result<bool> {
+/// The people of one pass, as SQL placeholders and their values.
+pub(super) fn live_page(live_users: &[String]) -> (String, Vec<rusqlite::types::Value>) {
+    let live = &live_users[..live_users.len().min(LIVE_USERS_PER_PASS)];
+    (vec!["?"; live.len()].join(","), live.iter().map(|user| user.clone().into()).collect())
+}
+
+pub(super) fn short_name(name: &str) -> String {
+    name.chars().take(PROCESS_NAME_CHARS).collect()
+}
+
+pub(super) fn is_private_simulation(conn: &Connection) -> Result<bool> {
     Ok(conn.query_row(
         "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='simulation_meta')",
         [],
@@ -202,8 +238,7 @@ fn pending_notices(
     live_users: &[String],
     now_ms: i64,
 ) -> Result<Vec<PendingNotice>> {
-    let live = &live_users[..live_users.len().min(LIVE_USERS_PER_PASS)];
-    let marks = vec!["?"; live.len()].join(",");
+    let (marks, mut values) = live_page(live_users);
     let mut statement = conn.prepare(&format!(
         "SELECT n.incident_id,n.user_id,x.instance_id,i.org_id,x.node_id,x.code,x.resolved_at_ms IS NOT NULL,d.name,n.queued_at_ms \
          FROM bpmn_incident_notices n \
@@ -213,8 +248,6 @@ fn pending_notices(
          WHERE n.notified_at_ms IS NULL AND (n.user_id IN ({marks}) OR n.queued_at_ms < ?) \
          ORDER BY n.queued_at_ms,n.incident_id,n.user_id LIMIT {PASS_SIZE}"
     ))?;
-    let mut values: Vec<rusqlite::types::Value> =
-        live.iter().map(|user| user.clone().into()).collect();
     values.push((now_ms - STALE_AFTER_MS).into());
     let rows = statement
         .query_map(rusqlite::params_from_iter(values), |row| {
@@ -235,11 +268,7 @@ fn pending_notices(
 }
 
 fn event(notice: &PendingNotice) -> SystemEventPayload {
-    let name: String = notice
-        .process_name
-        .chars()
-        .take(PROCESS_NAME_CHARS)
-        .collect();
+    let name = short_name(&notice.process_name);
     SystemEventPayload::UserNotification {
         user_id: notice.user_id.clone(),
         notification_id: format!("process-incident:{}:{}", notice.incident_id, notice.user_id),

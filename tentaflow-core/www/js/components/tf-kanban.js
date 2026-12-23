@@ -14,7 +14,12 @@
 //   The component is i18n-agnostic - every user-visible string comes from the
 //   host through `labels` (English fallbacks only).
 //
-//   Attributes: empty-text, card-min-width, dense, readonly.
+//   Attributes: empty-text, card-min-width, dense, readonly, variant.
+//   `variant="stages"` is the board of a funnel: a column wears its accent (top
+//   edge, tinted head) and carries `note` at the right end of its head (a sum)
+//   and `share` 0..1 as a bar under it; a card has a `kicker` and a `corner` in
+//   its first row ({icon, text, tone}) and a `value` ({text, unit}) under its
+//   title. A `{person, color, title}` bit is an avatar with those initials.
 //   Properties: columns (optional authoritative count), cards, readOnly, labels.
 //   Methods   : setCards(cards), patchCard(id, partial), revertMove(cardId).
 //   Events    : "card-move"   {cardId, from, to, index} - emitted BEFORE the
@@ -36,6 +41,7 @@
 // =============================================================================
 
 import { adoptControlsInto, injectSpriteIntoShadow } from './shared-styles.js';
+import './tf-avatar.js';
 import './tf-menu.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -66,6 +72,7 @@ const TONES = {
   neutral: 'var(--k-text-3)',
   accent: 'var(--k-accent-1)',
   accent2: 'var(--k-accent-2)',
+  pink: '#f472b6',
   info: 'var(--k-info)',
   success: 'var(--k-success)',
   warning: 'var(--k-warning)',
@@ -184,7 +191,8 @@ const STYLE = `
   min-height: 220px;
   overflow-x: auto;
   overflow-y: hidden;
-  padding-bottom: 4px;
+  /* --k-edge: room after the last column when the board runs to the edge of the screen. */
+  padding: 0 var(--k-edge, 0px) 4px 0;
   scrollbar-width: thin;
 }
 :host([dense]) { --k-gap: 8px; --k-card-pad: 7px 9px; }
@@ -277,7 +285,7 @@ const STYLE = `
 .card:hover { border-color: var(--k-border-hover); background: var(--k-bg-card-hover); }
 .card:focus-visible { outline: 2px solid var(--k-accent-1); outline-offset: 1px; }
 .card.disabled { cursor: not-allowed; opacity: .72; }
-:host([readonly]) .card { cursor: pointer; }
+:host([readonly]) .card { cursor: pointer; touch-action: auto; }
 .card.is-dragging { display: none; }
 .card.is-grabbed {
   border-color: var(--k-accent-1);
@@ -331,6 +339,7 @@ const STYLE = `
 }
 .card-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .foot-side { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.foot-side .tf-avatar.xs { width: 18px; height: 18px; font-size: 9px; font-weight: 800; letter-spacing: -.01em; }
 .avatar {
   width: 22px; height: 22px; border-radius: 50%; flex: none;
   display: inline-flex; align-items: center; justify-content: center;
@@ -364,6 +373,42 @@ const STYLE = `
   position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0;
   overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;
 }
+
+:host([variant="stages"]) { --k-gap: 10px; }
+:host([variant="stages"]) .col {
+  padding: 0; border-top: 3px solid var(--k-col-accent, var(--k-text-3)); overflow: hidden;
+  background: color-mix(in srgb, var(--k-col-accent, var(--k-text-3)) 5%, var(--k-bg-2));
+}
+:host([variant="stages"]) .col-head {
+  position: relative; flex: 0 0 36px; padding: 0 10px; font-size: 12px;
+  background: color-mix(in srgb, var(--k-col-accent, var(--k-text-3)) 17%, var(--k-bg-2));
+  border-bottom: 1px solid color-mix(in srgb, var(--k-col-accent, var(--k-text-3)) 28%, var(--k-border));
+}
+:host([variant="stages"]) .col-dot, :host([variant="stages"]) .col-add { display: none; }
+:host([variant="stages"]) .col-label { font-weight: 800; color: color-mix(in srgb, var(--k-col-accent, var(--k-text-3)) 72%, var(--k-text)); }
+:host([variant="stages"]) .cnt { color: var(--k-text); background: color-mix(in srgb, var(--k-col-accent, var(--k-text-3)) 30%, transparent); }
+.col-note { flex: none; font-size: 11px; font-weight: 700; color: var(--k-text-2); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.col-share { position: absolute; left: 0; bottom: -1px; height: 2px; background: var(--k-col-accent, var(--k-text-3)); border-radius: 0 2px 2px 0; }
+:host([variant="stages"]) .col-body { padding: 8px; }
+:host([variant="stages"]) .card {
+  display: flex; flex-direction: column; gap: 6px; padding: 9px 10px 9px 12px;
+  border-left-width: 1px; border-radius: 9px;
+}
+:host([variant="stages"]) .card::before {
+  content: ''; position: absolute; left: 0; top: 8px; bottom: 8px; width: 3px;
+  border-radius: 0 3px 3px 0; background: var(--k-col-accent, var(--k-text-3));
+}
+:host([variant="stages"]) .card:hover { border-color: color-mix(in srgb, var(--k-col-accent, var(--k-text-3)) 45%, var(--k-border)); }
+:host([variant="stages"]) .card > * { margin: 0; }
+:host([variant="stages"]) .card-head { min-height: 16px; }
+:host([variant="stages"]) .card-head > .bit:first-child { flex: 1; min-width: 0; font-weight: 600; }
+:host([variant="stages"]) .card-head > .bit:first-child > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:host([variant="stages"]) .card-title { font-size: 13px; }
+:host([variant="stages"]) .card-meta { flex-direction: column; align-items: stretch; gap: 5px; }
+:host([variant="stages"]) .bit.is-boxed { gap: 6px; padding: 5px 7px; border-radius: 6px; background: var(--k-bg-3); }
+.bit.is-boxed > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.card-value { display: flex; align-items: baseline; gap: 4px; font-size: 12px; color: var(--k-text-3); font-variant-numeric: tabular-nums; }
+.card-value b { font-size: 17px; font-weight: 800; letter-spacing: -.01em; color: var(--k-text); }
 
 @media (max-width: 720px) {
   .board { scroll-snap-type: x proximity; }
@@ -547,7 +592,7 @@ export class TfKanban extends HTMLElement {
   _applyAttrs() {
     const w = parseInt(this.getAttribute('card-min-width') || '', 10);
     this.style.setProperty('--k-col-w', `${Number.isFinite(w) && w > 80 ? w : DEFAULT_CARD_MIN_WIDTH}px`);
-    if (this._hint) this._hint.textContent = this._labels.dragHint;
+    if (this._hint) this._hint.textContent = this.readOnly ? '' : this._labels.dragHint;
     if (this.readOnly) {
       this._cancelDrag();
       this._cancelGrab(false);
@@ -604,6 +649,18 @@ export class TfKanban extends HTMLElement {
       add.hidden = this.readOnly;
 
       head.append(left, add);
+      if (column.note) {
+        const note = document.createElement('span');
+        note.className = 'col-note';
+        note.textContent = String(column.note);
+        head.appendChild(note);
+      }
+      if (column.share > 0) {
+        const share = document.createElement('span');
+        share.className = 'col-share';
+        share.style.width = `${Math.min(1, Number(column.share)) * 100}%`;
+        head.appendChild(share);
+      }
 
       const body = document.createElement('div');
       body.className = 'col-body';
@@ -636,7 +693,7 @@ export class TfKanban extends HTMLElement {
     el.setAttribute('part', 'card');
     el.setAttribute('role', 'listitem');
     el.tabIndex = 0;
-    el.setAttribute('aria-describedby', 'tf-kanban-hint');
+    if (!this.readOnly) el.setAttribute('aria-describedby', 'tf-kanban-hint');
     this._fillCard(el, card);
     return el;
   }
@@ -665,6 +722,8 @@ export class TfKanban extends HTMLElement {
       text.textContent = String(card.badge);
       badge.appendChild(text);
       head.appendChild(badge);
+    } else if (card.kicker) {
+      this._appendBits(head, [card.kicker, card.corner]);
     } else {
       head.appendChild(document.createElement('span'));
     }
@@ -687,6 +746,15 @@ export class TfKanban extends HTMLElement {
     title.className = 'card-title';
     title.textContent = String(card.title ?? '');
     el.appendChild(title);
+
+    if (card.value) {
+      const value = document.createElement('div');
+      value.className = 'card-value';
+      const number = document.createElement('b');
+      number.textContent = String(card.value.text ?? '');
+      value.append(number, String(card.value.unit ?? ''));
+      el.appendChild(value);
+    }
 
     const meta = document.createElement('div');
     meta.className = 'card-meta';
@@ -715,6 +783,15 @@ export class TfKanban extends HTMLElement {
     for (const raw of list) {
       if (raw === null || raw === undefined || raw === '') continue;
       const item = typeof raw === 'object' ? raw : { text: raw };
+      if (item.person) {
+        const face = document.createElement('tf-avatar');
+        face.setAttribute('initials', String(item.person));
+        face.setAttribute('size', 'xs');
+        if (item.color) face.setAttribute('color', String(item.color));
+        if (item.title) face.title = String(item.title);
+        host.appendChild(face);
+        continue;
+      }
       if (item.avatar || (rightSide && item.kind === 'avatar')) {
         const av = document.createElement('span');
         av.className = 'avatar';
@@ -724,7 +801,7 @@ export class TfKanban extends HTMLElement {
         continue;
       }
       const bit = document.createElement('span');
-      bit.className = 'bit';
+      bit.className = item.boxed ? 'bit is-boxed' : 'bit';
       const tone = TONES[String(item.tone ?? '')] || resolveColor(item.tone);
       if (tone) {
         bit.style.setProperty('--k-bit', tone);

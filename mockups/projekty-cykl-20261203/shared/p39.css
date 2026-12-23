@@ -150,3 +150,4 @@
 @media (prefers-reduced-motion: reduce) { .p39-plan.is-first .p39-gantt i, .p39-stages li.is-now .p39-stage-dot, .p39-task.is-flash { animation: none; } }
 
 @container pjwork (max-width: 900px) { .pj-toolbar .btn .pj-btn-text { display: none; } }
+.p39-sum small { display: block; margin-top: 2px; color: var(--text-muted, var(--text-3)); } p + .p39-sum { margin-top: 10px; }

@@ -240,7 +240,8 @@
     contactPerson('it-wodociagi', 'Dział IT Wodociągów', 'wodociagi', 'Kontakt bezpieczeństwa (skrzynka)', 'it@wodociagi-miejskie.pl'),
     contactPerson('sikora', 'Beata Sikora', 'szpital', 'Kierownik działu technicznego', 'b.sikora@szpital-kopernik.pl', '+48 56 610 22 40'),
     contactPerson('iod-szpital', 'Inspektor bezpieczeństwa IT', 'szpital', 'Kontakt bezpieczeństwa (skrzynka)', 'iod-it@szpital-kopernik.pl'),
-    contactPerson('wieczorek', 'Jacek Wieczorek', 'szpital', 'Zastępca dyrektora ds. administracji', 'j.wieczorek@szpital-kopernik.pl', '+48 56 610 22 02')
+    contactPerson('wieczorek', 'Jacek Wieczorek', 'szpital', 'Zastępca dyrektora ds. administracji', 'j.wieczorek@szpital-kopernik.pl', '+48 56 610 22 02'),
+    contactPerson('bielak', 'Marek Bielak', 'huta', 'Dyrektor utrzymania ruchu', 'm.bielak@huta-podkarpacie.pl', '+48 17 740 11 05')
   ];
   var personOfContact = {};
   persons.forEach(function (x) { personOfContact[x.id] = x; });
@@ -1170,10 +1171,19 @@
   tenderItems.sort(function (a, b) { return a.added.at < b.added.at ? 1 : a.added.at > b.added.at ? -1 : 0; });
   // Other projects: a small deterministic set made on first use
   var otherItems = {};
+  // handovers from Sprzedaż (functions further down); WD took its deal before S02 existed
+  var handovers = { wd: { project: 'wd', deal: 'en-wdrozenie', offer: null, version: null, at: '2026-09-02T09:20', from: 'kw', pm: 'ak', revenue: 380000, days: 0, solution: [], lines: [], reqs: [], docs: [], people: ['person:grabowski', 'person:pawlak'], terms: [['Go-live', '12.01.2027']], note: '',
+    stages: [{ id: 'e1', name: 'Odbiór środowiska testowego', date: '2026-11-18', pct: 30 }, { id: 'e2', name: 'Szkolenia administratorów', date: '2026-12-18', pct: 20 }, { id: 'e3', name: 'Go-live', date: '2027-01-15', pct: 50 }], insight: { team: 'brak', people: { ak: 'budzet', kw: 'pelny' } } } };
+  // documents that came with the deal are the same files, not copies
+  function handedItems(pid) {
+    var h = handovers[pid]; if (!h) return [];
+    return h.docs.map(function (d, i) { var ext = (d.name.match(/\.(\w+)$/) || [])[1] || 'note', kind = ext === 'pdf' || ext === 'docx' || ext === 'xlsx' ? ext : 'note';
+      return item(pid + '-h' + (i + 1), d.name, kind, 'gotowe', { project: pid, from: 'szansa', bytes: 240000 + i * 91000, chunks: 12 + i * 7, labels: ['ze sprzedaży'], added: { at: (d.at || h.at).slice(0, 10), by: h.from }, cited: 0, summary: 'Dokument z szansy, przekazany do projektu.' }); });
+  }
   function genProjectItems(pid) {
     var p = projectById[pid];
     // a project created in this session (P35) starts with no data: its Dane screen shows the empty state, not sample files
-    if (!p || p.isNew) return [];
+    if (!p || p.isNew) return handedItems(pid);
     var r = rng(pid.length * 131 + pid.charCodeAt(0)), names = p.template === 'produkt'
       ? [['tentaflow', 'repo'], ['tentaflow-docs', 'repo'], ['Architektura przepływów 0.4.docx', 'docx'], ['Plan wydania 0.4.0-beta.2.docx', 'docx'], ['Notatka - mesh i parowanie węzłów', 'note'], ['Specyfikacja API OpenAI-compatible.yaml', 'api'], ['Raport testów 0.4.0-beta.1.pdf', 'pdf'], ['Przegląd agentów - nagranie.m4a', 'audio']]
       : p.template === 'ml'
@@ -1182,7 +1192,7 @@
     return names.map(function (n, i) {
       return item(pid + '-' + (i + 1), n[0], n[1], 'gotowe', { project: pid, from: n[1] === 'note' ? 'Notatki' : 'przesłany plik', bytes: 80000 + Math.floor(r() * 4e6), chunks: 6 + Math.floor(r() * 80), labels: [p.key ? p.key.toLowerCase() : 'ml'],
         added: { at: '2026-11-' + pad(2 + i * 2), by: p.pm }, cited: Math.floor(r() * 4), summary: n[0].replace(/\.\w+$/, '') + ' w projekcie ' + p.name + '.' });
-    });
+    }).concat(handedItems(pid));
   }
 
   // =============================================================================
@@ -1384,7 +1394,7 @@
   var deals = [
     { id: 'sz-bms', kind: 'deal', title: 'Szpital - moduł BMS 2027', company: 'company:szpital', project: null, stage: 'oferta', value: 509000, probability: 60, close: '2027-01-31', owner: 'kw',
       team: [['kw', 'Handlowiec'], ['ak', 'PM'], ['pz', 'Developer (presales)']], people: [['person:wieczorek', 'decydent'], ['person:sikora', 'influencer']], offers: ['sb-v1', 'sb-v2'],
-      next: { what: 'Akceptacja budżetu oferty v2 (MK)', due: '2026-12-07', ref: 'offer:sb-v2' } },
+      next: { what: 'Telefon: kiedy zarząd wybierze ofertę', due: '2026-12-07', type: 'call', ref: null } },
     { id: 'en-odnowienie', kind: 'deal', title: 'Energetyka - odnowienie UM-2025-031', company: 'company:energetyka', project: null, stage: 'kwalifikacja', value: 220000, valueNote: '220 000 zł/rok', probability: 40, close: '2027-03-31', owner: 'kw',
       team: [['kw', 'Handlowiec'], ['ak', 'PM']], people: [['person:pawlak', 'decydent'], ['person:zalewski', 'zakupy']], offers: [], signal: 'sygnał 90 dni przed końcem części wdrożeniowej',
       next: { what: 'Spotkanie: zakres odnowienia z A. Pawlak', due: '2026-12-10', ref: 'activity:a-en-meet' } },
@@ -1396,7 +1406,7 @@
       team: [['kw', 'Handlowiec'], ['pz', 'Developer (presales)']], people: [], offers: ['pol-v1'], next: { what: 'Podpisanie umowy: wersja po uwagach prawnika', due: '2026-12-11' } },
     { id: 'port-dcim', kind: 'deal', title: 'Port Gdańsk - DCIM dla dwóch serwerowni', company: 'company:port', project: null, stage: 'kwalifikacja', value: 340000, probability: 30, close: '2027-04-30', owner: 'kw',
       team: [['kw', 'Handlowiec'], ['ak', 'PM']], people: [], offers: [], next: { what: 'Warsztat wymagań z działem IT portu', due: '2026-12-02' } },
-    { id: 'ciep-bms', kind: 'deal', title: 'Ciepłownia Toruń - monitoring BMS', company: 'company:cieplownia', project: null, stage: 'lead', value: 150000, probability: 10, close: '2027-06-30', owner: 'nw',
+    { id: 'ciep-bms', kind: 'deal', title: 'Ciepłownia Toruń - monitoring BMS', company: 'company:cieplownia', project: null, stage: 'kwalifikacja', value: 150000, probability: 30, close: '2027-06-30', owner: 'nw',
       team: [['nw', 'Handlowiec']], people: [], offers: [], next: null },
     { id: 'pol-pilot', kind: 'deal', title: 'Politechnika - pilot TentaFlow', company: 'company:politechnika', project: null, stage: 'wygrana', value: 42000, probability: 100, close: '2026-10-15', owner: 'kw',
       team: [['kw', 'Handlowiec']], people: [], offers: ['pol-pilot-v1'], next: null },
@@ -1419,7 +1429,7 @@
     { id: 'koleje-dcim', kind: 'deal', title: 'Koleje Pomorze - DCIM serwerowni', company: 'company:koleje', project: null, stage: 'oferta', value: 310000, probability: 50, close: '2027-02-28', owner: 'gs', since: '2026-10-28', source: 'przetarg',
       team: [['gs', 'Handlowiec']], people: [], offers: ['kol-v1'], next: { what: 'Złożenie oferty w postępowaniu', due: '2026-12-12' } },
     { id: 'huta-utrzymanie', kind: 'deal', title: 'Huta Podkarpacie - utrzymanie 24/7', company: 'company:huta', project: null, stage: 'oferta', value: 72000, probability: 60, close: '2027-01-15', owner: 'ol', since: '2026-11-27', source: 'polecenie',
-      team: [['ol', 'Handlowiec']], people: [], offers: ['hut-v1', 'hut-v2'], next: { what: 'Negocjacje planu SLA', due: '2026-12-10' } },
+      team: [['ol', 'Handlowiec']], people: [['person:bielak', 'decydent']], offers: ['hut-v1', 'hut-v2'], next: { what: 'Negocjacje planu SLA', due: '2026-12-10' } },
     { id: 'farm-pilot', kind: 'deal', title: 'Farmacja Północ - pilot linii 3', company: 'company:farm', project: null, stage: 'commit', value: 58000, probability: 90, close: '2026-12-15', owner: 'ol', since: '2026-11-29', source: 'polecenie',
       team: [['ol', 'Handlowiec']], people: [], offers: ['far-v1'], next: { what: 'Podpisanie zamówienia', due: '2026-12-08' } },
     { id: 'logis-bms', kind: 'deal', title: 'Logis Trans - BMS magazynu', company: 'company:logis', project: null, stage: 'commit', value: 144000, probability: 80, close: '2026-12-22', owner: 'gs', since: '2026-11-24', source: 'zapytanie',
@@ -1438,7 +1448,7 @@
       team: [['fa', 'Handlowiec']], people: [], offers: [], next: null, lostAt: 'oferta', lostWhy: 'przetarg unieważniony' }
   ];
   // when the deal entered its stage and where it came from (the first deals of the story get it here)
-  var dealMeta = { 'sz-bms': ['2026-11-12', 'polecenie'], 'en-odnowienie': ['2026-11-19', 'odnowienie'], 'wo-migracja': ['2026-11-25', 'odnowienie'], 'pol-tentaflow': ['2026-11-20', 'polecenie'], 'port-dcim': ['2026-10-14', 'przetarg'],
+  var dealMeta = { 'sz-bms': ['2026-11-26', 'polecenie'], 'en-odnowienie': ['2026-11-19', 'odnowienie'], 'wo-migracja': ['2026-11-25', 'odnowienie'], 'pol-tentaflow': ['2026-11-20', 'polecenie'], 'port-dcim': ['2026-10-14', 'przetarg'],
     'ciep-bms': ['2026-11-28', 'zapytanie'], 'pol-pilot': ['2026-10-15', 'polecenie'], 'ciep-audyt': ['2026-11-05', 'zapytanie'] };
   deals.forEach(function (d) { var m = dealMeta[d.id]; if (m) { d.since = m[0]; d.source = m[1]; } });
   deals.forEach(function (d) { d.weighted = Math.round(d.value * d.probability / 100); });
@@ -1466,13 +1476,13 @@
     ['Sprzęt', 'Czujnik temperatury i wilgotności', 'szt.', 1200, 2000], ['Sprzęt', 'Bramka komunikacyjna', 'szt.', 1400, 2400], ['Sprzęt', 'Szafa sterownicza', 'szt.', 6200, 9800]
   ].map(function (p, i) { return { id: 'c' + (i + 1), cat: p[0], what: p[1], unit: p[2], cost: p[3], price: p[4] }; });
   var offers = [
-    offer('sb-v1', 'sz-bms', 'v1', '2026-11-12', 'zastąpiona', [
+    offer('sb-v1', 'sz-bms', 'v1', '2026-11-26', 'zastąpiona', [
       ['Licencja modułu BMS NextApp (bezterminowa)', 1, 'szt.', 0, 180000], ['Wdrożenie: integracja Modbus i BACnet (8 budynków)', 1, 'kpl.', 98000, 160000],
       ['Szkolenia administratorów i operatorów', 4, 'dzień', 2600, 5000], ['Utrzymanie BMS w planie Standard 8x5 (rok 1)', 1, 'rok', 30000, 48000], ['Kierownik projektu', 30, 'dzień', 1400, 2400]], { author: 'kw', file: { name: 'Oferta v1 - moduł BMS 2027.pdf', bytes: 1840000 } }),
-    offer('sb-v2', 'sz-bms', 'v2', '2026-11-28', 'czeka na akceptację budżetu', [
+    offer('sb-v2', 'sz-bms', 'v2', '2026-12-02', 'czeka na zgodę', [
       ['Licencja modułu BMS NextApp (bezterminowa)', 1, 'szt.', 0, 190000], ['Wdrożenie: integracja Modbus i BACnet (8 budynków)', 1, 'kpl.', 108000, 172000],
       ['Szkolenia administratorów i operatorów', 6, 'dzień', 2600, 5000], ['Utrzymanie BMS w planie Standard 8x5 (rok 1)', 1, 'rok', 30000, 52000], ['Kierownik projektu', 26, 'dzień', 1400, 2500]],
-      { author: 'kw', file: { name: 'Oferta v2 - moduł BMS 2027.pdf', bytes: 1910000 }, approval: { proc: 'Akceptacja budżetu', approver: 'mk', state: 'czeka', since: '2026-11-28T15:10' }, changes: 'zakres szkoleń 4 → 6 dni, stawka PM 2 400 → 2 500 zł, wyższa wycena integracji po wizji lokalnej' }),
+      { author: 'kw', file: { name: 'Oferta v2 - moduł BMS 2027.pdf', bytes: 1910000 }, approval: { proc: 'Zgoda na wysłanie oferty', approver: 'mk', state: 'czeka', since: '2026-12-02T15:10' }, changes: 'zakres szkoleń 4 → 6 dni, stawka PM 2 400 → 2 500 zł, wyższa wycena integracji' }),
     offer('wo-v1', 'wo-migracja', 'v1', '2026-11-26', 'wysłana', [
       ['Migracja linii 2.3 do 2.4', 1, 'kpl.', 21000, 38000], ['Testy regresji i odbiór', 6, 'dzień', 1300, 2000], ['Szkolenie administratorów', 2, 'dzień', 2600, 5000], ['Wsparcie powdrożeniowe (30 dni)', 1, 'kpl.', 1500, 4000]], { author: 'kw' }),
     offer('ml-v1', 'mlecz-chlodnie', 'v1', '2026-11-22', 'wysłana', [
@@ -1483,18 +1493,18 @@
       ['Utrzymanie w planie 24/7 (rok 1)', 1, 'rok', 38000, 66000], ['Dyżur na miejscu', 4, 'dzień', 1200, 2000]], { author: 'ol' }),
     offer('hut-v2', 'huta-utrzymanie', 'v2', '2026-12-02', 'wysłana', [
       ['Utrzymanie w planie 24/7 (rok 1)', 1, 'rok', 38000, 64000], ['Dyżur na miejscu', 4, 'dzień', 1200, 2000]], { author: 'ol', changes: 'rabat 2 000 zł na utrzymanie po negocjacjach planu SLA' }),
-    offer('pol-pilot-v1', 'pol-pilot', 'v1', '2026-09-28', 'zaakceptowana', [
+    offer('pol-pilot-v1', 'pol-pilot', 'v1', '2026-09-28', 'przyjęta', [
       ['Pilot TentaFlow on-premise (3 miesiące)', 1, 'kpl.', 9000, 30000], ['Wdrożenie pilotażowe i szkolenie', 1, 'kpl.', 5000, 12000]],
-      { author: 'kw', approval: { proc: 'Akceptacja budżetu', approver: 'ib', state: 'zaakceptowana', since: '2026-09-29T09:15' } }),
-    offer('pol-v1', 'pol-tentaflow', 'v1', '2026-11-21', 'zaakceptowana', [
+      { author: 'kw', approval: { proc: 'Zgoda na wysłanie oferty', approver: 'ib', state: 'zgoda', since: '2026-09-29T09:15' } }),
+    offer('pol-v1', 'pol-tentaflow', 'v1', '2026-11-21', 'przyjęta', [
       ['Licencja TentaFlow on-premise', 1, 'szt.', 0, 90000], ['Wdrożenie i konfiguracja', 1, 'kpl.', 34000, 60000], ['Szkolenia', 3, 'dzień', 2600, 5000], ['Wsparcie (rok 1)', 1, 'rok', 9000, 20000]],
-      { author: 'kw', approval: { proc: 'Akceptacja budżetu', approver: 'ib', state: 'zaakceptowana', since: '2026-11-21T10:05' } }),
-    offer('far-v1', 'farm-pilot', 'v1', '2026-11-30', 'zaakceptowana', [
+      { author: 'kw', approval: { proc: 'Zgoda na wysłanie oferty', approver: 'ib', state: 'zgoda', since: '2026-11-21T10:05' } }),
+    offer('far-v1', 'farm-pilot', 'v1', '2026-11-30', 'przyjęta', [
       ['Pilot monitoringu linii 3', 1, 'kpl.', 24000, 46000], ['Czujniki GMP', 6, 'szt.', 1200, 2000]],
-      { author: 'ol', approval: { proc: 'Akceptacja budżetu', approver: 'ib', state: 'zaakceptowana', since: '2026-11-30T12:40' } }),
-    offer('log-v1', 'logis-bms', 'v1', '2026-11-25', 'zaakceptowana', [
+      { author: 'ol', approval: { proc: 'Zgoda na wysłanie oferty', approver: 'ib', state: 'zgoda', since: '2026-11-30T12:40' } }),
+    offer('log-v1', 'logis-bms', 'v1', '2026-11-25', 'przyjęta', [
       ['Licencja BMS magazynu', 1, 'szt.', 0, 60000], ['Wdrożenie', 1, 'kpl.', 36000, 64000], ['Szkolenia', 2, 'dzień', 2600, 5000], ['Utrzymanie (rok 1)', 1, 'rok', 5000, 10000]],
-      { author: 'gs', approval: { proc: 'Akceptacja budżetu', approver: 'dh', state: 'zaakceptowana', since: '2026-11-25T09:30' } })
+      { author: 'gs', approval: { proc: 'Zgoda na wysłanie oferty', approver: 'dh', state: 'zgoda', since: '2026-11-25T09:30' } })
   ];
   // a deal with an offer is worth its latest offer (BMS deal: offer v2 = 509 000 zł); the weighted value follows
   deals.forEach(function (d) { if (d.offers.length) { var last = offers.filter(function (o) { return o.id === d.offers[d.offers.length - 1]; })[0]; d.offerValue = last.revenue; d.value = last.revenue; d.weighted = Math.round(d.value * d.probability / 100); } });
@@ -1507,9 +1517,9 @@
     { id: 'a-en-meet', kind: 'activity', type: 'meeting', deal: 'en-odnowienie', company: 'company:energetyka', at: '2026-12-10T10:00', who: 'person:pawlak', by: 'kw', title: 'Spotkanie: zakres odnowienia UM-2025-031', state: 'zaplanowana', ref: 'deal:en-odnowienie' },
     { id: 'a-en-train', kind: 'activity', type: 'meeting', project: 'wd', company: 'company:energetyka', at: '2026-12-08T09:00', who: 'person:grabowski', by: 'tl', title: 'Szkolenie administratorów (dzień 1)', state: 'zaplanowana', ref: 'milestone:ms-train' },
     { id: 'a-sb-visit', kind: 'activity', type: 'meeting', deal: 'sz-bms', company: 'company:szpital', at: '2026-11-20T10:00', who: 'person:sikora', by: 'pz', title: 'Wizja lokalna: 8 budynków, sterowniki Modbus i BACnet', state: 'wykonana', note: 'dwa budynki wymagają bramek BACnet/IP' },
-    { id: 'a-sb-v1', kind: 'activity', type: 'email', deal: 'sz-bms', company: 'company:szpital', at: '2026-11-12T16:40', who: 'person:wieczorek', by: 'kw', dir: 'out', title: 'Oferta v1: moduł BMS 2027', ref: 'offer:sb-v1', state: 'wykonana' },
-    { id: 'a-sb-call', kind: 'activity', type: 'call', deal: 'sz-bms', company: 'company:szpital', at: '2026-11-25T14:00', who: 'person:wieczorek', by: 'kw', title: 'Telefon: uwagi do oferty v1 (więcej dni szkoleń)', state: 'wykonana' },
-    { id: 'a-sb-next', kind: 'activity', type: 'task', deal: 'sz-bms', company: 'company:szpital', at: '2026-12-07T12:00', by: 'kw', title: 'Wysłać ofertę v2 po akceptacji budżetu', ref: 'offer:sb-v2', state: 'zaplanowana' },
+    { id: 'a-sb-v1', kind: 'activity', type: 'email', deal: 'sz-bms', company: 'company:szpital', at: '2026-11-13T08:40', who: 'person:wieczorek', by: 'kw', dir: 'in', title: 'Zapytanie ofertowe: moduł BMS 2027', ref: 'deal:sz-bms', state: 'wykonana' },
+    { id: 'a-sb-call', kind: 'activity', type: 'call', deal: 'sz-bms', company: 'company:szpital', at: '2026-11-26T14:00', who: 'person:wieczorek', by: 'kw', title: 'Telefon: klient prosi o więcej dni szkoleń', state: 'wykonana' },
+    { id: 'a-sb-next', kind: 'activity', type: 'call', deal: 'sz-bms', company: 'company:szpital', at: '2026-12-07T12:00', by: 'kw', who: 'person:wieczorek', title: 'Telefon: kiedy zarząd wybierze ofertę', ref: 'deal:sz-bms', state: 'zaplanowana' },
     { id: 'a-wo-call', kind: 'activity', type: 'call', deal: 'wo-migracja', company: 'company:wodociagi', at: '2026-12-04T10:00', who: 'person:malinowski', by: 'kw', title: 'Telefon: termin migracji 2.3 → 2.4', ref: 'deal:wo-migracja', state: 'zaplanowana' }
   ];
   // a ticket taken in by e-mail or phone is an incoming activity of its project (the coordinator registered it from that message)
@@ -1525,7 +1535,7 @@
   var budgets = {
     wd: { project: 'wd', baseline: { from: 'Aneks 2 do UM-2025-031 (oferta zamrożona 01.09.2026)', revenue: 380000, cost: 236000 },
       costs: [['Czas pracy zespołu (stawka wewnętrzna)', 'czas', 118400], ['Licencje i infrastruktura testowa', 'koszt', 14200], ['Podwykonawca: okablowanie BACnet', 'faktura FZ/2026/11/031', 22800], ['Delegacje', 'koszt', 3100]],
-      invoices: [['FV/2026/11/112', '2026-11-18', 'Odbiór środowiska testowego (kamień 1)', 114000, 'zapłacona'], ['FV/2026/12/007', '2026-12-18', 'Szkolenia administratorów (kamień 2)', 76000, 'zaplanowana'], ['FV/2027/01/-', '2027-01-15', 'Go-live (kamień 3)', 190000, 'zaplanowana']],
+      invoices: [['FV/2026/11/019', '2026-11-18', 'Odbiór środowiska testowego (kamień 1)', 114000, 'zapłacona'], ['', '2026-12-18', 'Szkolenia administratorów (kamień 2)', 76000, 'zaplanowana'], ['', '2027-01-15', 'Go-live (kamień 3)', 190000, 'zaplanowana']],
       progress: 0.62 }
   };
   // time booked on WD: [person, function, hours, internal rate zł/h]; it sums to the "czas" cost line (118 400 zł)
@@ -1548,7 +1558,7 @@
     { id: 'p-migr', app: 'projekty', at: '2026-12-01T16:30', kind: 'event', action: true, icon: 'alert', ref: 'risk:r-migr', obj: 'Harmonogram · ' + deployment.delay.stream, text: deployment.delay.stream + ' opóźniona o ' + deployment.delay.days + ' dni rob.: ' + deployment.delay.cause.replace(/^klient:\s*/, 'klient, ') },
     { id: 'p-train', app: 'projekty', at: '2026-12-01T09:00', kind: 'event', icon: 'milestone', ref: 'milestone:ms-train', text: 'Kamień milowy za tydzień: Szkolenia administratorów Energetyki (' + fmtDate(deployment.milestones[1].date) + ')' },
     { id: 'k-pawlak', app: 'kontakty', at: '2026-12-03T09:48', kind: 'event', action: true, icon: 'mail', ref: 'person:pawlak', obj: 'Energetyka Centrum · Agnieszka Pawlak', text: 'Agnieszka Pawlak odpisała: prosi o termin poprawki importu OPC dla linii 2.4' },
-    { id: 's-bms', app: 'sprzedaz', at: '2026-11-28T15:10', kind: 'event', action: true, icon: 'trending-up', ref: 'offer:sb-v2', obj: 'Szansa · Szpital - moduł BMS 2027', text: 'Oferta v2 „Szpital - moduł BMS 2027” czeka na akceptację budżetu (Magdalena Kamińska)' },
+    { id: 's-bms', app: 'sprzedaz', at: '2026-12-02T15:10', kind: 'event', action: true, icon: 'trending-up', ref: 'offer:sb-v2', obj: 'Szansa · Szpital - moduł BMS 2027', text: 'Oferta v2 „Szpital - moduł BMS 2027” czeka na zgodę (Magdalena Kamińska)' },
     { id: 's-gdansk', app: 'sprzedaz', at: '2026-12-02T10:05', kind: 'event', icon: 'trending-up', obj: 'Szansa · DCIM dla szpitala w Gdańsku', text: 'Szansa „DCIM dla szpitala w Gdańsku” przeszła do etapu Oferta; termin złożenia 18.12' },
     { id: 'o-threat', app: 'notatki', at: '2026-12-02T17:40', kind: 'mention', actor: 'jm', icon: 'at', obj: 'Model zagrożeń - API raportów', conf: true, href: '../notatki-20261202/n02-edytor.html', text: 'Joanna Mazur wspomniała Cię w notatce: „@Anna, reguła WAF obejmuje eksport zbiorczy”' },
     { id: 'v-db', app: 'serwisy', at: vulnSvc.db, kind: 'event', icon: 'shield', obj: vulnSvc.label + ' · ' + vulnSvc.node, href: 'p20-uslugi-bezpieczenstwa.html', text: 'Bazy podatności zaktualizowane (' + vulnSvc.tools.map(function (t) { return t[0]; }).join(', ') + '); ponowny skan wydań w toku' },
@@ -2209,9 +2219,38 @@
     projects.splice(projects.indexOf(p), 1); delete projectById[id]; delete members[id];
     if (p.parent && projectById[p.parent]) projectById[p.parent].children = projectById[p.parent].children.filter(function (x) { return x !== id; });
     var ri = recentProjects.indexOf(id); if (ri >= 0) recentProjects.splice(ri, 1);
-    storeAdded(addedList().filter(function (x) { return x.id !== id; }));
+    storeAdded(addedList().filter(function (x) { return x.id !== id; })); removeHandover(id);
+    addedTasks().filter(function (t) { return t.project === id; }).forEach(function (t) { removeTask(t.key); });
     return true;
   }
+  // ----- Handovers: what a project took from Sprzedaż (S02). One record per project, kept in pj.data.sales -----
+  // rec: {project, deal, offer, version, at, from, pm, revenue, days, lines, reqs, docs, people, terms, stages, solution, note, insight: {team, people}}
+  // Finanse starts with the amount of the accepted offer and the invoices of the stages; the cost and the margin stay in Sprzedaż.
+  function handover(pid) { return handovers[pid] || null; }
+  function useHandover(h) {
+    handovers[h.project] = h;
+    if (!budgets[h.project] || budgets[h.project].handed) budgets[h.project] = { project: h.project, handed: true, baseline: { from: h.version ? 'Oferta ' + h.version + ' przyjęta ' + fmtDay(h.accepted || h.at) : 'Kwota szansy', revenue: h.revenue, cost: null, days: h.days || 0 }, costs: [], time: [], spent: 0, progress: 0,
+      invoices: h.stages.map(function (s) { return ['', s.date, s.name, Math.round(h.revenue * s.pct / 100), 'zaplanowana', s.id]; }) };
+  }
+  function fmtDay(iso) { return iso.slice(8, 10) + '.' + iso.slice(5, 7) + '.' + iso.slice(0, 4); }
+  function putHandover(h) { useHandover(h); var s = salesState(); s.handovers = (s.handovers || []).filter(function (x) { return x.project !== h.project; }).concat([plain(h)]); saveSales(s); }
+  // ----- The approved plan of a project (P39 -> P07): {streams, milestones, tasks in the shape of deploymentTasks, req}; WD has its own -----
+  var projectPlans = {};
+  function plan(pid) { return pid === 'wd' ? { streams: deployment.streams, milestones: deployment.milestones, tasks: deploymentTasks } : projectPlans[pid] || null; }
+  function usePlan(pid, x) { projectPlans[pid] = x; x.milestones.forEach(function (m) { msById[m.id] = m; }); }
+  function putPlan(pid, x) { usePlan(pid, x); var s = salesState(); s.plans = s.plans || {}; s.plans[pid] = plain(x); saveSales(s); }
+  function removePlan(pid) { var x = projectPlans[pid], s; if (!x) return; x.milestones.forEach(function (m) { delete msById[m.id]; }); delete projectPlans[pid]; s = salesState(); if (s.plans) delete s.plans[pid]; saveSales(s); }
+  // work on a plan that is not approved yet (P39): when the analysis started, what was picked, the edited draft
+  function planDraft(pid) { return (salesState().drafts || {})[pid] || null; }
+  function putPlanDraft(pid, x) { var s = salesState(); s.drafts = s.drafts || {}; if (x) s.drafts[pid] = plain(x); else delete s.drafts[pid]; saveSales(s); }
+  function removeHandover(pid) {
+    putPlanDraft(pid, null); removePlan(pid); if (!handovers[pid]) return; delete handovers[pid]; if (budgets[pid] && budgets[pid].handed) delete budgets[pid];
+    var s = salesState(); s.handovers = (s.handovers || []).filter(function (x) { return x.project !== pid; }); saveSales(s);
+  }
+  // what a person sees of Sprzedaż inside a project: brak | zakres | budzet | pelny
+  function insight(pid, who) { var h = handovers[pid]; if (!h) return 'brak'; return h.insight.people[who] || (effectiveAccess(pid).some(function (a) { return a.person === who; }) ? h.insight.team : 'brak'); }
+  // amounts agreed with the client are visible in a project only from the level "budzet"; a project without a handover hides nothing
+  function seesMoney(pid, who) { return !handovers[pid] || ['budzet', 'pelny'].indexOf(insight(pid, who)) >= 0; }
   // a company added by NIP (P35, register of companies) joins Kontakty the same way: lookups, the list and the storage
   var ADDED_CO_KEY = 'pj.data.addedCompanies';
   function addedCos() { try { return STORE ? JSON.parse(STORE.getItem(ADDED_CO_KEY) || '[]') : []; } catch (e) { return []; } }
@@ -2224,6 +2263,22 @@
     companies.push(co); clientById[id] = co;
     if (keep !== false) { var list = addedCos(); list.push(co); storeCos(list); }
     return co;
+  }
+  // a person of a client added on any screen: Kontakty is the one place they live in
+  var ADDED_P_KEY = 'pj.data.addedPersons';
+  function addedPeople() { try { return STORE ? JSON.parse(STORE.getItem(ADDED_P_KEY) || '[]') : []; } catch (e) { return []; } }
+  function storePeople(list) { try { if (STORE) STORE.setItem(ADDED_P_KEY, JSON.stringify(list)); } catch (e) { /* storage blocked */ } }
+  function addPerson(x, keep) {
+    var n = persons.length + 1, co; while (!x.id && personById['osoba-' + n]) n++;
+    var p = contactPerson(x.id || 'osoba-' + n, x.name, x.company, x.title, x.email, x.phone); p.added = true;
+    persons.push(p); personById[p.id] = p; co = clientById[p.company]; if (co) co.persons.push(p.id);
+    if (keep !== false) storePeople(addedPeople().concat({ id: p.id, name: p.name, company: p.company, title: p.title, email: p.email, phone: p.phone }));
+    return p;
+  }
+  function removePerson(id) {
+    var p = personById[id], co; if (!p || !p.added) return;
+    persons.splice(persons.indexOf(p), 1); delete personById[id]; co = clientById[p.company]; if (co) co.persons = co.persons.filter(function (x) { return x !== id; });
+    storePeople(addedPeople().filter(function (x) { return x.id !== id; }));
   }
   function removeCompany(id) {
     id = String(id).replace(/^company:/, '');
@@ -2295,8 +2350,8 @@
   // Sales records of the session (pj.data.sales): deals created in Sprzedaż, changes of a deal (stage, value, offers), offers
   // (versions, lines, the decision on the budget) and contract drafts written in Umowy i SLA. Replayed on load so the chain
   // company -> deal -> offer -> contract -> project holds across screens; ?reset=1 drops it.
-  var SALES_KEY = 'pj.data.sales', DEAL_FIELDS = ['title', 'stage', 'value', 'probability', 'close', 'source', 'next', 'lostWhy', 'lostAt', 'offers', 'project', 'since', 'owner', 'weighted', 'offerValue'];
-  function salesState() { var s = null; try { s = STORE ? JSON.parse(STORE.getItem(SALES_KEY) || 'null') : null; } catch (e) { s = null; } s = s || {}; s.newDeals = s.newDeals || []; s.deals = s.deals || {}; s.offers = s.offers || {}; s.contracts = s.contracts || []; return s; }
+  var SALES_KEY = 'pj.data.sales', DEAL_FIELDS = ['title', 'stage', 'value', 'probability', 'close', 'source', 'next', 'lostWhy', 'lostAt', 'offers', 'project', 'since', 'owner', 'weighted', 'offerValue', 'people', 'team', 'signal', 'log'];
+  function salesState() { var s = null; try { s = STORE ? JSON.parse(STORE.getItem(SALES_KEY) || 'null') : null; } catch (e) { s = null; } s = s || {}; s.newDeals = s.newDeals || []; s.deals = s.deals || {}; s.offers = s.offers || {}; s.contracts = s.contracts || []; s.activities = s.activities || []; return s; }
   function saveSales(s) { try { if (STORE) STORE.setItem(SALES_KEY, JSON.stringify(s)); } catch (e) { /* storage blocked */ } }
   function plain(o) { return JSON.parse(JSON.stringify(o)); }
   function addDeal(d, keep) {
@@ -2321,6 +2376,16 @@
     if (!offerById[o.id]) { offers.push(o); offerById[o.id] = o; }
     var s = salesState(); s.offers[o.id] = plain(o); saveSales(s);
   }
+  function addActivity(a, keep) {
+    if (activityById[a.id]) return activityById[a.id];
+    activities.push(a); activityById[a.id] = a;
+    if (keep !== false) { var s = salesState(); s.activities.push(plain(a)); saveSales(s); }
+    return a;
+  }
+  function removeActivity(id) {
+    var a = activityById[id], s = salesState(); if (!a || !s.activities.some(function (x) { return x.id === id; })) return;
+    activities.splice(activities.indexOf(a), 1); delete activityById[id]; s.activities = s.activities.filter(function (x) { return x.id !== id; }); saveSales(s);
+  }
   function addContract(c, keep) {
     if (contractById[c.id]) return contractById[c.id];
     contracts.push(c); contractById[c.id] = c;
@@ -2340,13 +2405,17 @@
       Object.keys(s.offers).forEach(function (id) { var o = s.offers[id]; if (offerById[id]) { Object.keys(o).forEach(function (k) { offerById[id][k] = o[k]; }); } else { offers.push(o); offerById[id] = o; } });
       Object.keys(s.deals).forEach(function (id) { var d = dealById[id]; if (d) Object.keys(s.deals[id]).forEach(function (k) { d[k] = s.deals[id][k]; }); });
       s.contracts.forEach(function (c) { addContract(c, false); });
+      s.activities.forEach(function (x) { addActivity(x, false); });
     })();
     addedTasks().forEach(function (t) { if (!taskByKey[t.key]) addTask(t, false); });
     addedTickets().forEach(function (a) { if (!ticketByKey[a.key]) addTicket(a, false); });
     var patched = patches();
     Object.keys(patched).forEach(function (k) { var t = taskByKey[k]; if (t && !t.added) Object.keys(patched[k]).forEach(function (f) { t[f] = patched[k][f]; }); });
     addedCos().forEach(function (c) { addCompany(c, false); });
+    addedPeople().forEach(function (p) { addPerson(p, false); });
     addedList().forEach(function (o) { addProject(o, false); });
+    (salesState().handovers || []).forEach(function (h) { if (projectById[h.project]) useHandover(h); });
+    var kept = salesState().plans || {}; Object.keys(kept).forEach(function (k) { if (projectById[k]) usePlan(k, kept[k]); });
   }
 
   // =============================================================================
@@ -2371,8 +2440,8 @@
 
   window.PJ_DATA = {
     NOW: NOW, org: org, me: 'ak', people: people, agents: agents, clients: clients, companies: companies, persons: persons, contracts: contracts, apps: apps,
-    tfTasks: tfTasks, wdTasks: wdTasks, tfFindings: tfFindings, tfSbom: tfSbom, deploymentTasks: deploymentTasks, deals: deals, offers: offers, priceList: priceList, sumOffer: sumOffer, addOffer: addOffer, addDeal: addDeal, removeDeal: removeDeal, patchDeal: patchDeal, putOffer: putOffer, addContract: addContract, removeContract: removeContract, removeOffer: removeOffer, activities: activities, budgets: budgets,
-    templates: templates, orgUnits: orgUnits, groups: groups, effectiveAccess: effectiveAccess, accessOf: accessOf, addProject: addProject, removeProject: removeProject, addTask: addTask, removeTask: removeTask, addTicket: addTicket, removeTicket: removeTicket, saveTask: saveTask, timeLog: timeLog, logTime: logTime, unlogTime: unlogTime, nextTaskKey: nextTaskKey, addCompany: addCompany, removeCompany: removeCompany, registryLookup: registryLookup, unitMembers: unitMembers, templateOf: function (pid) { var p = projectById[pid]; return p ? types[p.template] : null; },
+    tfTasks: tfTasks, wdTasks: wdTasks, tfFindings: tfFindings, tfSbom: tfSbom, deploymentTasks: deploymentTasks, deals: deals, handovers: handovers, handover: handover, putHandover: putHandover, removeHandover: removeHandover, plan: plan, putPlan: putPlan, removePlan: removePlan, planDraft: planDraft, putPlanDraft: putPlanDraft, insight: insight, seesMoney: seesMoney, offers: offers, priceList: priceList, sumOffer: sumOffer, addOffer: addOffer, addDeal: addDeal, removeDeal: removeDeal, patchDeal: patchDeal, putOffer: putOffer, addActivity: addActivity, removeActivity: removeActivity, addContract: addContract, removeContract: removeContract, removeOffer: removeOffer, activities: activities, budgets: budgets,
+    templates: templates, orgUnits: orgUnits, groups: groups, effectiveAccess: effectiveAccess, accessOf: accessOf, addProject: addProject, removeProject: removeProject, addTask: addTask, removeTask: removeTask, addTicket: addTicket, removeTicket: removeTicket, saveTask: saveTask, timeLog: timeLog, logTime: logTime, unlogTime: unlogTime, nextTaskKey: nextTaskKey, addCompany: addCompany, removeCompany: removeCompany, addPerson: addPerson, removePerson: removePerson, registryLookup: registryLookup, unitMembers: unitMembers, templateOf: function (pid) { var p = projectById[pid]; return p ? types[p.template] : null; },
     chats: chats, projectAgents: projectAgents, roadmapTf: roadmapTf, roadmapRd: roadmapRd, roles: roles, financeFunctions: financeFunctions, members: members, taskTypes: taskTypes, rag: rag, closedTickets: closedTickets, priorityMatrix: priorityMatrix, intakeMail: intakeMail, targets: TARGETS, inactiveProjects: inactiveProjects,
     documents: DOCUMENTS, documentList: documents, docTypes: TYPES, docTemplates: TEMPLATES, docAdminFix: ADMIN_FIX, repos: repos, ml: ml,
     reposOf: function (pid) { return repos.filter(function (r) { return r.project === pid; }); }, documentsOf: function (pid) { return DOCUMENTS[pid] || []; },

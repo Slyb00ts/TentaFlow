@@ -1,47 +1,46 @@
 // =============================================================================
 // Plik: modules/flows-builder/palette.js
-// Opis: Paleta node'ów Flow Buildera - ładuje templates z API, grupuje po
-//       kategoriach, obsługuje wyszukiwanie, pointer drag (touch + mysz).
+// Opis: Panel po lewej stronie edytora - wszystko, co mozna postawic na
+//       diagramie, z ikona i opisem: najczesciej uzywane na gorze, reszta w
+//       grupach, wyszukiwanie po wszystkim. Kafelek sie klika albo przeciaga
+//       (mysz i palec).
 // =============================================================================
 
 import { escapeHtml, escapeAttr } from '/js/utils.js';
+import { button, icon, isPhone } from '/js/lib/workspace.js';
 import { ModelModalities } from '/js/modules/flows-builder/model-modalities.js';
 import { ApiBinary } from '/js/protocol/api-binary-shim.js';
 import { I18n } from '/js/i18n.js';
 import { getNodeName, getNodeDescription } from '/js/modules/flows-builder/node-i18n.js';
-import { nodeIconId, nodeColorVar } from '/js/modules/flows-builder/node-visuals.js';
+import { NODE_GROUPS, nodeGroup, nodeIconId, nodeTone } from '/js/modules/flows-builder/node-visuals.js';
 import { processTemplates } from './bpmn.js';
 import '/js/components/tf-searchbox.js';
-import '/js/components/tf-button.js';
 
+const TOP_BLOCKS = ['llm', 'agent', 'knowledge_search', 'condition', 'combine', 'ask_user', 'document_create', 'output'];
+export const TOP_STEPS = ['user_task', 'service_task', 'exclusive_gateway', 'parallel_gateway', 'timer_catch', 'call_activity', 'end'];
+/** The steps a process uses less often, in the words of what they are for. */
+export const STEP_GROUPS = {
+  tasks: ['script_task', 'manual_task', 'send_task', 'receive_task', 'sub_process'],
+  gateways: ['inclusive_gateway', 'event_based_gateway'],
+  boundary: ['boundary_timer', 'boundary_message', 'boundary_error', 'boundary_escalation'],
+  signals: ['signal_throw', 'signal_catch', 'message_throw', 'message_catch', 'link_throw', 'link_catch'],
+  events: ['start', 'timer_start', 'message_start', 'error_end', 'terminate_end'],
+};
 const TENTAFLOW_SUBGROUPS = ['flows', 'blocks', 'agents', 'tools'];
-const CATEGORY_ORDER = ['trigger', 'service', 'memory', 'transform', 'logic', 'filter', 'output', 'other'];
+const LANE = 'lane';
+const DRAG_FROM = 4;
 
-function categoryLabel(cat) {
-  return I18n.t(`flows_palette.categories.${cat}`);
+const fold = (text) => String(text ?? '').toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').replaceAll('ł', 'l');
+
+/** The most used block of each kind, in the order they are offered. */
+export function topTemplates(templates, mode) {
+  const types = mode === 'bpmn' ? TOP_STEPS.map((name) => `bpmn_${name}`) : TOP_BLOCKS;
+  return types.map((type) => templates.find((tpl) => tpl.nodeType === type && !tpl.preset)).filter(Boolean);
 }
 
-function catFor(tpl) {
-  const c = (tpl.category || '').toLowerCase();
-  if (tpl.nodeType.startsWith('bpmn_')) return c;
-  if (CATEGORY_ORDER.includes(c)) return c;
-  // Sensible fallback: typ noda -> kategoria
-  const t = tpl.nodeType;
-  if (t === 'trigger' || t === 'start') return 'trigger';
-  if (['llm','stt','tts','embeddings','reranker'].includes(t)) return 'service';
-  if (['memory','conversation_history','session_context','speaker_context','memory_analyzer','persist_turn'].includes(t)) return 'memory';
-  if (['condition','switch'].includes(t)) return 'logic';
-  if (['template','transform','router'].includes(t)) return 'transform';
-  if (['data_protection', 'pii_filter', 'tts_clean'].includes(t)) return 'filter';
-  if (['output','end'].includes(t)) return 'output';
-  // Harness background blocks group under "service" (closest existing category).
-  if (['spawn','await_subagents','subagent_status','interval'].includes(t)) return 'service';
-  // Code Studio: `patch_review` gates the run on a human decision, so it sits
-  // with the logic blocks; the rest act on the workspace.
-  if (t === 'patch_review') return 'logic';
-  if (['workspace_context','exec_command','delegate_cli'].includes(t)) return 'service';
-  return 'other';
-}
+/** Whether a step may stand in a process nested `depth` sub-processes deep. */
+export const allowedAtDepth = (tpl, depth) => depth === 0
+  || (!['bpmn_timer_start', 'bpmn_message_start'].includes(tpl.nodeType) && (depth < 3 || tpl.nodeType !== 'bpmn_sub_process'));
 
 export class FlowPalette {
   constructor(rootEl, opts = {}) {
@@ -50,67 +49,59 @@ export class FlowPalette {
     this.mode = opts.mode || 'flow';
     this.processDepth = 0;
     this.templates = [];
-    // node_type występujące w kilku wariantach (presety agentów). Dla nich
-    // nazwa z i18n jest wspólna, więc paleta musi pokazać etykietę szablonu -
-    // inaczej 17 różnych presetów to 17 wierszy "Agent".
+    // node_type wystepujace w kilku wariantach (presety agentow). Dla nich
+    // nazwa z i18n jest wspolna, wiec panel musi pokazac etykiete szablonu -
+    // inaczej 17 roznych presetow to 17 wierszy "Agent".
     this.presetTypes = new Set();
     // Read-only builder: templates still load (the canvas needs them for
     // rendering) but nothing can be dragged onto the canvas.
     this.readOnly = !!opts.readOnly;
-    this.filter = '';
-    this.collapsedCats = new Set();
-    this._ghost = null;
-    this._dragging = null;
-    this._filterTimer = null;
+    this.words = [];
+    this.folded = new Set();
+    this.showsAll = this.mode !== 'bpmn';
+    this._drag = null;
     this._disposed = false;
-    this._pointerMoveHandler = this._onPointerMove.bind(this);
-    this._pointerUpHandler = this._onPointerUp.bind(this);
+    this._onMove = this._onMove.bind(this);
+    this._onUp = this._onUp.bind(this);
   }
 
   async init() {
-    this.root.classList.add('fb-palette');
+    const process = this.mode === 'bpmn';
+    const search = I18n.t(process ? 'flows_palette.search_steps' : 'flows_palette.search_blocks');
     this.root.innerHTML = `
-      <div class="fb-palette-header">
-        <span class="fb-panel-title">${escapeHtml(I18n.t('flows_palette.title'))}</span>
-        <span class="fb-palette-count" data-role="count">0</span>
-      </div>
-      <div class="fb-palette-search">
-        <tf-searchbox placeholder="${escapeAttr(I18n.t('flows_palette.search_placeholder'))}" aria-label="${escapeAttr(I18n.t('flows_palette.search_label'))}"></tf-searchbox>
-      </div>
-      <div class="fb-palette-list" data-role="list"></div>
-    `;
+      <div class="fb-lib-head"><b>${escapeHtml(I18n.t(process ? 'flows_palette.title_steps' : 'flows_palette.title_blocks'))}</b><em data-role="count">0</em>
+        ${button('side-toggle', I18n.t('flows_palette.collapse'), { variant: 'ghost', icon: 'panel-left', only: 'icon' })}</div>
+      <tf-searchbox class="fb-lib-search" debounce="80" placeholder="${escapeAttr(I18n.t('flows_palette.search'))}" aria-label="${escapeAttr(search)}"></tf-searchbox>
+      <div class="fb-lib-next" data-role="next" hidden><span></span>${button('lib-cancel', I18n.t('common.cancel'), { variant: 'ghost', icon: 'x', only: 'icon' })}</div>
+      <div class="fb-lib-list" data-role="list"></div>`;
     this.listEl = this.root.querySelector('[data-role="list"]');
     this.countEl = this.root.querySelector('[data-role="count"]');
+    this.nextEl = this.root.querySelector('[data-role="next"]');
     this.searchEl = this.root.querySelector('tf-searchbox');
-
-    this.searchEl.addEventListener('search', (e) => {
-      if (e.target !== this.searchEl) return;
-      clearTimeout(this._filterTimer);
-      this._filterTimer = setTimeout(() => {
-        if (this._disposed || !this.root.isConnected) return;
-        this.filter = (e.detail.value || '').trim().toLowerCase();
-        this._render();
-      }, 120);
+    this.searchEl.addEventListener('search', (event) => {
+      if (event.target !== this.searchEl || this._disposed) return;
+      this.words = fold(event.detail.value).split(/\s+/).filter(Boolean);
+      this._render();
     });
+    this.root.addEventListener('click', (event) => this._onClick(event));
+    this.root.addEventListener('pointerdown', (event) => this._onDown(event));
 
-    // Alongside the palette: which model can take what. Fire-and-forget - a
-    // canvas that renders before the catalog lands simply dims nothing, and the
-    // next render (any edit) picks it up.
-    if (this.mode !== 'bpmn') ModelModalities.load();
-
+    // Which model can take what. A canvas that renders before the catalog
+    // lands simply dims nothing, and the next render picks it up.
+    if (!process) ModelModalities.load();
     try {
-      this.templates = this.mode === 'bpmn' ? processTemplates(this.opts.processOptions) : await ApiBinary.list('flowNodeTemplatesListRequest', { arrayKey: 'templates' });
+      this.templates = process ? processTemplates(this.opts.processOptions) : await ApiBinary.list('flowNodeTemplatesListRequest', { arrayKey: 'templates' });
     } catch (err) {
-      if (this._disposed || !this.root.isConnected) return;
+      if (this._disposed) return;
       this.templates = [];
-      this.listEl.innerHTML = `<div class="fb-palette-empty">${escapeHtml(I18n.t('flows_palette.load_error', { error: err.message }))}</div>`;
+      this.listEl.innerHTML = `<p class="os-hint">${escapeHtml(I18n.t('flows_palette.load_error', { error: err.message }))}</p>`;
       return;
     }
-    if (this._disposed || !this.root.isConnected) return;
+    if (this._disposed) return;
     const perType = new Map();
     for (const tpl of this.templates) perType.set(tpl.nodeType, (perType.get(tpl.nodeType) ?? 0) + 1);
     this.presetTypes = new Set([...perType.entries()].filter(([, n]) => n > 1).map(([t]) => t));
-    if (this.opts.onTemplatesLoaded) this.opts.onTemplatesLoaded(this.templates);
+    this.opts.onTemplatesLoaded?.(this.templates);
     this._render();
   }
 
@@ -121,8 +112,23 @@ export class FlowPalette {
     if (this.listEl) this._render();
   }
 
-  /** Nazwa wpisu palety - preset mówi własną etykietą, reszta tłumaczeniem typu. */
-  _nameOf(tpl) {
+  setReadOnly(readOnly) {
+    if (this.readOnly === readOnly) return;
+    this.readOnly = readOnly;
+    if (this.listEl) this._render();
+  }
+
+  /** One place waits for a block (the plus of a step, a point on an arrow): says which, and takes the search. */
+  waitFor(text) {
+    this.nextEl.hidden = !text;
+    this.nextEl.firstElementChild.textContent = text;
+    if (text && !isPhone()) this.focusSearch();
+  }
+
+  focusSearch() { this.searchEl.querySelector('input')?.focus(); }
+
+  /** Preset mowi wlasna etykieta, reszta tlumaczeniem typu. */
+  nameOf(tpl) {
     if ((tpl.preset || this.presetTypes.has(tpl.nodeType)) && tpl.label) return tpl.label;
     return getNodeName(tpl.nodeType, tpl.label);
   }
@@ -132,205 +138,168 @@ export class FlowPalette {
     return getNodeDescription(tpl.nodeType, tpl.description);
   }
 
+  // ---- what is listed --------------------------------------------------------------------------------
+
+  _groups() {
+    const templates = this.templates.filter((tpl) => allowedAtDepth(tpl, this.processDepth));
+    const top = { id: 'top', name: I18n.t('flows_palette.top'), items: topTemplates(templates, this.mode) };
+    if (this.mode !== 'bpmn') {
+      const by = Object.groupBy(templates, (tpl) => nodeGroup(tpl.nodeType, tpl.category));
+      return [top, ...NODE_GROUPS.map((id) => ({ id, name: I18n.t(`flows_palette.groups.${id}`), items: by[id] ?? [] }))];
+    }
+    const step = (name) => templates.find((tpl) => tpl.nodeType === `bpmn_${name}` && !tpl.preset);
+    top.items = [...top.items, LANE];
+    return [top, ...Object.entries(STEP_GROUPS).map(([id, names]) => ({ id, name: I18n.t(`bpmn.category_${id}`), items: names.map(step).filter(Boolean) })),
+      { id: 'tentaflow', name: I18n.t('bpmn.category_tentaflow'), items: templates.filter((tpl) => tpl.category === 'tentaflow') }];
+  }
+
   _render() {
-    const groups = {};
-    const available = this.templates.filter((tpl) => this.processDepth === 0
-      || (!['bpmn_timer_start', 'bpmn_message_start'].includes(tpl.nodeType)
-        && (this.processDepth < 3 || tpl.nodeType !== 'bpmn_sub_process')));
-    const total = available.length;
-    let shown = 0;
-    for (let i = 0; i < this.templates.length; i += 1) {
-      const tpl = this.templates[i];
-      if (!available.includes(tpl)) continue;
-      const c = catFor(tpl);
-      const label = this._nameOf(tpl).toLowerCase();
-      const desc = this._descOf(tpl).toLowerCase();
-      const type = (tpl.nodeType || '').toLowerCase();
-      const matches = !this.filter || label.includes(this.filter) || desc.includes(this.filter) || type.includes(this.filter);
-      if (!matches) continue;
-      if (!groups[c]) groups[c] = [];
-      groups[c].push({ tpl, index: i });
-      shown += 1;
-    }
-    // Licznik odpowiada na "ile z ilu widzę", bo przy 70 blokach sam wynik
-    // filtrowania nie mówi, jak bardzo lista została zawężona. Sama liczba przy
-    // przewijanej liście czyta się jak "tyle widać", więc jednostkę niesie
-    // etykieta dostępności i tooltip.
-    this.countEl.textContent = shown === total
-      ? String(total)
-      : I18n.t('flows_palette.count_filtered', { shown, total });
-    const label = shown === total
-      ? I18n.t('flows_palette.count_title', { count: total })
-      : I18n.t('flows_palette.count_title_filtered', { shown, total });
-    this.countEl.title = label;
-    this.countEl.setAttribute('aria-label', label);
-
-    if (shown === 0) {
-      this.listEl.innerHTML = `
-        <div class="fb-palette-empty">
-          <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" style="opacity:0.5;margin-bottom:8px;"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-          <div style="font-weight:600;color:var(--tf-text-2);margin-bottom:4px;">${escapeHtml(I18n.t('flows_palette.empty_title'))}</div>
-          <div>${escapeHtml(I18n.t('flows_palette.empty_hint', { query: this.filter }))}</div>
-        </div>`;
-      return;
-    }
-
-    let html = '';
-    for (const cat of this.mode === 'bpmn' ? ['tentaflow', 'events', 'tasks', 'gateways'] : CATEGORY_ORDER) {
-      const items = groups[cat] || [];
-      // The TentaFlow group stays visible without a filter so an empty catalogue
-      // is explained; the designer opens only once the options are loaded.
-      const alwaysShown = cat === 'tentaflow' && !this.filter && this.opts.processOptions;
-      if (items.length === 0 && !alwaysShown) continue;
-      const collapsed = this.collapsedCats.has(cat);
-      html += `
-        <div class="fb-palette-category ${collapsed ? 'collapsed' : ''}" data-cat="${escapeAttr(cat)}">
-          <tf-button variant="ghost" class="fb-palette-cat-header" data-role="cat-header" aria-expanded="${!collapsed}">
-            <span>${escapeHtml(this.mode === 'bpmn' ? I18n.t(`bpmn.category_${cat}`) : categoryLabel(cat))}</span>
-            <span class="fb-palette-cat-count">${items.length}</span>
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>
-          </tf-button>
-          <div class="fb-palette-items">
-            ${cat === 'tentaflow' ? this._renderTentaflowItems(items) : items.map((it) => this._renderItem(it.tpl, it.index)).join('')}
-          </div>
-        </div>`;
-    }
-    this.listEl.innerHTML = html;
-
-    this.listEl.querySelectorAll('[data-role="cat-header"]').forEach((h) => {
-      h.addEventListener('click', () => {
-        const cat = h.closest('.fb-palette-category').dataset.cat;
-        if (this.collapsedCats.has(cat)) this.collapsedCats.delete(cat);
-        else this.collapsedCats.add(cat);
-        h.closest('.fb-palette-category').classList.toggle('collapsed');
-        h.setAttribute('aria-expanded', String(!this.collapsedCats.has(cat)));
-      });
-    });
-
-    this.listEl.querySelectorAll('.fb-node-item').forEach((el) => {
-      el.addEventListener('pointerdown', (ev) => this._onPointerDown(ev, el));
-      el.addEventListener('click', (ev) => {
-        if (this.readOnly || ev.detail !== 0) return;
-        const index = el.dataset.index;
-        this.opts.onAdd?.(this.templates[Number(index)]);
-        this._restoreFocus(index);
-      });
-    });
+    const [top, ...groups] = this._groups();
+    const process = this.mode === 'bpmn';
+    const rest = groups.reduce((sum, group) => sum + group.items.length, 0);
+    const total = process ? rest + top.items.length : rest;
+    this.countEl.textContent = String(total);
+    this.countEl.setAttribute('aria-label', I18n.t('flows_palette.count_title', { count: total }));
+    const search = this.words.length > 0;
+    // What is called by the words looked for comes before what only mentions them in its description.
+    const rank = (item) => { const name = fold(this._label(item)); return name === this.words.join(' ') ? 0 : this.words.every((word) => name.includes(word)) ? 1 : 2; };
+    const named = ({ items }) => (search ? items.toSorted((a, b) => rank(a) - rank(b)) : items);
+    const best = ({ items }) => Math.min(2, ...items.map(rank));
+    const section = (group) => {
+      const items = named(group).map((item) => [item, this._tile(item, group.name)]).filter(([, tile]) => tile);
+      const explained = group.id === 'tentaflow' && !search && this.opts.processOptions;
+      if (!items.length && !explained) return '';
+      const open = search || !this.folded.has(group.id);
+      return `<section class="fb-palette-category${open ? '' : ' is-folded'}" data-cat="${group.id}">
+        <tf-button variant="ghost" class="fb-lib-group" data-group="${group.id}" aria-expanded="${open}"><span>${escapeHtml(group.name)}</span><i>${items.length}</i>${icon('chevron-down')}</tf-button>
+        <div>${group.id === 'tentaflow' ? this._tentaflow(items, search) : items.map(([, tile]) => tile).join('')}</div></section>`;
+    };
+    const body = search
+      // The most used ones are in their groups too, except in a process, whose groups hold the rest.
+      ? [...(process ? [top] : []), ...groups].toSorted((a, b) => best(a) - best(b)).map(section).join('')
+      : `${section(top)}${process ? `<tf-button variant="outline" class="fb-lib-more" data-group-more aria-expanded="${this.showsAll}">${icon('more')}<span>${escapeHtml(I18n.t(this.showsAll ? 'flows_palette.fewer' : 'flows_palette.more'))}</span><i>${rest}</i>${icon('chevron-down')}</tf-button>` : ''}${this.showsAll ? groups.map(section).join('') : ''}`;
+    this.listEl.innerHTML = body || `<p class="os-hint">${escapeHtml(I18n.t('flows_palette.nothing_found'))}</p>`;
   }
 
-  // Adding a node re-renders the palette, which drops the focused row; a
-  // keyboard user would restart from the top of the list for every add.
-  _restoreFocus(index) {
-    if (this._disposed || !this.root.isConnected || this.root.contains(document.activeElement)) return;
-    this.listEl.querySelector(`.fb-node-item[data-index="${index}"] button`)?.focus();
-  }
-
-  _renderTentaflowItems(items) {
+  _tentaflow(items, search) {
     return TENTAFLOW_SUBGROUPS.map((subgroup) => {
-      const rows = items.filter((it) => it.tpl.subgroup === subgroup);
-      if (rows.length === 0 && this.filter) return '';
-      return `<div class="fb-palette-subgroup" data-subgroup="${subgroup}" role="heading" aria-level="3">${escapeHtml(I18n.t(`bpmn.palette_${subgroup}`))}</div>
-        ${rows.length === 0
-    ? `<div class="fb-palette-note">${escapeHtml(I18n.t(subgroup === 'agents' ? 'bpmn.palette_agents_empty' : 'bpmn.palette_group_empty'))}</div>`
-    : rows.map((it) => this._renderItem(it.tpl, it.index)).join('')}`;
+      const rows = items.filter(([tpl]) => tpl.subgroup === subgroup);
+      if (!rows.length && search) return '';
+      return `<h4 class="fb-lib-sub" data-subgroup="${subgroup}">${escapeHtml(I18n.t(`bpmn.palette_${subgroup}`))}</h4>
+        ${rows.length ? rows.map(([, tile]) => tile).join('') : `<p class="os-hint fb-palette-note">${escapeHtml(I18n.t(subgroup === 'agents' ? 'bpmn.palette_agents_empty' : 'bpmn.palette_group_empty'))}</p>`}`;
     }).join('');
   }
 
-  _renderItem(tpl, index) {
-    const cat = catFor(tpl);
-    const iconId = nodeIconId(tpl.nodeType, tpl.icon, cat);
-    const varName = nodeColorVar(tpl.nodeType, cat);
-    const name = this._nameOf(tpl);
-    const desc = this._descOf(tpl);
-    // A tool row leads with the tool and puts the addon on its own line, so a
-    // long instance name can no longer push the tool out of the clamp.
-    const shownName = tpl.rowName ?? name;
-    const shownSub = tpl.rowSub ?? desc;
-    return `
-      <tf-button variant="ghost" wrap class="fb-node-item${tpl.category === 'tentaflow' ? ' fb-node-clamped' : ''}" data-index="${index}" data-node-type="${escapeAttr(tpl.nodeType)}" title="${escapeAttr(desc ? `${name}\n${desc}` : name)}" ${this.readOnly ? 'disabled' : ''} style="--node-color: var(${varName})">
-        <div class="fb-node-icon"><svg><use href="#i-${iconId}"/></svg></div>
-        <div class="fb-node-info">
-          <div class="fb-node-name">${escapeHtml(shownName)}</div>
-          ${shownSub ? `<div class="fb-node-desc">${escapeHtml(shownSub)}</div>` : ''}
-        </div>
-      </tf-button>`;
+  _label(item) { return item === LANE ? I18n.t('bpmn.lane') : item.rowName ?? this.nameOf(item); }
+
+  // One thing that can be added; empty when the search leaves it out.
+  _tile(item, group) {
+    const lane = item === LANE;
+    const name = this._label(item);
+    const hint = lane ? I18n.t('bpmn.lane_hint') : item.rowSub ?? this._descOf(item);
+    const found = fold(`${name} ${hint} ${group} ${lane ? '' : `${item.nodeType} ${this.nameOf(item)}`}`);
+    if (!this.words.every((word) => found.includes(word))) return '';
+    const sprite = lane ? 'grid-rows' : nodeIconId(item.nodeType, item.icon, item.category);
+    const tone = this.mode === 'bpmn' ? '' : nodeTone(nodeGroup(item.nodeType, item.category));
+    return `<tf-button variant="ghost" class="fb-node-item" data-item="${lane ? LANE : this.templates.indexOf(item)}" ${lane ? '' : `data-node-type="${escapeAttr(item.nodeType)}"`} title="${escapeAttr(hint ? `${lane ? name : this.nameOf(item)}\n${hint}` : name)}" ${this.readOnly ? 'disabled' : ''}${tone ? ` style="--node-color: ${tone}"` : ''}>
+      <span class="fb-node-icon">${icon(sprite)}</span><span class="fb-node-text"><b class="fb-node-name">${escapeHtml(name)}</b>${hint ? `<small class="fb-node-desc">${escapeHtml(hint)}</small>` : ''}</span></tf-button>`;
   }
 
-  _onPointerDown(ev, el) {
-    if (this.readOnly) return;
-    if (ev.button !== undefined && ev.button !== 0) return;
-    ev.preventDefault();
-    // Po indeksie, nie po node_type: presety agentów dzielą jeden typ, więc
-    // wyszukiwanie po typie zawsze upuszczało pierwszy z nich.
-    const tpl = this.templates[Number(el.dataset.index)];
-    if (!tpl) return;
-    this._dragging = { tpl, startX: ev.clientX, startY: ev.clientY, moved: false };
-    el.classList.add('dragging');
-    el.setPointerCapture?.(ev.pointerId);
-    this._dragging.el = el;
-    this._dragging.pointerId = ev.pointerId;
-    window.addEventListener('pointermove', this._pointerMoveHandler);
-    window.addEventListener('pointerup', this._pointerUpHandler);
-    window.addEventListener('pointercancel', this._pointerUpHandler);
+  // ---- picking and dragging ---------------------------------------------------------------------------
+
+  _itemOf(el) { return el.dataset.item === LANE ? LANE : this.templates[Number(el.dataset.item)]; }
+
+  _onClick(event) {
+    const group = event.target.closest('[data-group]')?.dataset.group;
+    if (group) {
+      if (!this.folded.delete(group)) this.folded.add(group);
+      this._render();
+      this.listEl.querySelector(`[data-group="${group}"] button`)?.focus({ preventScroll: true });
+      return;
+    }
+    if (event.target.closest('[data-group-more]')) {
+      this.showsAll = !this.showsAll;
+      this._render();
+      const more = this.listEl.querySelector('.fb-lib-more');
+      more.querySelector('button')?.focus({ preventScroll: true });
+      if (this.showsAll) this.listEl.scrollTo({ top: more.offsetTop - 42, behavior: 'smooth' });
+      return;
+    }
+    const el = event.target.closest('.fb-node-item');
+    if (!el || this.readOnly || this._dragged) return;
+    const index = el.dataset.item;
+    this._pick(this._itemOf(el));
+    // Adding redraws the list, which drops the focused tile; a keyboard user
+    // would restart from the top of the list for every block.
+    if (event.detail === 0 && !this.root.contains(document.activeElement)) this.listEl.querySelector(`.fb-node-item[data-item="${index}"] button`)?.focus();
   }
 
-  _onPointerMove(ev) {
-    if (!this._dragging) return;
-    const d = this._dragging;
-    const dx = ev.clientX - d.startX;
-    const dy = ev.clientY - d.startY;
-    if (!d.moved && Math.hypot(dx, dy) > 4) {
-      d.moved = true;
-      this._ghost = document.createElement('div');
-      this._ghost.className = 'fb-drag-ghost';
-      this._ghost.style.setProperty('--node-color', `var(${nodeColorVar(d.tpl.nodeType, catFor(d.tpl))})`);
-      this._ghost.textContent = this._nameOf(d.tpl);
-      document.body.appendChild(this._ghost);
-    }
-    if (this._ghost) {
-      this._ghost.style.left = `${ev.clientX}px`;
-      this._ghost.style.top = `${ev.clientY}px`;
-    }
-    // Podświetl canvas jeśli kursor nad nim
-    const canvas = document.querySelector('.fb-canvas');
-    if (canvas) {
-      const rect = canvas.getBoundingClientRect();
-      const inside = ev.clientX >= rect.left && ev.clientX <= rect.right && ev.clientY >= rect.top && ev.clientY <= rect.bottom;
-      canvas.classList.toggle('drop-target', inside && d.moved);
-    }
+  _pick(item, point = null) {
+    if (item === LANE) this.opts.onAddLane?.();
+    else if (point) this.opts.onDrop?.(item, point);
+    else this.opts.onAdd?.(item);
   }
 
-  _onPointerUp(ev) {
-    if (!this._dragging) return;
-    const d = this._dragging;
-    window.removeEventListener('pointermove', this._pointerMoveHandler);
-    window.removeEventListener('pointerup', this._pointerUpHandler);
-    window.removeEventListener('pointercancel', this._pointerUpHandler);
-    if (this._ghost) { this._ghost.remove(); this._ghost = null; }
-    if (d.el) d.el.classList.remove('dragging');
-    document.querySelectorAll('.fb-canvas.drop-target').forEach((c) => c.classList.remove('drop-target'));
-    if (ev.type === 'pointercancel') { this._dragging = null; return; }
-    if (d.moved && this.opts.onDrop) {
-      const canvas = document.querySelector('.fb-canvas');
-      if (canvas) {
-        const rect = canvas.getBoundingClientRect();
-        if (ev.clientX >= rect.left && ev.clientX <= rect.right && ev.clientY >= rect.top && ev.clientY <= rect.bottom) {
-          this.opts.onDrop(d.tpl, ev.clientX, ev.clientY);
-        }
-      }
-    } else if (!d.moved) {
-      this.opts.onAdd?.(d.tpl);
+  _onDown(event) {
+    const el = event.target.closest('.fb-node-item');
+    this._dragged = false;
+    if (!el || this.readOnly || event.button) return;
+    const item = this._itemOf(el);
+    if (item === LANE) return;
+    this._drag = { item, el, x: event.clientX, y: event.clientY, touch: event.pointerType === 'touch', ghost: null };
+    if (!this._drag.touch) event.preventDefault();
+    window.addEventListener('pointermove', this._onMove);
+    window.addEventListener('pointerup', this._onUp);
+    window.addEventListener('pointercancel', this._onUp);
+  }
+
+  _onMove(event) {
+    const drag = this._drag;
+    const dx = event.clientX - drag.x;
+    const dy = event.clientY - drag.y;
+    if (!drag.ghost) {
+      if (Math.hypot(dx, dy) < DRAG_FROM) return;
+      // A finger going up or down reads the list; sideways it takes the block out.
+      if (drag.touch && Math.abs(dy) > Math.abs(dx)) { this._endDrag(); return; }
+      this._dragged = true;
+      drag.ghost = document.createElement('div');
+      drag.ghost.className = 'fb-ghost';
+      drag.ghost.style.cssText = drag.el.style.cssText;
+      drag.ghost.innerHTML = `${drag.el.querySelector('.fb-node-icon').innerHTML}<b>${escapeHtml(this.nameOf(drag.item))}</b>`;
+      document.body.appendChild(drag.ghost);
+      this.root.classList.toggle('is-away', this.opts.isOver());
     }
-    this._dragging = null;
+    drag.ghost.style.transform = `translate(${event.clientX + 10}px, ${event.clientY + 8}px)`;
+    this.opts.canvasRoot().classList.toggle('drop-target', this._over(event));
+  }
+
+  _over({ clientX, clientY }) {
+    const box = this.opts.canvasRoot().getBoundingClientRect();
+    return clientX >= box.left && clientX <= box.right && clientY >= box.top && clientY <= box.bottom;
+  }
+
+  _onUp(event) {
+    const { item, ghost } = this._drag;
+    const dropped = ghost && event.type === 'pointerup' && this._over(event);
+    // Asked before the drag ends: only during it an arrow is wide enough to be hit with a block.
+    const edge = dropped ? document.elementsFromPoint(event.clientX, event.clientY).find((el) => el.matches('.fb-edge-hit'))?.dataset.edgeId ?? null : null;
+    this._endDrag();
+    if (dropped) this._pick(item, { x: event.clientX, y: event.clientY, edge });
+  }
+
+  _endDrag() {
+    window.removeEventListener('pointermove', this._onMove);
+    window.removeEventListener('pointerup', this._onUp);
+    window.removeEventListener('pointercancel', this._onUp);
+    this._drag?.ghost?.remove();
+    this._drag = null;
+    this.root.classList.remove('is-away');
+    this.opts.canvasRoot()?.classList.remove('drop-target');
   }
 
   destroy() {
     this._disposed = true;
-    clearTimeout(this._filterTimer);
-    window.removeEventListener('pointermove', this._pointerMoveHandler);
-    window.removeEventListener('pointerup', this._pointerUpHandler);
-    window.removeEventListener('pointercancel', this._pointerUpHandler);
-    if (this._ghost) this._ghost.remove();
-    this.root.innerHTML = '';
+    this._endDrag();
+    this.root.replaceChildren();
   }
 }

@@ -16,6 +16,7 @@ use serde_json::{json, Value as Json};
 use uuid::Uuid;
 
 use super::error::{OrgStructureError as E, Result};
+use super::hierarchy::Hierarchy;
 use super::replication::{self as repl, TableSpec};
 use super::types::*;
 use super::validate::{self, Edge, Interval};
@@ -105,25 +106,42 @@ struct PendingAudit {
     summary: Json,
 }
 
+/// Where a loop closed by an operation has to run through, looked at once the
+/// whole write is done: the steps of one edit may pass through a loop that the
+/// next step opens again.
+#[derive(Clone)]
+enum LineStart {
+    Position(String),
+    /// The head who answers for the unit.
+    HeadOf(String),
+    /// The head above the unit.
+    HeadAbove(String),
+}
+
+struct LineCheck {
+    start: LineStart,
+    from: NaiveDate,
+    /// The operation of the batch that asked, for the report.
+    op: usize,
+}
+
 pub(super) struct Session<'a> {
     pub(super) tx: &'a Transaction<'a>,
     pub(super) org_id: &'a str,
     today: NaiveDate,
     confirm_backdated: bool,
     backdated: bool,
-    /// Ending something BEFORE the day it starts removes it instead of being
-    /// refused (a batch that replaces the structure takes back what an earlier
-    /// import made for a later day). Ending it ON the day it starts always
-    /// removes it: it never existed on any day.
-    allow_withdraw: bool,
     touched: Vec<(&'static TableSpec, String, SqlWriteAction)>,
     warnings: Vec<Warning>,
     audits: Vec<PendingAudit>,
     /// Set while a planned reorganization runs: its operations mint ids from
     /// (reorganization, operation index) instead of at random, so approving
     /// the same plan on two nodes at once converges on the same rows.
+    actor: Option<String>,
     id_scope: Option<String>,
     id_ordinal: std::cell::Cell<u32>,
+    line_checks: Vec<LineCheck>,
+    op: usize,
 }
 
 impl Session<'_> {
@@ -142,6 +160,70 @@ impl Session<'_> {
             }
             None => Uuid::new_v4().to_string(),
         }
+    }
+
+    /// The operation (its index in the batch) the next writes belong to.
+    pub(super) fn begin_op(&mut self, op: usize) {
+        self.op = op;
+    }
+
+    fn check_lines_through(&mut self, start: LineStart, from: NaiveDate) {
+        self.line_checks.push(LineCheck {
+            start,
+            from,
+            op: self.op,
+        });
+    }
+
+    /// The operation that closes a circle of people reporting to each other,
+    /// and the first day it does: of all those the circle runs through, the
+    /// last, because before it the circle was still open. Managers follow from the units, so a loop can run
+    /// through a head or a moved unit as well as through an entered line; every
+    /// day on which the structure changes from then on is looked at, because a
+    /// change that is harmless now can close a loop with one planned for later.
+    pub(super) fn reporting_loop(&self) -> Result<Option<(usize, NaiveDate)>> {
+        let Some(first) = self.line_checks.iter().map(|c| c.from).min() else {
+            return Ok(None);
+        };
+        let mut boundaries = Vec::new();
+        for (table, only) in [
+            ("org_units", ""),
+            ("org_positions", ""),
+            ("org_reporting_lines", " AND kind = 'primary'"),
+        ] {
+            for column in ["valid_from", "valid_to"] {
+                let mut stmt = self.tx.prepare(&format!(
+                    "SELECT DISTINCT {column} FROM {table} WHERE org_id = ?1 AND {column} > ?2{only}"
+                ))?;
+                let days = stmt
+                    .query_map([self.org_id, &fmt(first)], |r| r.get::<_, String>(0))?
+                    .collect::<rusqlite::Result<Vec<_>>>()?;
+                for day in days {
+                    boundaries.push(validate::parse_date(&day)?);
+                }
+            }
+        }
+        let window = Interval {
+            from: first,
+            to: None,
+        };
+        for day in validate::segment_starts(&window, boundaries) {
+            let hierarchy = Hierarchy::load(self.tx, self.org_id, day)?;
+            let closing = self.line_checks.iter().rev().find(|check| {
+                let start = match &check.start {
+                    LineStart::Position(id) => Some(id.as_str()),
+                    LineStart::HeadOf(unit) => hierarchy.head_of(unit),
+                    LineStart::HeadAbove(unit) => hierarchy
+                        .parent_unit(unit)
+                        .and_then(|above| hierarchy.head_of(above)),
+                };
+                check.from <= day && start.is_some_and(|start| hierarchy.loops_through(start))
+            });
+            if let Some(check) = closing {
+                return Ok(Some((check.op, day)));
+            }
+        }
+        Ok(None)
     }
 
     /// Queues the audit entry of one operation and hands back its value. The
@@ -186,8 +268,12 @@ impl Session<'_> {
         op: impl FnOnce(&mut Self) -> Result<Audited<T>>,
     ) -> Result<T> {
         self.tx.execute_batch("SAVEPOINT org_batch_op")?;
-        let (touched, warnings, audits) =
-            (self.touched.len(), self.warnings.len(), self.audits.len());
+        let (touched, warnings, audits, line_checks) = (
+            self.touched.len(),
+            self.warnings.len(),
+            self.audits.len(),
+            self.line_checks.len(),
+        );
         match op(self) {
             Ok(audited) => {
                 self.tx.execute_batch("RELEASE org_batch_op")?;
@@ -199,6 +285,7 @@ impl Session<'_> {
                 self.touched.truncate(touched);
                 self.warnings.truncate(warnings);
                 self.audits.truncate(audits);
+                self.line_checks.truncate(line_checks);
                 Err(e)
             }
         }
@@ -334,6 +421,29 @@ impl Session<'_> {
         row
     }
 
+    /// The place after the last of its siblings: `siblings` is the column that tells them apart and the value they
+    /// share. Null while one of them has no place of its own, since those are listed last, by name.
+    fn last_place(
+        &self,
+        spec: &TableSpec,
+        siblings: Option<(&str, Option<&str>)>,
+    ) -> Result<Value> {
+        let among = match siblings {
+            Some((column, _)) => format!("AND {column} IS ?2 AND valid_to IS NULL"),
+            None => "AND ?2 IS NULL".to_string(),
+        };
+        let place: Option<i64> = self.tx.query_row(
+            &format!(
+                "SELECT CASE WHEN COUNT(*) = COUNT(sort_order) THEN COALESCE(MAX(sort_order) + 1, 0) END \
+                 FROM {} WHERE org_id = ?1 {among}",
+                spec.table
+            ),
+            rusqlite::params![self.org_id, siblings.and_then(|(_, value)| value)],
+            |r| r.get(0),
+        )?;
+        Ok(place.map_or(Value::Null, Value::Integer))
+    }
+
     fn get_row(&self, spec: &TableSpec, id: &str) -> Result<Option<Row>> {
         let sql = format!(
             "SELECT {} FROM {} WHERE {} = ?1 AND org_id = ?2",
@@ -352,6 +462,27 @@ impl Session<'_> {
             entity,
             id: id.to_string(),
         })
+    }
+
+    /// The version of an assignment that holds on `day`. The id names who holds
+    /// which position: an earlier change of the same batch, or a planned one,
+    /// has already split the assignment into versions with ids of their own.
+    fn assignment_on(&self, id: &str, day: NaiveDate) -> Result<Row> {
+        let row = self.require_row(&repl::ASSIGNMENTS, "assignment", id)?;
+        if row.interval()?.contains(day) {
+            return Ok(row);
+        }
+        let (subject_column, subject_id, _) = subject_of(&row);
+        let position_id = row.text("position_id");
+        for version in self.rows_where(
+            &repl::ASSIGNMENTS,
+            &[("position_id", &position_id), (subject_column, &subject_id)],
+        )? {
+            if version.interval()?.contains(day) {
+                return Ok(version);
+            }
+        }
+        Ok(row)
     }
 
     /// Rows of an interval table matching every `column = value` pair, oldest first.
@@ -448,6 +579,12 @@ impl Session<'_> {
     /// `fresh` is the template used when no row covers `from`; the new row then
     /// runs until the next row of the scope starts.
     ///
+    /// A row that starts later was written as a whole when it was planned, so it
+    /// still holds the value the change replaces. Where it does, the change
+    /// reaches it too: moving a unit today must not come undone on the day a
+    /// planned new name takes effect. Where the later row says something else,
+    /// that is a decision of its own and it stays.
+    ///
     /// Returns the id of the row that is valid from `from`, if any.
     #[allow(clippy::too_many_arguments)]
     fn replace_from(
@@ -472,6 +609,9 @@ impl Session<'_> {
             Some(current) => {
                 let current_id = current.text(spec.pk);
                 let start = validate::parse_date(&current.text("valid_from"))?;
+                if let Some(change) = change {
+                    self.carry_forward(spec, &rows, current, change)?;
+                }
                 if start == from {
                     return match change {
                         Some(change) => {
@@ -527,6 +667,55 @@ impl Session<'_> {
                 Ok(Some(next_id))
             }
         }
+    }
+
+    fn carry_forward(
+        &mut self,
+        spec: &'static TableSpec,
+        rows: &[Row],
+        changed: &Row,
+        change: &[(&'static str, Value)],
+    ) -> Result<()> {
+        let mut open: Vec<&(&'static str, Value)> = change
+            .iter()
+            .filter(|(column, value)| changed.0.get(column) != Some(value))
+            .collect();
+        let mut end = changed.interval()?.to;
+        for row in rows {
+            let interval = row.interval()?;
+            if open.is_empty() || end.is_none() {
+                break;
+            }
+            // `rows` is ordered by start; a gap means the thing ended and began again.
+            if Some(interval.from) != end {
+                continue;
+            }
+            open.retain(|(column, _)| row.0.get(column) == changed.0.get(column));
+            let carried: Vec<(&'static str, Value)> = open.iter().map(|c| (*c).clone()).collect();
+            self.set_cols(spec, &row.text(spec.pk), &carried)?;
+            end = interval.to;
+        }
+        Ok(())
+    }
+
+    /// The stretches from `from` on over which the rows of `filter` hold.
+    fn held_from(
+        &self,
+        spec: &TableSpec,
+        filter: &[(&str, &str)],
+        from: NaiveDate,
+    ) -> Result<Vec<Interval>> {
+        let mut out = Vec::new();
+        for row in self.rows_where(spec, filter)? {
+            let interval = row.interval()?;
+            if interval.from >= from || interval.contains(from) {
+                out.push(Interval {
+                    from: interval.from.max(from),
+                    to: interval.to,
+                });
+            }
+        }
+        Ok(out)
     }
 
     /// Ends a scope at `from`, for things that stop existing (a liquidated
@@ -649,21 +838,6 @@ impl Session<'_> {
                 position_id: position_id.to_string(),
                 from: fmt(day),
             }),
-            None => Ok(()),
-        }
-    }
-
-    fn check_line_cycle(&self, position_id: &str, within: &Interval) -> Result<()> {
-        let mut edges = Vec::new();
-        for row in self.all_rows_where(&repl::REPORTING_LINES, "kind = 'primary'")? {
-            edges.push(Edge {
-                child: row.text("position_id"),
-                parent: row.text("parent_position_id"),
-                interval: row.interval()?,
-            });
-        }
-        match validate::find_cycle(&edges, position_id, within) {
-            Some(day) => Err(E::ReportingCycle { date: fmt(day) }),
             None => Ok(()),
         }
     }
@@ -824,7 +998,7 @@ fn subject_of(row: &Row) -> (&'static str, String, Subject) {
     }
 }
 
-pub(super) fn timezone_of(conn: &Connection, org_id: &str) -> Result<String> {
+pub(crate) fn timezone_of(conn: &Connection, org_id: &str) -> Result<String> {
     Ok(conn
         .query_row(
             "SELECT timezone FROM org_structure_settings WHERE org_id = ?1",
@@ -869,7 +1043,11 @@ fn run_in_tx<T>(
     body: impl FnOnce(&mut Session<'_>) -> Result<Audited<T>>,
 ) -> Result<Written<T>> {
     let mut session = Session::start(tx, org_id, confirm_backdated)?;
+    session.actor = actor.map(str::to_string);
     let audited = body(&mut session)?;
+    if let Some((_, day)) = session.reporting_loop()? {
+        return Err(E::ReportingCycle { date: fmt(day) });
+    }
     let value = session.record(action, audited);
     let warnings = session.finish(actor, None)?;
     Ok(Written { value, warnings })
@@ -889,10 +1067,6 @@ pub(super) struct BatchMode {
     /// that the administrator did not confirm (an import decides per row).
     /// `false`: the repository functions refuse them, per operation.
     pub(super) backdating_checked: bool,
-    /// An import replacing the structure takes back what an earlier import
-    /// made for a later day; an edit that ends something before it starts is
-    /// an error, as it is for a single write.
-    pub(super) allow_withdraw: bool,
 }
 
 /// Runs many operations as ONE transaction with ONE projection recompute and
@@ -910,7 +1084,6 @@ pub(super) fn run_batch<T>(
     let mut conn = pool.write().map_err(|e| E::Db(e.to_string()))?;
     let tx = conn.transaction()?;
     let mut session = Session::start(&tx, ctx.org_id, mode.backdating_checked)?;
-    session.allow_withdraw = mode.allow_withdraw;
     let outcome = body(&mut session)?;
     // The finishing work (captures, projection, audit) runs for a dry run too,
     // inside the transaction that is then dropped: a run that only tried the
@@ -930,12 +1103,14 @@ impl<'a> Session<'a> {
             today: validate::today_in_zone(&timezone_of(tx, org_id)?)?,
             confirm_backdated,
             backdated: false,
-            allow_withdraw: false,
             touched: Vec::new(),
             warnings: Vec::new(),
             audits: Vec::new(),
+            actor: None,
             id_scope: None,
             id_ordinal: std::cell::Cell::new(0),
+            line_checks: Vec::new(),
+            op: 0,
         })
     }
 
@@ -1104,6 +1279,7 @@ pub(super) fn map_unit(r: &rusqlite::Row<'_>) -> rusqlite::Result<Unit> {
         type_id: r.get("type_id")?,
         parent_unit_id: r.get("parent_unit_id")?,
         color: r.get("color")?,
+        short_name: r.get("short_name")?,
         head_position_id: r.get("head_position_id")?,
         valid_from: date_col(r, "valid_from")?,
         valid_to: opt_date_col(r, "valid_to")?,
@@ -1240,7 +1416,7 @@ pub fn list_units_at(pool: &DbPool, org_id: &str, day: NaiveDate) -> Result<Vec<
     select_where(
         &conn,
         &repl::UNITS,
-        &format!("{VALID_AT} ORDER BY name, unit_id"),
+        &format!("{VALID_AT} ORDER BY sort_order IS NULL, sort_order, name, unit_id"),
         [org_id, &fmt(day)],
         map_unit,
     )
@@ -1251,7 +1427,7 @@ pub fn list_positions_at(pool: &DbPool, org_id: &str, day: NaiveDate) -> Result<
     select_where(
         &conn,
         &repl::POSITIONS,
-        &format!("{VALID_AT} ORDER BY name, id"),
+        &format!("{VALID_AT} ORDER BY sort_order IS NULL, sort_order, name, id"),
         [org_id, &fmt(day)],
         map_position,
     )
@@ -1308,11 +1484,11 @@ pub fn list_unit_types(pool: &DbPool, org_id: &str) -> Result<Vec<UnitType>> {
     unit_types_in(&conn, org_id)
 }
 
-pub(super) fn unit_types_in(conn: &Connection, org_id: &str) -> Result<Vec<UnitType>> {
+pub(crate) fn unit_types_in(conn: &Connection, org_id: &str) -> Result<Vec<UnitType>> {
     select_where(
         conn,
         &repl::UNIT_TYPES,
-        "org_id = ?1 ORDER BY name, id",
+        "org_id = ?1 ORDER BY sort_order IS NULL, sort_order, name, id",
         [org_id],
         map_unit_type,
     )
@@ -1390,6 +1566,7 @@ pub(super) fn create_unit_type_in(
     row.set("name", text(&name));
     row.set("color", opt(validate::normalize_optional(color).as_deref()));
     row.set("icon", opt(validate::normalize_optional(icon).as_deref()));
+    row.set("sort_order", s.last_place(&repl::UNIT_TYPES, None)?);
     s.insert(&repl::UNIT_TYPES, &row)?;
     let id = row.text("id");
     let value = one(
@@ -1522,8 +1699,14 @@ pub(super) fn create_unit_in(s: &mut Session<'_>, new: &NewUnit) -> Result<Audit
         "color",
         opt(validate::normalize_optional(new.color.as_deref()).as_deref()),
     );
+    row.set(
+        "short_name",
+        opt(validate::normalize_optional(new.short_name.as_deref()).as_deref()),
+    );
     row.set("valid_from", date_value(new.valid_from));
     row.set("valid_to", opt_date_value(new.valid_to));
+    let siblings = ("parent_unit_id", new.parent_unit_id.as_deref());
+    row.set("sort_order", s.last_place(&repl::UNITS, Some(siblings))?);
     s.insert(&repl::UNITS, &row)?;
     s.warn_if_headless(&unit_id, new.valid_from)?;
     Ok(Audited {
@@ -1588,6 +1771,12 @@ pub(super) fn update_unit_in(
             opt(validate::normalize_optional(color.as_deref()).as_deref()),
         ));
     }
+    if let Some(short_name) = &patch.short_name {
+        changes.push((
+            "short_name",
+            opt(validate::normalize_optional(short_name.as_deref()).as_deref()),
+        ));
+    }
     if changes.is_empty() {
         return Err(E::InvalidValue {
             field: "patch",
@@ -1611,7 +1800,7 @@ pub(super) fn update_unit_in(
         target: format!("org_unit:{unit_id}"),
         summary: json!({
             "from": fmt(from),
-            "changes": diff(&before, &after, &["name", "code", "type_id", "color"]),
+            "changes": diff(&before, &after, &["name", "code", "type_id", "color", "short_name"]),
         }),
     })
 }
@@ -1650,23 +1839,30 @@ pub(super) fn move_unit_in(
             id: unit_id.to_string(),
             date: fmt(from),
         })?;
+    let place = s.last_place(&repl::UNITS, Some(("parent_unit_id", new_parent)))?;
     let row_id = s
         .replace_from(
             &repl::UNITS,
             &[("unit_id", unit_id)],
             from,
-            Some(&[("parent_unit_id", opt(new_parent))]),
+            Some(&[("parent_unit_id", opt(new_parent)), ("sort_order", place)]),
             None,
             "unit",
             unit_id,
         )?
         .expect("a change always yields a row");
     let moved = unit_row(s, &row_id)?;
-    let interval = Interval::new(moved.valid_from, moved.valid_to)?;
     if let Some(parent) = new_parent {
-        s.require_unit_covers(parent, &interval)?;
+        for interval in s.held_from(
+            &repl::UNITS,
+            &[("unit_id", unit_id), ("parent_unit_id", parent)],
+            from,
+        )? {
+            s.require_unit_covers(parent, &interval)?;
+            s.check_unit_cycle(unit_id, &interval)?;
+        }
     }
-    s.check_unit_cycle(unit_id, &interval)?;
+    s.check_lines_through(LineStart::HeadAbove(unit_id.to_string()), from);
     Ok(Audited {
         value: moved,
         target: format!("org_unit:{unit_id}"),
@@ -1699,7 +1895,7 @@ pub(super) fn end_unit_in(
     s.require_in_org("org_units", "unit", "unit_id", unit_id)?;
     let pieces = s.unit_pieces(unit_id)?;
     let started = pieces.iter().map(|i| i.from).min();
-    if started.is_none_or(|start| from < start && !s.allow_withdraw)
+    if started.is_none_or(|start| from < start)
         || !pieces.iter().any(|i| i.to.is_none_or(|end| end > from))
     {
         return Err(E::NotValidAt {
@@ -1788,30 +1984,36 @@ pub(super) fn set_head_in(
         )?
         .expect("a change always yields a row");
     let unit = unit_row(s, &row_id)?;
-    let interval = Interval::new(unit.valid_from, unit.valid_to)?;
     if let Some(position_id) = head_position_id {
-        s.require_position_covers(position_id, &interval)?;
-        for deputy in s.rows_where(
-            &repl::DEPUTY_HEADS,
-            &[("unit_id", unit_id), ("position_id", position_id)],
+        for interval in s.held_from(
+            &repl::UNITS,
+            &[("unit_id", unit_id), ("head_position_id", position_id)],
+            from,
         )? {
-            if deputy.interval()?.overlaps(&interval) {
-                return Err(E::HeadIsDeputy(position_id.to_string()));
+            s.require_position_covers(position_id, &interval)?;
+            for deputy in s.rows_where(
+                &repl::DEPUTY_HEADS,
+                &[("unit_id", unit_id), ("position_id", position_id)],
+            )? {
+                if deputy.interval()?.overlaps(&interval) {
+                    return Err(E::HeadIsDeputy(position_id.to_string()));
+                }
             }
-        }
-        // A position belongs to one unit, but replicated data is not
-        // guaranteed to respect that, and a person leading two units at once
-        // would be a silent double approver.
-        for other in s.rows_where(&repl::UNITS, &[("head_position_id", position_id)])? {
-            if other.text("unit_id") != unit_id && other.interval()?.overlaps(&interval) {
-                return Err(E::PositionHeadsAnotherUnit {
-                    position_id: position_id.to_string(),
-                });
+            // A position belongs to one unit, but replicated data is not
+            // guaranteed to respect that, and a person leading two units at once
+            // would be a silent double approver.
+            for other in s.rows_where(&repl::UNITS, &[("head_position_id", position_id)])? {
+                if other.text("unit_id") != unit_id && other.interval()?.overlaps(&interval) {
+                    return Err(E::PositionHeadsAnotherUnit {
+                        position_id: position_id.to_string(),
+                    });
+                }
             }
         }
     } else {
         s.warn_if_headless(unit_id, from)?;
     }
+    s.check_lines_through(LineStart::HeadOf(unit_id.to_string()), from);
     Ok(Audited {
         value: unit,
         target: format!("org_unit:{unit_id}"),
@@ -2040,6 +2242,11 @@ pub(super) fn create_position_in(
     row.set("is_staff", bool_value(new.is_staff));
     row.set("valid_from", date_value(new.valid_from));
     row.set("valid_to", opt_date_value(new.valid_to));
+    let siblings = ("unit_id", Some(new.unit_id.as_str()));
+    row.set(
+        "sort_order",
+        s.last_place(&repl::POSITIONS, Some(siblings))?,
+    );
     s.insert(&repl::POSITIONS, &row)?;
     if let Some(parent_id) = &new.parent_position_id {
         let mut line = s.new_row(&repl::REPORTING_LINES);
@@ -2138,6 +2345,9 @@ pub(super) fn update_position_in(
         )?
         .expect("a change always yields a row");
     let after = s.require_row(&repl::POSITIONS, "position", &row_id)?;
+    if patch.is_staff.is_some() {
+        s.check_lines_through(LineStart::HeadOf(after.text("unit_id")), from);
+    }
     Ok(Audited {
         value: position_row(s, &row_id)?,
         target: format!("org_position:{position_id}"),
@@ -2226,9 +2436,9 @@ pub(super) fn move_position_in(
             s.require_position_covers(parent_id, &interval)?;
         }
         s.check_primary_line_exclusive(position_id)?;
-        s.check_line_cycle(position_id, &interval)?;
         line = Some(stored);
     }
+    s.check_lines_through(LineStart::Position(position_id.to_string()), from);
     Ok(Audited {
         value: line,
         target: format!("org_position:{position_id}"),
@@ -2237,6 +2447,210 @@ pub(super) fn move_position_in(
             "before": { "parent_position_id": before },
             "after": { "parent_position_id": new_parent },
         }),
+    })
+}
+
+/// Puts a position into another unit from `from` on. It leaves the old unit
+/// altogether: it stops heading it and standing in for its head, and a line
+/// entered for it ends, so in the new unit it reports to that unit's head like
+/// everybody else there. The people on it stay on it.
+pub fn transfer_position(
+    pool: &DbPool,
+    ctx: &WriteCtx<'_>,
+    position_id: &str,
+    unit_id: &str,
+    from: NaiveDate,
+) -> Result<Written<Position>> {
+    run(pool, ctx, "org.position.transfer", |s| {
+        transfer_position_in(s, position_id, unit_id, from)
+    })
+}
+
+pub(super) fn transfer_position_in(
+    s: &mut Session<'_>,
+    position_id: &str,
+    unit_id: &str,
+    from: NaiveDate,
+) -> Result<Audited<Position>> {
+    s.ensure_not_backdated(from)?;
+    s.require_in_org("org_positions", "position", "position_id", position_id)?;
+    s.require_in_org("org_units", "unit", "unit_id", unit_id)?;
+    let before = s.require_position_valid_at(position_id, from)?;
+    let old_unit = before.text("unit_id");
+    if old_unit == unit_id {
+        return Err(E::InvalidValue {
+            field: "unit_id",
+            reason: "the position is already in this unit".to_string(),
+        });
+    }
+    for row in s.rows_where(
+        &repl::UNITS,
+        &[("unit_id", &old_unit), ("head_position_id", position_id)],
+    )? {
+        let interval = row.interval()?;
+        if interval.to.is_some_and(|end| end <= from) {
+            continue;
+        }
+        let day = interval.from.max(from);
+        let still_head = s
+            .unit_version_at(&old_unit, day)?
+            .is_some_and(|u| u.opt_text("head_position_id").as_deref() == Some(position_id));
+        if still_head {
+            set_head_in(s, &old_unit, None, day)?;
+        }
+    }
+    let deputy_heads =
+        s.truncate_from(&repl::DEPUTY_HEADS, &[("position_id", position_id)], from)?;
+    let reporting_lines = s.truncate_from(
+        &repl::REPORTING_LINES,
+        &[("position_id", position_id), ("kind", "primary")],
+        from,
+    )?;
+    let place = s.last_place(&repl::POSITIONS, Some(("unit_id", Some(unit_id))))?;
+    let row_id = s
+        .replace_from(
+            &repl::POSITIONS,
+            &[("position_id", position_id)],
+            from,
+            Some(&[("unit_id", text(unit_id)), ("sort_order", place)]),
+            None,
+            "position",
+            position_id,
+        )?
+        .expect("a change always yields a row");
+    for interval in s.held_from(
+        &repl::POSITIONS,
+        &[("position_id", position_id), ("unit_id", unit_id)],
+        from,
+    )? {
+        s.require_unit_covers(unit_id, &interval)?;
+    }
+    s.check_lines_through(LineStart::Position(position_id.to_string()), from);
+    s.check_lines_through(LineStart::HeadOf(old_unit.clone()), from);
+    Ok(Audited {
+        value: position_row(s, &row_id)?,
+        target: format!("org_position:{position_id}"),
+        summary: json!({
+            "from": fmt(from),
+            "before": { "unit_id": old_unit },
+            "after": { "unit_id": unit_id },
+            "ended": { "deputy_heads": deputy_heads, "reporting_lines": reporting_lines },
+        }),
+    })
+}
+
+/// Ends a functional (dotted) line from `from`.
+pub fn end_functional_line(
+    pool: &DbPool,
+    ctx: &WriteCtx<'_>,
+    position_id: &str,
+    parent_position_id: &str,
+    from: NaiveDate,
+) -> Result<Written<()>> {
+    run(pool, ctx, "org.reporting_line.end", |s| {
+        end_functional_line_in(s, position_id, parent_position_id, from)
+    })
+}
+
+pub(super) fn end_functional_line_in(
+    s: &mut Session<'_>,
+    position_id: &str,
+    parent_position_id: &str,
+    from: NaiveDate,
+) -> Result<Audited<()>> {
+    s.ensure_not_backdated(from)?;
+    s.require_in_org("org_positions", "position", "position_id", position_id)?;
+    s.require_in_org(
+        "org_positions",
+        "position",
+        "position_id",
+        parent_position_id,
+    )?;
+    let ended = s.truncate_from(
+        &repl::REPORTING_LINES,
+        &[
+            ("position_id", position_id),
+            ("parent_position_id", parent_position_id),
+            ("kind", "functional"),
+        ],
+        from,
+    )?;
+    if ended.is_empty() {
+        return Err(E::NotValidAt {
+            entity: "reporting line",
+            id: parent_position_id.to_string(),
+            date: fmt(from),
+        });
+    }
+    Ok(Audited {
+        value: (),
+        target: format!("org_position:{position_id}"),
+        summary: json!({
+            "from": fmt(from),
+            "kind": "functional",
+            "parent_position_id": parent_position_id,
+        }),
+    })
+}
+
+/// The most siblings one order names.
+pub const MAX_ORDERED: usize = 1000;
+
+/// Stores the order in which the named things are shown. How a list is sorted
+/// is not a fact about the organization, so it has no date: every version of a
+/// thing carries the same place, and yesterday's structure is drawn like today's.
+pub fn set_order(
+    pool: &DbPool,
+    ctx: &WriteCtx<'_>,
+    kind: OrderKind,
+    ids: &[String],
+) -> Result<Written<()>> {
+    run(pool, ctx, "org.order.set", |s| set_order_in(s, kind, ids))
+}
+
+pub(super) fn set_order_in(
+    s: &mut Session<'_>,
+    kind: OrderKind,
+    ids: &[String],
+) -> Result<Audited<()>> {
+    if ids.len() > MAX_ORDERED {
+        return Err(E::InvalidValue {
+            field: "ids",
+            reason: format!("more than {MAX_ORDERED} entries"),
+        });
+    }
+    let (spec, entity, column) = match kind {
+        OrderKind::Unit => (&repl::UNITS, "unit", "unit_id"),
+        OrderKind::Position => (&repl::POSITIONS, "position", "position_id"),
+        OrderKind::UnitType => (&repl::UNIT_TYPES, "unit type", "id"),
+    };
+    let mut seen = std::collections::HashSet::new();
+    for (place, id) in ids.iter().enumerate() {
+        s.require_in_org(spec.table, entity, column, id)?;
+        if !seen.insert(id) {
+            return Err(E::Duplicate {
+                entity,
+                name: id.clone(),
+            });
+        }
+        let place = Value::Integer(place as i64);
+        let row_ids: Vec<String> =
+            s.tx.prepare(&format!(
+                "SELECT id FROM {} WHERE org_id = ?1 AND {column} = ?2 AND sort_order IS NOT ?3",
+                spec.table
+            ))?
+            .query_map(rusqlite::params![s.org_id, id, place], |r| {
+                r.get::<_, String>(0)
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        for row_id in row_ids {
+            s.set_cols(spec, &row_id, &[("sort_order", place.clone())])?;
+        }
+    }
+    Ok(Audited {
+        value: (),
+        target: format!("org:{}", s.org_id),
+        summary: json!({ "kind": entity, "count": ids.len() }),
     })
 }
 
@@ -2286,7 +2700,7 @@ pub(super) fn set_reporting_line_in(
     match new.kind {
         LineKind::Primary => {
             s.check_primary_line_exclusive(&new.position_id)?;
-            s.check_line_cycle(&new.position_id, &interval)?;
+            s.check_lines_through(LineStart::Position(new.position_id.clone()), new.valid_from);
         }
         LineKind::Functional => {
             let same_parent = s.rows_where(
@@ -2358,7 +2772,7 @@ pub(super) fn end_position_in(
         .iter()
         .map(|i| i.from)
         .min()
-        .is_none_or(|start| from < start && !s.allow_withdraw)
+        .is_none_or(|start| from < start)
     {
         return Err(E::InvalidInterval {
             from: pieces.iter().map(|i| fmt(i.from)).min().unwrap_or_default(),
@@ -2585,7 +2999,7 @@ pub(super) fn update_assignment_in(
 ) -> Result<Audited<Assignment>> {
     s.ensure_not_backdated(from)?;
     s.require_in_org("org_assignments", "assignment", "id", assignment_id)?;
-    let before = s.require_row(&repl::ASSIGNMENTS, "assignment", assignment_id)?;
+    let before = s.assignment_on(assignment_id, from)?;
     if !before.interval()?.contains(from) {
         return Err(E::NotValidAt {
             entity: "assignment",
@@ -2660,9 +3074,9 @@ pub(super) fn end_assignment_in(
 ) -> Result<Audited<()>> {
     s.ensure_not_backdated(from)?;
     s.require_in_org("org_assignments", "assignment", "id", assignment_id)?;
-    let row = s.require_row(&repl::ASSIGNMENTS, "assignment", assignment_id)?;
+    let row = s.assignment_on(assignment_id, from)?;
     let interval = row.interval()?;
-    if from < interval.from && !s.allow_withdraw {
+    if from < interval.from {
         return Err(E::InvalidInterval {
             from: fmt(interval.from),
             to: fmt(from),
@@ -2736,8 +3150,8 @@ pub fn set_timezone(
 /// organization's timezone, inside the caller's transaction. History is kept:
 /// a running assignment is closed today, and only assignments that would have
 /// started today or later (they never held a day) are removed. Returns the ids
-/// of the rows it touched; writes nothing (not even an audit entry) when the
-/// user holds nothing.
+/// of the rows it touched; writes no audit entry when the user holds nothing.
+/// The person's photo and unsaved draft go with the membership.
 ///
 /// The peers need no call of their own: the captures recorded here replicate.
 pub fn end_user_assignments_tx(
@@ -2746,6 +3160,11 @@ pub fn end_user_assignments_tx(
     user_id: &str,
     actor: Option<&str>,
 ) -> Result<Vec<String>> {
+    photo::remove_photo_tx(tx, org_id, user_id, actor)?;
+    tx.execute(
+        "DELETE FROM org_structure_drafts WHERE org_id = ?1 AND user_id = ?2",
+        [org_id, user_id],
+    )?;
     let today = validate::today_in_zone(&timezone_of(tx, org_id)?)?;
     let running: i64 = tx.query_row(
         "SELECT COUNT(*) FROM org_assignments \
@@ -2802,7 +3221,11 @@ pub fn end_user_assignments_everywhere_tx(
     actor: Option<&str>,
 ) -> Result<Vec<String>> {
     let orgs: Vec<String> = tx
-        .prepare("SELECT DISTINCT org_id FROM org_assignments WHERE user_id = ?1")?
+        .prepare(
+            "SELECT org_id FROM org_assignments WHERE user_id = ?1 \
+             UNION SELECT org_id FROM org_person_photos WHERE user_id = ?1 \
+             UNION SELECT org_id FROM org_structure_drafts WHERE user_id = ?1",
+        )?
         .query_map([user_id], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?;
     let mut ended = Vec::new();
@@ -3004,16 +3427,6 @@ pub fn integrity_report(
     }
 
     // No loops, on any day of the window.
-    let position_edges = primary_lines
-        .iter()
-        .map(|r| {
-            Ok(Edge {
-                child: r.text("position_id"),
-                parent: r.text("parent_position_id"),
-                interval: r.interval()?,
-            })
-        })
-        .collect::<Result<Vec<_>>>()?;
     let unit_edges = units
         .iter()
         .filter(|r| r.opt_text("parent_unit_id").is_some())
@@ -3025,39 +3438,61 @@ pub fn integrity_report(
             })
         })
         .collect::<Result<Vec<_>>>()?;
-    for (edges, is_unit) in [(&position_edges, false), (&unit_edges, true)] {
-        let mut children: Vec<&str> = edges.iter().map(|e| e.child.as_str()).collect();
-        children.sort();
-        children.dedup();
-        for child in children {
-            let within = match at {
-                Some(day) => Interval::new(day, day.succ_opt())?,
-                None => Interval {
-                    from: edges
-                        .iter()
-                        .map(|e| e.interval.from)
-                        .min()
-                        .expect("edges exist"),
-                    to: None,
-                },
-            };
-            if let Some(from) = validate::find_cycle(edges, child, &within) {
-                let members =
-                    validate::cycle_through(edges.iter(), child, from).unwrap_or_default();
-                // A loop is reported once, under its smallest member.
-                if members.iter().min().map(String::as_str) == Some(child) {
-                    found.push(if is_unit {
-                        Violation::UnitCycle {
-                            unit_id: child.to_string(),
-                            from,
-                        }
-                    } else {
-                        Violation::PositionCycle {
-                            position_id: child.to_string(),
-                            from,
-                        }
-                    });
-                }
+    let mut children: Vec<&str> = unit_edges.iter().map(|e| e.child.as_str()).collect();
+    children.sort();
+    children.dedup();
+    let days_of = |rows: &[Row]| -> Result<Vec<NaiveDate>> {
+        let mut days = Vec::new();
+        for row in rows {
+            let interval = row.interval()?;
+            days.push(interval.from);
+            days.extend(interval.to);
+        }
+        Ok(days)
+    };
+    for child in children {
+        let within = match at {
+            Some(day) => Interval::new(day, day.succ_opt())?,
+            None => Interval {
+                from: unit_edges
+                    .iter()
+                    .map(|e| e.interval.from)
+                    .min()
+                    .expect("edges exist"),
+                to: None,
+            },
+        };
+        if let Some(from) = validate::find_cycle(&unit_edges, child, &within) {
+            let members =
+                validate::cycle_through(unit_edges.iter(), child, from).unwrap_or_default();
+            // A loop is reported once, under its smallest member.
+            if members.iter().min().map(String::as_str) == Some(child) {
+                found.push(Violation::UnitCycle {
+                    unit_id: child.to_string(),
+                    from,
+                });
+            }
+        }
+    }
+    let mut days = match at {
+        Some(day) => vec![day],
+        None => [
+            days_of(&units)?,
+            days_of(&positions)?,
+            days_of(&primary_lines)?,
+        ]
+        .concat(),
+    };
+    days.sort();
+    days.dedup();
+    let mut looping = std::collections::HashSet::new();
+    for day in days {
+        for position_id in Hierarchy::load(&conn, org_id, day)?.loops() {
+            if looping.insert(position_id.clone()) {
+                found.push(Violation::PositionCycle {
+                    position_id,
+                    from: day,
+                });
             }
         }
     }
@@ -3198,4 +3633,10 @@ pub(super) mod cover;
 pub use cover::{
     add_absence, delete_absence, end_deputy, ensure_may_write_deputy, set_deputy, update_absence,
     update_deputy, AbsencePatch, Actor, DeputyPatch, NewAbsence, NewDeputy,
+};
+
+// Photos of the people. A child module for the same reason.
+pub(super) mod photo;
+pub use photo::{
+    photo_refs, photos_of, set_photo, Photo, PhotoRef, MAX_PHOTOS_PER_READ, MAX_PHOTO_BYTES,
 };

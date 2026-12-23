@@ -433,6 +433,7 @@ pub(crate) mod test_support {
                         kind: ProcessNodeKind::UserTask {
                             assignee_user_id: None,
                             output_mapping: BTreeMap::new(),
+                            work: None,
                         },
                         repeat: None,
                         activity_io: None,
@@ -576,6 +577,7 @@ pub(crate) mod test_support {
                 kind: ProcessNodeKind::UserTask {
                     assignee_user_id: None,
                     output_mapping: BTreeMap::new(),
+                    work: None,
                 },
                 repeat: None,
                 activity_io: None,
@@ -732,6 +734,7 @@ mod tests {
                 kind: ProcessNodeKind::UserTask {
                     assignee_user_id: None,
                     output_mapping: std::collections::BTreeMap::new(),
+                    work: None,
                 },
                 repeat: None,
                 activity_io: None,
@@ -932,6 +935,7 @@ mod tests {
                 kind: ProcessNodeKind::UserTask {
                     assignee_user_id: Some(f.participant.user_id.clone()),
                     output_mapping: std::collections::BTreeMap::new(),
+                    work: None,
                 },
                 repeat: None,
                 activity_io: None,

@@ -87,6 +87,9 @@ pub struct OrgHandoverItem {
     /// The end of a deputy interval, when it has one.
     #[serde(default)]
     pub valid_to: Option<String>,
+    /// The part of full time the person gives to a position.
+    #[serde(default)]
+    pub share: Option<f64>,
     pub action: OrgHandoverAction,
     #[serde(default)]
     pub suggestion: Option<OrgHandoverSuggestion>,
@@ -110,6 +113,9 @@ pub struct OrgHandoverChoice {
     pub key: String,
     #[serde(default)]
     pub taker_user_id: Option<String>,
+    /// The part of full time the taker gives to a position (default: as much as the person did).
+    #[serde(default)]
+    pub share: Option<f64>,
 }
 
 /// What became of one item. `status`: `done`, `scheduled`, `failed`, `skipped`,
@@ -125,6 +131,8 @@ pub struct OrgHandoverItemResult {
     pub reason: Option<String>,
     #[serde(default)]
     pub taker_user_id: Option<String>,
+    #[serde(default)]
+    pub share: Option<f64>,
     #[serde(default)]
     pub project_name: Option<String>,
 }

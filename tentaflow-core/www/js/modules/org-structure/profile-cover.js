@@ -5,9 +5,7 @@
 //   (add, change, delete - their own, entered by hand), who covers them and
 //   whom they cover. Everything is read through `orgCoverRequest`, which the
 //   server already filtered by privacy; an absence has no reason to show.
-//   Deputies are set by administrators (docs §2.2): the button is drawn only
-//   when the answer says the caller may, and a person without that right gets
-//   a line saying who sets them.
+//   A button is drawn only when the answer says the caller may do it.
 // =============================================================================
 
 import { ApiBinary } from '/js/protocol/api-binary-shim.js';
@@ -20,11 +18,12 @@ import { openActionMenu } from '/js/lib/actions/index.js';
 import { formatDay } from '/js/lib/date-format.js';
 import { focusTarget } from '/js/lib/actions/fields.js';
 import {
-  accountPeople, createCoverActions, rangeLabel, scopeLabel,
+  absenceHeading, coverHeading, createCoverActions, memberPeople, rangeLabel, scopeLabel,
 } from '/js/modules/org-structure/cover-actions.js';
 import {
-  absenceRows, dayCount, deputyRows, initials,
+  absenceRows, dayCount, deputyRows,
 } from '/js/modules/org-structure/cover-model.js';
+import { initials } from '/js/modules/org-structure/structure.js';
 import { absenceRecords } from '/js/modules/org-structure/handover-model.js';
 import { openHandover } from '/js/modules/org-structure/handover-nav.js';
 
@@ -106,10 +105,13 @@ export async function mountProfileCover(host) {
   let cover = null;
   let handovers = [];
   let disposed = false;
-  const actions = createCoverActions({ reload, people: accountPeople() });
+  let people = [];
+  const actions = createCoverActions({ people: () => people, photo: () => null }, {
+    reload, today: () => cover.today, me: () => cover.userId, isAdmin: () => Boolean(cover.isAdmin),
+  });
 
   async function load() {
-    cover = await ApiBinary.one('orgCoverRequest', { includePast: true });
+    [cover, people] = await Promise.all([ApiBinary.one('orgCoverRequest', { includePast: true }), people.length ? people : memberPeople()]);
     // The record of what was handed over is a convenience: the sections above do not wait on it.
     handovers = (await ApiBinary.one('orgHandoverRecordsRequest', {}).catch(() => null))?.records ?? [];
   }
@@ -174,34 +176,22 @@ export async function mountProfileCover(host) {
     };
     switch (button.dataset.act) {
       case 'absence-add':
-        actions.addAbsence({ subject: cover.displayName, today: cover.today, anchor });
+        actions.addAbsence({ userId: cover.userId, anchor });
         break;
       case 'absence-menu': {
         const absence = findAbsence(rowId);
-        if (!absence) break;
-        const subject = `${rangeLabel(absence)} - ${ct(`kind_${absence.kind}`)}`;
-        openActionMenu(button, [
-          { label: ct('menu_edit'), icon: 'edit', run: () => actions.editAbsence(absence, { subject, anchor }) },
-          { separator: true },
-          { label: ct('menu_delete'), icon: 'trash', danger: true, run: () => actions.deleteAbsence(absence, { subject, anchor }) },
-        ], subject);
+        if (absence) openActionMenu(button, actions.absenceMenu(absence, anchor), absenceHeading(cover.displayName, absence));
         break;
       }
       case 'handover-open':
-        openHandover({ userId: cover.userId, reason: 'absence' });
+        openHandover({ userId: cover.userId });
         break;
       case 'deputy-add':
-        actions.addDeputy({ userId: cover.userId, userName: cover.displayName, today: cover.today, anchor });
+        actions.addDeputy({ userId: cover.userId, anchor });
         break;
       case 'deputy-menu': {
         const deputy = findDeputy(rowId);
-        if (!deputy) break;
-        const subject = ct('deputy_subject', { deputy: deputy.deputyName, person: deputy.userName });
-        openActionMenu(button, [
-          { label: ct('menu_edit'), icon: 'edit', run: () => actions.editDeputy(deputy, { anchor }) },
-          { separator: true },
-          { label: ct('menu_end'), icon: 'trash', danger: true, run: () => actions.endDeputy(deputy, { today: cover.today, anchor }) },
-        ], subject);
+        if (deputy) openActionMenu(button, actions.coverMenu(deputy, anchor), coverHeading(deputy));
         break;
       }
       default:

@@ -9,7 +9,12 @@
   var sc = PJ.scene();
   // the roadmap module of a deployment project is its schedule (Gantt); product projects have the product roadmap
   var mode = sc.scene === 'wdrozenie' || sc.scene === 'przesuniecie' || PJ.project().template === 'realizacja' ? 'gantt' : 'product';
-  if (mode === 'gantt') { if (PJ.project().id !== 'wd') PJ.setProject('wd'); PJ.setHomeTab({ title: 'Harmonogram', icon: 'calendar' }); }
+  if (sc.param('projekt')) PJ.setProject(sc.param('projekt')); if (sc.param('jako')) PJ.setMe(sc.param('jako'));
+  if (PJ.project().template === 'realizacja') mode = 'gantt';
+  // the scenes tell the story of WD; any other deployment shows the plan approved in Wymagania
+  if (sc.scene === 'wdrozenie' && !sc.param('projekt') || sc.scene === 'przesuniecie') PJ.setProject('wd');
+  if (mode === 'gantt') { PJ.setHomeTab({ title: 'Harmonogram', icon: 'calendar' }); }
+  var GP = mode === 'gantt' ? PJ.project() : D.project('wd'), WD = GP.id === 'wd', PLAN = D.plan(GP.id), EMPTY = !PLAN; if (EMPTY) PLAN = { streams: [], milestones: [], tasks: [] };
   var body = doc.querySelector('[data-p07="body"]'), bar = doc.querySelector('[data-p07="toolbar"]');
   var reduce = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
 
@@ -81,12 +86,13 @@
       ].filter(function (d) { return !IS_OWN || d.key !== 'klient'; }), onChange: function (v) { filters = v; render(); } });
       filters = PJ.ui.get('filters', {}).roadmapa || {};
     } else {
-      var p = D.project('wd');
+      var p = GP;
+      if (EMPTY) { bar.innerHTML = '<span class="pj-toolbar-title">' + esc(p.name) + '</span>'; return; }
       bar.innerHTML = '<span class="pj-toolbar-title">' + esc(p.name) + '</span><span class="pj-toolbar-meta" data-p07="gmeta"></span><span class="pj-toolbar-spacer"></span>' +
         '<button class="p07-toggle" type="button" data-p07-toggle="baseline" aria-pressed="' + showBase + '">' + icon('minus') + 'Plan bazowy</button>' +
         '<button class="p07-toggle" type="button" data-p07-toggle="critical" aria-pressed="' + showCrit + '">' + icon('route') + 'Ścieżka krytyczna</button>' +
-        '<a class="btn btn-ghost btn-sm" href="p39-wymagania.html?scene=zatwierdzony&projekt=wd" data-tip="Wymagania z dokumentów klienta, z których powstał ten harmonogram">' + icon('file-text') + '<span class="p07-tl-text">Wymagania</span></a>' +
-        '<a class="btn btn-ghost btn-sm" href="p40-zasoby.html?projekt=wd" data-tip="Kto i w jakim wymiarze pracuje w projekcie">' + icon('users') + '<span class="p07-tl-text">Obsada</span></a>' +
+        '<a class="btn btn-ghost btn-sm" href="p39-wymagania.html?scene=zatwierdzony&projekt=' + p.id + '" data-tip="Wymagania z dokumentów klienta, z których powstał ten harmonogram">' + icon('file-text') + '<span class="p07-tl-text">Wymagania</span></a>' +
+        '<a class="btn btn-ghost btn-sm" href="p40-zasoby.html?projekt=' + p.id + '" data-tip="Kto i w jakim wymiarze pracuje w projekcie">' + icon('users') + '<span class="p07-tl-text">Obsada</span></a>' +
         '<button class="btn btn-primary" type="button" data-p07-shift>' + icon('calendar') + '<span class="pj-btn-text">Zgłoś przesunięcie</span></button>';
     }
     var s = bar.querySelector('[data-p07="search"]');
@@ -304,15 +310,15 @@
   // =============================================================================
   // Deployment Gantt (project WD)
   // =============================================================================
-  var STREAMS = D.deployment.streams;
+  var STREAMS = PLAN.streams, LASTMS = WD ? D.deployment.milestones[2] : PLAN.milestones[PLAN.milestones.length - 1] || { date: GP.golive || '2027-06-30', title: 'Koniec' };
   function T(id, stream, title, s, e, o) { var t = { id: id, stream: stream, title: title, s: dn(s), e: dn(e), deps: [], p: 0, who: null }; for (var k in o) t[k] = o[k]; t.bs = t.s; t.be = t.e; return t; }
   var EXT = { id: 'EXT', title: 'NextApp 2.5.0', e: dn(D.release('2.5.0').planned) };
-  var G = dn(D.deployment.milestones.filter(function (m) { return m.id === 'ms-golive'; })[0].date);
+  var G = dn(LASTMS.date) + (WD ? 0 : 1);
   // the deployment tasks are PJ_DATA.deploymentTasks (P05 of the subproject WD shows the same list)
-  var tasks = D.deploymentTasks.map(function (d) { return T(d[0], d[1], d[2], d[3], d[4], d[5]); });
+  var tasks = PLAN.tasks.map(function (d) { return T(d[0], d[1], d[2], d[3], d[4], d[5]); });
   // every bar is a task of P05 and P06: the key (WD-nn) comes from the same record
-  D.tasksOf('wd', false).forEach(function (w) { tasks.forEach(function (t) { if (t.id === w.gantt) t.key = w.key; }); });
-  var GOLIVE_DEPS = ['M4', 'S3'];
+  D.tasksOf(GP.id, false).forEach(function (w) { tasks.forEach(function (t) { if (t.id === w.gantt) t.key = w.key; }); });
+  var GOLIVE_DEPS = WD ? ['M4', 'S3'] : tasks.filter(function (t) { return !tasks.some(function (x) { return x.deps.indexOf(t.id) >= 0; }); }).map(function (t) { return t.id; });
   var byId = {};
   tasks.forEach(function (t) { byId[t.id] = t; });
   function get(list, id) { return id === 'EXT' ? EXT : list.filter(function (t) { return t.id === id; })[0]; }
@@ -332,9 +338,10 @@
     var end = prevWork(G);
     list.slice().reverse().forEach(function (t) {
       var ss = succ[t.id] || [], lf = ss.length ? Math.min.apply(null, ss.map(function (s) { return prevWork(s.ls); })) : end;
-      if (GOLIVE_DEPS.indexOf(t.id) >= 0) lf = Math.min(lf, end);
+      if (GOLIVE_DEPS.indexOf(t.id) >= 0) lf = Math.min(lf, end); if (!WD && t.ms) lf = Math.min(lf, dn(D.plan(GP.id).milestones.filter(function (m) { return m.id === t.ms; })[0].date));
       t.lf = lf; t.ls = subWork(lf, wdays(t.s, t.e) - 1); t.float = lf > t.e ? wdays(t.e + 1, lf) : lf === t.e ? 0 : -wdays(lf + 1, t.e);
     });
+    if (!WD) { var own = list.filter(function (t) { return !t.ms; }), least = own.length ? Math.min.apply(null, own.map(function (t) { return t.float; })) : 0; list.forEach(function (t) { t.crit = !t.done && t.float <= least; }); return least; }
     var o1 = (succ.EXT || []).map(function (s) { return prevWork(s.ls); });
     EXT.lf = o1.length ? Math.min.apply(null, o1) : EXT.e; EXT.float = EXT.lf > EXT.e ? wdays(EXT.e + 1, EXT.lf) : 0;
     var M4 = get(list, 'M4'), feed = M4.deps.map(function (d) { return get(list, d).float; });
@@ -345,33 +352,37 @@
   var DELAY = { id: 'M2', days: 3, cause: D.deployment.delay.cause, side: 'klient', note: 'Dostęp do bazy źródłowej Oracle udostępniony 02.12 zamiast 27.11 (e-mail Tomasza Grabowskiego 02.12 08:12).' };
   var baseBuffer = floats(tasks.map(function (t) { var c = {}; for (var k in t) c[k] = t[k]; return c; }));
   // the reported delay: the trial migration ends 3 working days later; "wdrozenie" shows it already re-planned
-  byId.M2.e = addWork(byId.M2.be, DELAY.days);
-  byId.M2.delay = DELAY;
+  if (WD) { byId.M2.e = addWork(byId.M2.be, DELAY.days); byId.M2.delay = DELAY; }
   if (sc.scene !== 'przesuniecie') schedule(tasks);
   var applied = sc.scene !== 'przesuniecie';
 
   function ganttMeta(buffer) {
     var m = bar.querySelector('[data-p07="gmeta"]');
-    if (m) m.innerHTML = 'Go-live <b>' + F.date(D.deployment.milestones[2].date) + '</b> · zapas <b class="' + (buffer <= 1 ? 'p07-bad' : '') + '">' + dni(buffer) + '</b> · wymaga NextApp 2.5.0 (' + F.date(D.release('2.5.0').planned) + ')';
+    if (m && !WD) m.innerHTML = esc(LASTMS.title) + ' <b>' + F.date(LASTMS.date) + '</b> · zapas <b class="' + (buffer <= 1 ? 'p07-bad' : '') + '">' + dni(Math.max(0, buffer)) + '</b>';
+    else if (m) m.innerHTML = 'Go-live <b>' + F.date(D.deployment.milestones[2].date) + '</b> · zapas <b class="' + (buffer <= 1 ? 'p07-bad' : '') + '">' + dni(buffer) + '</b> · wymaga NextApp 2.5.0 (' + F.date(D.release('2.5.0').planned) + ')';
   }
   function renderGantt() {
+    if (EMPTY) {
+      var hasReq = GP.modules.indexOf('wymagania') >= 0;
+      body.innerHTML = '<div class="pj-empty">' + icon('calendar') + '<b>Ten projekt nie ma jeszcze harmonogramu</b><span>' + (hasReq ? 'Ułożysz go z wymagań i dokumentów klienta.' : 'Włącz moduł Wymagania albo dodaj zadania z terminami.') + '</span><div class="pj-actions"><a class="btn btn-primary" data-same-tab href="' + (hasReq ? 'p39-wymagania.html' : 'p04-ustawienia.html') + '?projekt=' + GP.id + '&jako=' + D.me + '">' + (hasReq ? 'Ułóż harmonogram' : 'Ustawienia projektu') + '</a></div></div>'; return;
+    }
     var buffer = floats(tasks);
     ganttMeta(buffer);
-    var g = geometry(dn('2026-10-05'), dn('2027-01-22'), 6), rows = [], rects = {}, y = 0, AX = 48, RH = 44;
+    var g = WD ? geometry(dn('2026-10-05'), dn('2027-01-22'), 6) : geometry(tasks.reduce(function (m, t) { return Math.min(m, t.s); }, TODAY) - 7, G + 14, 6), rows = [], rects = {}, y = 0, AX = 48, RH = 44;
     function row(h, label, inner, cls) { rows.push('<div class="p07-row' + (cls ? ' ' + cls : '') + '" style="height:' + h + 'px"><div class="p07-lab">' + label + '</div><div class="p07-can" style="width:' + g.W + 'px">' + inner + '</div></div>'); y += h; }
     // weekends as a light background
     var wk = '';
     for (var n = g.from; n <= g.to; n++) if (!isWork(n)) wk += '<i style="left:' + g.x(n) + 'px;width:' + Math.ceil(g.ppd) + 'px"></i>';
     // milestones and the product dependency
-    var msList = D.deployment.milestones;
+    var msList = PLAN.milestones;
     var ms = msList.map(function (m, i) {
       var n = dn(m.date), done = m.state === 'dotrzymany', nx = msList[i + 1] ? g.x(dn(msList[i + 1].date)) - g.x(n) - 22 : 400;
       if (m.id === 'ms-golive') rects.GO = { x: g.x(n), y: y + AX + 10, w: 14, h: 14 };
       return '<button class="p07-ms' + (done ? ' is-done' : '') + (m.id === 'ms-golive' && showCrit ? ' is-crit' : '') + '" type="button" style="left:' + g.x(n) + 'px" data-entity="milestone:' + m.id + '" data-peek="milestone:' + m.id + '" aria-label="' + esc(m.title) + '"></button><span class="p07-ms-lab is-fit" style="left:' + (g.x(n) + 12) + 'px;max-width:' + Math.max(40, nx) + 'px" data-tip="' + esc(m.title + ' · ' + F.date(m.date) + ' · ' + m.state) + '">' + esc(m.title) + ' <span class="pj-muted">' + F.date(m.date) + '</span></span>';
     }).join('');
     row(36, '<span class="p07-lab-t">' + icon('milestone') + 'Kamienie milowe</span>', ms, 'is-versions');
-    rects.EXT = { x: g.x(EXT.e), y: y + AX + 10, w: 14, h: 14 };
-    row(36, '<span class="p07-lab-t">' + icon('link') + 'Zależności</span>', '<button class="p07-ms is-ext' + (EXT.float <= buffer && showCrit ? ' is-crit' : '') + '" type="button" style="left:' + g.x(EXT.e) + 'px" data-entity="release:2.5.0" data-peek="release:2.5.0" aria-label="NextApp 2.5.0"></button><span class="p07-ms-lab" style="left:' + (g.x(EXT.e) + 12) + 'px">NextApp 2.5.0 <span class="pj-muted">' + fd(EXT.e) + ' · może się spóźnić najwyżej ' + dni(EXT.float) + '</span></span>', 'is-versions');
+    if (WD) rects.EXT = { x: g.x(EXT.e), y: y + AX + 10, w: 14, h: 14 };
+    if (WD) row(36, '<span class="p07-lab-t">' + icon('link') + 'Zależności</span>', '<button class="p07-ms is-ext' + (EXT.float <= buffer && showCrit ? ' is-crit' : '') + '" type="button" style="left:' + g.x(EXT.e) + 'px" data-entity="release:2.5.0" data-peek="release:2.5.0" aria-label="NextApp 2.5.0"></button><span class="p07-ms-lab" style="left:' + (g.x(EXT.e) + 12) + 'px">NextApp 2.5.0 <span class="pj-muted">' + fd(EXT.e) + ' · może się spóźnić najwyżej ' + dni(EXT.float) + '</span></span>', 'is-versions');
     STREAMS.forEach(function (st) {
       var list = tasks.filter(function (t) { return t.stream === st; });
       row(28, '<span class="p07-lab-t is-stream">' + esc(st) + '</span>', '', 'is-stream');
@@ -404,14 +415,14 @@
       '<div class="p07-legend"><span><i class="p07-lg-g"></i>plan</span>' + (showBase ? '<span><i class="p07-lg-base"></i>plan bazowy</span>' : '') + (showCrit ? '<span><i class="p07-lg-g is-crit"></i>ścieżka krytyczna</span>' : '') + '<span><i class="p07-lg-late"></i>opóźnienie</span><span><i class="p07-lg-dep"></i>zależność</span><span class="pj-spacer"></span><span class="pj-muted">kalendarz pn-pt, święta PL · klik w pasek: szczegóły</span></div>';
     PJ.hydrate(body);
     var sc2 = body.querySelector('[data-p07="scroll"]');
-    sc2.scrollLeft = Math.max(0, g.x(dn('2026-11-02')) - 20);
+    sc2.scrollLeft = WD ? Math.max(0, g.x(dn('2026-11-02')) - 20) : 0;
   }
   function taskCtx(id) {
     var t = byId[id];
     if (!t) return;
     floats(tasks);
     var preds = t.deps.map(function (d) { return d === 'EXT' ? 'NextApp 2.5.0 (' + fd(EXT.e) + ')' : byId[d].title; }), succs = tasks.filter(function (x) { return x.deps.indexOf(id) >= 0; }).map(function (x) { return x.title; });
-    if (GOLIVE_DEPS.indexOf(id) >= 0) succs.push('Go-live');
+    if (WD && GOLIVE_DEPS.indexOf(id) >= 0) succs.push('Go-live');
     var late = t.e > t.be ? wdays(t.be + 1, t.e) : 0, ws = wdays(t.s, t.e);
     PJ.ctx({ type: 'Harmonogram · ' + t.stream, icon: 'calendar', title: t.title, sub: (t.crit ? PJ.st('bad', 'ścieżka krytyczna') : '') + (t.done ? PJ.st('ok', 'zakończone') : PJ.st('info', Math.round(t.p * 100) + '%')) + (late ? PJ.st('warn', '+' + dni(late)) : ''),
       menu: [{ label: 'Zgłoś przesunięcie', icon: 'calendar', run: function () { shiftWindow(id); } }, { label: 'Przypisz', icon: 'user-plus', items: D.people.slice(0, 8).map(function (p) { return { label: p.name, run: function () { t.who = p.id; PJ.toast('Przypisano: ' + p.name, { undo: function () {} }); taskCtx(id); } }; }) }],
@@ -426,18 +437,19 @@
 
   // ----- the delay window: cause, the new end, the re-plan of the successors (preview on a copy) -----
   function clone() { return tasks.map(function (t) { var c = {}; for (var k in t) c[k] = t[k]; c.deps = t.deps.slice(); return c; }); }
+  var MAIL = (function () { var co = D.company(GP.company || 'company:energetyka'), h = D.handover(GP.id), p = h && h.people.length ? D.person(String(h.people[0]).replace('person:', '')) : co && co.persons && D.person(co.persons[0]); return WD ? D.client('energetyka').contacts[0].name : p ? p.name : 'osoba do kontaktu'; })();
   function shiftWindow(id) {
     var preset = !id && !applied;
-    id = id || 'M2';
+    id = id || (WD ? 'M2' : tasks.filter(function (x) { return !x.done; })[0].id);
     var t = byId[id], fromEnd = preset ? t.be : t.e, open = tasks.filter(function (x) { return !x.done; });
     var w = PJ.window({ title: preset ? 'Przesunięcie: Migracja próbna o 3 dni rob.' : 'Zgłoś przesunięcie', icon: 'calendar', size: 'lg', body:
       '<div class="p07-sw"><div class="pj-form"><label>Zadanie</label><select class="select" name="task">' + open.map(function (x) { return '<option value="' + x.id + '"' + (x.id === id ? ' selected' : '') + '>' + esc(x.stream + ' · ' + x.title) + '</option>'; }).join('') + '</select>' +
       '<label>Przesunięcie</label><select class="select" name="days">' + [1, 2, 3, 4, 5].map(function (k) { return '<option value="' + k + '"' + (k === (preset ? DELAY.days : 1) ? ' selected' : '') + '>' + dni(k) + '</option>'; }).join('') + '</select>' +
-      '<label>Przyczyna</label><select class="select" name="cause"><option value="klient"' + (preset ? ' selected' : '') + '>Klient: brak dostępu do bazy źródłowej</option><option value="klient2">Klient: opóźniona decyzja lub akceptacja</option><option value="my">Nasza strona: zasoby zespołu</option><option value="zew">Zewnętrzna: dostawca sprzętu</option></select>' +
+      '<label>Przyczyna</label><select class="select" name="cause"><option value="klient"' + (preset ? ' selected' : '') + '>' + (WD ? 'Klient: brak dostępu do bazy źródłowej' : 'Klient: brak dostępu') + '</option><option value="klient2">Klient: opóźniona decyzja lub akceptacja</option><option value="my">Nasza strona: zasoby zespołu</option><option value="zew">Zewnętrzna: dostawca sprzętu</option></select>' +
       '<label>Opis</label><input class="input" name="note" value="' + esc(preset ? DELAY.note : '') + '" placeholder="Co się stało i od kiedy">' +
       '<label>Wariant</label><span class="p07-opts"><label><input type="radio" name="opt" value="shift" checked> Przesuń następników</label><label' + (id === 'M2' ? '' : ' hidden') + '><input type="radio" name="opt" value="shorten"> Skróć Weryfikację danych do 5 dni rob. (+ Paweł Szymański)</label></span></div>' +
       '<div class="p07-sw-prev" data-sw="prev"></div>' +
-      '<div class="p07-sw-checks"><label><input type="checkbox" name="log" checked> Zapisz w rejestrze zmian harmonogramu (plan bazowy zostaje)</label><label><input type="checkbox" name="mail"> Powiadom klienta e-mailem: ' + esc(D.client('energetyka').contacts[0].name) + '</label></div></div>',
+      '<div class="p07-sw-checks"><label><input type="checkbox" name="log" checked> Zapisz w rejestrze zmian harmonogramu (plan bazowy zostaje)</label><label><input type="checkbox" name="mail"> Powiadom klienta e-mailem: ' + esc(MAIL) + '</label></div></div>',
       foot: '<button class="btn btn-ghost" type="button" data-window-close>Anuluj</button><button class="btn btn-primary" type="button" data-sw-ok>' + icon('check') + 'Zastosuj przeplanowanie</button>',
       onOpen: function (bd) {
         var sel = bd.querySelector('[name="task"]'), days = bd.querySelector('[name="days"]'), cause = bd.querySelector('[name="cause"]');
@@ -456,14 +468,14 @@
         }
         function preview() {
           var r = plan(), changes = r.c.filter(function (x) { var o = byId[x.id]; return x.id !== r.tid && (x.s !== (preset ? o.bs : o.s) || x.e !== (preset ? o.be : o.e)); });
-          var m4 = r.c.filter(function (x) { return x.id === 'M4'; })[0], slip = m4.e >= G;
+          var m4 = WD ? r.c.filter(function (x) { return x.id === 'M4'; })[0] : r.c.reduce(function (m, x) { return x.e > m.e ? x : m; }), slip = m4.e >= G;
           bd.querySelector('[data-sw="prev"]').innerHTML = '<div class="pj-sec-title">' + icon('route') + 'Propozycja przeplanowania</div><table class="pj-matrix"><thead><tr><th>Zadanie</th><th>Było</th><th>Będzie</th><th>Zmiana</th></tr></thead><tbody>' +
             '<tr class="is-src"><td><b>' + esc(byId[r.tid].title) + '</b></td><td>koniec ' + fd(r.base) + '</td><td>koniec ' + fd(addWork(r.base, r.k)) + '</td><td><b class="p07-bad">+' + dni(r.k) + '</b></td></tr>' +
             changes.map(function (x) { var o = byId[x.id], os = preset ? o.bs : o.s, oe = preset ? o.be : o.e, dlt = x.e > oe ? wdays(oe + 1, x.e) : -wdays(x.e + 1, oe); return '<tr><td>' + esc(x.title) + '</td><td>' + fd(os) + '-' + fd(oe) + '</td><td>' + fd(x.s) + '-' + fd(x.e) + '</td><td>' + (dlt > 0 ? '+' + dni(dlt) : dlt < 0 ? '-' + dni(-dlt) : 'bez zmian') + '</td></tr>'; }).join('') +
             (changes.length ? '' : '<tr><td colspan="4" class="pj-muted">Następnicy mają zapas: żadne inne zadanie się nie przesuwa.</td></tr>') + '</tbody></table>' +
-            '<div class="p07-sw-eff"><div class="p07-eff"><span class="pj-muted">Go-live</span><b class="' + (slip ? 'p07-bad' : '') + '">' + (slip ? fd(nextWork(m4.e)) + ' (przesunięty)' : F.date(D.deployment.milestones[2].date) + ' bez zmian') + '</b></div>' +
+            '<div class="p07-sw-eff"><div class="p07-eff"><span class="pj-muted">' + (WD ? 'Go-live' : esc(LASTMS.title)) + '</span><b class="' + (slip ? 'p07-bad' : '') + '">' + (slip ? fd(nextWork(m4.e)) + ' (przesunięty)' : F.date(LASTMS.date) + ' bez zmian') + '</b></div>' +
             '<div class="p07-eff"><span class="pj-muted">Zapas ścieżki krytycznej</span><b class="' + (r.bufAfter < r.bufBefore ? 'p07-bad' : '') + '">' + dni(r.bufBefore) + ' → ' + dni(Math.max(0, r.bufAfter)) + '</b></div>' +
-            '<div class="p07-eff"><span class="pj-muted">Szkolenia administratorów</span><b>' + F.date(D.deployment.milestones[1].date) + ' bez zmian</b></div></div>' +
+            (WD ? '<div class="p07-eff"><span class="pj-muted">Szkolenia administratorów</span><b>' + F.date(D.deployment.milestones[1].date) + ' bez zmian</b></div>' : '') + '</div>' +
             (bd.querySelector('[name="opt"]:checked').value === 'shorten' ? '<div class="p07-note">Skrócenie wymaga Pawła Szymańskiego na 3 dni (obciążenie 61% → 76%). Testy akceptacyjne i tak czekają na instalację NextApp 2.5.0 (17.12).</div>' : '');
         }
         [sel, days, cause].forEach(function (x) { x.addEventListener('change', function () { if (x === cause) sync(); preview(); }); });

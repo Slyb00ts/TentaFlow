@@ -4,13 +4,13 @@ import { I18n } from '/js/i18n.js';
 import { getNodeDisplayTitle } from './node-i18n.js';
 
 const ELEMENTS = [
-  ['Start', 'start', 'bpmn-none-start', 'events', 56, 56],
-  ['End', 'end', 'bpmn-none-end', 'events', 56, 56],
+  ['Start', 'start', 'play', 'events', 56, 56],
+  ['End', 'end', 'stop', 'events', 56, 56],
   ['ErrorEnd', 'error_end', 'bpmn-error-filled', 'events', 56, 56],
   ['TerminateEnd', 'terminate_end', 'bpmn-terminate', 'events', 56, 56],
   ['TimerStart', 'timer_start', 'clock', 'events', 56, 56],
   ['TimerCatch', 'timer_catch', 'clock', 'events', 56, 56],
-  ['BoundaryTimer', 'boundary_timer', 'clock', 'events', 56, 56],
+  ['BoundaryTimer', 'boundary_timer', 'clock', 'events', 40, 40],
   ['MessageStart', 'message_start', 'bpmn-message-catch', 'events', 56, 56],
   ['MessageCatch', 'message_catch', 'bpmn-message-catch', 'events', 56, 56],
   ['MessageThrow', 'message_throw', 'bpmn-message-throw', 'events', 56, 56],
@@ -18,19 +18,19 @@ const ELEMENTS = [
   ['SignalCatch', 'signal_catch', 'bpmn-signal-catch', 'events', 56, 56],
   ['LinkThrow', 'link_throw', 'link-throw', 'events', 56, 56],
   ['LinkCatch', 'link_catch', 'link-catch', 'events', 56, 56],
-  ['BoundaryMessage', 'boundary_message', 'bpmn-message-catch', 'events', 56, 56],
-  ['BoundaryError', 'boundary_error', 'bpmn-error', 'events', 56, 56],
-  ['BoundaryEscalation', 'boundary_escalation', 'bpmn-escalation-catch', 'events', 56, 56],
+  ['BoundaryMessage', 'boundary_message', 'bpmn-message-catch', 'events', 40, 40],
+  ['BoundaryError', 'boundary_error', 'bpmn-error', 'events', 40, 40],
+  ['BoundaryEscalation', 'boundary_escalation', 'bpmn-escalation-catch', 'events', 40, 40],
   ['UserTask', 'user_task', 'user', 'tasks', 240, 96],
-  ['ServiceTask', 'service_task', 'bpmn-service-task', 'tasks', 240, 96],
-  ['ScriptTask', 'script_task', 'bpmn-script-task', 'tasks', 240, 96],
+  ['ServiceTask', 'service_task', 'zap', 'tasks', 240, 96],
+  ['ScriptTask', 'script_task', 'code', 'tasks', 240, 96],
   ['ManualTask', 'manual_task', 'bpmn-manual-task', 'tasks', 240, 96],
-  ['SendTask', 'send_task', 'bpmn-message-throw', 'tasks', 240, 96],
-  ['ReceiveTask', 'receive_task', 'bpmn-message-catch', 'tasks', 240, 96],
-  ['SubProcess', 'sub_process', 'bpmn-subprocess', 'tasks', 240, 96],
-  ['CallActivity', 'call_activity', 'bpmn-subprocess', 'tasks', 240, 96],
-  ['ExclusiveGateway', 'exclusive_gateway', 'bpmn-gateway-exclusive', 'gateways', 72, 72],
-  ['ParallelGateway', 'parallel_gateway', 'bpmn-gateway-parallel', 'gateways', 72, 72],
+  ['SendTask', 'send_task', 'mail', 'tasks', 240, 96],
+  ['ReceiveTask', 'receive_task', 'inbox', 'tasks', 240, 96],
+  ['SubProcess', 'sub_process', 'layers', 'tasks', 240, 96],
+  ['CallActivity', 'call_activity', 'flow', 'tasks', 240, 96],
+  ['ExclusiveGateway', 'exclusive_gateway', 'branch', 'gateways', 72, 72],
+  ['ParallelGateway', 'parallel_gateway', 'plus', 'gateways', 72, 72],
   ['InclusiveGateway', 'inclusive_gateway', 'bpmn-gateway-inclusive', 'gateways', 72, 72],
   ['EventBasedGateway', 'event_based_gateway', 'bpmn-gateway-event-based', 'gateways', 72, 72],
 ];
@@ -643,14 +643,6 @@ function processUnboundRefusal(stepNames) {
     ...stepNames.map((name) => I18n.t('bpmn.unbound_publish_refused', { node: name }))] : [];
 }
 
-export function processPublishProblems(model) {
-  return [
-    ...processUnusedDeclarations(model).map(({ kind, name }) => I18n.t(`bpmn.unused_${kind}`, { name })),
-    ...processRepeatOutputGaps(model).map(({ name }) => I18n.t('bpmn.repeat_output_missing', { node: name })),
-    ...processUnboundRefusal(processUnboundSteps(model).map(({ name }) => name)),
-  ];
-}
-
 // Every node of every body in document order, a sub-process' own nodes right
 // after it. `path` is the chain of sub-process ids that leads to the node's body.
 function processWalk(model) {
@@ -666,14 +658,11 @@ function processWalk(model) {
   return found;
 }
 
-// The Service tasks an import left without an implementation. Publishing
-// refuses them; the author is told which, by name.
-export function processUnboundSteps(model) {
-  const labels = processDistinctLabels([...processElementNames(model)]);
-  return processWalk(model)
-    .filter(({ node }) => node.kind?.ServiceTask?.implementation?.Unbound)
-    .map(({ node, processId, path }) => ({ nodeId: node.id, name: labels.get(node.id) ?? node.id, processId, path,
-      origin: node.kind.ServiceTask.implementation.Unbound.origin }));
+/** Every body of the model with the way to it: the processes and, inside them, the sub-processes. */
+export function processBodies(model) {
+  const inner = processWalk(model).filter(({ node }) => node.kind?.SubProcess)
+    .map(({ node, processId, path }) => ({ body: node.kind.SubProcess.body, processId, path: [...path, node.id] }));
+  return [model, ...(model.additionalProcesses || [])].map((body) => ({ body, processId: body.processId, path: [] })).concat(inner);
 }
 
 /**
@@ -1373,11 +1362,6 @@ export function processHasTimerStart(model) {
     body.nodes.some((node) => typeof node.kind === 'object' && 'TimerStart' in node.kind));
 }
 
-export function processHasMessageStart(model) {
-  return [model, ...(model.additionalProcesses || [])].some((body) =>
-    body.nodes.some((node) => typeof node.kind === 'object' && 'MessageStart' in node.kind));
-}
-
 export function processHasTimer(model) {
   const bodyHasTimer = (body) => body.nodes.some((node) => {
     if (typeof node.kind !== 'object') return false;
@@ -1540,7 +1524,7 @@ export function cloneProcessBody(body) {
     const [kind, config] = Object.entries(node.kind)[0];
     if (kind === 'LinkThrow' || kind === 'LinkCatch') {
       config.definition.id = ids.get(config.definition.id);
-      config.definition.sourceRefs = config.definition.sourceRefs.map((id) => ids.get(id) || id);
+      config.definition.sourceRefs = (config.definition.sourceRefs ?? []).map((id) => ids.get(id) || id);
       if (config.definition.targetRef) config.definition.targetRef = ids.get(config.definition.targetRef) || config.definition.targetRef;
     }
     if (kind === 'SubProcess') config.body = cloneProcessBody(config.body);
@@ -1565,7 +1549,46 @@ export function cloneProcessBody(body) {
   return copy;
 }
 
-export function processToCanvas(model, path = [], processId = model.processId) {
+// The editor draws every process at one size: an event is 36 units wide. The
+// interchange keeps the size its author used (56 here, 36 in most other tools),
+// so a stored shape is scaled when it is opened and written back as it was
+// unless it was moved.
+const DRAWN_EVENT = 36;
+/** Longest condition written on an arrow before the rest goes into its tooltip. */
+export const CONDITION_CHARS = 28;
+export const DRAWING_SCALE = DRAWN_EVENT / 56;
+
+/** The scale between the stored drawing of a body and the editor's units. */
+export function drawingScale(body) {
+  const kindOf = (node) => (typeof node.kind === 'string' ? node.kind : Object.keys(node.kind)[0]);
+  const events = new Set(body.nodes.filter((node) => {
+    const kind = kindOf(node);
+    return !kind.startsWith('Boundary') && ELEMENTS.find(([value]) => value === kind)?.[3] === 'events';
+  }).map((node) => node.id));
+  const widths = body.diagram.shapes.filter((shape) => events.has(shape.elementId) && shape.width > 0)
+    .map((shape) => shape.width).sort((a, b) => a - b);
+  const typical = widths[Math.floor(widths.length / 2)];
+  return typical ? Math.min(2, Math.max(0.3, DRAWN_EVENT / typical)) : DRAWING_SCALE;
+}
+
+/** A stored rectangle in the editor's units. Whole numbers around the centre, so steps in line stay in line. */
+export function drawnRect(rect, scale) {
+  const width = 2 * Math.max(4, Math.round(rect.width * scale / 2));
+  const height = 2 * Math.max(4, Math.round(rect.height * scale / 2));
+  return { x: Math.round((rect.x + rect.width / 2) * scale) - width / 2, y: Math.round((rect.y + rect.height / 2) * scale) - height / 2, width, height };
+}
+
+/** The rectangle to store for one drawn in the editor; `original` is given back when it was not changed. */
+export function storedRect(rect, scale, original = null) {
+  const was = original && drawnRect(original, scale);
+  const resized = !was || was.width !== rect.width || was.height !== rect.height;
+  if (was && !resized && was.x === rect.x && was.y === rect.y) return { ...original };
+  const width = resized ? Math.round(rect.width / scale) : original.width;
+  const height = resized ? Math.round(rect.height / scale) : original.height;
+  return { x: Math.round((rect.x + rect.width / 2) / scale - width / 2), y: Math.round((rect.y + rect.height / 2) / scale - height / 2), width, height };
+}
+
+export function processToCanvas(model, path = [], processId = model.processId, scale = drawingScale(processBody(model, path, processId))) {
   const body = processBody(model, path, processId);
   const shapes = new Map(body.diagram.shapes.map((shape) => [shape.elementId, shape]));
   const routes = new Map(body.diagram.edges.map((edge) => [edge.sequenceFlowId, edge.waypoints]));
@@ -1574,12 +1597,14 @@ export function processToCanvas(model, path = [], processId = model.processId) {
     const element = ELEMENTS.find(([value]) => value === kind);
     if (!element) throw new Error(I18n.t('bpmn.unsupported_element'));
     const shape = shapes.get(node.id);
+    const { elementId, ...stored } = shape ?? {};
     return { id: node.id, type: `bpmn_${element[1]}`, label: node.name,
       config: typeof node.kind === 'string' ? {} : structuredClone(node.kind[kind]),
       ...(node.repeat == null ? {} : { repeat: structuredClone(node.repeat) }),
       ...(node.activityIo == null ? {} : { activityIo: structuredClone(node.activityIo) }),
-      x: shape?.x ?? index * 280, y: shape?.y ?? 160,
-      width: shape?.width ?? element[4], height: shape?.height ?? element[5] };
+      ...(shape ? { ...drawnRect(shape, scale), stored }
+        : drawnRect({ x: index * 280 / (scale / DRAWING_SCALE), y: 160 / (scale / DRAWING_SCALE),
+          width: element[4] * DRAWING_SCALE / scale, height: element[5] * DRAWING_SCALE / scale }, scale)) };
   });
   const byId = new Map(nodes.map((node) => [node.id, node]));
   for (const node of nodes) {
@@ -1587,11 +1612,8 @@ export function processToCanvas(model, path = [], processId = model.processId) {
     const parent = byId.get(node.config.attachedToId);
     if (!parent) continue;
     const siblings = nodes.filter((candidate) => processBoundaryKind(candidate.type) && candidate.config.attachedToId === parent.id);
-    const angle = Math.PI / 4 + siblings.indexOf(node) * 2 * Math.PI / siblings.length;
-    const dx = Math.cos(angle), dy = Math.sin(angle);
-    const scale = 1 / Math.max(Math.abs(dx) / (parent.width / 2), Math.abs(dy) / (parent.height / 2));
-    node.x = parent.x + parent.width / 2 + dx * scale - node.width / 2;
-    node.y = parent.y + parent.height / 2 + dy * scale - node.height / 2;
+    node.x = parent.x + 8 + siblings.indexOf(node) * (node.width + 8);
+    node.y = parent.y + parent.height - node.height / 2;
   }
   const edges = body.sequenceFlows.map((edge) => ({ id: edge.id,
     from_node: edge.sourceId, to_node: edge.targetId, from_port: 'full', to_port: 'in',
@@ -1599,10 +1621,10 @@ export function processToCanvas(model, path = [], processId = model.processId) {
     ...(edge.callStartNodeId == null ? {} : { callStartNodeId: edge.callStartNodeId }),
     originalEndpoints: [byId.get(edge.sourceId)?.x, byId.get(edge.sourceId)?.y,
       byId.get(edge.targetId)?.x, byId.get(edge.targetId)?.y] }));
-  return { nodes, edges };
+  return { nodes, edges, scale };
 }
 
-export function canvasToProcess(model, nodes, edges, edgePoints, path = [], processId = model.processId) {
+export function canvasToProcess(model, nodes, edges, edgePoints, path = [], processId = model.processId, scale = DRAWING_SCALE) {
   const graph = {
     nodes: nodes.map((node) => {
       const kind = processNodeKind(node.type);
@@ -1613,7 +1635,7 @@ export function canvasToProcess(model, nodes, edges, edgePoints, path = [], proc
     }),
     sequenceFlows: edges.map((edge) => ({ id: edge.id, sourceId: edge.from_node, targetId: edge.to_node, condition: edge.condition ?? null,
       ...(edge.callStartNodeId == null ? {} : { callStartNodeId: edge.callStartNodeId }) })),
-    diagram: { shapes: nodes.map((node) => ({ elementId: node.id, x: node.x, y: node.y, width: node.width, height: node.height })),
+    diagram: { shapes: nodes.map((node) => ({ elementId: node.id, ...storedRect(node, scale, node.stored) })),
       edges: edges.map((edge) => ({ sequenceFlowId: edge.id, waypoints: edgePoints(edge) })),
       ...(processBody(model, path, processId).diagram.modelingShapes == null ? {} : {
         modelingShapes: structuredClone(processBody(model, path, processId).diagram.modelingShapes) }),

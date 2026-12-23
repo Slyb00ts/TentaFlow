@@ -3,6 +3,7 @@
 use anyhow::Result;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
+use tentaflow_sdk_spec::ProcessRecord;
 
 /// What the process engine pins about a tool at publication.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -143,6 +144,18 @@ pub trait ProcessToolHost: Send + Sync {
         org_id: &str,
         request_id: &str,
     ) -> Result<Value>;
+
+    /// Hands the newest state of a record to the addon that owns its form.
+    /// Blocking.
+    fn deliver_record(&self, addon_id: &str, org_id: &str, record: &ProcessRecord) -> Result<RecordDelivery>;
+}
+
+/// What came of handing a record to its addon.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RecordDelivery {
+    Taken,
+    /// The addon keeps no copy of the records of its forms.
+    NotWanted,
 }
 
 /// The organization rule for process calls. The process path never starts an
@@ -242,6 +255,10 @@ impl ProcessToolHost for crate::addon::AddonManager {
         // minutes old, and this is the last point before WASM runs.
         self.authorize(addon_id, tool_name, user_id, org_id)?;
         self.call_tool_process(addon_id, tool_name, params, user_id, org_id, request_id)
+    }
+
+    fn deliver_record(&self, addon_id: &str, org_id: &str, record: &ProcessRecord) -> Result<RecordDelivery> {
+        self.call_process_record(addon_id, org_id, record)
     }
 }
 
@@ -501,6 +518,10 @@ pub(crate) mod test_support {
                 .unwrap()
                 .clone()
                 .map_err(|e| anyhow::anyhow!(e))
+        }
+
+        fn deliver_record(&self, _addon_id: &str, _org_id: &str, _record: &ProcessRecord) -> Result<RecordDelivery> {
+            Ok(RecordDelivery::NotWanted)
         }
     }
 }

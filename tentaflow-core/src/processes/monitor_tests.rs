@@ -83,12 +83,12 @@ fn a_monitor_reads_names_and_types_never_values_and_cannot_operate() {
     assert!(!seen.can_cancel && !seen.can_retry);
     assert!(!serde_json::to_string(&seen).unwrap().contains("hunter2"));
 
-    let (_, variables, _, scope_access) = repository::get_scope(
+    let (_, variables, _, redacted) = repository::get_scope(
         &fixture.db, &monitor, &started.instance_id, &started.instance_id).unwrap();
-    assert_eq!(scope_access, ProcessInstanceAccess::Monitor);
+    assert!(redacted);
     assert_eq!(variables, json!({"customer_note": "string", "amount": "number"}));
-    let (events, _, _, access) = repository::list_events(&fixture.db, &monitor, &started.instance_id, 0, 50).unwrap();
-    assert_eq!(access, ProcessInstanceAccess::Monitor);
+    let (events, _, _, redacted) = repository::list_events(&fixture.db, &monitor, &started.instance_id, 0, 50).unwrap();
+    assert!(redacted);
     assert!(!events.is_empty() && events.iter().all(|event| event.data.is_null()));
 
     let retry = repository::retry_job(&fixture.db, &monitor, &stamp("monitor retry"),

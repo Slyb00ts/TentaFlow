@@ -61,6 +61,7 @@ import { registerSpecializedRichEditorRenderer } from './specialized-rich-editor
 import { registerSpecializedDocHistoryRenderer } from './specialized-doc-history-renderer.js';
 import { registerDomainRelationGraphRenderer } from './domain-relation-graph-renderer.js';
 import { registerKnowledgeViewRenderer } from './domain-knowledge-view-renderer.js';
+import { registerProcessRecordsRenderer } from './domain-process-records-renderer.js';
 import { registerShareDialogRenderer } from './domain-share-dialog-renderer.js';
 export { SlotManager } from './slot-manager.js';
 
@@ -119,6 +120,7 @@ export function bootstrapSdkRuntime() {
   registerDomainRelationGraphRenderer();
   registerKnowledgeViewRenderer();
   registerShareDialogRenderer();
+  registerProcessRecordsRenderer();
   // 3.3b Action: KOMPLETNE (13/13). 3.3c Form: KOMPLETNE (26/26).
   // 3.3d Data Display: KOMPLETNE (38/38). 3.3e Feedback: KOMPLETNE (14/14).
   // 3.3f Molecules: KOMPLETNE (12/12). 3.3g Specialized: KOMPLETNE (14/14).

@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>TentaFlow - Połączenia aplikacji (B02)</title>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="shared/styles.css?v=1">
+<link rel="stylesheet" href="shared/pj.css?v=1">
+<link rel="stylesheet" href="shared/o01.css?v=1">
+<link rel="stylesheet" href="shared/b01.css?v=1">
+<link rel="stylesheet" href="shared/b02.css?v=1">
+</head>
+<body class="pj-page b02-page" data-scene-default="polaczenia">
+<script src="shared/sprite.js?v=1"></script>
+<section class="screen">
+  <div class="screen-header">
+    <span class="num">B02</span><h2>Zarządzanie → Połączenia aplikacji</h2>
+    <div class="desc">Administrator wskazuje, z czego może korzystać każda aplikacja, co udostępnia procesom i co pokazuje w innych. Bez wskazania nie ma dostępu.</div>
+    <!-- mockup only: scenes are URLs (?scene=); ?jako=kw shows the screen to somebody who is not an administrator; ?need=zgoda opens one connection -->
+    <nav class="pj-scenes" aria-label="Sceny (tylko mockup)">
+      <span class="pj-scenes-label">Scena</span>
+      <a href="?scene=polaczenia" data-scene-set="polaczenia">połączenia</a>
+      <a href="?scene=polaczenie" data-scene-set="polaczenie">po wyniku</a>
+      <a href="?scene=udostepnia" data-scene-set="udostepnia">dla procesów</a>
+      <a href="?scene=wklady" data-scene-set="wklady">w innych</a>
+      <a href="?scene=miejsca" data-scene-set="miejsca">Kontakty</a>
+      <a href="?scene=podglad" data-scene-set="podglad">co kto widzi</a>
+      <a href="?scene=lista" data-scene-set="lista">lista firm</a>
+      <a href="?scene=projekt" data-scene-set="projekt">w projekcie</a>
+      <a href="?scene=awaria" data-scene-set="awaria">awaria</a>
+      <a href="?scene=instalacja" data-scene-set="instalacja">instalacja</a>
+    </nav>
+    <button class="btn btn-ghost btn-sm pj-reset" type="button" data-cmd="layout.reset"><svg class="icon"><use href="#i-refresh"/></svg>Przywróć układ</button>
+  </div>
+  <div class="screen-frame">
+    <div class="app" data-nt-nav="collapsed">
+      <div class="nav-scrim"></div>
+      <aside class="sidebar" data-active="polaczenia"></aside>
+      <main class="main">
+        <div class="pj-shell" data-side="closed" data-ctx="open" data-nav="polaczenia" data-project="nextapp">
+          <aside class="pj-side b1-sidebar" aria-label="Aplikacje"></aside>
+          <section class="pj-work" aria-label="Obszar pracy">
+            <div class="pj-tabs" data-home-title="Połączenia" data-home-icon="plug" data-new="off" data-side-tip="Pokaż listę aplikacji"></div>
+            <div class="pj-toolbar"></div>
+            <div class="pj-body"></div>
+          </section>
+          <aside class="pj-ctx" aria-label="Szczegóły"></aside>
+        </div>
+      </main>
+    </div>
+  </div>
+</section>
+<script src="shared/data.js?v=1"></script>
+<!-- before pj.js: the people of the structure must exist when ?jako= signs somebody in -->
+<script src="shared/org-model.js?v=1"></script>
+<script src="shared/pj.js?v=1"></script>
+<script src="shared/bpm-model.js?v=1"></script>
+<!-- avatars and the form kit of O01 -->
+<script src="shared/o01-canvas.js?v=1"></script>
+<script src="shared/o01-windows.js?v=1"></script>
+<script src="shared/links-model.js?v=1"></script>
+<script src="shared/case-model.js?v=1"></script>
+<script src="shared/b02.js?v=1"></script>
+</body>
+</html>

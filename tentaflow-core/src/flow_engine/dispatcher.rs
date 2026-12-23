@@ -3334,7 +3334,7 @@ mod tests {
             Some(FlowSaveValidationError::ConditionRule { error: RuleError::InvalidPattern { .. }, .. })
         ));
         assert!(matches!(
-            rule("gt", "7,5"),
+            rule("gt", "siedem"),
             Some(FlowSaveValidationError::ConditionRule { error: RuleError::NotComparable { .. }, .. })
         ));
         let not_a_name = serde_json::json!({"field": "payload", "operator": 5, "value": "x"});
@@ -3342,7 +3342,7 @@ mod tests {
             save_refusal("condition", not_a_name),
             Some(FlowSaveValidationError::ConditionRule { error: RuleError::UnknownOperator(_), .. })
         ));
-        for (operator, value) in [("matches", "^alarm"), ("gt", "7.5"), ("gt", ""), ("eq", "x")] {
+        for (operator, value) in [("matches", "^alarm"), ("gt", "7.5"), ("gt", "7,5"), ("gt", ""), ("eq", "x")] {
             assert!(rule(operator, value).is_none(), "{operator} {value}");
         }
 

@@ -10,7 +10,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
 
 - Trzeba zaktualizować wszystkie węzły. Węzeł z inną wersją protokołu
   jest teraz odrzucany przy każdym połączeniu między węzłami, także przy
-  parowaniu (`SCHEMA_VERSION` 36). Zmiany dla niego czekają w kolejce do jego
+  parowaniu (`SCHEMA_VERSION` 37). Zmiany dla niego czekają w kolejce do jego
   aktualizacji.
 - Migracje v238 (`bus_topic_ack_guarantee`), v239 (`erasure_jobs`) i v240
   (`s3_cluster`). Bazę testową, która przeszła przez roboczą migrację 238
@@ -44,6 +44,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   przebiegu i własne polecenia widać jak dotąd. Pozostałą pracę trzeba zlecić
   ponownie, a potrzebne wyniki warto skopiować przed aktualizacją. Kontrolę
   skutków opisuje `docs/zgodnosc-c1-c2/wdrozenie.md`.
+- Migracja v251 (`org_structure_editor`) dodaje edytor struktury organizacyjnej:
+  stanowiska, zastępstwa, wersje robocze i archiwum struktury. v252
+  (`bpmn_task_people`) zapisuje, komu i dlaczego przypadło zadanie procesu,
+  a v253 (`app_form_records`) łączy procesy z formularzami aplikacji. Bazę
+  testową, która przeszła przez robocze migracje 245-247 o tych nazwach, trzeba
+  założyć od nowa.
 - Cztery czynności, które system zakłada w rejestrze przy tworzeniu organizacji,
   są teraz szkicami. Istniejące wpisy zostają bez zmian, a oba rejestry pokazują,
   których obowiązkowych danych w nich brakuje. W nowej regule celu i przy zadaniu
@@ -152,6 +158,25 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   zmieniło.
 - Serwer nie pobiera już przy starcie pliku z github.com, z którego nic nie
   korzystało. Bot spotkań dostaje swój model wykrywania mowy przy wdrożeniu.
+
+### Procesy, przepływy i struktura firmy
+
+- Edytor przepływów i procesów BPMN ma nowy, wspólny wygląd: panel klocków
+  z wyszukiwarką, karty bloków z najważniejszymi ustawieniami, linie, które
+  omijają bloki, próbę procesu bez publikowania i pełną obsługę na telefonie.
+- Strukturę organizacyjną rysuje się na schemacie: działy, stanowiska, osoby
+  i zastępstwa. Zmiany powstają w wersji roboczej, a wcześniejsze struktury
+  zostają w archiwum. Schemat można wyeksportować.
+- Zadanie procesu może trafić do osoby wynikającej ze struktury, na przykład do
+  kierownika zgłaszającego albo do stanowiska w dziale. Kto i od jakiej kwoty
+  zatwierdza, ustawia się wyłącznie w zadaniu procesu.
+- „Moja praca” zbiera zadania człowieka ze wszystkich procesów: decyzje,
+  formularze i zatwierdzanie dokumentów.
+- Proces może sterować formularzem aplikacji: które pola są widoczne, wymagane
+  i do zmiany na danym etapie oraz kto może je zmienić. Aplikacja opisuje swoje
+  formularze w manifeście, więc działa to dla każdego dodatku.
+- Kontakty sprawdzają firmę w rejestrach i podpowiadają istniejące wpisy, zanim
+  powstanie nowy.
 
 ### Czat i Zdarzenia
 

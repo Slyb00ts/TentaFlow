@@ -25,8 +25,8 @@ use tentaflow_core::services::org_structure::handover;
 use tentaflow_core::services::rbac::OrgContext;
 use tentaflow_protocol::org_structure::OrgStructurePayload as P;
 use tentaflow_protocol::org_structure_handover::{
-    OrgHandoverCategory as Cat, OrgHandoverChoice, OrgHandoverItem,
-    OrgHandoverItemResult, OrgHandoverReason as Reason,
+    OrgHandoverCategory as Cat, OrgHandoverChoice, OrgHandoverItem, OrgHandoverItemResult,
+    OrgHandoverReason as Reason,
 };
 use tentaflow_protocol::{MessageBody, ProtocolError, ProtocolErrorCode, SessionAuth};
 
@@ -114,6 +114,7 @@ fn world() -> World {
             type_id: None,
             parent_unit_id: None,
             color: None,
+            short_name: None,
             valid_from: from,
             valid_to: None,
         },
@@ -290,6 +291,7 @@ fn choice(item: &OrgHandoverItem, taker: Option<&str>) -> OrgHandoverChoice {
     OrgHandoverChoice {
         key: item.key.clone(),
         taker_user_id: taker.map(str::to_string),
+        share: None,
     }
 }
 
@@ -362,12 +364,18 @@ fn project(w: &World, name: &str, owner: &str, members: &[(&str, &str)], holder:
         &members
             .iter()
             .filter(|(user, _)| *user != owner)
-            .map(|(user, functions)| tentaflow_core::project_studio::models::MemberInput {
-                user_id: user.to_string(),
-                functions: if *functions == "administrator" { vec!["pm".to_string()] }
-                    else { functions.split(',').map(str::to_string).collect() },
-                project_admin: *functions == "administrator", expires_at: None,
-            })
+            .map(
+                |(user, functions)| tentaflow_core::project_studio::models::MemberInput {
+                    user_id: user.to_string(),
+                    functions: if *functions == "administrator" {
+                        vec!["pm".to_string()]
+                    } else {
+                        functions.split(',').map(str::to_string).collect()
+                    },
+                    project_admin: *functions == "administrator",
+                    expires_at: None,
+                },
+            )
             .collect::<Vec<_>>(),
     )
     .expect("create project");
@@ -413,11 +421,7 @@ fn project(w: &World, name: &str, owner: &str, members: &[(&str, &str)], holder:
         )
         .unwrap();
     }
-    Project {
-        id,
-        task_a,
-        item,
-    }
+    Project { id, task_a, item }
 }
 
 fn assignee_of(project: &str, task_id: &str) -> String {
@@ -481,7 +485,7 @@ async fn a_refused_seat_leaves_the_structure_and_everything_else_untouched() {
     .await
     .unwrap();
     assert!(!answer.ok);
-    let handover_id = answer.handover_id.clone().expect("the attempt is recorded");
+    assert!(answer.handover_id.is_some(), "the attempt is recorded");
     assert_eq!(
         answer.status_of("Programista"),
         ("failed", Some("backdated_confirmation_required"))
@@ -528,20 +532,90 @@ async fn a_refused_seat_leaves_the_structure_and_everything_else_untouched() {
             .any(|(t, st)| t.contains("Import OPC") && *st == "pending"),
         "{statuses:?}"
     );
-    let _ = handover_id;
 }
 
-// =============================================================================
-// Absence
-// =============================================================================
+/// Nothing of a planned departure happens before its day, and until then it can be taken back whole.
+#[tokio::test]
+async fn a_planned_departure_waits_for_its_day_and_can_be_cancelled_before_it() {
+    let w = world();
+    let p = project(
+        &w,
+        "planned",
+        &w.boss,
+        &[
+            (&w.boss, "owner"),
+            (&w.leaver, "developer,tester"),
+            (&w.peer, "developer,tester"),
+        ],
+        &w.leaver,
+    );
+    let admin = ctx(&w, &w.admin, true);
+    let first_day_without = plus(w.today, 10);
+    let holds = |day: NaiveDate| {
+        svc::query::Snapshot::load(&w.state.db.read().unwrap(), DEFAULT_ORG_ID, day)
+            .unwrap()
+            .assignments_of(&w.leaver)
+            .count()
+    };
+    let plan = || async {
+        let listing = list(
+            &admin,
+            &w.leaver,
+            Reason::Departure,
+            None,
+            Some(s(first_day_without)),
+        )
+        .await
+        .unwrap();
+        let items = vec![
+            choice(listing.titled(Cat::Position, "Programista"), Some(&w.peer)),
+            choice(listing.titled(Cat::Task, "Import OPC"), Some(&w.peer)),
+        ];
+        let answer = apply(
+            &admin,
+            &w.leaver,
+            Reason::Departure,
+            None,
+            Some(s(first_day_without)),
+            None,
+            "leaves",
+            items,
+        )
+        .await
+        .unwrap();
+        assert!(answer.ok, "{:?}", answer.items);
+        answer.handover_id.expect("recorded")
+    };
+    let before = holds(first_day_without);
 
-// =============================================================================
-// Project removal
-// =============================================================================
+    let cancelled = plan().await;
+    assert_eq!(
+        holds(w.today),
+        before,
+        "the person keeps everything until the day"
+    );
+    assert_eq!(holds(first_day_without), 0);
+    assert_eq!(assignee_of(&p.id, &p.task_a), w.leaver);
+    run(
+        &admin,
+        P::HandoverCancelRequest {
+            handover_id: cancelled,
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(holds(first_day_without), before, "the seat is theirs again");
+    handover::run_due(&w.state.db, DEFAULT_ORG_ID, first_day_without).unwrap();
+    assert_eq!(
+        assignee_of(&p.id, &p.task_a),
+        w.leaver,
+        "a cancelled departure moves nothing"
+    );
 
-// =============================================================================
-// After the assignment ended
-// =============================================================================
+    plan().await;
+    handover::run_due(&w.state.db, DEFAULT_ORG_ID, first_day_without).unwrap();
+    assert_eq!(assignee_of(&p.id, &p.task_a), w.peer);
+}
 
 // =============================================================================
 // An absence handover is limited to what the asker may see in Project Studio
@@ -647,7 +721,10 @@ async fn a_manager_outside_the_project_neither_sees_nor_moves_the_work_of_an_abs
         handover::records(
             &w.state.db,
             DEFAULT_ORG_ID,
-            &handover::Actor { user_id: user, is_admin },
+            &handover::Actor {
+                user_id: user,
+                is_admin,
+            },
             &w.leaver,
         )
         .unwrap()
@@ -661,8 +738,3 @@ async fn a_manager_outside_the_project_neither_sees_nor_moves_the_work_of_an_abs
     );
     assert!(records_for(&w.admin, true).is_empty());
 }
-
-// =============================================================================
-// Retry and listing for somebody who may not read all of the work
-// =============================================================================
-

@@ -1,13 +1,13 @@
 // =============================================================================
 // File: modules/org-structure/handover-tab.js
 // Description: The handover screen "Do przekazania" (mockup F07): everything a
-//   person holds - tasks and test items, project memberships, positions and
-//   deputies - grouped, each with a proposed taker and the reason for the
+//   person holds - tasks, test items and project memberships - grouped, each with a proposed taker and the reason for the
 //   proposal, "hand everything to ..." for the selected rows, a required note
 //   for the takers and one button that moves what is ticked.
-//   Three reasons share the screen: a departure (permanent), an absence
-//   (temporary: the work comes back on the return day unless the taker closed
-//   or changed it) and the removal from one project (only that project).
+//   Two reasons share the screen: an absence (temporary: the work comes back on
+//   the return day unless the taker closed or changed it) and the removal from
+//   one project (only that project). A departure has a window of its own
+//   (departure-window.js).
 //
 //   The server decides what the person holds, who may take each item and who
 //   is proposed; the screen keeps the operator's choices (handover-model.js).
@@ -25,17 +25,14 @@ import '/js/components/tf-button.js';
 import '/js/components/tf-chip.js';
 import '/js/components/tf-avatar.js';
 import '/js/components/tf-alert.js';
-import '/js/components/tf-segmented.js';
 import '/js/components/tf-select.js';
 import '/js/components/tf-checkbox.js';
 import '/js/components/tf-textarea.js';
 import '/js/components/tf-input.js';
 import '/js/components/tf-empty-state.js';
-import { writeErrorText } from '/js/modules/org-structure/list-actions.js';
-import { scopeLabel } from '/js/modules/org-structure/cover-actions.js';
+import { writeErrorText } from '/js/modules/org-structure/write.js';
 import {
-  allowedReasons, applyPayload, applyToSelected, categoryIcon, grouped,
-  initialReason, initials, problems, reasonKey, rowsOf, selectedRows, sortedTakers, summarize, takerOptions,
+  applyPayload, applyToSelected, categoryIcon, grouped, initials, problems, reasonKey, rowsOf, selectedRows, sortedTakers, summarize, takerOptions,
 } from '/js/modules/org-structure/handover-model.js';
 
 const ht = (key, params) => I18n.t(`org_structure.handover.${key}`, params);
@@ -54,7 +51,6 @@ export function reasonText(code) {
   return writeErrorText({ code });
 }
 
-
 // =============================================================================
 // Loading
 // =============================================================================
@@ -64,8 +60,8 @@ async function load() {
   const listing = await ApiBinary.one('orgHandoverListRequest', {
     userId: state.userId,
     reason: state.reason,
-    projectId: state.reason === 'project_removal' ? state.projectId : null,
-    date: state.reason === 'departure' ? state.date : null,
+    projectId: state.projectId,
+    date: null,
   });
   // A slower answer for an earlier choice must not overwrite the one on screen.
   if (!state || seq !== state.loadSeq) return;
@@ -74,15 +70,6 @@ async function load() {
   state.rows = rowsOf(listing.groups);
   state.date = listing.date;
   if (state.reason === 'absence' && !state.returnDate) state.returnDate = addDays(listing.date, DEFAULT_ABSENCE_DAYS);
-}
-
-async function reload() {
-  try {
-    await load();
-    renderBody();
-  } catch (err) {
-    showLoadError(err);
-  }
 }
 
 function showLoadError(err) {
@@ -102,7 +89,6 @@ function frame() {
       </div>
       <div class="org-ho-titlebar">
         <div class="org-ho-title" data-role="title"></div>
-        <tf-segmented size="md" data-role="reason" aria-label="${escapeAttr(ht('reason_label'))}"></tf-segmented>
       </div>
       <div class="org-ho-ctx">
         <div class="org-ho-dates" data-role="dates"></div>
@@ -128,12 +114,6 @@ function q(role) {
   return state.host.querySelector(`[data-role="${role}"]`);
 }
 
-function reasonLabel(reason) {
-  return reason === 'project_removal'
-    ? ht('reason_project_removal', { project: state.listing?.projectName ?? '' })
-    : ht(`reason_${reason}`);
-}
-
 function renderTitle() {
   const name = state.listing?.user?.displayName ?? '';
   const count = state.rows.length;
@@ -144,17 +124,8 @@ function renderTitle() {
 }
 
 function renderContext() {
-  const segmented = q('reason');
-  segmented.setOptions(state.allowed.map((value) => ({ value, label: reasonLabel(value) })), state.reason);
-
   const dates = q('dates');
-  const listing = state.listing;
-  if (state.reason === 'departure') {
-    const ended = listing?.assignmentEndedOn;
-    dates.innerHTML = `
-      <tf-date-field data-role="date" label="${escapeAttr(ht('f_departure_date'))}" value="${escapeAttr(state.date ?? '')}"
-        hint="${escapeAttr(ended ? ht('f_departure_locked') : ht('f_departure_hint'))}"${ended ? ' disabled' : ''}></tf-date-field>`;
-  } else if (state.reason === 'absence') {
+  if (state.reason === 'absence') {
     dates.innerHTML = `
       <tf-date-field data-role="return" label="${escapeAttr(ht('f_return'))} *" value="${escapeAttr(state.returnDate ?? '')}"
         hint="${escapeAttr(ht('f_return_hint'))}"></tf-date-field>`;
@@ -168,10 +139,7 @@ function renderContext() {
 function renderNote() {
   const listing = state.listing;
   const note = q('ctxnote');
-  const date = formatDay(state.date);
-  if (state.reason === 'departure') {
-    note.setAttribute('message', listing?.assignmentEndedOn ? ht('note_departure_ended', { date }) : ht('note_departure', { date }));
-  } else if (state.reason === 'absence') {
+  if (state.reason === 'absence') {
     note.setAttribute('message', ht('note_absence', { date: formatDay(state.returnDate) }));
   } else {
     note.setAttribute('message', ht('note_project', { project: listing?.projectName ?? '' }));
@@ -193,7 +161,6 @@ const roleText = (row) => known(`role_${row.role}`, row.role);
 
 function stateText(row) {
   if (!row.state) return '';
-  if (row.category === 'deputy') return scopeLabel(row.state);
   return known(`state_${row.state}`, row.state);
 }
 
@@ -201,9 +168,7 @@ function subline(row) {
   const parts = [roleText(row)];
   const status = stateText(row);
   if (status) parts.push(status);
-  if (row.unitName) parts.push(row.unitName);
   if (row.projectName && row.category !== 'membership') parts.push(row.projectName);
-  if (row.validTo) parts.push(ht('until', { date: formatDay(row.validTo) }));
   return parts.join(' · ');
 }
 
@@ -213,35 +178,19 @@ function takerName(userId) {
 
 function whyText(row) {
   if (row.blocked) return `<b>${escapeHtml(ht(`why_blocked_${row.blocked}`))}</b>`;
-  if (row.action === 'end') {
-    return `<span>${escapeHtml(row.category === 'deputy' ? ht('why_deputy_end') : ht('why_membership'))}</span>`;
-  }
+  if (row.action === 'end') return `<span>${escapeHtml(ht('why_membership'))}</span>`;
   if (row.manual && row.taker) return `<b>${escapeHtml(ht('why_manual'))}</b>`;
   if (row.taker && row.suggestion && row.taker === row.suggestion.userId) {
     return `<b>${escapeHtml(ht(`why_${row.suggestion.reason}`))}</b>`;
   }
-  if (!row.taker) {
-    const text = row.action === 'transfer_or_end'
-      ? ht(row.category === 'position' ? 'why_vacancy' : 'why_deputy_end')
-      : ht('why_none');
-    return `<span>${escapeHtml(text)}</span>`;
-  }
+  if (!row.taker) return `<span>${escapeHtml(ht('why_none'))}</span>`;
   return `<b>${escapeHtml(ht('why_manual'))}</b>`;
 }
 
 function takerCell(row) {
-  if (row.action === 'end') {
-    const text = row.category === 'deputy'
-      ? ht('end_covered', { date: formatDay(state.date) })
-      : ht('end_membership', { date: formatDay(state.date) });
-    return `<div class="org-ho-end">${escapeHtml(text)}</div>`;
-  }
+  if (row.action === 'end') return `<div class="org-ho-end">${escapeHtml(ht('end_membership', { date: formatDay(state.date) }))}</div>`;
   const options = [];
-  if (row.action === 'transfer_or_end') {
-    options.push(`<option value="">${escapeHtml(ht(row.category === 'position' ? 'taker_vacant' : 'taker_end'))}</option>`);
-  } else if (!row.taker) {
-    options.push(`<option value="">${escapeHtml(ht('taker_choose'))}</option>`);
-  }
+  if (!row.taker) options.push(`<option value="">${escapeHtml(ht('taker_choose'))}</option>`);
   for (const person of takerOptions(row, state.takers)) {
     options.push(`<option value="${escapeAttr(person.userId)}"${person.userId === row.taker ? ' selected' : ''}>${escapeHtml(person.displayName || '-')}</option>`);
   }
@@ -348,16 +297,15 @@ function renderBody() {
 // ---- the result of an apply ---------------------------------------------------
 
 const STATUS_TONE = {
-  done: 'ok', scheduled: 'info', failed: 'err', not_started: 'warn', skipped: 'neutral', returned: 'ok', kept: 'neutral',
+  done: 'ok', failed: 'err', not_started: 'warn', skipped: 'neutral', returned: 'ok', kept: 'neutral',
 };
 
 function resultItemHtml(item) {
   const reason = item.reason ? reasonText(item.reason) : '';
   const taker = item.takerUserId ? ht('result_to', { name: takerName(item.takerUserId) || '-' }) : '';
-  const status = item.status === 'scheduled' ? ht('status_scheduled', { date: formatDay(state.date) }) : ht(`status_${item.status}`);
   return `
     <div class="org-ho-result-row">
-      <tf-chip status="${escapeAttr(STATUS_TONE[item.status] ?? 'neutral')}">${escapeHtml(status)}</tf-chip>
+      <tf-chip status="${escapeAttr(STATUS_TONE[item.status] ?? 'neutral')}">${escapeHtml(ht(`status_${item.status}`))}</tf-chip>
       <div class="org-ho-result-main"><b>${escapeHtml(item.title || item.key)}</b>
         <small>${escapeHtml([item.projectName, taker, reason].filter(Boolean).join(' · '))}</small></div>
     </div>`;
@@ -375,18 +323,15 @@ function renderResult() {
   const error = answer.error && !answer.handoverId ? `<tf-alert tone="danger" message="${escapeAttr(reasonText(answer.error.code))}"></tf-alert>` : '';
   const chips = [
     sum.done ? `<tf-chip status="ok">${escapeHtml(ht('result_done', { count: sum.done }))}</tf-chip>` : '',
-    sum.scheduled ? `<tf-chip status="info">${escapeHtml(ht('result_scheduled', { count: sum.scheduled }))}</tf-chip>` : '',
     sum.failed ? `<tf-chip status="err">${escapeHtml(ht('result_failed', { count: sum.failed }))}</tf-chip>` : '',
     sum.skipped ? `<tf-chip status="neutral">${escapeHtml(ht('result_skipped', { count: sum.skipped }))}</tf-chip>` : '',
   ].join('');
-  const order = { failed: 0, not_started: 1, skipped: 2, scheduled: 3, done: 4 };
+  const order = { failed: 0, not_started: 1, skipped: 2, done: 3 };
   const items = [...answer.items].sort((a, b) => (order[a.status] ?? 9) - (order[b.status] ?? 9));
-  const orgNote = items.some((i) => i.status === 'not_started' && i.reason === 'org_failed')
-    ? `<tf-alert tone="warning" message="${escapeAttr(ht('result_org_note'))}"></tf-alert>` : '';
   box.innerHTML = `
     <section class="org-ho-card org-ho-result tone-${tone}">
       <div class="org-ho-result-head"><h3>${escapeHtml(ht('result_title'))}</h3><div class="org-ho-result-chips">${chips}</div></div>
-      ${error}${orgNote}
+      ${error}
       <div class="org-ho-result-list">${items.map(resultItemHtml).join('')}</div>
       <div class="org-ho-result-actions">
         ${sum.retryable ? `<tf-button variant="primary" icon="refresh" data-act="retry">${escapeHtml(ht('result_retry'))}</tf-button>` : ''}
@@ -425,14 +370,14 @@ function problemText(found) {
 function afterAnswer(answer) {
   state.result = answer;
   const sum = summarize(answer);
-  // Positions and deputies moved, and somebody may no longer be pending: the screen around this one reads the structure again.
-  if (sum.done || sum.scheduled) state.onChanged?.();
+  // Somebody may no longer be pending: the screen around this one reads the structure again.
+  if (sum.done) state.onChanged?.();
   if (answer.error && !answer.handoverId) {
     TfToast.show({ tone: 'danger', message: reasonText(answer.error.code) });
   } else if (sum.failed) {
-    TfToast.show({ tone: 'warning', message: ht('toast_partial', { done: sum.done + sum.scheduled, failed: sum.failed }) });
+    TfToast.show({ tone: 'warning', message: ht('toast_partial', { done: sum.done, failed: sum.failed }) });
   } else {
-    TfToast.show({ tone: 'success', message: ht('toast_done', { count: sum.done + sum.scheduled }) });
+    TfToast.show({ tone: 'success', message: ht('toast_done', { count: sum.done }) });
   }
 }
 
@@ -458,7 +403,6 @@ async function submit() {
       userId: state.userId,
       reason: state.reason,
       projectId: state.projectId,
-      date: state.date,
       returnDate: state.returnDate,
       note,
       rows: state.rows,
@@ -514,23 +458,10 @@ function applyAll() {
   if (skipped) TfToast.show({ tone: 'warning', message: ht('toast_all_skipped', { count: skipped }) });
 }
 
-async function switchReason(reason) {
-  if (!state.allowed.includes(reason) || reason === state.reason) return;
-  state.reason = reason;
-  state.result = null;
-  state.date = null;
-  state.returnDate = null;
-  q('rows').innerHTML = `<div class="org-loading">${escapeHtml(ht('loading'))}</div>`;
-  renderResult();
-  await reload();
-}
-
 function onChange(e) {
   const target = e.target;
   const detail = e.detail ?? {};
-  if (target.matches('[data-role="reason"]')) {
-    switchReason(String(detail.value ?? ''));
-  } else if (target.matches('[data-pick]')) {
+  if (target.matches('[data-pick]')) {
     const row = state.rows.find((r) => r.key === target.dataset.pick);
     if (row) row.selected = Boolean(detail.checked);
     syncSelection();
@@ -552,12 +483,6 @@ function onChange(e) {
     }
   } else if (target.matches('[data-role="all-to"]')) {
     state.allTo = String(detail.value ?? '');
-  } else if (target.matches('[data-role="date"]')) {
-    const value = String(detail.value ?? '');
-    if (value && value !== state.date) {
-      state.date = value;
-      reload();
-    }
   } else if (target.matches('[data-role="return"]')) {
     // Only the note: redrawing the field would wipe text that is not (yet) a day.
     state.returnDate = String(detail.value ?? '');
@@ -589,23 +514,18 @@ function onClick(e) {
 // =============================================================================
 
 /**
- * Draws the screen into `host` for `target` = { userId, reason, projectId } and loads what the person holds.
- * `isAdmin` says whether the caller has org.admin; `onBack` returns to the list; `onChanged` is called after
+ * Draws the screen into `host` for `target` = { userId, projectId } and loads what the person holds. `onBack` returns to the list; `onChanged` is called after
  * anything was moved, so the structure and the counter of pending people can be read again.
  */
-export async function mountHandoverTab(host, {
-  target, isAdmin, onBack, onChanged = null,
-}) {
+export async function mountHandoverTab(host, { target, onBack, onChanged = null }) {
   unmountHandoverTab();
-  const allowed = allowedReasons({ isAdmin, projectId: target.projectId });
   state = {
     host,
     onBack,
     onChanged,
     userId: target.userId,
     projectId: target.projectId,
-    allowed,
-    reason: initialReason(target.reason, allowed),
+    reason: target.projectId ? 'project_removal' : 'absence',
     date: null,
     returnDate: null,
     listing: null,

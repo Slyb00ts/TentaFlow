@@ -159,4 +159,10 @@ pub struct OrgChangeSet {
     /// The operations; only in the answers that ask for one change set.
     #[serde(default)]
     pub ops: Vec<OrgWriteOp>,
+    /// Why the author plans it.
+    #[serde(default)]
+    pub note: Option<String>,
+    /// Set on a `draft` another administrator sent back (`approver_name`).
+    #[serde(default)]
+    pub reject_reason: Option<String>,
 }

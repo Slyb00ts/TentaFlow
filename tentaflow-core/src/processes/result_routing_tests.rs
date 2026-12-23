@@ -196,6 +196,7 @@ fn model_of(case: &Value) -> ProcessModel {
         wire(&mut model, boundary(&work, ProcessNodeKind::UserTask {
             assignee_user_id: None,
             output_mapping: BTreeMap::new(),
+            work: None,
         }));
         model.sequence_flows.push(edge(&format!("Escalate_{id}"), id, &work));
         model.nodes.push(boundary(id, ProcessNodeKind::BoundaryEscalation {

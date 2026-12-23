@@ -771,8 +771,9 @@ test('working calendar wire preserves typed pin and opaque business keys', { ski
     definitionId: null, expectedRevision: 0, name: 'Bad', description: '',
     model: { ...model, workCalendar: { ...calendar, secretRule: true } } }), /unsupported work calendar field/);
   const publish = request('processDefinitionPublishRequest', { commandId: '7c865aaa-febd-4621-9ae6-35977200a0fd',
-    definitionId: 'definition-1', expectedRevision: 3, repinCalendar: true });
+    definitionId: 'definition-1', expectedRevision: 3, repinCalendar: true, note: 'Nowy próg' });
   assert.equal(publish.repinCalendar, true);
+  assert.equal(publish.note, 'Nowy próg');
 });
 
 test('boundary timer wire keeps attachment, cancellation and opaque business keys', { skip }, () => {
@@ -1494,4 +1495,65 @@ test('an incident carries what its retries went through, and an old server witho
   assert.equal(ended.attempts.nextAttemptAtMs ?? null, null, 'no deadline once the engine gives up');
   assert.equal(old.attempts ?? null, null);
   assert.equal(old.incidentId, 'inc');
+});
+
+test('task settings travel with typed keys and the people requests refuse a missing part', { skip }, () => {
+  const work = {
+    instructions: 'Check', outcomeVariable: 'decision', sees: ['net_amount'],
+    who: { rule: { UnitHead: { unit: { StarterUnit: { typeId: null } } } }, notStarter: true,
+      amount: { fieldId: 'net_amount', steps: [{ upTo: 5000.5, rule: 'StarterManager' },
+        { upTo: null, rule: { RoleInUnit: { roleId: 'r', unit: { Fixed: { unitId: 'u' } } } } }] } },
+    form: [{ fieldId: 'note_text', mode: 'RequiredWhen', when: { fieldId: 'risk', equals: 'high', negate: false } }],
+    outcomes: [{ id: 'ok', label: 'OK', tone: 'Ok', requiresNote: true }],
+    due: { basis: { AfterStart: { amount: 2, unit: 'WorkingDays' } }, remindDaysBefore: 1, escalateAfterDays: 1,
+      escalateTo: 'ProcessOwner' },
+  };
+  const fields = [{ id: 'net_amount', name: 'Net', kind: 'Amount', unit: 'PLN' }];
+  const saved = request('processDefinitionSaveRequest', { commandId: 'c', definitionId: null, expectedRevision: 0,
+    name: 'P', description: '', model: { schemaVersion: 1, processId: 'P_1', variables: {}, sequenceFlows: [],
+      diagram: { shapes: [], edges: [] }, fields, nodes: [{ id: 'T', name: 'T',
+        kind: { UserTask: { assigneeUserId: null, outputMapping: { decision: 'outputs.outcome' }, work } } }] } });
+  const back = saved.model.nodes[0].kind.UserTask.work;
+  assert.equal(back.who.amount.steps[0].upTo, 5000.5);
+  assert.equal(back.who.amount.steps[0].rule, 'StarterManager');
+  assert.equal(back.who.amount.steps[1].rule.RoleInUnit.unit.Fixed.unitId, 'u');
+  assert.equal(back.who.notStarter, true);
+  assert.equal(back.form[0].when.fieldId, 'risk');
+  assert.equal(back.due.escalateTo, 'ProcessOwner');
+  assert.equal(saved.model.fields[0].unit, 'PLN');
+
+  const preview = request('processTaskPeoplePreviewRequest',
+    { work, fields, variables: { net_amount: 7, camelKey: 1 }, awayUserIds: ['a'] });
+  assert.equal(preview._variant, 'ProcessBody.TaskPeoplePreviewRequest');
+  assert.deepEqual(preview.variables, { net_amount: 7, camelKey: 1 });
+  assert.deepEqual(preview.awayUserIds, ['a']);
+  assert.throws(() => request('processTaskPeoplePreviewRequest', { fields, variables: {} }), /requires work/);
+
+  assert.equal(request('processPeopleOptionsRequest', {})._variant, 'ProcessBody.PeopleOptionsRequest');
+  assert.equal(request('processTaskListRequest', { scope: 'Unassigned', offset: 0, limit: 20 }).scope, 'Unassigned');
+  for (const name of ['Take', 'Release']) {
+    const sent = request(`processTask${name}Request`, { commandId: 'c', instanceId: 'i', userTaskId: 't' });
+    assert.deepEqual([sent.commandId, sent.instanceId, sent.userTaskId], ['c', 'i', 't']);
+  }
+  assert.throws(() => request('processTaskAssignRequest', { commandId: 'c', instanceId: 'i', userTaskId: 't' }),
+    /requires userId/);
+});
+
+test('records of an application keep the ids of their fields and the steering of a process travels whole', { skip }, () => {
+  const record = { addonId: 'sales', formId: 'lead', recordId: 'r' };
+  const made = request('processRecordCreateRequest', { commandId: 'c', locale: 'pl', addonId: 'sales', formId: 'lead', values: { next_step: 'x', clientDeadline: null } });
+  assert.deepEqual(made.values, { next_step: 'x', clientDeadline: null });
+  const edited = request('processRecordEditRequest', { locale: 'pl', record, values: { next_step: '' } });
+  assert.deepEqual([edited.record.recordId, edited.values], ['r', { next_step: '' }]);
+  const asked = request('processRecordGetRequest', { locale: 'pl', target: { instanceId: 'i', userTaskId: 't' } });
+  assert.deepEqual(asked.target, { Task: { instanceId: 'i', userTaskId: 't' } });
+
+  const application = { addonId: 'sales', formId: 'lead', stages: [{ nodeId: 'T', stage: 'offer' }],
+    author: { hidden: [], when: [{ section: 'money', when: { Step: { nodeId: 'T', done: true } } }], edit: [{ fieldId: 'next_step' }], actionsOff: [], actionsWhen: [] },
+    others: { hidden: ['money'], when: [], edit: [], actionsOff: ['stop'], actionsWhen: [{ action: 'drop', when: { Field: { fieldId: 'path', equals: 'known', negate: true } } }] } };
+  const { model } = request('processDefinitionSaveRequest', { commandId: 'c', definitionId: null, expectedRevision: 0, name: 'P', description: '',
+    model: { schemaVersion: 1, processId: 'P_1', variables: {}, sequenceFlows: [], nodes: [], diagram: { shapes: [], edges: [] }, fields: [{ id: 'next_step', name: 'N', kind: 'Text', section: 'live' }], application } });
+  assert.deepEqual(model.application.author.when[0].when, { Step: { nodeId: 'T', done: true } });
+  assert.deepEqual(model.application.others.actionsWhen[0].when.Field, { fieldId: 'path', equals: 'known', negate: true });
+  assert.deepEqual([model.application.stages[0].stage, model.fields[0].section], ['offer', 'live']);
 });

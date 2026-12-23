@@ -225,7 +225,7 @@
       case 'commitment':
         info.label = 'Zobowiązanie wobec klienta'; info.icon = 'flag'; info.title = e.title; info.sub = clientName(e.client) + (e.due ? ' · do ' + F.date(e.due) : '') + ' · ' + e.state; info.screen = 'p07-roadmapa.html'; break;
       case 'milestone':
-        info.label = 'Kamień milowy · Realizacja - wdrożenie DCIM'; info.icon = 'milestone'; info.title = e.title; info.sub = F.date(e.date) + ' · ' + e.state; info.screen = 'p07-roadmapa.html?scene=wdrozenie'; break;
+        var mp = D.project(e.project || 'wd'); info.label = 'Kamień milowy · ' + mp.name; info.icon = 'milestone'; info.title = e.title; info.sub = F.date(e.date) + ' · ' + e.state; info.screen = 'p07-roadmapa.html?projekt=' + mp.id; break;
       case 'roadmap':
         info.label = 'Inicjatywa roadmapy'; info.icon = 'roadmap'; info.title = e.title; info.sub = (e.release ? 'wersja ' + e.release : 'bez wersji') + ' · ' + Math.round(e.progress * 100) + '% zrobione'; info.screen = 'p07-roadmapa.html'; break;
       case 'env':
@@ -350,7 +350,8 @@
   // Shell
   // =============================================================================
   var app = $('.app'), root = $('.pj-shell'), frame = $('.screen-frame');
-  if (!app || !root) { window.PJ = { D: D }; return; }
+  // a page without the shell (przyklad.html) needs only the plural forms and the message for the next screen
+  if (!app || !root) { window.PJ = { D: D, plural: plural, note: function (text) { note(text); } }; return; }
   var side = $('.pj-side', root), work = $('.pj-work', root), ctxEl = $('.pj-ctx', root), tabsEl = $('.pj-tabs', root);
   var layer = doc.createElement('div');
   layer.className = 'pj-layer';
@@ -399,8 +400,8 @@
   var NAV = [
     [null, null, [['skrzynka', 'Skrzynka', 'bell', 'p27-skrzynka.html']]],
     ['Aplikacje', 'activity', [['projekty', 'Projekty', 'folder', 'p01-moja-praca.html'], ['sprzedaz', 'Sprzedaż', 'trending-up', 'p36-sprzedaz.html'], ['kontakty', 'Kontakty', 'contact', 'p34-firma.html'], ['notatki', 'Notatki', 'note', '../notatki-20261202/n01-obszar-roboczy.html'],
-      ['kalendarz', 'Kalendarz', 'calendar'], ['rozliczenia', 'Rozliczenia', 'wallet'], ['chat', 'Chat', 'message'], ['ml', 'ML Studio', 'brain'], ['agenci', 'Agenci', 'bot'], ['flow', 'Flow Builder', 'workflow']]],
-    ['Zarządzanie', 'users', [['uzytkownicy', 'Użytkownicy', 'users'], ['struktura', 'Struktura organizacyjna', 'sitemap'], ['uprawnienia', 'Uprawnienia', 'key'], ['serwisy', 'Serwisy', 'services', 'p20-uslugi-bezpieczenstwa.html'], ['audyt', 'Dziennik audytu', 'audit']]]
+      ['kalendarz', 'Kalendarz', 'calendar'], ['rozliczenia', 'Rozliczenia', 'wallet', 'r01-rozliczenia.html'], ['chat', 'Chat', 'message'], ['ml', 'ML Studio', 'brain'], ['agenci', 'Agenci', 'bot'], ['flow', 'Flow Builder', 'workflow', 'b01-procesy.html']]],
+    ['Zarządzanie', 'users', [['uzytkownicy', 'Użytkownicy', 'users'], ['struktura', 'Struktura organizacyjna', 'sitemap', 'o01-struktura.html'], ['polaczenia', 'Połączenia aplikacji', 'plug', 'b02-polaczenia.html'], ['uprawnienia', 'Uprawnienia', 'key'], ['serwisy', 'Serwisy', 'services', 'p20-uslugi-bezpieczenstwa.html'], ['audyt', 'Dziennik audytu', 'audit']]]
   ];
   // unread notifications of the platform inbox (P27 sets it when the user reads or archives)
   function inboxUnread() { return D.facts.inbox.unread; }
@@ -443,7 +444,7 @@
     var m = D.modules.filter(function (x) { return x.id === mod; })[0] || mod;
     if (!m.screen) return null;
     if (m.id === 'dane' && p.template === 'dokumenty') return 'p03-dane.html?scene=wiedza';
-    if (m.id === 'roadmapa' && p.id === 'wd') return 'p07-roadmapa.html?scene=wdrozenie';
+    if (m.id === 'roadmapa' && p.template === 'realizacja') return 'p07-roadmapa.html?projekt=' + p.id;
     if (p.id === 'nextapp') return m.screen;
     return m.screen + (m.screen.indexOf('?') > 0 ? '&' : '?') + 'projekt=' + p.id;
   }
@@ -553,20 +554,22 @@
     toolbar.insertBefore(seg, toolbar.firstChild);
   }
   // The Sprzedaż application has its own menu: deals and offers are its records, a project only links to them.
-  var SALES_NAV = [['dzis', 'Na dziś', 'check-square', 'p36-sprzedaz.html'], ['lejek', 'Lejek', 'gauge', 'p36-sprzedaz.html?scene=lejek'], ['szanse', 'Szanse', 'trending-up', 'p30-szanse.html'],
-    ['oferty', 'Oferty', 'file-text', 'p31-oferty.html'], ['akceptacje', 'Akceptacje', 'check', 'p36-sprzedaz.html?scene=akceptacje'], ['prognoza', 'Prognoza', 'activity', 'p36-sprzedaz.html?scene=prognoza']];
-  function renderSalesSide() {
+  var SALES_NAV = [['dzis', 'Na dziś', 'check-square', 'p36-sprzedaz.html'], ['lejek', 'Lejek', 'gauge', 'p36-sprzedaz.html?scene=lejek'], ['kwalifikacja', 'Kwalifikacja', 'workflow', 's01-kwalifikacja.html'], ['szanse', 'Szanse', 'trending-up', 'p30-szanse.html'],
+    ['oferty', 'Oferty', 'file-text', 'p31-oferty.html'], ['akceptacje', 'Zgody', 'check', 'p36-sprzedaz.html?scene=akceptacje'], ['przekazanie', 'Przekazanie', 'rocket', 's02-przekazanie.html'], ['prognoza', 'Prognoza', 'activity', 'p36-sprzedaz.html?scene=prognoza']];
+  var BILL_NAV = [['dzis', 'Na dziś', 'check-square'], ['sprzedaz', 'Faktury sprzedaży', 'file-text'], ['koszty', 'Faktury kosztowe', 'receipt'], ['projekty', 'Projekty', 'folder']].map(function (x) { return x.concat('r01-rozliczenia.html?widok=' + x[0]); });
+  function renderAppSide(key, title, nav) {
     side.innerHTML = '<div class="pj-resize" data-resize="side"></div>' +
-      '<header class="pj-side-head is-app"><span class="pj-side-title">Sprzedaż</span>' +
-      '<div class="pj-side-head-acts"><button class="pj-icon-btn is-sm" type="button" data-pj-toggle="side" aria-label="Zwiń menu Sprzedaży" data-tip="Zwiń menu Sprzedaży" data-kbd="Mod+\\">' + icon('panel-left') + '</button></div></header>' +
-      '<div class="pj-side-scroll">' + SALES_NAV.map(function (it) {
-        return navItem('sprzedaz:' + it[0], it[1], it[2], it[3]);
+      '<header class="pj-side-head is-app"><span class="pj-side-title">' + title + '</span>' +
+      '<div class="pj-side-head-acts"><button class="pj-icon-btn is-sm" type="button" data-pj-toggle="side" aria-label="Zwiń menu" data-tip="Zwiń menu" data-kbd="Mod+\\">' + icon('panel-left') + '</button></div></header>' +
+      '<div class="pj-side-scroll">' + nav.map(function (it) {
+        return navItem(key + ':' + it[0], it[1], it[2], it[3]);
       }).join('') + '</div>';
     markNav();
   }
   function renderSide() {
     if (!side) return;
-    if ($('.sidebar', app).getAttribute('data-active') === 'sprzedaz') { renderSalesSide(); return; }
+    var own = { sprzedaz: ['Sprzedaż', SALES_NAV], rozliczenia: ['Rozliczenia', BILL_NAV] }, act = $('.sidebar', app).getAttribute('data-active');
+    if (own[act]) { renderAppSide(act, own[act][0], own[act][1]); return; }
     var f = D.facts, todo = (D.work[roleOf(D.me)] || D.work.pm).today.length;
     side.innerHTML = '<div class="pj-resize" data-resize="side"></div>' +
       '<header class="pj-side-head is-app"><span class="pj-side-title">Projekty</span>' +
@@ -602,13 +605,91 @@
   function wantCtx() { return pref.ctx === 'open' || !!(ctxState.view && ctxState.forced); }
   app.setAttribute('data-nt-nav', navStore.get() || app.getAttribute('data-nt-nav') || 'expanded');
   function frameW() { return frame ? frame.getBoundingClientRect().width : window.innerWidth; }
+  // a phone in either orientation: one column, the panel as a sheet, rows as cards (phone.css uses the same query)
+  var PHONE = window.matchMedia ? window.matchMedia('(max-width: 767px), (max-height: 500px) and (pointer: coarse)') : { matches: false };
+  function isPhone() { return PHONE.matches; }
+  // the sheet covers the work, so nothing opens it on a phone before the first touch, unless the address names one record
+  var acted = false;
+  ['pointerdown', 'keydown'].forEach(function (n) { doc.addEventListener(n, function () { acted = true; }, true); });
+  function mayCover() { return !isPhone() || acted || ['sprawa', 'faktura', 'plan', 'koszt', 'klucz', 'umowa'].some(function (k) { return query.get(k); }); }
+  // the part of a drawing the user can see: the context panel lies over its right side, on a phone over its bottom
+  function seen(el) {
+    var r = el.getBoundingClientRect(), q = ctxEl && ctxEl.getBoundingClientRect();
+    if (isPhone()) {
+      var on = q && q.height, beside = on && ctxEl.offsetWidth < r.width * .9, top = root.getBoundingClientRect().bottom - dockH() - (on ? ctxEl.offsetHeight : 0);
+      return { width: beside ? Math.min(r.width, q.left - r.left) : r.width, height: on && !beside && top - r.top > 60 ? Math.min(r.height, top - r.top) : r.height };
+    }
+    return { width: q && q.width && q.left > r.left + 240 && q.left < r.right ? q.left - r.left : r.width, height: r.height };
+  }
+  // Fingers on a drawing: two of them zoom and move it, one that stays in place picks an element up.
+  // o: {begin() - forget what one finger has started, pinch(factor, x, y, dx, dy) - x and y inside the drawing, hold(event)}
+  function touch(el, o) {
+    var pts = {}, last = null, timer = null, used = false, n = function () { return Object.keys(pts).length; };
+    function eat(e) { e.stopPropagation(); e.preventDefault(); }
+    function two() { var k = Object.keys(pts), a = pts[k[0]], b = pts[k[1]]; return { d: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)), x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }; }
+    function move(e) {
+      var p = pts[e.pointerId];
+      if (!p) return;
+      p.x = e.clientX; p.y = e.clientY;
+      if (Math.hypot(p.x - p.x0, p.y - p.y0) > 8) clearTimeout(timer);
+      if (n() !== 2 || !last) return;
+      var r = el.getBoundingClientRect(), t = two();
+      o.pinch(t.d / last.d, t.x - r.left, t.y - r.top, t.x - last.x, t.y - last.y);
+      last = t;
+    }
+    function up(e) {
+      delete pts[e.pointerId]; last = null; clearTimeout(timer);
+      // lifting a held finger still makes a click, which would close the menu it has just opened
+      if (used && !n()) { used = false; ['mousedown', 'mouseup', 'click'].forEach(function (k) { addEventListener(k, eat, true); setTimeout(function () { removeEventListener(k, eat, true); }, 80); }); }
+      if (!n()) { removeEventListener('pointermove', move); removeEventListener('pointerup', up); removeEventListener('pointercancel', up); }
+    }
+    el.addEventListener('pointerdown', function (e) {
+      if (e.pointerType !== 'touch') return;
+      if (!n()) { addEventListener('pointermove', move); addEventListener('pointerup', up); addEventListener('pointercancel', up); }
+      pts[e.pointerId] = { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY };
+      clearTimeout(timer);
+      if (n() === 2) { last = two(); used = true; o.begin(); }
+      else if (n() === 1 && o.hold) timer = setTimeout(function () { used = true; if (navigator.vibrate) navigator.vibrate(12); o.hold(e); }, 380);
+    }, true);
+    // the system menu of a long press would take the finger away
+    el.addEventListener('contextmenu', function (e) { if (e.pointerType === 'touch' || timer && isPhone()) { e.preventDefault(); e.stopImmediatePropagation(); } }, true);
+  }
+  // Bottom bar of a drawing on a phone, as in Flow Builder: [{id, label, icon, on, off, run}] are the tabs, acts are the icon buttons beside them
+  var dockEl = null;
+  function dockH() { return dockEl && !dockEl.hidden && isPhone() ? dockEl.offsetHeight : 0; }
+  function dock(tabs, acts) {
+    if (!tabs) { if (dockEl) dockEl.hidden = true; root.removeAttribute('data-dock'); return; }
+    if (!dockEl) {
+      dockEl = el('<nav class="pj-dock" aria-label="Części ekranu"></nav>');
+      root.appendChild(dockEl);
+      dockEl.addEventListener('click', function (e) { var b = e.target.closest('[data-dock-id]'); if (b && !b.disabled) dockEl._run[b.getAttribute('data-dock-id')](b); });
+    }
+    var all = tabs.concat(acts || []);
+    dockEl._run = {}; all.forEach(function (x) { dockEl._run[x.id] = x.run; });
+    dockEl.hidden = false; root.setAttribute('data-dock', '');
+    dockEl.innerHTML = tabs.map(function (x) { return '<button class="pj-dock-tab' + (x.on ? ' active' : '') + '" type="button" data-dock-id="' + x.id + '" aria-pressed="' + !!x.on + '"' + (x.off ? ' disabled' : '') + '>' + icon(x.icon) + '<span>' + esc(x.label) + '</span></button>'; }).join('') +
+      (acts && acts.length ? '<i></i>' + acts.map(function (x) { return '<button class="pj-icon-btn" type="button" data-dock-id="' + x.id + '" aria-label="' + esc(x.label) + '"' + (x.off ? ' disabled' : '') + '>' + icon(x.icon) + '</button>'; }).join('') : '');
+  }
+  // the panel over a drawing takes the lower half; its grip makes it tall, half again or closes it, by a tap or by pulling
+  function bindGrip(g) {
+    g.addEventListener('pointerdown', function (e) {
+      var y = e.clientY, done = false;
+      e.preventDefault();
+      g.setPointerCapture(e.pointerId);
+      function step(d) { var tall = root.hasAttribute('data-tall'); if (d < 0) root.setAttribute('data-tall', ''); else if (tall) root.removeAttribute('data-tall'); else if (d > 0) toggleCtx(false); else root.setAttribute('data-tall', ''); }
+      g.onpointermove = function (ev) { if (!done && Math.abs(ev.clientY - y) > 28) { done = true; step(ev.clientY - y); } };
+      g.onpointerup = g.onpointercancel = function (ev) { g.onpointermove = g.onpointerup = g.onpointercancel = null; if (!done && ev.type === 'pointerup') step(0); };
+    });
+  }
   function bpOf(w) { return w < 900 ? 'narrow' : w < 1360 ? 'mid' : 'wide'; }
   function applyBp(bp, first) {
+    var was = S.bp;
     S.bp = bp;
     root.setAttribute('data-bp', bp);
     if (bp === 'wide') { root.setAttribute('data-side', pref.side); root.setAttribute('data-ctx', wantCtx() ? 'open' : 'closed'); }
+    // below 1360 px the context panel lies over the work, so a narrower window starts with it closed
     // a two-column screen (data-side-auto="mid") starts with the project panel folded below 1360 px unless the user chose otherwise
-    else if (bp === 'mid') { root.setAttribute('data-side', root.hasAttribute('data-side-auto') && !saved.side ? 'closed' : pref.side); if (first || root.getAttribute('data-ctx') !== 'open') root.setAttribute('data-ctx', 'closed'); }
+    else if (bp === 'mid') { root.setAttribute('data-side', root.hasAttribute('data-side-auto') && !saved.side ? 'closed' : pref.side); if (first || was === 'wide' || root.getAttribute('data-ctx') !== 'open') root.setAttribute('data-ctx', 'closed'); }
     else { root.setAttribute('data-side', 'closed'); root.setAttribute('data-ctx', 'closed'); }
     if (bp === 'wide' || frameW() >= 1100) app.classList.remove('nav-open');
     syncToggles();
@@ -638,7 +719,8 @@
     if (!ctxEl) return;
     root.setAttribute('data-ctx', open ? 'open' : 'closed');
     if (S.bp === 'narrow' && open) root.setAttribute('data-side', 'closed');
-    if (explicit) { pref.ctx = open ? 'open' : 'closed'; persist({ ctx: pref.ctx }); ctxState.forced = false; }
+    // a drawer over the work is a glance, not a layout choice: only the wide layout remembers it
+    if (explicit) { if (S.bp === 'wide') { pref.ctx = open ? 'open' : 'closed'; persist({ ctx: pref.ctx }); } ctxState.forced = false; }
     hideTip();
     afterLayout();
   }
@@ -692,12 +774,17 @@
     });
   }
   function resetLayout() { store.clear(); location.reload(); }
+  // a message for the screen that opens next
+  function note(text) { try { localStorage.setItem('pj.note', text); } catch (e) { /* private mode: no message */ } }
+  function readNote() { var t = null; try { t = localStorage.getItem('pj.note'); localStorage.removeItem('pj.note'); } catch (e) { t = null; } if (t) toast(t, { icon: 'info', tone: 'info', duration: 9000 }); }
 
   // ----- Toasts -----
   var toastHost = null;
   function toast(message, o) {
     o = o || {};
-    if (!toastHost) { toastHost = doc.createElement('div'); toastHost.className = 'pj-toasts'; toastHost.setAttribute('role', 'status'); toastHost.setAttribute('aria-live', 'polite'); layer.appendChild(toastHost); }
+    if (!toastHost) { toastHost = doc.createElement('div'); toastHost.className = 'pj-toasts'; toastHost.setAttribute('role', 'status'); toastHost.setAttribute('aria-live', 'polite'); layer.appendChild(toastHost);
+      // a phone screen gives the message room of its own (phone.css reads --toast), so it never covers a button
+      new ResizeObserver(function () { doc.documentElement.style.setProperty('--toast', toastHost.offsetHeight ? toastHost.offsetHeight + 16 + 'px' : '0px'); }).observe(toastHost); }
     var t = doc.createElement('div'), timer = 0;
     t.className = 'pj-toast';
     if (o.tone) t.setAttribute('data-tone', o.tone);
@@ -1006,7 +1093,8 @@
       own = free.map(function (t) { return modTabHtml(t, key); }).join('') +
         '<button class="pj-mtab pj-tabs-more" type="button" data-menu="mods-more" aria-haspopup="menu" hidden>' + icon('more') + '<span class="pj-tab-title">Więcej</span></button>' +
         fixed.map(function (t) { return modTabHtml(t, key); }).join('');
-    } else own = '<button class="pj-tab is-home' + (S.active === 'home' ? ' active' : '') + '" type="button" role="tab" data-tab="home" aria-selected="' + (S.active === 'home') + '">' + icon(homeTab.icon) + '<span class="pj-tab-title">' + esc(homeTab.title) + '</span></button>';
+    } else if (homeTab.sections) own = homeTab.sections.map(function (t) { var on = t.key === homeTab.section; return '<button class="' + (on ? 'pj-tab is-home is-mod' + (S.active === 'home' ? ' active' : '') : 'pj-mtab') + '" type="button" role="tab" data-sect="' + t.key + '" aria-selected="' + on + '">' + icon(t.icon) + '<span class="pj-tab-title">' + esc(t.label) + '</span></button>'; }).join('');
+    else own = '<button class="pj-tab is-home' + (S.active === 'home' ? ' active' : '') + '" type="button" role="tab" data-tab="home" aria-selected="' + (S.active === 'home') + '">' + icon(homeTab.icon) + '<span class="pj-tab-title">' + esc(homeTab.title) + '</span></button>';
     list.innerHTML = own +
       S.tabs.map(function (t) {
         return '<div class="pj-tab' + (S.active === t.id ? ' active' : '') + '" role="tab" tabindex="0" data-tab="' + esc(t.id) + '" aria-selected="' + (S.active === t.id) + '" title="' + esc(t.title) + '">' + icon(t.icon) +
@@ -1019,6 +1107,8 @@
   function fitTabs() {
     var list = tabsEl && $('.pj-tabs-list', tabsEl), more = list && $('.pj-tabs-more', list);
     if (!more) return;
+    // a phone gives the modules a row of their own that slides, so none has to hide
+    if (isPhone()) { $$('.pj-mtab', list).forEach(function (m) { m.hidden = m === more; }); var on = $('.pj-tab.active', list); if (on) list.scrollLeft = on.offsetLeft - (list.clientWidth - on.offsetWidth) / 2; return; }
     var home = $('.pj-tab.is-mod', list), before = function (x, y) { return !!(x.compareDocumentPosition(y) & 4); };
     if (home && home.__next) list.insertBefore(home, home.__next);
     var mods = $$('.pj-mtab[data-mod-key]:not(.is-fixed)', list), i = mods.length;
@@ -1036,7 +1126,7 @@
       '<button class="pj-switch is-bar" type="button" data-pj-switch aria-haspopup="dialog" aria-expanded="false" aria-label="Przełącz projekt" data-tip="Przełącz projekt" hidden></button>' +
       '<div class="pj-tabs-list" role="tablist" aria-label="Moduły projektu i otwarte karty"></div><span class="pj-tabs-spacer"></span>' +
       '<button class="pj-icon-btn" type="button" data-palette-open aria-label="Szukaj i przejdź" data-tip="Projekt, moduł, zadanie po kluczu, klient, komenda" data-kbd="Mod+K">' + icon('search') + '</button>' +
-      (tabsEl.getAttribute('data-new') === 'off' ? '' : '<button class="btn btn-ghost btn-sm pj-tabs-new" type="button" data-menu="new" data-menu-align="end" aria-haspopup="menu">' + icon('plus') + 'Nowe</button>') +
+      (tabsEl.getAttribute('data-new') === 'off' ? '' : '<button class="btn btn-ghost btn-sm pj-tabs-new" type="button" data-menu="new" data-menu-align="end" aria-haspopup="menu">' + icon('plus') + '<span class="pj-new-t">Nowe</span></button>') +
       '<button class="pj-icon-btn" type="button" data-pj-toggle="ctx" aria-label="Pokaż panel kontekstu" data-tip="Pokaż panel kontekstu" data-kbd="Mod+Shift+\\">' + icon('panel-right') + '</button>';
     tabPage = doc.createElement('div');
     tabPage.className = 'pj-tabpage';
@@ -1054,6 +1144,14 @@
   // the title and icon of the screen's own tab, set by a scene (P07 Harmonogram); not stored, the scene sets it on every load
   function setHomeTab(o) {
     if (o.title) homeTab.title = o.title;
+    // sections: views of one platform screen, shown like the modules of a project; compact = a phone hides their row (an open editor)
+    if (o.sections) {
+      homeTab.sections = o.sections; homeTab.section = o.section;
+      tabsEl.classList.add('has-sect'); tabsEl.classList.toggle('is-compact', !!o.compact);
+      var n = $('.pj-tabs-name', tabsEl);
+      if (!n) { n = doc.createElement('b'); n.className = 'pj-tabs-name'; tabsEl.insertBefore(n, $('.pj-tabs-list', tabsEl)); tabsEl.addEventListener('click', function (e) { var b = e.target.closest('[data-sect]'); if (!b) return; e.stopPropagation(); S.active = 'home'; showTab(); homeTab.sections.filter(function (t) { return t.key === b.getAttribute('data-sect'); })[0].run(); }, true); }
+      n.textContent = homeTab.title;
+    }
     if (o.icon) homeTab.icon = o.icon;
     renderTabs();
   }
@@ -1409,11 +1507,11 @@
   function canFinance() { var me = D.person(D.me); return !!me && (me.functions || []).some(function (f) { return (D.financeFunctions || []).indexOf(f) >= 0; }); }
   function offerView(o) {
     var d = D.deal(o.deal), fin = canFinance();
-    return { type: 'Oferta ' + o.version + ' (Sprzedaż)', icon: 'file-text', key: o.version, title: d.title + ' · oferta ' + o.version, sub: st(o.approval && o.approval.state === 'czeka' ? 'warn' : 'muted', o.state),
+    return { type: 'Oferta ' + o.version + ' (Sprzedaż)', icon: 'file-text', key: o.version, title: d.title + ' · oferta ' + o.version, sub: st({ 'czeka na zgodę': 'warn', 'zgoda na wysłanie': 'ok', 'przyjęta': 'ok', 'wysłana': 'info', 'odrzucona': 'bad' }[o.state] || 'muted', o.state),
       menu: [{ label: 'Otwórz kartę oferty', icon: 'maximize', href: 'p31-oferty.html?oferta=' + o.id }],
       tabs: [{ id: 'oferta', label: 'Oferta', render: function () {
         return '<div class="pj-actions"><a data-same-tab class="btn btn-sm btn-primary" href="p31-oferty.html?oferta=' + o.id + '">' + icon('maximize') + 'Otwórz kartę oferty</a></div>' + propsHtml([['Szansa', '<button class="pj-link" type="button" data-entity="deal:' + d.id + '">' + esc(d.title) + '</button>'], ['Data', F.date(o.date)], ['Przychód', F.int(o.revenue) + ' zł'],
-          ['Koszt', fin ? F.int(o.cost) + ' zł' : ''], ['Marża', fin ? String(o.margin).replace('.', ',') + '%' : ''], ['Akceptacja', o.approval ? esc(o.approval.proc) + ': ' + esc(personName(o.approval.approver)) + ' · ' + esc(o.approval.state) : ''], ['Zmiany', o.changes ? esc(o.changes) : '']]) +
+          ['Koszt', fin ? F.int(o.cost) + ' zł' : ''], ['Marża', fin ? String(o.margin).replace('.', ',') + '%' : ''], ['Zgoda', o.approval ? esc({ czeka: 'czeka', zgoda: 'jest', zwrot: 'do poprawy' }[o.approval.state] || o.approval.state) : ''], ['Zmiany', o.changes ? esc(o.changes) : '']]) +
           '<table class="pj-matrix"><thead><tr><th>Pozycja</th><th>Ilość</th><th>Cena</th></tr></thead><tbody>' + o.lines.map(function (l) { return '<tr><td>' + esc(l.what) + '</td><td>' + l.qty + ' ' + esc(l.unit) + '</td><td>' + F.int(l.price) + ' zł</td></tr>'; }).join('') + '</tbody></table>' +
           (fin ? '' : '<div class="pj-muted">Marżę i koszty widzą funkcje z dostępem do finansów.</div>');
       } }] };
@@ -1451,7 +1549,7 @@
     ctxEl.innerHTML = '<div class="pj-resize" data-resize="ctx"></div>' +
       '<div class="pj-ctx-emptybar"><button class="pj-icon-btn" type="button" data-pj-toggle="ctx" aria-label="Zwiń panel kontekstu" data-tip="Zwiń panel kontekstu" data-kbd="Mod+Shift+\\">' + icon('panel-right') + '</button></div>' +
       '<div class="pj-ctx-empty">' + icon('panel-right') + '<b>Nic nie jest zaznaczone</b><span>Zaznacz wiersz, żeby zobaczyć szczegóły.</span></div>' +
-      '<header class="pj-ctx-head"><div class="pj-ctx-bar"><span class="pj-ctx-type" data-ctx="type"></span><span class="pj-ctx-key" data-ctx="key"></span><span class="pj-spacer"></span>' +
+      '<header class="pj-ctx-head"><button class="pj-ctx-grip" type="button" aria-label="Większy albo mniejszy panel"></button><div class="pj-ctx-bar"><span class="pj-ctx-type" data-ctx="type"></span><span class="pj-ctx-key" data-ctx="key"></span><span class="pj-spacer"></span>' +
       '<button class="pj-icon-btn" type="button" data-ctx-open-tab aria-label="Otwórz w karcie" data-tip="Otwórz w karcie">' + icon('external') + '</button>' +
       '<button class="pj-icon-btn" type="button" data-ctx-menu aria-label="Więcej" data-tip="Więcej" aria-haspopup="menu">' + icon('more') + '</button>' +
       '<button class="pj-icon-btn" type="button" data-pj-toggle="ctx" aria-label="Zwiń panel kontekstu" data-tip="Zwiń panel kontekstu" data-kbd="Mod+Shift+\\">' + icon('panel-right') + '</button></div>' +
@@ -1476,7 +1574,7 @@
     if (content === null) {
       ctxState.view = null; ctxState.forced = false; ctxEl.setAttribute('data-state', 'empty');
       // nothing to show: the panel gives its space back unless the user opened it on purpose
-      if (root.getAttribute('data-ctx') === 'open' && pref.ctx !== 'open') setCtxOpen(false, false);
+      if (root.getAttribute('data-ctx') === 'open' && (pref.ctx !== 'open' || S.bp !== 'wide')) setCtxOpen(false, false);
       emit('ctx', null);
       return;
     }
@@ -1500,7 +1598,7 @@
     var body = $('[data-ctx="body"]', ctxEl);
     renderTabBody(body, tabs.filter(function (t) { return t.id === want; })[0] || tabs[0]);
     body.scrollTop = 0;
-    if (root.getAttribute('data-ctx') !== 'open' && o.open !== false) { ctxState.forced = true; setCtxOpen(true, false); }
+    if (root.getAttribute('data-ctx') !== 'open' && o.open !== false && mayCover()) { ctxState.forced = true; setCtxOpen(true, false); }
     emit('ctx', view);
   }
   function setCtxTab(id) {
@@ -1686,7 +1784,7 @@
       });
       var ld = $('.pj-dv-load', host);
       if (ld) ld.remove();
-      noteEl.innerHTML = (real ? 'Rysunek z pliku <a class="pj-link" href="' + file + '" target="_blank" rel="noopener">' + file + '</a>' : 'Kroki i terminy procedury; pełny rysunek BPMN: <a class="pj-link" href="' + file + '" target="_blank" rel="noopener">' + file + '</a>') + ' · kółko myszy przybliża, przeciąganie przesuwa';
+      noteEl.innerHTML = (real ? 'Rysunek z pliku <a class="pj-link" href="' + file + '" target="_blank" rel="noopener">' + file + '</a>' : 'Kroki i terminy procedury; pełny rysunek BPMN: <a class="pj-link" href="' + file + '" target="_blank" rel="noopener">' + file + '</a>') + (isPhone() ? '' : ' · kółko myszy przybliża, przeciąganie przesuwa');
       fit(false);
       if (V.pending) { var pd = V.pending; V.pending = null; highlight(pd[0], Object.assign({}, pd[1], { anim: false })); }
       if (o.onReady) o.onReady(ctl);
@@ -1706,8 +1804,9 @@
       zoomAt(V.s * Math.exp(-dl * 0.0016), e.clientX - r.left, e.clientY - r.top, false);
     }, { passive: false });
     var drag = null;
+    touch(vp, { begin: function () { drag = null; hideTip(); }, pinch: function (f, x, y, dx, dy) { V.x += dx; V.y += dy; zoomAt(V.s * f, x, y, false); } });
     vp.addEventListener('pointerdown', function (e) {
-      if (e.button !== 0) return;
+      if (e.button !== 0 || !e.isPrimary) return;
       drag = { id: e.pointerId, x: e.clientX, y: e.clientY, sx: V.x, sy: V.y, moved: false };
       vp.setPointerCapture(e.pointerId);
     });
@@ -1967,6 +2066,29 @@
     host.appendChild(wrap);
     var scroller = $('.pj-tscroll', wrap), head = $('.pj-thead', wrap), body = $('.pj-tbody', wrap), foot = $('.pj-table-foot', wrap), bulkEl = null, emptyEl = null;
     t.el = wrap;
+    // On a phone a row is a card: the name on its own line, the other columns under it. Rows then differ in height, so every
+    // place is counted from tops. A column without a label (row menu) stays at the end of the first line.
+    var card = false, tops = [0], UNDER = 28;
+    function hOf(r) { return !card ? rowH : r.__group ? 44 : Math.max(rowH, 48) + (t.under && t.under.length ? UNDER : 0); }
+    function place() { tops = [0]; t.view.forEach(function (r, i) { tops.push(tops[i] + hOf(r)); }); body.style.height = tops[t.view.length] + 'px'; }
+    function headH() { return head.offsetHeight || 32; }
+    function rowAt(y) { var a = 0, b = t.view.length; while (a < b) { var m = (a + b) >> 1; if (tops[m + 1] <= y) a = m + 1; else b = m; } return a; }
+    // which columns a card has room for under the name; the least important ones go first, like in the wide table
+    function cardCols(list, avail) {
+      // the name of a card is the first column that stretches: a time or a number standing before it goes under it
+      var real = list.filter(function (c) { return c.key !== '__sel'; }), name1 = real.filter(function (c) { return !c.width; })[0] || real[0], room = avail - (o.selectable ? 44 : 0) - 24;
+      var small = function (c) { return !c.label && (c.width || 99) <= 60; }, w = function (c) { return Math.min(c.width || c.flex || 120, 170) + 8; };
+      var rest = list.filter(function (c) { return c !== name1 && c.key !== '__sel' && !small(c); });
+      while (rest.length > 1 && rest.reduce(function (s, c) { return s + w(c); }, 0) > room) {
+        var low = rest[0];
+        rest.forEach(function (c) { if (prioOf(c) >= prioOf(low)) low = c; });
+        rest.splice(rest.indexOf(low), 1);
+      }
+      t.under = rest;
+      t.ends = list.filter(function (c) { return c !== name1 && c.key !== '__sel' && small(c); });
+      t.name1 = name1;
+      return list.filter(function (c) { return c.key === '__sel' || c === name1 || rest.indexOf(c) >= 0 || t.ends.indexOf(c) >= 0; });
+    }
     // priority 1..5: 1 is never hidden; when room runs out the highest number goes first (the later column on a tie). pri is the old name.
     function prioOf(c) { return c.priority || c.pri || 1; }
     function colVisible(c) { return c.key === '__sel' || hiddenCols.indexOf(c.key) < 0; }
@@ -1974,20 +2096,24 @@
       var avail = scroller.clientWidth || host.clientWidth;
       if (!avail) return;
       // a flexible column asks for its comfortable width (ideal) while optional columns (pri >= 3) are still shown
-      var list = cols.filter(colVisible);
+      var list = cols.filter(colVisible), was = card;
+      card = isPhone() && avail < 720;
+      wrap.classList.toggle('is-cards', card);
+      if (card) list = cardCols(list, avail);
       function need(l) { var optional = l.some(function (c) { return prioOf(c) >= 3; }); return l.reduce(function (s, c) { return s + (c.width || (optional && c.ideal ? c.ideal : c.flex || 120)); }, 0); }
-      while (need(list) > avail) {
+      while (!card && need(list) > avail) {
         var worst = null;
         list.forEach(function (c) { if (prioOf(c) > 1 && (!worst || prioOf(c) >= prioOf(worst))) worst = c; });
         if (!worst) break;
         list.splice(list.indexOf(worst), 1);
       }
       var keys = list.map(function (c) { return c.key; }).join(',');
-      if (keys === t.shownKeys) return;
+      if (keys === t.shownKeys && was === card) return;
       t.shownKeys = keys;
       t.shown = list;
       wrap.style.setProperty('--cols', list.map(function (c) { return c.width ? c.width + 'px' : 'minmax(' + (c.flex || 120) + 'px, ' + (c.grow || 1) + 'fr)'; }).join(' '));
       renderHead();
+      place();
       redraw();
     }
     function renderHead() {
@@ -2007,7 +2133,7 @@
         if (c) t.view.sort(function (a, b) { var x = sortVal(c, a), y = sortVal(c, b); x = typeof x === 'string' ? fold(x) : x; y = typeof y === 'string' ? fold(y) : y; return (x < y ? -1 : x > y ? 1 : 0) * t.sortDir; });
       }
       t.cursor = t.view.map(idOf).indexOf(t.activeId);
-      body.style.height = t.view.length * rowH + 'px';
+      place();
       if (!keepScroll) scroller.scrollTop = 0;
       redraw();
       renderFoot();
@@ -2019,17 +2145,22 @@
     }
     function rowHtmlOf(r, i) {
       var id = idOf(r), cls = 'pj-tr' + (t.sel[id] ? ' is-selected' : '') + (id === t.activeId ? ' is-active' : '') + (i === t.cursor && id !== t.activeId ? ' is-cursor' : '') + (o.rowClass ? ' ' + (o.rowClass(r) || '') : '');
-      return '<div class="' + cls + '" role="row" data-id="' + esc(id) + '" data-i="' + i + '" style="top:' + i * rowH + 'px;height:' + rowH + 'px" aria-selected="' + !!t.sel[id] + '">' + t.shown.map(function (c, ci) {
-        if (c.key === '__sel') return '<div class="pj-td is-center" role="gridcell"><span class="pj-check" role="checkbox" tabindex="-1" data-sel aria-label="Zaznacz" aria-checked="' + !!t.sel[id] + '">' + icon('check') + '</span></div>';
-        return '<div class="pj-td' + (c.align ? ' is-' + c.align : '') + (ci === (o.selectable ? 1 : 0) ? ' is-first' : '') + '" role="gridcell">' + (c.render ? c.render(r, t) : esc(r[c.key] === undefined ? '' : r[c.key])) + '</div>';
-      }).join('') + '</div>';
+      return '<div class="' + cls + '" role="row" data-id="' + esc(id) + '" data-i="' + i + '" style="top:' + tops[i] + 'px;height:' + hOf(r) + 'px" aria-selected="' + !!t.sel[id] + '">' + (card ? cardOf(r, id) : t.shown.map(function (c, ci) { return cellOf(r, id, c, ci === (o.selectable ? 1 : 0)); }).join('')) + '</div>';
+    }
+    function cardOf(r, id) {
+      var at = function (l) { return l.map(function (c) { return cellOf(r, id, c, false, l === t.under && c.align === 'end' ? c.label : ''); }).join(''); };
+      return (o.selectable ? cellOf(r, id, t.shown[0]) : '') + cellOf(r, id, t.name1, true) + '<div class="pj-tr-end">' + at(t.ends) + '</div>' + (r.__group || !t.under.length ? '' : '<div class="pj-tr-under">' + at(t.under) + '</div>');
+    }
+    function cellOf(r, id, c, first, label) {
+      if (c.key === '__sel') return '<div class="pj-td is-center" role="gridcell"><span class="pj-check" role="checkbox" tabindex="-1" data-sel aria-label="Zaznacz" aria-checked="' + !!t.sel[id] + '">' + icon('check') + '</span></div>';
+      return '<div class="pj-td' + (c.align ? ' is-' + c.align : '') + (first ? ' is-first' : '') + '" role="gridcell">' + (label ? '<small class="pj-td-l">' + esc(label) + '</small>' : '') + (c.render ? c.render(r, t) : esc(r[c.key] === undefined ? '' : r[c.key])) + '</div>';
     }
     function redraw() {
       if (!t.shown.length) return;
       var n = t.view.length, first = 0, last = n - 1;
       if (n > VIRTUAL_AT) {
-        var top = scroller.scrollTop - 32, h = scroller.clientHeight || 600;
-        first = Math.max(0, Math.floor(top / rowH) - 8); last = Math.min(n - 1, Math.ceil((top + h) / rowH) + 8);
+        var top = scroller.scrollTop - headH(), h = scroller.clientHeight || 600;
+        first = Math.max(0, rowAt(top) - 8); last = Math.min(n - 1, rowAt(top + h) + 8);
       }
       var html = '';
       for (var i = first; i <= last; i++) html += rowHtmlOf(t.view[i], i);
@@ -2068,8 +2199,8 @@
       t.activeId = id;
       t.cursor = t.view.map(idOf).indexOf(id);
       if (ao.scroll !== false && t.cursor >= 0) {
-        var top = t.cursor * rowH + 32;
-        if (top - 32 < scroller.scrollTop) scroller.scrollTop = top - 32; else if (top + rowH > scroller.scrollTop + scroller.clientHeight) scroller.scrollTop = Math.ceil((top + rowH - scroller.clientHeight) / rowH) * rowH;
+        var top = tops[t.cursor], end = tops[t.cursor + 1] + headH();
+        if (top < scroller.scrollTop) scroller.scrollTop = top; else if (end > scroller.scrollTop + scroller.clientHeight) scroller.scrollTop = tops[Math.min(t.view.length, rowAt(end - scroller.clientHeight - 1) + 1)];
       }
       redraw();
       var r = t.view[t.cursor] || t.rows.filter(function (x) { return idOf(x) === id; })[0];
@@ -2112,7 +2243,7 @@
       lastClicked = id;
       activate(id, { event: e, scroll: false });
     });
-    scroller.addEventListener('scroll', function () { if (t.view.length > VIRTUAL_AT) { var r = t.range || [0, 0], first = Math.floor((scroller.scrollTop - 32) / rowH); if (first < r[0] + 2 || first + Math.ceil(scroller.clientHeight / rowH) > r[1] - 2) redraw(); } hidePeek(); }, { passive: true });
+    scroller.addEventListener('scroll', function () { if (t.view.length > VIRTUAL_AT) { var r = t.range || [0, 0], y = scroller.scrollTop - headH(); if (rowAt(y) < r[0] + 2 || rowAt(y + scroller.clientHeight) > r[1] - 2) redraw(); } hidePeek(); }, { passive: true });
     scroller.addEventListener('keydown', function (e) {
       if (e.target !== scroller) return;
       var n = t.view.length;
@@ -2255,6 +2386,14 @@
     $$('kbd[data-kbd]', scope).forEach(function (k) { k.textContent = kbd(k.getAttribute('data-kbd')); });
     countUp(scope);
   }
+  // On a phone a plain table shows each row as a card, so every cell carries the name of its column (phone.css prints it).
+  function nameCells() {
+    $$('table.pj-matrix', app).forEach(function (t) {
+      var heads = $$('thead tr:last-child th', t).map(function (h) { return h.textContent.trim(); });
+      $$('tbody tr, tfoot tr', t).forEach(function (r) { var at = 0; [].forEach.call(r.cells, function (c) { if (at && heads[at] && !c.hasAttribute('data-l')) c.setAttribute('data-l', heads[at]); at += c.colSpan; }); });
+    });
+  }
+  if (isPhone()) { nameCells(); new MutationObserver(nameCells).observe(app, { childList: true, subtree: true }); }
 
   // =============================================================================
   // Scenes
@@ -2269,7 +2408,9 @@
   function markScenes() {
     var sc = scene();
     doc.body.setAttribute('data-scene', sc.scene);
-    $$('.pj-scenes a[data-scene-set]').forEach(function (a) { a.classList.toggle('active', a.getAttribute('data-scene-set') === sc.scene); });
+    // an address that opens one record (?sprawa=, ?projekt=) shows no scene, so none is marked
+    var plain = query.get('scene') || !Array.from(query.keys()).some(function (k) { return ['jako', 'rola', 'reset'].indexOf(k) < 0; });
+    $$('.pj-scenes a[data-scene-set]').forEach(function (a) { a.classList.toggle('active', !!plain && a.getAttribute('data-scene-set') === sc.scene); });
     $$('.pj-scenes a[data-rola-set]').forEach(function (a) { a.classList.toggle('active', a.getAttribute('data-rola-set') === sc.rola); });
     // a scene showing a future state (after approval or a win) says so in the screen header: data-scenario on its scene link
     var cur = $('.pj-scenes a.active[data-scenario]'), desc = $('.screen-header .desc');
@@ -2591,6 +2732,8 @@
     return null;
   }
   app.addEventListener('mouseover', function (e) {
+    // a tap also sends mouseover: without a pointer that hovers a tip or a peek card would only cover what was tapped
+    if (window.matchMedia && window.matchMedia('(hover: none)').matches) return;
     if (!e.target.closest('[data-tip]')) { var tr = truncatedOf(e.target), full = tr && (tr.innerText || '').trim(); if (full) { tr.setAttribute('data-tip', full); tr.setAttribute('data-tip-auto', ''); } }
     var t = e.target.closest('[data-tip]');
     if (t !== tipMuted) tipMuted = null;
@@ -2699,6 +2842,7 @@
       '<div class="pj-actions">' + (mod && p.modules.indexOf(mod.id) < 0 ? '<a class="btn btn-sm btn-primary" href="p04-ustawienia.html?projekt=' + esc(p.id) + '">' + icon('settings') + 'Moduły projektu</a>' : '') + '<a class="btn btn-sm" href="' + esc((location.pathname.split('/').pop() || '') + '?projekt=' + first.id) + '" data-same-tab>' + icon('folder') + 'Pokaż na projekcie ' + esc(first.name) + '</a></div></div></div>');
   })();
   $$('.pj-resize', root).forEach(bindResize);
+  if (ctxEl && $('.pj-ctx-grip', ctxEl)) bindGrip($('.pj-ctx-grip', ctxEl));
   applyWidths();
   applyBp(bpOf(frameW()), true);
   if (frame && window.ResizeObserver) new ResizeObserver(function () { var bp = bpOf(frameW()); if (bp !== S.bp) { applyBp(bp); afterLayout(); } }).observe(frame);
@@ -2709,12 +2853,12 @@
   window.PJ = {
     D: D, screen: SCREEN, shell: root, app: app,
     scene: scene, on: function (n, fn) { (listeners[n] = listeners[n] || []).push(fn); }, off: function (n, fn) { listeners[n] = (listeners[n] || []).filter(function (f) { return f !== fn; }); },
-    toast: toast, menu: openMenu, closeMenu: closeMenu, registerMenu: registerMenu, itemMenu: itemMenu, window: openWindow, closeWindow: closeWindow,
+    toast: toast, note: note, menu: openMenu, closeMenu: closeMenu, registerMenu: registerMenu, itemMenu: itemMenu, window: openWindow, closeWindow: closeWindow,
     openTab: openTab, closeTab: closeTab, activateTab: activateTab, ctx: setCtx, ctxTab: setCtxTab, showEntity: showEntity, palette: openPalette, closePalette: closePalette,
     setProject: setProject, project: function () { return D.project(S.project); }, level: level, bp: function () { return S.bp; },
     setMe: function (id) { id = JAKO || id; if (!D.person(id)) return; D.me = id; renderMe(); var todo = (D.work[roleOf(id)] || D.work.pm).today.length, c = $('[data-nav-key="moja-praca"] .pj-nav-count', side); if (c) c.textContent = todo; emit('me', D.person(id)); },
     me: function () { return D.person(D.me); },
-    toggleSide: toggleSide, toggleCtx: toggleCtx, toggleNav: toggleNav, resetLayout: resetLayout, slaViews: slaViews, setNav: function (key) { root.setAttribute('data-nav', key); markNav(); renderProjTree(); renderTabs(); },
+    isPhone: isPhone, seen: seen, touch: touch, dock: dock, toggleSide: toggleSide, toggleCtx: toggleCtx, toggleNav: toggleNav, resetLayout: resetLayout, slaViews: slaViews, setNav: function (key) { root.setAttribute('data-nav', key); markNav(); renderProjTree(); renderTabs(); },
     table: table, tableByName: tableByName, filterChips: filterChips, command: command, runCommand: runCommand, newItem: newItem, emit: emit, typeIcon: typeIcon, procOfType: procOfType, stepRule: stepRule,
     clock: clock, clockCards: clockCards, procHtml: procHtml, procDiagram: procDiagram, procHighlight: procHighlight,
     diagramView: diagramView, procLegendHtml: procLegendHtml, bindProcLegend: bindProcLegend, setHomeTab: setHomeTab,
@@ -2724,10 +2868,13 @@
     ui: { get: function (k, fb) { return saved[k] === undefined ? fb : saved[k]; }, set: function (k, v) { var p = {}; p[k] = v; persist(p); } },
     esc: esc, fold: fold, fuzzy: fuzzy, highlight: highlight, plural: plural, copy: copy, kbd: kbd, el: el
   };
+  if (root.querySelector('.pj-body')) readNote();
   // the shared "Nowe zadanie" window (PJ.newTask) loads in order, before the screen's own script, so every screen can open it synchronously
   (function () {
     var me = doc.currentScript, base = me && me.src ? me.src.replace(/pj\.js(\?.*)?$/, '') : 'shared/';
     var css = doc.createElement('link'); css.rel = 'stylesheet'; css.href = base + 'newtask.css?v=1'; doc.head.appendChild(css);
+    // the phone rules come after the styles of the screen, which stand in the head already
+    var ph = doc.createElement('link'); ph.rel = 'stylesheet'; ph.href = base + 'phone.css?v=1'; doc.head.appendChild(ph);
     doc.write('<script src="' + base + 'newtask.js?v=1"><\/script>');
   })();
 })();

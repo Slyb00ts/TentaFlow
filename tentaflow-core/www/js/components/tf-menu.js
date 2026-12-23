@@ -23,6 +23,9 @@
 //       Klasa `tf-menu--inline` (menu SDK bez wyzwalacza) trzyma panel w normalnym
 //       przeplywie strony i nigdy go nie zamyka: ani klik poza nim, ani wybor
 //       pozycji, ani Escape/Tab.
+//       `submenu` marks an item that leads to another menu; `swatch="#hex"` puts
+//       a color dot in the place of the icon; the property `lead` puts an
+//       element there (a person's picture).
 //       `checked="true|false"` on an item makes it one choice of a single-choice
 //       menu (role menuitemradio); the chosen one carries a check mark.
 //       Children with `slot="footer"` form a hint row pinned under the items
@@ -35,7 +38,7 @@
 //   </tf-menu>
 // =============================================================================
 
-import { adoptControlsInto } from './shared-styles.js';
+import { adoptControlsInto, adoptScopedSheetsInto } from './shared-styles.js';
 import { Sfx } from '/js/lib/sfx.js';
 import { safeIconName } from './icon-name.js';
 import { deepActiveElement, within } from './overlay-stack.js';
@@ -62,7 +65,7 @@ const MENU_FADE_MS = 260;
 
 class TfMenuItem extends HTMLElement {
   static get observedAttributes() {
-    return ['icon', 'danger', 'action', 'disabled', 'shortcut', 'label', 'hint', 'active', 'match', 'checked'];
+    return ['icon', 'danger', 'action', 'disabled', 'shortcut', 'label', 'hint', 'active', 'match', 'checked', 'submenu', 'swatch'];
   }
 
   constructor() {
@@ -78,6 +81,12 @@ class TfMenuItem extends HTMLElement {
   }
 
   attributeChangedCallback() {
+    if (this._btn) this._update();
+  }
+
+  get lead() { return this._lead ?? null; }
+  set lead(el) {
+    this._lead = el;
     if (this._btn) this._update();
   }
 
@@ -120,9 +129,16 @@ class TfMenuItem extends HTMLElement {
     const checkHtml = checked === 'true'
       ? '<svg class="tf-menu-item-check" width="14" height="14" aria-hidden="true"><use href="#i-check"/></svg>'
       : '';
-    const iconHtml = icon
-      ? `<svg width="14" height="14" aria-hidden="true"><use href="#i-${icon}"/></svg>`
-      : '';
+    const swatch = this.getAttribute('swatch');
+    const iconHtml = /^#[0-9a-f]{3,8}$/i.test(swatch ?? '')
+      ? `<i class="tf-menu-item-swatch" style="background:${swatch}"></i>`
+      : icon
+        ? `<svg width="14" height="14" aria-hidden="true"><use href="#i-${icon}"/></svg>`
+        : '';
+    const leads = this.hasAttribute('submenu');
+    if (leads) this._btn.setAttribute('aria-haspopup', 'menu');
+    else this._btn.removeAttribute('aria-haspopup');
+    const arrowHtml = leads ? '<svg class="tf-menu-item-arrow" width="12" height="12" aria-hidden="true"><use href="#i-chevron-right"/></svg>' : '';
     const shortcutHtml = shortcut
       ? `<span class="tf-menu-item-shortcut">${escapeHtml(shortcut)}</span>`
       : '';
@@ -133,7 +149,8 @@ class TfMenuItem extends HTMLElement {
       : `<span>${label}</span>`;
     if (hint) this._btn.setAttribute('title', hint);
     else this._btn.removeAttribute('title');
-    this._btn.innerHTML = `${iconHtml}${textHtml}${shortcutHtml}${checkHtml}`;
+    this._btn.innerHTML = `${this._lead ? '' : iconHtml}${textHtml}${shortcutHtml}${checkHtml}${arrowHtml}`;
+    if (this._lead) this._btn.prepend(this._lead);
   }
 
   /// The label with the first occurrence of `match` (what the user typed to
@@ -267,7 +284,10 @@ class TfMenu extends HTMLElement {
   toggle() { if (this.hasAttribute('open')) this.close(); else this.open(); }
 
   _build() {
-    adoptControlsInto(this._shadow);
+    // A screen's own look comes after the shared one, so that it wins.
+    adoptControlsInto(this._shadow).catch((err) => console.warn('tf-menu: styles not loaded', err)).then(() => adoptScopedSheetsInto(this._shadow, this))
+      // Opened before its styles came, the panel was placed by another size.
+      .then(() => { if (this.isConnected && this.hasAttribute('open')) this._position(); });
     const box = document.createElement('div');
     box.className = 'tf-menu';
     box.setAttribute('role', 'menu');
