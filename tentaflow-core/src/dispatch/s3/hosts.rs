@@ -70,6 +70,7 @@ pub(super) fn hosts(
                 volume_path: settings.map(|s| s.volume_path).unwrap_or_default(),
                 total_bytes: None,
                 buckets: Vec::new(),
+                index: None,
             }
         })
         .collect())
@@ -134,6 +135,7 @@ pub(super) fn believe(h: &mut S3HostInfo, said: S3HostInfo) {
     h.volume_encryption = said.volume_encryption;
     h.running = said.running;
     h.problem = said.problem;
+    h.index = said.index;
     // A host of an older version does not say it.
     if !said.volume_path.is_empty() {
         h.volume_path = said.volume_path;
@@ -148,6 +150,7 @@ fn tell_about_this_node(instance_id: &str, h: &mut S3HostInfo) {
         h.problem = app::last_problem(instance_id).filter(|_| h.enabled);
         return;
     };
+    h.index = Some(run.index.health());
     let volume = run.engine.volume().root();
     h.volume_encryption = Some(app::volume_crypt::detect(volume).state.as_str().to_string());
     if let Some(space) = setup::space_of(volume) {
@@ -333,6 +336,7 @@ pub(super) fn node_check(
 ) -> Result<S3Payload, ProtocolError> {
     require_host_admin(ctx, instance_id)?;
     let db = &ctx.state.db;
+    let org = org_of(ctx)?;
     let node_id = app::local_node_id();
     let data_dir = app::instance_data_dir(instance_id).map_err(db_err)?;
     // Disks are looked at, some of which may have to spin up first.
@@ -363,6 +367,7 @@ pub(super) fn node_check(
             total_bytes: space.map(|s| s.total),
             problem,
             settings,
+            index_dbs: app::index::choices(db, org).map_err(db_err)?,
         })
     })
 }

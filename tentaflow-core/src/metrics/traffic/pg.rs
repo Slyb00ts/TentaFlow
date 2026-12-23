@@ -99,6 +99,7 @@ pub const STATS_SCHEMA_VERSION: i32 = 2;
 const MIN_SERVER_VERSION_NUM: i32 = 130_000;
 /// Partitions are kept ready for today and this many days ahead.
 const DAYS_AHEAD: i64 = 3;
+const APPLICATION_NAME: &str = "tentaflow-traffic-stats";
 /// How long a statement waits for a lock, on the session of the history.
 const LOCK_TIMEOUT: Duration = Duration::from_secs(5);
 /// The most rows one statement carries.
@@ -167,7 +168,8 @@ pub struct PgTarget {
 }
 
 impl PgTarget {
-    fn options(&self) -> PgConnectOptions {
+    /// How to connect; `application_name` is what the server shows.
+    pub(crate) fn options(&self, application_name: &str) -> PgConnectOptions {
         let mut options = PgConnectOptions::new(
             self.hosts.clone(),
             self.database.clone(),
@@ -181,7 +183,7 @@ impl PgTarget {
         options.tls = self.tls.clone();
         options.lock_timeout = Some(LOCK_TIMEOUT);
         options.allow_unencrypted = self.allow_unencrypted;
-        options.application_name = "tentaflow-traffic-stats".to_string();
+        options.application_name = application_name.to_string();
         options.require_read_write = true;
         options
     }
@@ -909,7 +911,7 @@ fn clean(text: &str) -> String {
 // ---------------------------------------------------------------------------
 
 async fn connect_to_erase(target: &PgTarget) -> Result<PgConnection, DriverError> {
-    let mut options = target.options();
+    let mut options = target.options(APPLICATION_NAME);
     options.application_name = "tentaflow-erasure".to_string();
     connect(&options).await
 }
@@ -1161,7 +1163,7 @@ impl PgHistory {
     /// (`external`: a missing table is a configuration error, a missing partition
     /// of tomorrow is not, the maintenance reports it).
     pub async fn open(target: Arc<PgTarget>) -> Result<Self, DriverError> {
-        let conn = connect(&target.options()).await?;
+        let conn = connect(&target.options(APPLICATION_NAME)).await?;
         let version: String = conn
             .timed(conn.client().query_one("SHOW server_version_num", &[]))
             .await?

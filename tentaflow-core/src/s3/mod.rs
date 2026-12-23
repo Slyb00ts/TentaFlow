@@ -18,7 +18,8 @@
 //       it is a host, each bucket has one home node, and the others pass its
 //       requests on (`cluster.rs`). A host is turned on, off and checked from
 //       the console (`setup.rs`). The files of the buckets kept here stand in
-//       the organization's data catalogue (`governance.rs`).
+//       the organization's data catalogue (`governance.rs`), and an index of
+//       them answers a search across buckets (`index/`).
 // =============================================================================
 
 pub mod access_log;
@@ -27,6 +28,7 @@ pub mod cluster;
 pub mod console;
 pub mod events;
 pub(crate) mod governance;
+pub mod index;
 pub mod key_bundle;
 pub mod keys;
 pub mod native;
@@ -89,6 +91,7 @@ pub fn default_settings(volume_path: String) -> S3NodeSettings {
         access_log_retention_days: access_log::DEFAULT_RETENTION_DAYS,
         access_log_archive_days: archive::DEFAULT_ARCHIVE_DAYS,
         enabled: true,
+        index_db: None,
     }
 }
 
@@ -487,6 +490,7 @@ pub struct Running {
     /// The part of it each link has.
     upload_links: Arc<tentaflow_s3::relay::KeyShares>,
     pub platform: Arc<platform::CorePlatform>,
+    pub index: Arc<index::Index>,
     pub log: Arc<access_log::AccessLog>,
     pub endpoint: String,
     pub plain_endpoint: Option<String>,
@@ -966,7 +970,8 @@ fn start_locked(
     if cipher.is_none() {
         tracing::warn!("s3 instance {instance_id}: no settings cipher, every key is refused");
     }
-    let platform = Arc::new(platform::CorePlatform::new(
+    let index = index::Index::open(db, data_dir, node_id, settings.index_db.as_ref());
+    let platform = platform::CorePlatform::new(
         db.clone(),
         instance_id.to_string(),
         node_id.to_string(),
@@ -975,7 +980,8 @@ fn start_locked(
         Arc::new(platform::project_membership),
         node_secret,
         Some(log.clone()),
-    ));
+    );
+    let platform = Arc::new(platform.with_index(index.clone()));
     let mut cfg = EngineConfig::new(&root);
     cfg.durability = match settings.durability.as_str() {
         "relaxed" => Durability::Relaxed,
@@ -1046,6 +1052,8 @@ fn start_locked(
         let _enter = handle.enter();
         tasks.push(engine.spawn_sweeper(SWEEP_INTERVAL, SWEEP_MIN_AGE));
         tasks.push(tokio::spawn(engine.clone().run_lifecycle()));
+        tasks.push(tokio::spawn(engine.clone().run_recognition()));
+        tasks.push(index.spawn(engine.clone(), instance_id.to_string()));
         tasks.push(events::spawn(
             engine.clone(),
             instance_id.to_string(),
@@ -1079,6 +1087,7 @@ fn start_locked(
         upload_owners: tentaflow_s3::relay::KeyShares::new(cluster::UPLOADS_PER_OWNER),
         upload_links: tentaflow_s3::relay::KeyShares::new(cluster::UPLOADS_PER_LINK),
         platform,
+        index,
         log,
         endpoint,
         plain_endpoint,
@@ -1192,6 +1201,7 @@ mod tests {
             access_log_retention_days: 30,
             access_log_archive_days: 365,
             enabled: true,
+            index_db: None,
         };
         repository::upsert_addon_config_value(
             &db,
@@ -1254,7 +1264,11 @@ mod tests {
         engine.close();
         let instance = "s3-0000dddd";
         FINISHING.lock().insert(instance.into(), engine);
-        let said = |root: &Path| setup::reason_of(&setup::folder_held(instance, root)).unwrap().code;
+        let said = |root: &Path| {
+            setup::reason_of(&setup::folder_held(instance, root))
+                .unwrap()
+                .code
+        };
         assert_eq!(said(dir.path()), "busy");
         assert_eq!(said(Path::new("/mnt/elsewhere")), "folder_held");
         drop(work);
@@ -1362,6 +1376,7 @@ mod tests {
                 access_log_retention_days: 30,
                 access_log_archive_days: 365,
                 enabled: true,
+                index_db: None,
             };
             repository::upsert_addon_config_value(
                 &db,

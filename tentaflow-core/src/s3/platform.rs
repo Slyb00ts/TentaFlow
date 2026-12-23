@@ -45,6 +45,7 @@ use tentaflow_s3::forward::{
     is_create_bucket, is_delete_bucket, path_bucket, ForwardRequest, Forwarded, HomeNote, Placement,
 };
 use tentaflow_s3::platform::OutboxEntry;
+use tentaflow_s3::search::{Asked, Found, Place};
 use tentaflow_s3::store::lock::BucketConfig;
 use tentaflow_s3::store::quota::{QuotaAlert, QuotaLimits, QuotaScope};
 use tentaflow_s3::store::security::encrypts_by_default;
@@ -60,6 +61,7 @@ use crate::db::DbPool;
 
 use super::access_log::AccessLog;
 use super::cluster::{self, NameAnswer};
+use super::index::Index;
 use super::security::{self, OpenedKey};
 
 /// A cached key is re-read after this long even without a change seen here,
@@ -194,6 +196,7 @@ pub struct CorePlatform {
     /// Buckets made on another node through this one: the node and when.
     made_there: Mutex<HashMap<String, (Kept, Instant)>>,
     space: Mutex<HashMap<String, (u64, Instant)>>,
+    index: Option<Arc<Index>>,
 }
 
 fn now_ms() -> i64 {
@@ -380,6 +383,15 @@ impl CorePlatform {
             cluster_view: Mutex::new(None),
             made_there: Mutex::new(HashMap::new()),
             space: Mutex::new(HashMap::new()),
+            index: None,
+        }
+    }
+
+    /// The index of files a search asks; the running instance has one.
+    pub fn with_index(self, index: Arc<Index>) -> Self {
+        Self {
+            index: Some(index),
+            ..self
         }
     }
 
@@ -1593,6 +1605,28 @@ impl Platform for CorePlatform {
             }
         }
         Ok(done)
+    }
+
+    async fn find_files(
+        &self,
+        asked: &Asked<'_>,
+        after: Option<Place>,
+        limit: usize,
+    ) -> tentaflow_s3::Result<Found> {
+        let index = self.index.as_ref().ok_or_else(|| {
+            tentaflow_s3::Error::NotImplemented("This store keeps no index of its files.".into())
+        })?;
+        // The index may be in a database elsewhere: a client asks again.
+        index
+            .find(asked, after, limit)
+            .await
+            .map_err(|e| tentaflow_s3::Error::NodeUnavailable(format!("the index of files: {e:#}")))
+    }
+
+    async fn other_hosts(&self) -> tentaflow_s3::Result<Vec<String>> {
+        let view = self.cluster_view().map_err(internal)?;
+        let others = view.hosts.iter().filter(|h| **h != self.node_id);
+        Ok(others.cloned().collect())
     }
 
     fn access_admit(&self) -> bool {

@@ -358,6 +358,11 @@ pub fn list_instance(
     Ok(repo::bus_bridge_list_instance(pool, instance_id)?)
 }
 
+/// Every bridge of an organisation, across instances.
+pub fn list_org(pool: &DbPool, org_id: &str) -> Result<Vec<DbBusBridge>, BridgeStoreError> {
+    Ok(repo::bus_bridge_list_org(pool, org_id)?)
+}
+
 /// The name of a bridge of `(instance, org)` that has a route on `topic`, if
 /// any: such a topic cannot be deleted. A bridge whose routes cannot be read
 /// is skipped (it can run nothing), not allowed to block a delete.

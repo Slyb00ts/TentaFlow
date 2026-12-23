@@ -102,6 +102,9 @@ mod rights;
 pub(crate) use rights::known_files;
 #[cfg(test)]
 mod rights_tests;
+mod search;
+#[cfg(test)]
+mod search_tests;
 mod settings;
 #[cfg(test)]
 mod settings_tests;
@@ -2805,6 +2808,21 @@ fn home_request(payload: &S3Payload) -> Option<(&str, &str)> {
             bucket,
             ..
         }
+        | P::ObjectDescribeRequest {
+            instance_id,
+            bucket,
+            ..
+        }
+        | P::ObjectDescribedRequest {
+            instance_id,
+            bucket,
+            ..
+        }
+        | P::BucketFieldsSetRequest {
+            instance_id,
+            bucket,
+            ..
+        }
         | P::BucketRightsRequest {
             instance_id,
             bucket,
@@ -2878,6 +2896,7 @@ fn require_home_request(ctx: &HandlerContext, payload: &S3Payload) -> Result<(),
         | P::BucketCleanupSetRequest { .. }
         | P::BucketCorsSetRequest { .. }
         | P::BucketTagsSetRequest { .. }
+        | P::BucketFieldsSetRequest { .. }
         | P::BucketAccessGetRequest { .. }
         | P::BucketAccessSetRequest { .. } => {
             require_bucket_admin(ctx, instance_id, bucket).map(|_| ())
@@ -2892,7 +2911,9 @@ fn require_home_request(ctx: &HandlerContext, payload: &S3Payload) -> Result<(),
         | P::ObjectPurgeStatusRequest { .. }
         | P::ObjectRetentionSetRequest { .. }
         | P::ObjectLegalHoldSetRequest { .. }
-        | P::ObjectTagsSetRequest { .. } => objects::require_files(ctx, instance_id),
+        | P::ObjectTagsSetRequest { .. }
+        | P::ObjectDescribeRequest { .. }
+        | P::ObjectDescribedRequest { .. } => objects::require_files(ctx, instance_id),
         P::BucketRightsRequest {
             subject_type,
             subject_id,
@@ -3184,6 +3205,11 @@ fn request_scope(payload: &S3Payload) -> RequestScope<'_> {
         | P::ObjectRetentionSetRequest { instance_id, .. }
         | P::ObjectLegalHoldSetRequest { instance_id, .. }
         | P::ObjectTagsSetRequest { instance_id, .. }
+        | P::ObjectSearchRequest { instance_id, .. }
+        | P::ObjectSearchPartRequest { instance_id, .. }
+        | P::ObjectDescribeRequest { instance_id, .. }
+        | P::ObjectDescribedRequest { instance_id, .. }
+        | P::BucketFieldsSetRequest { instance_id, .. }
         | P::BucketRightsRequest { instance_id, .. }
         | P::SharedBucketListRequest { instance_id, .. }
         | P::KeyRightsRequest { instance_id, .. }
@@ -3263,6 +3289,11 @@ fn request_scope(payload: &S3Payload) -> RequestScope<'_> {
         | P::ObjectRetentionSetResponse { .. }
         | P::ObjectLegalHoldSetResponse { .. }
         | P::ObjectTagsSetResponse { .. }
+        | P::ObjectSearchResponse { .. }
+        | P::ObjectSearchPartResponse { .. }
+        | P::ObjectDescribeResponse { .. }
+        | P::ObjectDescribedResponse { .. }
+        | P::BucketFieldsSetResponse { .. }
         | P::BucketRightsResponse { .. }
         | P::SharedBucketListResponse { .. }
         | P::KeyRightsResponse { .. }
@@ -3719,6 +3750,42 @@ fn serve(ctx: &HandlerContext, payload: &S3Payload) -> Result<MessageBody, Proto
             tags,
             expected_etag.as_deref(),
         )?,
+        P::ObjectSearchRequest {
+            instance_id,
+            query,
+            limit,
+            after,
+        } => search::find(ctx, instance_id, query, *limit, after.as_deref())?,
+        P::ObjectSearchPartRequest { instance_id, query } => {
+            search::find_part(ctx, instance_id, query)?
+        }
+        P::ObjectDescribeRequest {
+            instance_id,
+            bucket,
+            key,
+            version_id,
+            set,
+            expected_etag,
+        } => search::describe(
+            ctx,
+            instance_id,
+            bucket,
+            key,
+            version_id.as_deref(),
+            set,
+            expected_etag.as_deref(),
+        )?,
+        P::ObjectDescribedRequest {
+            instance_id,
+            bucket,
+            key,
+        } => search::described(ctx, instance_id, bucket, key)?,
+        P::BucketFieldsSetRequest {
+            instance_id,
+            bucket,
+            fields,
+            revision,
+        } => settings::fields_set(ctx, instance_id, bucket, fields, revision.as_deref())?,
         P::BucketRightsRequest {
             instance_id,
             bucket,
@@ -3858,6 +3925,11 @@ fn serve(ctx: &HandlerContext, payload: &S3Payload) -> Result<MessageBody, Proto
         | P::ObjectRetentionSetResponse { .. }
         | P::ObjectLegalHoldSetResponse { .. }
         | P::ObjectTagsSetResponse { .. }
+        | P::ObjectSearchResponse { .. }
+        | P::ObjectSearchPartResponse { .. }
+        | P::ObjectDescribeResponse { .. }
+        | P::ObjectDescribedResponse { .. }
+        | P::BucketFieldsSetResponse { .. }
         | P::BucketRightsResponse { .. }
         | P::SharedBucketListResponse { .. }
         | P::KeyRightsResponse { .. }
@@ -4075,6 +4147,26 @@ s3_handler_entry!(
 s3_handler_entry!(
     "S3ObjectTagsSetRequest",
     "tentaflow_ws_handler_s3_object_tags_set"
+);
+s3_handler_entry!(
+    "S3ObjectSearchRequest",
+    "tentaflow_ws_handler_s3_object_search"
+);
+s3_handler_entry!(
+    "S3ObjectSearchPartRequest",
+    "tentaflow_ws_handler_s3_object_search_part"
+);
+s3_handler_entry!(
+    "S3ObjectDescribeRequest",
+    "tentaflow_ws_handler_s3_object_describe"
+);
+s3_handler_entry!(
+    "S3ObjectDescribedRequest",
+    "tentaflow_ws_handler_s3_object_described"
+);
+s3_handler_entry!(
+    "S3BucketFieldsSetRequest",
+    "tentaflow_ws_handler_s3_bucket_fields_set"
 );
 s3_handler_entry!(
     "S3BucketRightsRequest",
@@ -5163,6 +5255,7 @@ mod tests {
             access_log_retention_days: 30,
             access_log_archive_days: 365,
             enabled: true,
+            index_db: None,
         };
         repository::upsert_addon_config_value(
             &state.db,
