@@ -1133,12 +1133,11 @@ async function fetchVllmRecommendation(overrides = {}) {
   // Metoda deployu rozstrzyga baze komendy w podgladzie (`launch_command`):
   // docker = `vllm serve`, native = `python -m vllm.entrypoints...`.
   if (selection.deployMethod) body.deploy_method = selection.deployMethod;
-  // llama.cpp/GGUF: repo nie ma config.json, wiec backend liczy VRAM z metadanych
-  // wybranego pliku .gguf. Bez sciezki pliku backend nie ma czego odczytac.
-  // Wysylamy pole tylko gdy plik jest wybrany - pusty string oznaczalby dla
-  // backendu "podano sciezke", a to nieprawda.
-  if (isLlamaCppEngine() && selection.modelFile) {
-    body.gguf_file = selection.modelFile;
+  // A GGUF repository has no config.json: Core reads the metadata of one file. A preset names only
+  // its quantization, and Core finds the file the way the deploy will.
+  if (isLlamaCppEngine()) {
+    if (selection.modelFile) body.gguf_file = selection.modelFile;
+    else body.quantization_override = Manifest.modelPresets(engineEntry).find((p) => p?.id === selection.modelPresetId)?.quantization;
   }
   try {
     const resp = await ApiBinary.action('deployVllmRecommendRequest', body);

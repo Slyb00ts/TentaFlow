@@ -7049,12 +7049,28 @@ pub async fn deploy_vllm_recommend(
     let use_gguf_path = raw_gguf && engine == DeployEngine::LlamaCpp;
 
     let (spec, weights_override) = if use_gguf_path {
-        let gguf_file = payload.gguf_file.clone().ok_or_else(|| {
-            ProtocolError::bad_request(format!(
-                "Model {} wygląda na GGUF ale nie podano ścieżki pliku .gguf (gguf_file).",
-                payload.model
-            ))
-        })?;
+        // A preset names only a quantization. The file is then the one its deploy will download.
+        let (gguf_file, all_parts) = match (&payload.gguf_file, &payload.quantization_override) {
+            (Some(file), _) => (file.clone(), None),
+            (None, Some(quantization)) => {
+                let (file, size) = crate::hub::model_store::ModelStore::shared()
+                    .gguf_of(&payload.model, quantization, hf_token.as_deref())
+                    .await
+                    .map_err(|e| {
+                        ProtocolError::not_found(format!(
+                            "Nie udało się znaleźć pliku {quantization} modelu {}: {e}",
+                            payload.model
+                        ))
+                    })?;
+                (file, Some(size))
+            }
+            (None, None) => {
+                return Err(ProtocolError::bad_request(format!(
+                    "Model {} wygląda na GGUF ale nie podano ścieżki pliku .gguf (gguf_file).",
+                    payload.model
+                )))
+            }
+        };
         let (spec, file_size) =
             fetch_gguf_spec(&client, &payload.model, &gguf_file, hf_token.as_deref())
                 .await
@@ -7064,7 +7080,7 @@ pub async fn deploy_vllm_recommend(
                         payload.model, gguf_file
                     ))
                 })?;
-        (spec, Some(file_size))
+        (spec, Some(all_parts.unwrap_or(file_size)))
     } else {
         let config_json = fetch_hf_config(&client, &payload.model, hf_token.as_deref())
             .await

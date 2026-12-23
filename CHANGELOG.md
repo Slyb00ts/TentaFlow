@@ -279,6 +279,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
 - Trening w kontenerze znów się uruchamia, a wytrenowany w nim model zostaje po
   ponownym uruchomieniu TentaFlow.
 - Podgląd zbioru JSONL i zbioru zdjęć nie kończy się już błędem.
+- Gotowy zestaw llama.cpp („Qwen 3.5 0.8B Q4_K_M”) nie kończy się już w kreatorze
+  błędem o brakującym pliku `.gguf`: program sam znajduje plik wybranej
+  kwantyzacji i liczy pamięć z rozmiaru wszystkich jego części.
 - Model GPTQ zapisany w 8 bitach jest w kreatorze wdrożenia opisany jako „int8”,
   a potrzebna pamięć liczona z prawdziwej liczby bitów.
 
