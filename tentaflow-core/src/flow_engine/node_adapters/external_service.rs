@@ -19,6 +19,7 @@
 // service and address (`external_services::release`). A refusal stops the run: it
 // is no answer of the service, so it does not leave by `error`.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
@@ -38,7 +39,7 @@ use crate::external_services::waits::{
 use crate::external_services::{self, ExternalServices, ExternalServicesSlot, Service};
 use crate::flow_engine::dispatchers::SafeFailure;
 use crate::flow_engine::envelope::{FlowEnvelope, FlowValue, NodeInput};
-use crate::flow_engine::expr::{evaluate, flow_value_to_json, ExprScope};
+use crate::flow_engine::expr::{evaluate_checked, flow_value_to_json, ExprScope};
 use crate::flow_engine::node_adapter::{ExecutionContext, NodeAdapter, PortFailure, PortSpec};
 use crate::flow_engine::types::{FlowDataType, FlowNode};
 use crate::services::org::DEFAULT_ORG_ID;
@@ -306,6 +307,20 @@ fn as_text(value: Value) -> Option<String> {
     }
 }
 
+/// The message as the call reads it. A text that holds a JSON document (typed
+/// into a trial, written by a model) is that document: its fields have names,
+/// and it goes out as itself, not as a quoted text.
+fn document(payload: &FlowValue) -> Cow<'_, FlowValue> {
+    match payload {
+        FlowValue::Text(text) if text.trim_start().starts_with(['{', '[']) => {
+            serde_json::from_str(text).map_or(Cow::Borrowed(payload), |value| {
+                Cow::Owned(FlowValue::Json(value))
+            })
+        }
+        other => Cow::Borrowed(other),
+    }
+}
+
 /// The parts of the call the message decides, before the service is known.
 struct Filled {
     method: Method,
@@ -317,7 +332,7 @@ struct Filled {
 
 fn fill(settings: &Settings, scope: &ExprScope) -> Result<Filled> {
     let read = |group: &str, name: &str, expression: &str| -> Result<Value> {
-        evaluate(expression, scope, None).map_err(|error| {
+        evaluate_checked(expression, scope, None).map_err(|error| {
             anyhow!(external_services::reason(
                 "value",
                 &format!("{group} '{name}': {error}")
@@ -567,9 +582,10 @@ impl ExternalServiceNodeAdapter {
             .iter()
             .map(|url| (CALLBACK_URL, json!(url)))
             .collect();
+        let payload = document(&input.payload);
         let scope = ExprScope {
             vars: &input.variables,
-            payload: &input.payload,
+            payload: &payload,
             artifacts: &input.artifacts,
             meta: &input.meta,
             extras: &extras,
@@ -962,5 +978,37 @@ mod tests {
             "wait": "poll", "poll_path": "/jobs/{id}"}),
         )
         .expect("a complete block");
+    }
+
+    #[test]
+    fn an_answer_may_end_a_flow() {
+        let answer = &ExternalServiceNodeAdapter::new(Default::default()).output_ports()[0];
+        let end = crate::flow_engine::node_adapters::OutputNodeAdapter::new();
+        let ways = end.input_ports();
+        assert!(ways.iter().any(|way| way.data_type == answer.data_type));
+    }
+
+    #[test]
+    fn a_json_text_has_fields_and_a_plain_text_is_no_answer_for_them() {
+        let settings = Settings::parse(&json!({"service_id": "s", "path": "/pacjenci/{id}",
+            "path_params": {"id": "payload.numer"}}))
+        .unwrap();
+        let path = |text: &str| {
+            let message = FlowEnvelope::with_payload(FlowValue::Text(text.into()));
+            let payload = document(&message.payload);
+            let scope = ExprScope {
+                vars: &message.variables,
+                payload: &payload,
+                artifacts: &message.artifacts,
+                meta: &message.meta,
+                extras: &[],
+            };
+            fill(&settings, &scope).map(|filled| filled.path)
+        };
+        let seven = [("id".to_string(), "7".to_string())];
+        assert_eq!(path(r#" { "numer": "7" }"#).unwrap(), seven);
+        for text in ["7", "{ numer", r#"{ "nr": "7" }"#] {
+            assert!(path(text).is_err(), "{text} asks about nobody");
+        }
     }
 }

@@ -4531,6 +4531,7 @@
     "share_on": "włączone",
     "share_off": "wyłączone",
     "share_model_hint": "Inne programy wywołują przepływ tak jak model.",
+    "share_rest_hint": "Inne systemy wywołują przepływ pod jego własnym adresem.",
     "share_tool": "Narzędzie agentów",
     "share_tool_hint": "Agenci mogą sami uruchomić ten przepływ.",
     "share_change": "Zmień udostępnianie",

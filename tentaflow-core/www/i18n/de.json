@@ -4498,6 +4498,7 @@
     "share_on": "an",
     "share_off": "aus",
     "share_model_hint": "Andere Programme rufen den Flow wie ein Modell auf.",
+    "share_rest_hint": "Andere Systeme rufen den Flow unter einer eigenen Adresse auf.",
     "share_tool": "Werkzeug für Agenten",
     "share_tool_hint": "Agenten können diesen Flow selbst starten.",
     "share_change": "Freigabe ändern",

@@ -4531,6 +4531,7 @@
     "share_on": "on",
     "share_off": "off",
     "share_model_hint": "Other programs call the flow like a model.",
+    "share_rest_hint": "Other systems call the flow at an address of its own.",
     "share_tool": "A tool for agents",
     "share_tool_hint": "Agents can run this flow by themselves.",
     "share_change": "Change the sharing",
