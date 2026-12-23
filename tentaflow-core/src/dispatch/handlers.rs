@@ -2287,17 +2287,12 @@ pub fn model_list_request(
     _req: &MessageBody,
     ctx: &HandlerContext,
 ) -> Result<MessageBody, ProtocolError> {
-    // `None` = unfiltered catalog, reserved for admins and trusted mesh peers.
-    // A session without a user identity has no ACL to evaluate, so it gets an
-    // empty list rather than the node/endpoint topology of every model.
+    // `None` = unfiltered catalog, reserved for trusted mesh peers. A session
+    // without a user identity has no ACL to evaluate, so it gets an empty list
+    // rather than the node/endpoint topology of every model.
     let user_acl = match &ctx.session {
-        crate::dispatch::SessionAuth::UserSession { user_id, role, .. } => {
-            let role_str = role.clone().unwrap_or_else(|| "user".to_string());
-            if role_str == "admin" {
-                None
-            } else {
-                Some((user_id_to_uuid(user_id), role_str))
-            }
+        crate::dispatch::SessionAuth::UserSession { user_id, .. } => {
+            Some(user_id_to_uuid(user_id))
         }
         crate::dispatch::SessionAuth::MeshTrust { .. } => None,
         crate::dispatch::SessionAuth::Anonymous | crate::dispatch::SessionAuth::ApiKey { .. } => {
@@ -2306,11 +2301,11 @@ pub fn model_list_request(
     };
 
     let mut models = ctx.state.mesh_services_registry.unique_models();
-    if let Some((user_id, role)) = &user_acl {
+    if let Some(user_id) = &user_acl {
         let conn = ctx.state.db.read().map_err(db_err)?;
         let mut allowed = Vec::with_capacity(models.len());
         for model in models {
-            if crate::auth::acl::may_use_model(&conn, user_id, role, &model.model_name)
+            if crate::auth::acl::may_use_model(&conn, user_id, &model.model_name)
                 .map_err(db_err)?
             {
                 allowed.push(model);

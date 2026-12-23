@@ -41,10 +41,6 @@ impl UserContext {
         self.org_id = Some(org_id.into());
         self
     }
-
-    pub fn is_admin(&self) -> bool {
-        self.role == "admin"
-    }
 }
 
 /// Podmiot egzekwowany na warstwie /v1 (Tier 2). Rozroznia uzytkownika
@@ -57,15 +53,19 @@ pub enum Principal {
     ApiKey { uid: String },
 }
 
-/// Whether this is an administrator, for whom no entry is needed. The stored
-/// account decides, not what the caller carries: a module acts for a person as
-/// a plain user, and a session keeps the role it was opened with.
-fn administers(conn: &Connection, user_id: &str, role: &str) -> anyhow::Result<bool> {
-    let stored: Option<bool> = conn
-        .prepare_cached("SELECT is_admin = 1 OR role = 'admin' FROM user_accounts WHERE id = ?1")?
+/// Whether the account is an administrator, for whom no entry is needed;
+/// `None` for one that is deleted or switched off, which has no rights at all.
+/// The stored account decides, not the role the caller carries: a module acts
+/// for a person as a plain user, and a session outlives the role and even the
+/// account it was opened with.
+fn administers(conn: &Connection, user_id: &str) -> anyhow::Result<Option<bool>> {
+    Ok(conn
+        .prepare_cached(
+            "SELECT is_admin = 1 OR role = 'admin' FROM user_accounts \
+             WHERE id = ?1 AND is_active = 1",
+        )?
         .query_row([user_id], |row| row.get(0))
-        .optional()?;
-    Ok(stored.unwrap_or(role == "admin"))
+        .optional()?)
 }
 
 /// What the entries say about a flow. An entry may name it by its id (the
@@ -143,13 +143,12 @@ fn name_allowed(
 
 /// Whether a person may use the model, alias or published flow called `name`.
 /// Only answers: a call that is made goes through [`admit_model`].
-pub fn may_use_model(
-    conn: &Connection,
-    user_id: &str,
-    role: &str,
-    name: &str,
-) -> anyhow::Result<bool> {
-    Ok(administers(conn, user_id, role)? || name_allowed(conn, name, user_id, false)?)
+pub fn may_use_model(conn: &Connection, user_id: &str, name: &str) -> anyhow::Result<bool> {
+    match administers(conn, user_id)? {
+        None => Ok(false),
+        Some(true) => Ok(true),
+        Some(false) => name_allowed(conn, name, user_id, false),
+    }
 }
 
 /// Whether a person may run the flow. `asked` is the model whose request the
@@ -158,12 +157,13 @@ pub fn may_use_model(
 pub fn may_use_flow(
     conn: &Connection,
     user_id: &str,
-    role: &str,
     flow_id: &str,
     asked: Option<&str>,
 ) -> anyhow::Result<bool> {
-    if administers(conn, user_id, role)? {
-        return Ok(true);
+    match administers(conn, user_id)? {
+        None => return Ok(false),
+        Some(true) => return Ok(true),
+        Some(false) => {}
     }
     let published: Option<String> = conn
         .prepare_cached("SELECT published_model_name FROM flows WHERE id = ?1")?
@@ -192,7 +192,7 @@ pub fn admit_model(
     };
     let answer = db
         .ok_or_else(|| anyhow::anyhow!("no database"))
-        .and_then(|db| may_use_model(&*db.read()?, &user.user_id, &user.role, model));
+        .and_then(|db| may_use_model(&*db.read()?, &user.user_id, model));
     match answer {
         Ok(true) => Ok(()),
         Ok(false) => {
@@ -266,8 +266,8 @@ mod tests {
         entries::set(db, kind, id, subject.0, subject.1, level).unwrap();
     }
 
-    fn may(db: &DbPool, user: &str, role: &str, model: &str) -> bool {
-        may_use_model(&db.read().unwrap(), user, role, model).unwrap()
+    fn may(db: &DbPool, user: &str, model: &str) -> bool {
+        may_use_model(&db.read().unwrap(), user, model).unwrap()
     }
 
     /// Nothing is open without an entry, an entry for every model opens all but
@@ -278,31 +278,49 @@ mod tests {
         let (db, ada) = database();
         let team = repository::create_group(&db, "team", "").unwrap();
         repository::add_user_to_group(&db, &team, &ada).unwrap();
-        assert!(!may(&db, &ada, "user", "bielik"));
+        assert!(!may(&db, &ada, "bielik"));
 
         entry(&db, "model", "*", ("group", &team), "allow");
         entry(&db, "model", "secret", ("group", &team), "deny");
-        assert!(may(&db, &ada, "user", "bielik"));
-        assert!(!may(&db, &ada, "user", "secret"));
+        assert!(may(&db, &ada, "bielik"));
+        assert!(!may(&db, &ada, "secret"));
         entry(&db, "model", "secret", ("user", &ada), "allow");
-        assert!(may(&db, &ada, "user", "secret"));
-        assert!(!may(&db, "nobody", "user", "bielik"));
+        assert!(may(&db, &ada, "secret"));
+        assert!(!may(&db, "nobody", "bielik"));
     }
 
-    /// The account decides who is an administrator: a module acts for them as a
-    /// plain user, and a session can outlive the role.
+    /// The account decides, whatever role a module or an open session carries:
+    /// one that is switched off or deleted has no rights, an administrator's
+    /// neither, and its entries open nothing.
     #[test]
-    fn the_stored_role_counts_not_the_carried_one() {
+    fn an_account_that_is_off_or_gone_has_no_rights() {
         let (db, ada) = database();
-        assert!(!may(&db, &ada, "admin", "bielik"));
+        let account = |change: &str| {
+            let sql = format!("UPDATE user_accounts SET {change} WHERE id = ?1");
+            db.write().unwrap().execute(&sql, [&ada]).unwrap();
+        };
+        let flow = |db: &DbPool| may_use_flow(&db.read().unwrap(), &ada, "f1", None).unwrap();
+        assert!(!may(&db, &ada, "bielik"));
+        account("role = 'admin'");
+        assert!(may(&db, &ada, "bielik") && flow(&db));
+        account("is_active = 0");
+        assert!(!may(&db, &ada, "bielik") && !flow(&db));
+
+        account("role = 'user'");
+        entry(&db, "model", "*", ("user", &ada), "allow");
+        entry(&db, "flow", "*", ("user", &ada), "allow");
+        assert!(!may(&db, &ada, "bielik") && !flow(&db));
+        account("is_active = 1");
+        assert!(may(&db, &ada, "bielik") && flow(&db));
+
+        account("role = 'admin'");
         db.write()
             .unwrap()
-            .execute(
-                "UPDATE user_accounts SET role = 'admin' WHERE id = ?1",
-                [&ada],
-            )
+            .execute("DELETE FROM user_accounts WHERE id = ?1", [&ada])
             .unwrap();
-        assert!(may(&db, &ada, "user", "bielik"));
+        assert!(!may(&db, &ada, "bielik") && !flow(&db));
+        let still_open = UserContext::new(&ada, "admin");
+        assert!(admit_model(Some(&db), Some(&still_open), "bielik").is_err());
     }
 
     /// An alias leads nobody to a model they may not use.
@@ -318,11 +336,11 @@ mod tests {
             .unwrap();
         entry(&db, "alias", "fast", ("user", &ada), "allow");
         entry(&db, "model", "bielik", ("user", &ada), "allow");
-        assert!(!may(&db, &ada, "user", "fast"));
+        assert!(!may(&db, &ada, "fast"));
         entry(&db, "model", "secret", ("user", &ada), "allow");
-        assert!(may(&db, &ada, "user", "fast"));
+        assert!(may(&db, &ada, "fast"));
         entry(&db, "alias", "fast", ("user", &ada), "deny");
-        assert!(!may(&db, &ada, "user", "fast"));
+        assert!(!may(&db, &ada, "fast"));
     }
 
     /// A flow goes by its entry, under its id or its published name. The flow a
@@ -339,13 +357,13 @@ mod tests {
             )
             .unwrap();
         let flow = |id: &str, asked: Option<&str>| {
-            may_use_flow(&db.read().unwrap(), &ada, "user", id, asked).unwrap()
+            may_use_flow(&db.read().unwrap(), &ada, id, asked).unwrap()
         };
-        assert!(!flow("f1", None) && !may(&db, &ada, "user", "opis"));
+        assert!(!flow("f1", None) && !may(&db, &ada, "opis"));
         entry(&db, "flow", "opis", ("user", &ada), "allow");
-        assert!(flow("f1", None) && may(&db, &ada, "user", "opis"));
+        assert!(flow("f1", None) && may(&db, &ada, "opis"));
         entry(&db, "flow", "f1", ("user", &ada), "deny");
-        assert!(!flow("f1", None) && !may(&db, &ada, "user", "opis"));
+        assert!(!flow("f1", None) && !may(&db, &ada, "opis"));
 
         assert!(!flow("f2", Some("bielik")));
         entry(&db, "model", "bielik", ("user", &ada), "allow");
@@ -372,11 +390,8 @@ mod tests {
         let flow = repository::create_flow(&db, &flow).unwrap();
         for (person, runs) in [(&ada, true), (&olaf, false)] {
             let conn = db.read().unwrap();
-            assert_eq!(
-                may_use_flow(&conn, person, "user", &flow, None).unwrap(),
-                runs
-            );
-            assert_eq!(may_use_model(&conn, person, "user", "opis").unwrap(), runs);
+            assert_eq!(may_use_flow(&conn, person, &flow, None).unwrap(), runs);
+            assert_eq!(may_use_model(&conn, person, "opis").unwrap(), runs);
         }
     }
 

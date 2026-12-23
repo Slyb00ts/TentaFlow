@@ -296,7 +296,7 @@ mod tests {
             .unwrap();
         let may = |what: &str| {
             let conn = db.read().unwrap();
-            crate::auth::acl::may_use_model(&conn, &ada, "user", what).unwrap()
+            crate::auth::acl::may_use_model(&conn, &ada, what).unwrap()
         };
         assert!(!may("any-model"));
 

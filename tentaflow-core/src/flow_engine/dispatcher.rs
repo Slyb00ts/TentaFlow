@@ -2628,12 +2628,11 @@ impl FlowDispatcher {
         let Some(user) = meta.user_id.as_deref() else {
             return Ok(());
         };
-        let role = meta.user_role.as_deref().unwrap_or("user");
         let answer = self
             .db
             .read()
             .map_err(anyhow::Error::from)
-            .and_then(|conn| acl::may_use_flow(&conn, user, role, flow_id, asked));
+            .and_then(|conn| acl::may_use_flow(&conn, user, flow_id, asked));
         match answer {
             Ok(true) => Ok(()),
             Ok(false) => {

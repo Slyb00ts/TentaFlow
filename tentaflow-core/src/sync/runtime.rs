@@ -8135,7 +8135,7 @@ mod tests {
         accounts
             .iter()
             .filter(|(_, id)| {
-                crate::auth::acl::may_use_model(&conn, id, "user", "any-model").expect("rights")
+                crate::auth::acl::may_use_model(&conn, id, "any-model").expect("rights")
             })
             .map(|(name, _)| *name)
             .collect()
