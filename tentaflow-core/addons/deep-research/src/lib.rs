@@ -52,30 +52,16 @@ pub extern "C" fn on_request(
     let tool_name = request.tool.as_str();
     let params = request.params;
     let result = if let Some(block_type) = tool_name.strip_prefix("block.") {
-        handle_flow_block(block_type, &params)
+        // A block is called after the tool it runs, with the id of the addon before it.
+        let tool = block_type
+            .strip_prefix("deep-research.")
+            .unwrap_or(block_type);
+        answer_flow_block(params, |message| dispatch_tool(tool, message))
     } else {
         dispatch_tool(tool_name, &params)
     };
 
     write_json_response(out_ptr, out_cap, out_len_ptr, &result)
-}
-
-fn handle_flow_block(block_type: &str, params: &Value) -> Value {
-    let payload = params
-        .get("payload")
-        .cloned()
-        .unwrap_or_else(|| params.clone());
-    let result = dispatch_tool(block_type, &payload);
-
-    if params.get("payload").is_some() {
-        let mut response = params.clone();
-        if let Some(obj) = response.as_object_mut() {
-            obj.insert("payload".to_string(), result);
-        }
-        response
-    } else {
-        result
-    }
 }
 
 fn dispatch_tool(tool_name: &str, params: &Value) -> Value {

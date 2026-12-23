@@ -1038,7 +1038,8 @@ Moduł eksportuje zwykłe funkcje `extern "C"`: `on_install`, `on_start`,
 `on_stop` oraz `on_request`, przez które serwer woła narzędzia i bloki
 przepływów. Wywołanie bloku ma nazwę `block.<type z blocks.json>`, w parametrach
 niesie całą kopertę przepływu i oczekuje koperty w odpowiedzi. Działający
-przykład: `addon-sdk/template/src/lib.rs`.
+przykład: `addon-sdk/template/src/lib.rs`. Blok, który z wiadomości JSON robi
+inną wiadomość JSON, zapisuje się krócej przez `answer_flow_block` z SDK.
 
 ---
 

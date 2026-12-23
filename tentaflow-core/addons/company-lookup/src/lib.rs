@@ -55,7 +55,7 @@ pub extern "C" fn on_request(
     let tool_name = request.tool.as_str();
     let params = request.params;
     let result = if let Some(block_type) = tool_name.strip_prefix("block.") {
-        handle_flow_block(block_type, &params)
+        answer_flow_block(params, |message| handle_flow_block(block_type, message))
     } else {
         match tool_name {
             "lookup_by_nip" => handle_lookup_by_nip(&params),
@@ -144,32 +144,17 @@ fn handle_lookup_many_by_nip(params: &Value) -> Value {
     })
 }
 
-fn handle_flow_block(block_type: &str, params: &Value) -> Value {
-    let payload = params
-        .get("payload")
-        .cloned()
-        .unwrap_or_else(|| params.clone());
-    let result = match block_type {
+fn handle_flow_block(block_type: &str, message: &Value) -> Value {
+    match block_type {
         "lookup_by_nip" => {
-            let nip = extract_payload_identifier(&payload, &["nip", "Nip", "NIP", "Text", "text"]);
-            handle_lookup_by_nip(&json!({"nip": nip, "date": extract_payload_date(&payload)}))
+            let nip = extract_payload_identifier(message, &["nip", "Nip", "NIP", "text"]);
+            handle_lookup_by_nip(&json!({"nip": nip, "date": extract_payload_date(message)}))
         }
         "lookup_by_regon" => {
-            let regon =
-                extract_payload_identifier(&payload, &["regon", "Regon", "REGON", "Text", "text"]);
-            handle_lookup_by_regon(&json!({"regon": regon, "date": extract_payload_date(&payload)}))
+            let regon = extract_payload_identifier(message, &["regon", "Regon", "REGON", "text"]);
+            handle_lookup_by_regon(&json!({"regon": regon, "date": extract_payload_date(message)}))
         }
         _ => error(format!("Nieznany flow block: {}", block_type)),
-    };
-
-    if params.get("payload").is_some() {
-        let mut response = params.clone();
-        if let Some(obj) = response.as_object_mut() {
-            obj.insert("payload".to_string(), result);
-        }
-        response
-    } else {
-        result
     }
 }
 

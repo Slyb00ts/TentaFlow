@@ -295,6 +295,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   typ portu słowem z JSON Schema, np. `object`. Taki port przyjmuje każde dane.
   Paczka z typem, którego TentaFlow nie zna, jest odrzucana przy instalacji,
   z nazwą bloku, portu i listą dozwolonych typów.
+- Bloki dodatków „Company Lookup PL”, „Contacts”, „Deep Research”, „Microsoft
+  Teams” i „SDK Showcase” działają w przepływie. Wcześniej każdy kończył się
+  błędem. Pierwsze cztery oddają dane JSON. „Contacts”, „Deep Research”
+  i „Microsoft Teams” także na wejściu potrzebują danych JSON z nazwanymi
+  polami, np. z bloku „Przekształć”.
 
 ### Bezpieczeństwo
 

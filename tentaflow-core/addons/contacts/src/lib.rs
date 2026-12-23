@@ -29,7 +29,7 @@ use tentaflow_sdk_spec::protocol::ui::slot::{
 use tentaflow_sdk_spec::protocol::ui::slot_msg::SlotContent;
 use tentaflow_sdk_spec::protocol::ui::tokens::{FlexAlign, NavTabsVariant, Spacing, TextStyle, Tone};
 use tentaflow_sdk_spec::protocol::ui::ui_payload::UiPayload;
-use tentaflow_addon_sdk::{read_json_tool_request, ui_v1, write_json_response};
+use tentaflow_addon_sdk::{answer_flow_block, read_json_tool_request, ui_v1, write_json_response};
 use tentaflow_sdk_spec::protocol::control::CborMap;
 use tentaflow_sdk_spec::protocol::value::Value as CborValue;
 use tentaflow_sdk_spec::protocol::sql::{SqlQueryOneOutput, SqlQueryOutput, SqlValue};
@@ -144,7 +144,7 @@ pub extern "C" fn on_request(
     let tool_name = request.tool.as_str();
     let params = request.params;
     let result = if let Some(block_type) = tool_name.strip_prefix("block.") {
-        handle_flow_block(block_type, &params)
+        answer_flow_block(params, |message| handle_flow_block(block_type, message))
     } else {
         handle_tool(tool_name, &params)
     };
