@@ -123,10 +123,7 @@ fn lab(ctx: &HandlerContext, instance_id: &str, permission: &str) -> Result<Lab,
     // The instance is proven enabled and ours by the call above, so the wider
     // permission is one cache read rather than a second lookup.
     if permission != PERM_READ && !holds(ctx, instance_id, permission) {
-        return Err(ProtocolError::new(
-            ProtocolErrorCode::PolicyDenied,
-            format!("{permission} permission required"),
-        ));
+        return Err(super::no_right(format!("{permission} permission required")));
     }
     let db = crate::tentaquant::open_db(&ctx.state.db, &org.org_id, instance_id)
         .map_err(|e| internal("database", e))?;
@@ -416,8 +413,7 @@ fn settings_set(
     let mut ranking_only = current.clone();
     ranking_only.ranking_enabled = incoming.ranking_enabled;
     if (&ranking_only != incoming || incoming_admin.is_some()) && !is_admin {
-        return Err(ProtocolError::new(
-            ProtocolErrorCode::PolicyDenied,
+        return Err(super::no_right(
             "quant.admin permission required to change laboratory limits",
         ));
     }
@@ -512,10 +508,7 @@ fn role(g: &Lab, project_id: &str) -> Result<store::ProjectRole, ProtocolError> 
 fn writable_role(g: &Lab, project_id: &str) -> Result<store::ProjectRole, ProtocolError> {
     let role = role(g, project_id)?;
     if !role.may_write() {
-        return Err(ProtocolError::new(
-            ProtocolErrorCode::PolicyDenied,
-            "viewer role cannot modify this project",
-        ));
+        return Err(super::ask_owner("viewer role cannot modify this project"));
     }
     let project = store::project(&g.db, project_id)
         .map_err(|e| internal("project", e))?
@@ -532,10 +525,7 @@ fn writable_role(g: &Lab, project_id: &str) -> Result<store::ProjectRole, Protoc
 /// Only the owner may change ownership, sharing or the project's existence.
 fn owner_only(g: &Lab, project_id: &str) -> Result<(), ProtocolError> {
     if role(g, project_id)? != store::ProjectRole::Owner {
-        return Err(ProtocolError::new(
-            ProtocolErrorCode::PolicyDenied,
-            "only the project owner may do this",
-        ));
+        return Err(super::ask_owner("only the project owner may do this"));
     }
     Ok(())
 }
@@ -553,8 +543,7 @@ fn validate_visibility(
             if holds(ctx, instance_id, PERM_INSTRUCT) {
                 Ok(())
             } else {
-                Err(ProtocolError::new(
-                    ProtocolErrorCode::PolicyDenied,
+                Err(super::no_right(
                     "quant.instruct permission required to publish to the laboratory",
                 ))
             }

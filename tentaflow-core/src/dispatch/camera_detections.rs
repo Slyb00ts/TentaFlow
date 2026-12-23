@@ -115,10 +115,7 @@ fn require_org(ctx: &HandlerContext) -> Result<&OrgContext, ProtocolError> {
 fn authorize(ctx: &HandlerContext, camera_id: &str) -> Result<String, ProtocolError> {
     let org = require_org(ctx)?;
     if !org.has(PERM_READ) {
-        return Err(ProtocolError::new(
-            ProtocolErrorCode::PolicyDenied,
-            "camera.read permission required",
-        ));
+        return Err(super::no_right("camera.read permission required"));
     }
     if !validate_camera_id(camera_id) {
         return Err(ProtocolError::bad_request("camera_id_invalid_format"));

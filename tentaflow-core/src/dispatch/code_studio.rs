@@ -203,10 +203,10 @@ fn require_workspace(
     match role {
         Some(actual) if actual >= min => Ok((record, Some(actual))),
         Some(_) if matches!(access, Access::Lifecycle) && is_admin(ctx) => Ok((record, role)),
-        Some(_) => Err(ProtocolError::new(
-            ProtocolErrorCode::PolicyDenied,
-            format!("requires workspace role '{}' or higher", min.slug()),
-        )),
+        Some(_) => Err(super::ask_owner(format!(
+            "requires workspace role '{}' or higher",
+            min.slug()
+        ))),
         None if is_admin(ctx) && !matches!(access, Access::Member(_)) => Ok((record, None)),
         None => Err(not_found()),
     }
@@ -995,10 +995,7 @@ async fn process_sandbox_repair_v1(
 ) -> Result<MessageBody, ProtocolError> {
     let is_org_admin = ctx.org_context.as_ref().is_some_and(|o| o.has("org.admin"));
     if !is_org_admin {
-        return Err(ProtocolError::new(
-            ProtocolErrorCode::PolicyDenied,
-            "org Admin role required",
-        ));
+        return Err(super::no_right("org Admin role required"));
     }
     use crate::code_studio::process_sandbox::{ProcessSandbox, SandboxUnavailable};
     if ProcessSandbox::check_available() == Err(SandboxUnavailable::UserNamespacesDenied) {
@@ -1846,8 +1843,7 @@ async fn workspace_create_v1(
     if !repository::may_create_workspace(db, &org.org_id, &org.user_id)
         .map_err(|e| db_error("may_create_workspace", e))?
     {
-        return Err(ProtocolError::new(
-            ProtocolErrorCode::PolicyDenied,
+        return Err(super::no_right(
             "creating a workspace requires a per-user grant",
         ));
     }
@@ -1910,8 +1906,7 @@ async fn workspace_create_v1(
     let local_path = if input.repo_kind == "local" {
         if !matches!(&ctx.session, tentaflow_protocol::SessionAuth::UserSession { role: Some(role), .. } if role == "admin")
         {
-            return Err(ProtocolError::new(
-                ProtocolErrorCode::PolicyDenied,
+            return Err(super::no_right(
                 "only a node administrator can register a host directory",
             ));
         }
@@ -8348,8 +8343,7 @@ fn workspace_member_candidates_v1(
                 repository::may_create_workspace(&ctx.state.db, &org.org_id, &org.user_id)
                     .map_err(|e| db_error("may_create_workspace", e))?;
             if !may_create {
-                return Err(ProtocolError::new(
-                    ProtocolErrorCode::PolicyDenied,
+                return Err(super::no_right(
                     "creating a workspace requires a creator grant",
                 ));
             }
@@ -8419,8 +8413,7 @@ fn project_link_set_v1(
     if !access.allows(ProjectArea::Settings, ProjectPermissionLevel::Write)
         || !access.allows(ProjectArea::Repos, ProjectPermissionLevel::Write)
     {
-        return Err(ProtocolError::new(
-            ProtocolErrorCode::PolicyDenied,
+        return Err(super::ask_owner(
             "project integration write access required",
         ));
     }

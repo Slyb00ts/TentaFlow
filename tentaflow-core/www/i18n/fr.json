@@ -8131,7 +8131,21 @@
     "model": "Vous n’avez pas de droit sur le modèle « {name} ». Choisissez-en un autre ou demandez l’accès à un administrateur.",
     "every_model": "Le nom du modèle ne serait calculé que pendant l’exécution, il vous faut donc le droit sur tous les modèles. Indiquez un modèle précis ou demandez l’accès à un administrateur.",
     "flow": "Vous n’avez pas de droit sur le flux « {name} ». Choisissez-en un autre ou demandez l’accès à un administrateur.",
-    "every_flow": "Le flux ne serait calculé que pendant l’exécution, il vous faut donc le droit sur tous les flux. Choisissez un flux précis ou demandez l’accès à un administrateur."
+    "every_flow": "Le flux ne serait calculé que pendant l’exécution, il vous faut donc le droit sur tous les flux. Choisissez un flux précis ou demandez l’accès à un administrateur.",
+    "see": "Vous n’avez pas le droit de voir ceci dans « {place} ». Demandez l’accès à un administrateur.",
+    "do": "Vous n’avez pas le droit de faire ceci dans « {place} ». Demandez l’accès à un administrateur.",
+    "ask_owner": "Vous n’avez pas le droit de faire ceci dans « {place} ». Demandez l’accès au propriétaire.",
+    "anything": "Vous n’avez pas le droit de faire ceci. Demandez l’accès à un administrateur.",
+    "process_starter_only": "Seule la personne qui a lancé ce processus peut le faire. Demandez-le-lui.",
+    "process_task_not_open": "Vous ne pouvez pas terminer cette tâche maintenant : quelqu’un d’autre s’en occupe ou elle est déjà fermée. Actualisez la liste des tâches.",
+    "not_in_organization": "Votre compte n’est pas actif dans cette organisation. Demandez à un administrateur de vous y ajouter."
+  },
+  "places": {
+    "processes": "Processus",
+    "cameras": "Caméras",
+    "vision": "Reconnaissance d’images",
+    "live": "Vue en direct",
+    "virtual_machines": "Machines virtuelles"
   },
   "ready_roles": {
     "administrator": "Administrateur",

@@ -84,10 +84,7 @@ fn resolve_scope(ctx: &HandlerContext) -> Result<Scope, ProtocolError> {
         return Ok(Scope::Node);
     }
     if !org.has(PERM_READ) {
-        return Err(ProtocolError::new(
-            ProtocolErrorCode::PolicyDenied,
-            "events.read permission required",
-        ));
+        return Err(super::no_right("events.read permission required"));
     }
     match &ctx.session {
         SessionAuth::UserSession { user_id, .. } => Ok(Scope::OwnRuns(user_id_to_uuid(user_id))),

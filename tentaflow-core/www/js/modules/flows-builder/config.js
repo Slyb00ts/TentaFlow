@@ -1189,7 +1189,7 @@ export class FlowConfig {
           }
         } catch (error) {
           if (superseded()) return;
-          if (/not found|denied/i.test(error.message)) problem = 'missing';
+          if (['NotFound', 'PolicyDenied'].includes(error.code)) problem = 'missing';
           else say('bpmn.call_definition_unavailable');
           if (stored) stored.label = I18n.t('bpmn.call_definition_unavailable');
         }

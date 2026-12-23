@@ -34,10 +34,7 @@ fn require_org(ctx: &HandlerContext) -> Result<&OrgContext, ProtocolError> {
 fn require_perm<'a>(ctx: &'a HandlerContext, perm: &str) -> Result<&'a OrgContext, ProtocolError> {
     let org = require_org(ctx)?;
     if !org.has(perm) {
-        return Err(ProtocolError::new(
-            ProtocolErrorCode::PolicyDenied,
-            format!("{perm} permission required"),
-        ));
+        return Err(super::no_right(format!("{perm} permission required")));
     }
     Ok(org)
 }

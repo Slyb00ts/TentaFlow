@@ -527,6 +527,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   i dacie. Na początku nie pokazuje tego, co moduły robią same dla siebie, na
   przykład zapytań do ich baz; filtr „Wszystkie, także techniczne” to włącza.
   Zapis tego samego prawa drugi raz nie tworzy wpisu.
+- Odmowa mówi zwykłym zdaniem, w której części programu brakuje prawa i kogo
+  o nie poprosić: administratora albo właściciela projektu. Tak samo nazywa
+  odmowy dziennik audytu, także w procesach, kamerach, maszynach wirtualnych
+  i na własnym koncie. Wcześniej widać było nazwę techniczną po angielsku.
 - Komputer, przy którym nikogo nie ma, wylogowuje się sam. Czas ustawia
   administrator w „Użytkownikach” na karcie „Logowanie”. Nowa instalacja zaczyna
   od 30 minut, istniejąca ma to wyłączone. Minutę wcześniej pojawia się pytanie
