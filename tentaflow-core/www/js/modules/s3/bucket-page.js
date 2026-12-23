@@ -73,13 +73,7 @@ export function bucketPage(ctx, view) {
     const name = bucket.manage ? view.section : 'files';
     section = DRAW[name](ctx, { ...view, section: name }, bucket, {
       /** After a change of the bucket itself: its header, limit and rights are read anew. */
-      async changed() {
-        try {
-          if (await renew()) await section.refresh?.();
-        } catch (err) {
-          if (!ctx.lost(err)) ctx.refused(err);
-        }
-      },
+      changed: () => ctx.reread(async () => { if (await renew()) await section.refresh?.(); }),
     });
     return section.start();
   }
@@ -137,16 +131,13 @@ export function bucketPage(ctx, view) {
     },
     async refresh() {
       if (!section) return;
-      try {
+      const read = await ctx.reread(async () => {
         // Rights come and go while the page is open, and the page is drawn by them.
         const known = ctx.buckets.has(view.bucket);
         const same = known && JSON.stringify((await readRights(ctx, view.bucket)).rights) === JSON.stringify(bucket.rights);
         if (!same && readings.open) await renew();
-      } catch (err) {
-        if (!ctx.lost(err)) ctx.refused(err);
-        return;
-      }
-      if (readings.open) await section.refresh?.();
+      });
+      if (read && readings.open) await section.refresh?.();
     },
     unsaved: () => section?.unsaved?.() || false,
     stop() {

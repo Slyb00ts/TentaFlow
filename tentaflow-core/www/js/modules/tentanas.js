@@ -80,6 +80,9 @@ import { drawElasticDetail, elasticState, elasticProtection, elasticCapacity, ca
 const SMART_FEATURE_ID = 'smartmontools';
 const FEATURE_ABSENT = new Set(['missing_package', 'missing', 'missing_module']);
 
+/** The disks the header and the Overview count as failing or failed. */
+const faulty = (disks) => Object.values(diskFaults(disks)).flat();
+
 function sparklineSvg(points, cls = '', w = 90, h = 22) {
   const pts = (points || []).map(Number).filter((v) => Number.isFinite(v));
   if (pts.length < 2) return '<svg viewBox="0 0 90 22"></svg>';
@@ -1246,6 +1249,14 @@ const TentaNasScreen = {
     setAttr(poolsTab, 'title', null);
   },
 
+  // The Sharing badge: file shares plus block targets, as the node itself
+  // answered them for this organisation.
+  setSharesCount(n) {
+    const tab = this.root?.querySelector('#nas-tabs tf-tab#shares');
+    setAttr(tab, 'count', String(n));
+    setAttr(tab, 'title', null);
+  },
+
   // One read of both lists for the badge. A failure leaves the dash and its
   // hint: an unknown count is not zero.
   async countPools() {
@@ -1337,21 +1348,11 @@ const TentaNasScreen = {
       this.root.querySelector('#nas-head-badges').innerHTML = badges.join('');
       if (disksRes) this.noteDisks(disksRes.disks || []);
       else this.paintDisksChip(this.disksSeen);
-      const sub = [
-        nodeHeadSub(node),
-        T('uptime', { d: fmtDuration(env.uptimeSecs) }),
-        env.elevation.coreVersion ? T('fleet.head_version', { v: env.elevation.coreVersion }) : null,
-        T('refreshed', { t: fmtAgo(env.probedAt) }),
-      ];
-      this.root.querySelector('#nas-head-sub').textContent = sub.filter(Boolean).join(' · ');
+      this.paintHeadSub();
       // The node's own share and target lists, answered for this
       // organisation, are the count its Sharing tab has (the tab lists both);
       // a remote row alone has none (`nodeShares`).
-      if (Array.isArray(sharesRes?.shares) && Array.isArray(targetsRes?.targets)) {
-        const tab = this.root.querySelector('#nas-tabs tf-tab#shares');
-        setAttr(tab, 'count', String(sharesRes.shares.length + targetsRes.targets.length));
-        setAttr(tab, 'title', null);
-      }
+      if (Array.isArray(sharesRes?.shares) && Array.isArray(targetsRes?.targets)) this.setSharesCount(sharesRes.shares.length + targetsRes.targets.length);
     } catch (e) {
       if (this.disposed) return;
       // A FAILED probe is a fact the tab body has to state. This used to only
@@ -1363,6 +1364,22 @@ const TentaNasScreen = {
     }
   },
 
+  // Both ages are written again as the page stays open: "14 s ago" used to
+  // stand there for a quarter of an hour. The uptime is of the answer, not of
+  // the probe, which may be older than the last restart of the node.
+  paintHeadSub() {
+    const el = this.root?.querySelector('#nas-head-sub');
+    const env = this.environment;
+    if (!el || !env) return;
+    const since = (Date.now() - env.elevation.receivedAt) / 1000;
+    el.textContent = [
+      nodeHeadSub(this.currentNode()),
+      T('uptime', { d: fmtDuration(Number(env.uptimeSecs) + since) }),
+      env.elevation.coreVersion ? T('fleet.head_version', { v: env.elevation.coreVersion }) : null,
+      T('refreshed', { t: fmtAgo(env.probedAt) }),
+    ].filter(Boolean).join(' · ');
+  },
+
   // Every screen of the node that reads its disk list hands it over here, and
   // `watchDisks` reads it for the ones that do not: the header must never
   // answer from an older read than the tab under it. It used to show the
@@ -1372,6 +1389,7 @@ const TentaNasScreen = {
     this.disksSeen = disks;
     this.disksSeenAt = Date.now();
     this.paintDisksChip(disks);
+    this.paintHeadSub();
     setAttr(this.root?.querySelector('#nas-tabs tf-tab#disks'), 'count', String(disks.length));
   },
 
@@ -1403,7 +1421,13 @@ const TentaNasScreen = {
 
   async reprobe() {
     await this.refreshHeader(true);
-    if (this.tab === 'environment') this.drawTab();
+    this.redrawChannel();
+  },
+
+  // The two views that speak of the permission channel, after the node was
+  // looked at again: the environment tab, and the setup step over any tab.
+  redrawChannel() {
+    if (!this.disposed && (this.tab === 'environment' || this.root.querySelector('#nas-setup'))) this.drawTab();
   },
 
   drawTab() {
@@ -1545,10 +1569,7 @@ const TentaNasScreen = {
 
     body.querySelector('[data-act="setup-mode-a"]')?.addEventListener('click', () => this.openChannelWizard('helper'));
     body.querySelector('[data-act="setup-mode-b"]')?.addEventListener('click', () => this.openChannelWizard('interactive'));
-    body.querySelector('[data-act="setup-recheck"]')?.addEventListener('click', async () => {
-      await this.refreshHeader(true);
-      if (!this.disposed) this.drawTab();
-    });
+    body.querySelector('[data-act="setup-recheck"]')?.addEventListener('click', () => this.reprobe());
     // Dismissing is allowed - mode B is a deliberate downgrade and nobody is
     // trapped here. It drops only the post-install forcing: a node with no
     // channel still fails `channelUnusable()` and is held on this step, so it
@@ -2556,7 +2577,7 @@ const TentaNasScreen = {
       all: all.length,
       hdd: all.filter((d) => d.kind === 'hdd').length,
       flash: all.filter((d) => d.kind === 'ssd' || d.kind === 'nvme').length,
-      problems: all.filter((d) => d.health !== 'ok').length,
+      problems: faulty(all).length,
       free: all.filter((d) => d.role === 'free').length,
     };
     const chips = this.root.querySelector('#nas-disk-filters');
@@ -2584,10 +2605,11 @@ const TentaNasScreen = {
     this.paintDiskFilters();
     const q = this.diskQuery;
     const f = this.diskFilter;
+    const problems = faulty(this.disks || []);
     const list = (this.disks || []).filter((d) => {
       if (f === 'hdd' && d.kind !== 'hdd') return false;
       if (f === 'flash' && d.kind !== 'ssd' && d.kind !== 'nvme') return false;
-      if (f === 'problems' && d.health === 'ok') return false;
+      if (f === 'problems' && !problems.includes(d)) return false;
       if (f === 'free' && d.role !== 'free') return false;
       if (this.diskPool && this.diskPool !== 'all' && d.memberOf !== this.diskPool) return false;
       if (q && ![d.name, d.path, d.model, d.serial, d.wwn].some((s) => (s || '').toLowerCase().includes(q))) return false;
@@ -3748,6 +3770,8 @@ const TentaNasScreen = {
   // size, header, progress rail and footer) with TentaNas content: mode
   // choice → password (+ plan for the helper, TTL for interactive) → run.
   async openChannelWizard(presetMode = null) {
+    const nodeId = this.nodeId;
+    const here = () => !this.disposed && this.nodeId === nodeId;
     if (this.openWindow) { this.openWindow.remove(); this.openWindow = null; }
     const node = this.currentNode();
     const env = this.environment;
@@ -3967,36 +3991,36 @@ const TentaNasScreen = {
       // Redraw whenever the step was on screen, not only on the environment
       // tab: the post-install route lands on `overview`, so a tab-conditional
       // redraw left the stale "not configured" panel in place.
-      const wasForced = this.forceSetup;
-      this.refreshHeader(false).then(() => {
-        if (this.disposed) return;
-        if (this.forceSetup && !this.channelUnusable()) this.forceSetup = false;
-        if (this.tab === 'environment' || wasForced) this.drawTab();
-      });
+      if (!here()) return;
+      await this.refreshHeader(false);
+      if (!here()) return;
+      if (this.forceSetup && !this.channelUnusable()) this.forceSetup = false;
+      this.redrawChannel();
     };
 
+    // Followed to its end even when the window is closed meanwhile: the page
+    // behind it waits for the helper too.
     const pollJob = async () => {
-      if (!win.isConnected || !state.job) return;
-      try {
-        const r = await this.nas('tentaNasJobGetRequest', { jobId: state.job.jobId });
-        state.job = r.job;
-      } catch (e) {
-        state.result = { ok: false, detail: errMessage(e) };
+      while (here()) {
+        try {
+          state.job = (await this.nas('tentaNasJobGetRequest', { jobId: state.job.jobId })).job;
+        } catch (e) {
+          state.result = { ok: false, detail: errMessage(e) };
+          draw();
+          return;
+        }
+        const s = state.job.status;
+        if (s !== 'running' && s !== 'queued') {
+          state.result = { ok: s === 'succeeded', detail: s === 'succeeded' ? T('wizard.provisioned') : (state.job.error || T('jobs.status_' + s)) };
+          draw();
+          return;
+        }
         draw();
-        return;
+        await new Promise((resolve) => { setTimeout(resolve, POLL_JOB_MODAL_MS); });
       }
-      const s = state.job.status;
-      if (s === 'running' || s === 'queued') {
-        draw();
-        state.timer = setTimeout(pollJob, POLL_JOB_MODAL_MS);
-        return;
-      }
-      state.result = { ok: s === 'succeeded', detail: s === 'succeeded' ? T('wizard.provisioned') : (state.job.error || T('jobs.status_' + s)) };
-      draw();
     };
 
     win.addEventListener('close-request', () => {
-      if (state.timer) clearTimeout(state.timer);
       if (this.openWindow === win) this.openWindow = null;
     });
     draw();

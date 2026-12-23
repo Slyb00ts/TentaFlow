@@ -118,6 +118,8 @@ export function runPairProgress({ target, submit }) {
       const a = e.detail?.action;
       if (a === 'cancel' || a === 'close') cleanup({ outcome: 'cancelled' });
     });
+    // Escape takes the window away without an `action`.
+    win.addEventListener('closed', () => cleanup({ outcome: 'cancelled' }));
 
     // Etapy mapuja sie na FAZY backendu:
     //   prepare    - synchronicznie przed RPC (PIN + podpis)

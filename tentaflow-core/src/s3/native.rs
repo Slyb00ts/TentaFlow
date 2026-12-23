@@ -663,6 +663,7 @@ mod volume_location_tests {
         let waits = || {
             super::super::waits_for_keys(&db, instance, &node)
                 .unwrap()
+                .map(|fault| fault.text)
                 .unwrap_or_default()
         };
         super::super::set_node_settings(&db, instance, &node, &s, "u-admin").unwrap();

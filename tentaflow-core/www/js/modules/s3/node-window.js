@@ -10,9 +10,24 @@ const EVERYWHERE = '0.0.0.0';
 const HERE = '127.0.0.1';
 /** How long somebody types on before the folder is looked at. */
 const TYPING_MS = 600;
+/** A further node gets the keys of the store within a second or so: how often and how many times the list is asked about it. */
+const ASK_MS = 1000;
+const ASKS = 10;
+/** The fields a node looks at. */
+const FIELDS = ['folder', 'port', 'reach', 'address', 'cert', 'cert-key'];
 /** Most buckets the question before turning off names one by one. */
 const NAMED = 12;
 export const bucketsOf = (host) => (host.buckets || []).filter((name) => !isJournal(name)).sort((a, b) => a.localeCompare(b));
+
+/** Waits until a node just turned on keeps files; a further one gets the keys from the others first. Answers whether it does. */
+async function starts(api, nodeId) {
+  for (let i = 0; i < ASKS; i += 1) {
+    if (i) await new Promise((resolve) => { setTimeout(resolve, ASK_MS); });
+    const { hosts = [] } = await api.hosts().catch(() => null) || {};
+    if (hosts.some((h) => h.nodeId === nodeId && h.running)) return true;
+  }
+  return false;
+}
 
 /**
  * "Włącz magazyn": which node, which folder, one button. `nodes` are
@@ -28,6 +43,9 @@ export function openNodeWindow(ctx, { nodes, host = null, first = false, onDone 
   let checking = true;
   let asked = 0;
   let timer = null;
+  /** What the fields held at the last look: leaving one unchanged asks nothing, or the button would go off under the click. */
+  let looked = '';
+  const held = (w) => JSON.stringify(FIELDS.map((name) => w.role(name).value));
   const nameOf = (id) => (host || nodes.find((n) => n.nodeId === id))?.name || T('node.unnamed');
 
   const typed = (w) => withFields(settings, {
@@ -76,7 +94,7 @@ export function openNodeWindow(ctx, { nodes, host = null, first = false, onDone 
     if (answer) {
       settings = answer.settings;
       problem = answer.problem;
-      if (!wanted) fill(w);
+      if (!wanted) { fill(w); looked = held(w); }
     }
     known(w);
     show(w, answer);
@@ -85,6 +103,7 @@ export function openNodeWindow(ctx, { nodes, host = null, first = false, onDone 
   /** Looks at what is typed, or says that a port is no number without asking. */
   function lookAtTyped(w) {
     clearTimeout(timer);
+    looked = held(w);
     if (!isPort(w.role('port').value)) {
       asked += 1;
       checking = false;
@@ -122,18 +141,22 @@ export function openNodeWindow(ctx, { nodes, host = null, first = false, onDone 
           show(win, null);
           timer = setTimeout(() => lookAtTyped(win), TYPING_MS);
         });
-        fields.addEventListener('change', () => { if (settings) lookAtTyped(win); });
+        fields.addEventListener('change', () => { if (settings && held(win) !== looked) lookAtTyped(win); });
       }
     },
     on: {
       again(win) { if (settings) lookAtTyped(win); else look(win, null); },
       async 'turn-on'(win) {
         const answer = await ctx.api.nodeSet(nodeId, typed(win));
-        onDone();
         // It waits for the keys of the first node and starts by itself: that is no failure.
-        const waits = answer.problem?.code === 'keys_pending';
+        const pending = answer.problem?.code === 'keys_pending';
         const off = settings.enabled === false;
-        if (!answer.running && !waits && !off) throw localError(answer.problem?.code || 'start_failed', answer.problem?.params || {}, answer.error || '');
+        if (!answer.running && !pending && !off) {
+          onDone();
+          throw localError(answer.problem?.code || 'start_failed', answer.problem?.params || {}, answer.error || '');
+        }
+        const waits = host ? pending : !(await starts(ctx.api, nodeId)) && pending;
+        onDone();
         win.close();
         ctx.said(waits ? problemText(answer.problem) : host ? T('settings.saved') : T('node.turned_on', { name: nameOf(nodeId) }));
       },

@@ -1878,6 +1878,8 @@ function openAliasModal(alias) {
     if (win.isConnected) win.remove();
     if (backdrop.isConnected) backdrop.remove();
   };
+  // Escape takes the window away without an `action`.
+  win.addEventListener('closed', cleanup);
 
   // Render chipow wybranych fallbackow
   function renderFallbackChips() {

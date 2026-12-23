@@ -52,6 +52,19 @@ test('a folder the node cannot use is refused at the field before anything is tu
   assert.deepEqual([sent.settings.volumePath, sent.settings.bind], ['/mnt/dane', '0.0.0.0:9001']);
 });
 
+test('one click is enough after typing: leaving a field that was looked at already asks nothing again', async () => {
+  const store = createStore({ nodes: [], candidates: [NODES[0]] });
+  await openScreen();
+  await typed('folder', '/mnt/dane');
+  const looks = store.asked('s3NodeCheckRequest').length;
+  // A browser says "change" when the field loses the focus, which is what the press of the button does to it.
+  role('folder').dispatchEvent(new CustomEvent('change', { bubbles: true, detail: { value: '/mnt/dane' } }));
+  assert.equal(off('turn-on'), false, 'the button under the finger stays on');
+  await click('turn-on');
+  assert.equal(store.asked('s3NodeCheckRequest').length, looks);
+  assert.equal(store.asked('s3NodeSettingsSetRequest')[0].settings.volumePath, '/mnt/dane');
+});
+
 test('what stops being possible between the look and the button is said in the window', async () => {
   const store = createStore({ nodes: [], candidates: [NODES[0]] });
   await openScreen();
@@ -73,6 +86,44 @@ test('a further node is added from the console of the first, and the room of bot
   assert.deepEqual(store.askedOf('s3NodeSettingsSetRequest'), ['n2'], 'the change goes to the node that was chosen');
   assert.match(page(), /Razem 15 TiB, wolne 12 TiB, na 2 węzłach/);
   assert.match(page(), /serwer-2 działa/);
+});
+
+test('a further node that takes a moment to start is waited for, and is there when the window goes', async () => {
+  const store = createStore({ nodes: [host('n1', 'serwer-1')], candidates: [NODES[1]] });
+  store.slowStart = 2;
+  await openScreen({ tab: 'nodes' });
+  await click('add-node');
+  await click('turn-on');
+  await quiet(40);
+  assert.equal(Boolean(top()), false);
+  assert.match(toasts.at(-1), /Magazyn działa na węźle serwer-2/, 'no word of keys it waits for');
+  assert.match(page(), /serwer-2 działa/, 'without waiting for the next reading of the page');
+});
+
+test('a further node that does not start by itself says what it waits for', async () => {
+  const store = createStore({ nodes: [host('n1', 'serwer-1')], candidates: [NODES[1]] });
+  store.slowStart = Infinity;
+  await openScreen({ tab: 'nodes' });
+  await click('add-node');
+  await click('turn-on');
+  await quiet(200);
+  assert.equal(Boolean(top()), false);
+  assert.match(toasts.at(-1), /czeka na klucze/);
+});
+
+test('the word of a lost connection goes when the nodes are read again, the word of a refused start stays', async () => {
+  const store = createStore({ nodes: [host('n1', 'serwer-1'), host('n2', 'serwer-2', { enabled: false, running: false })] });
+  await openScreen({ tab: 'nodes' });
+  const notice = () => document.querySelector('[data-f="notice"]').textContent;
+  store.refuseNext('s3HostListRequest', { code: 'node_unreachable', params: {} });
+  await refresh();
+  assert.notEqual(notice(), '');
+  await refresh();
+  assert.equal(notice(), '');
+  store.wrongWith = () => ({ code: 'port_taken', params: { port: '9000' } });
+  await click('node-on');
+  await refresh();
+  assert.match(notice(), /Port 9000 zajmuje już inny program/);
 });
 
 test('turning a node off names the buckets that go with it, and it comes back with one button', async () => {

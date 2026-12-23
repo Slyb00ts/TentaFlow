@@ -753,6 +753,8 @@ function openCreateUserModal() {
   backdrop.className = 'tf-window-backdrop';
   document.body.append(backdrop, win);
   const cleanup = () => { win.remove(); backdrop.remove(); };
+  // Escape takes the window away without an `action`.
+  win.addEventListener('closed', cleanup);
   wireGroupPicker(body.querySelector('#u-groups-picker'), selectedGroupIds);
   win.addEventListener('action', async (e) => {
     const a = e.detail?.action;
@@ -808,6 +810,8 @@ function openCreateGroupModal() {
   backdrop.className = 'tf-window-backdrop';
   document.body.append(backdrop, win);
   const cleanup = () => { win.remove(); backdrop.remove(); };
+  // Escape takes the window away without an `action`.
+  win.addEventListener('closed', cleanup);
   win.addEventListener('action', async (e) => {
     const a = e.detail?.action;
     if (a === 'cancel') return cleanup();

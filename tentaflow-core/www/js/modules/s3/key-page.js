@@ -179,7 +179,7 @@ export function keyPage(ctx, view) {
     },
     async refresh() {
       if (!key) return;
-      try { await load(); } catch (err) { if (!ctx.lost(err)) ctx.refused(err); }
+      await ctx.reread(load);
     },
     stop() {
       readings.stop();

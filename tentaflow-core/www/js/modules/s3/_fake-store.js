@@ -45,6 +45,8 @@ export function createStore({ admin = true, directory = true, users = [], groups
   const log = [];
   const gates = [];
   const links = [];
+  /** Nodes that wait for the keys of the store, and for how many readings of the list yet. */
+  let starting = [];
   /** Deletions that go on after their first answer. */
   const works = new Map();
   let clock = Date.now() - 3_600_000;
@@ -92,7 +94,7 @@ export function createStore({ admin = true, directory = true, users = [], groups
     projectStudioProjectsListRequest: () => ({ projects: [] }),
     iamListUsersRequest: () => { if (!directory) throw refuse('role'); return { users: users.map((u) => ({ id: u.userId, ...u })) }; },
     iamListGroupsRequest: () => { if (!directory) throw refuse('role'); return { groups }; },
-    s3HostListRequest: () => { if (!admin) throw refuse('not_administrator'); return { hosts: hosts.map(listed), candidates, manage: directory }; },
+    s3HostListRequest: () => { if (!admin) throw refuse('not_administrator'); starting = starting.filter((s) => { if (s.left > 0) { s.left -= 1; return true; } Object.assign(s.host, { running: true, problem: null }); return false; }); return { hosts: hosts.map(listed), candidates, manage: directory }; },
     s3NodeCheckRequest({ settings }, { targetNodeId }) {
       const checked = settings || hosts.find((h) => h.nodeId === targetNodeId)?.settings || PROPOSED;
       return { nodeId: targetNodeId, settings: checked, folderExists: false, freeBytes: 6 * 1024 ** 4, totalBytes: 7 * 1024 ** 4, problem: store.wrongWith(checked, targetNodeId) };
@@ -102,8 +104,11 @@ export function createStore({ admin = true, directory = true, users = [], groups
       if (wrong) throw refuse(wrong.code, wrong.params);
       const at = candidates.findIndex((n) => n.nodeId === targetNodeId);
       if (at >= 0) hosts.push({ ...candidates.splice(at, 1)[0], online: true, enabled: true, freeBytes: 6 * 1024 ** 4, totalBytes: 7 * 1024 ** 4 });
-      Object.assign(hosts.find((h) => h.nodeId === targetNodeId), { settings, running: true, problem: null });
-      return { running: true, error: null, problem: null };
+      const h = Object.assign(hosts.find((x) => x.nodeId === targetNodeId), { settings, running: true, problem: null });
+      if (at < 0 || !store.slowStart) return { running: true, error: null, problem: null };
+      const problem = { code: 'keys_pending', params: { node: hosts[0].name } };
+      starting.push({ host: Object.assign(h, { running: false, problem }), left: store.slowStart });
+      return { running: false, error: null, problem };
     },
     s3HostSwitchRequest({ on }, { targetNodeId }) {
       const problem = on ? store.wrongWith(PROPOSED, targetNodeId) : null;
@@ -277,6 +282,8 @@ export function createStore({ admin = true, directory = true, users = [], groups
   }
   const store = {
     log, links, keys, hosts, put, mark, slowPurge: false,
+    /** A further node starts by itself only after the list was read so many times. */
+    slowStart: 0,
     /** What a node finds wrong with settings, `{ code, params }`; nothing unless a test says so. */
     wrongWith: () => null,
     /** One write through the S3 address, under its conditions; the code of a refusal, or nothing. */

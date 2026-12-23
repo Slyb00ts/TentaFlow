@@ -112,11 +112,7 @@ fn check_folder(root: &Path, instance_id: &str, keeps_buckets: bool) -> Result<(
     let there = existing(root);
     let at = |p: &Path| p.display().to_string();
     if !there.is_dir() {
-        return Err(refusal(
-            "folder_is_file",
-            [("folder", at(there))],
-            format!("{} is not a directory", there.display()),
-        ));
+        return Err(not_a_folder(root));
     }
     if let Err(e) = may_write(there) {
         return Err(no_access(there, &e));
@@ -174,7 +170,22 @@ fn check_folder(root: &Path, instance_id: &str, keeps_buckets: bool) -> Result<(
     }
 }
 
+/// For a path that is a file or leads through one: names the file.
+pub(super) fn not_a_folder(path: &Path) -> anyhow::Error {
+    let file = existing(path).display().to_string();
+    let text = format!("{file} is not a directory");
+    refusal("folder_is_file", [("folder", file)], text)
+}
+
 pub(super) fn no_access(folder: &Path, e: &std::io::Error) -> anyhow::Error {
+    // No right given to an account helps on a disk nobody may write to.
+    if e.kind() == std::io::ErrorKind::ReadOnlyFilesystem {
+        return refusal(
+            "folder_read_only",
+            [("folder", folder.display().to_string())],
+            format!("{} is on a disk mounted read only", folder.display()),
+        );
+    }
     refusal(
         "folder_no_access",
         [
@@ -403,6 +414,22 @@ pub fn switch(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The way out of a disk mounted read only is another one than of a folder
+    /// of somebody else.
+    #[cfg(unix)]
+    #[test]
+    fn a_disk_mounted_read_only_is_not_taken_for_a_missing_right() {
+        let code = |errno| {
+            let e = no_access(
+                Path::new("/mnt/files"),
+                &std::io::Error::from_raw_os_error(errno),
+            );
+            reason_of(&e).unwrap().code
+        };
+        assert_eq!(code(libc::EROFS), "folder_read_only");
+        assert_eq!(code(libc::EACCES), "folder_no_access");
+    }
 
     /// The folder is proposed on the disk with the most room, under a second
     /// name where another store has the first, and never where it could not

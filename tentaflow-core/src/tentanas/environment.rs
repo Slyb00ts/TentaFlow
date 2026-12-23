@@ -743,14 +743,43 @@ pub async fn refresh(db: &DbPool) -> Result<NasEnvironment> {
     Ok(env)
 }
 
-/// Cached probe with a live elevation block; probes when nothing is cached.
+/// Cached probe with a live elevation block and uptime; probes when nothing is
+/// cached. The cache outlives a restart of the machine, its uptime does not.
 pub async fn cached_or_probe(db: &DbPool) -> Result<NasEnvironment> {
     if let Some((json, _)) = super::db::cached_environment(db)? {
         if let Ok(mut env) = serde_json::from_str::<NasEnvironment>(&json) {
             env.elevation = super::elevation::status(db).await;
+            env.uptime_secs = uptime_secs();
             return Ok(env);
         }
     }
     refresh(db).await
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Regression: after a restart the header went on counting from the uptime
+    /// the last probe had written down before it.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn the_uptime_is_of_now_and_not_of_the_last_probe() {
+        let conn = rusqlite::Connection::open_in_memory().expect("db");
+        crate::tentanas::db::migrate(&conn).expect("migrate");
+        let db: DbPool = std::sync::Arc::new(crate::db::Db::from_connection(conn));
+        let probed_at = "2026-09-02 09:00:00";
+        let old = NasEnvironment {
+            hostname: "serwer-1".into(),
+            uptime_secs: u64::MAX,
+            probed_at: probed_at.into(),
+            ..Default::default()
+        };
+        crate::tentanas::db::store_environment(&db, &serde_json::to_string(&old).unwrap(), probed_at)
+            .expect("stored");
+        let before = uptime_secs();
+        let env = cached_or_probe(&db).await.expect("environment");
+        assert_eq!((env.hostname.as_str(), env.probed_at.as_str()), ("serwer-1", probed_at));
+        assert!((before..=uptime_secs()).contains(&env.uptime_secs));
+    }
+}

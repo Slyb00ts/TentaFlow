@@ -295,6 +295,41 @@ test('the header, the Overview and the disk list say the same about a disk that 
   assert.deepEqual(tile(), [null, '0', 'ostrzeżeń', 'wszystkie dyski OK']);
 });
 
+test('"Problemy" counts and shows the disks the header counts, not those whose state cannot be read', async (t) => {
+  t.after(() => Screen.unmount());
+  const disks = [disk({ health: 'unknown' }), disk({ diskId: 'sn-2', name: 'sdb', serial: 'S-2', health: 'critical', healthReasons: [R('disk_missing')] })];
+  stubTransport({ ...fixtures, tentaNasDisksListRequest: { ...fixtures.tentaNasDisksListRequest, disks } });
+  const root = await mountScreen({ node: LOCAL });
+  // What the tile of the Overview does.
+  Screen.diskFilter = 'problems';
+  Screen.switchTab('disks');
+  await flush();
+  assert.equal(root.querySelector('#nas-head-disks').getAttribute('label'), 'Awaria: 1 dysk');
+  assert.equal(root.querySelector('#nas-disk-filters').filters.find((f) => f.id === 'problems').label, 'Problemy 1');
+  assert.deepEqual(root.querySelector('#nas-disk-table').rows.map((r) => r._disk.diskId), ['sn-2']);
+});
+
+test('the age of the last reading in the header grows while the page stays open, and a new target is counted', async (t) => {
+  t.after(() => { t.mock.timers.reset(); Screen.unmount(); });
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-09-02T09:01:00Z') });
+  let targets = [];
+  stubTransport({ ...fixtures, tentaNasTargetsListRequest: () => ({ ...fixtures.tentaNasTargetsListRequest, targets }) });
+  const root = await mountScreen({ node: LOCAL });
+  const sub = () => root.querySelector('#nas-head-sub').textContent;
+  assert.match(sub(), /uptime 1 h 0 min .*1 min temu/, 'the node says its uptime of now beside an older probe');
+  t.mock.timers.setTime(Date.parse('2026-09-02T09:21:00Z'));
+  await Screen.watchDisks();
+  assert.match(sub(), /uptime 1 h 20 min .*21 min temu/);
+
+  const count = () => root.querySelector('#nas-tabs tf-tab#shares').getAttribute('count');
+  assert.equal(count(), '1');
+  targets = [target({})];
+  Screen.switchTab('shares');
+  await flush();
+  await flush();
+  assert.equal(count(), '2');
+});
+
 // -----------------------------------------------------------------------------
 // The forced setup step (n16)
 //
@@ -305,6 +340,40 @@ test('the header, the Overview and the disk list say the same about a disk that 
 // painted a dashboard, the header badge said ok, and `withSudo` decided no
 // password was needed. The first Elastic click then failed on the server.
 // -----------------------------------------------------------------------------
+
+// The job that installs the helper takes a few readings. The page used to look
+// at the node after the first one, and said "not configured" from then on.
+for (const [how, closes] of [['when its window stays', false], ['when its window is closed meanwhile', true]]) {
+  test(`the setup step goes by itself once the helper is installed, ${how}`, async (t) => {
+    const { setTimeout: real } = globalThis;
+    globalThis.setTimeout = (run, ms, ...args) => real(run, ms > 1000 ? 10 : ms, ...args);
+    t.after(() => { globalThis.setTimeout = real; Screen.unmount(); document.querySelectorAll('tf-window').forEach((w) => w.remove()); });
+    let polls = 0;
+    const job = (status) => ({ jobId: 'p1', kind: 'elevation_provision', subject: 'helper', status, progressPct: 0, startedBy: 'admin', startedAt: '2026-09-02 10:00:00', finishedAt: null, error: null, log: [] });
+    const unset = { ...environment, elevation: { ...environment.elevation, mode: 'unset', helperState: 'absent' } };
+    stubTransport({
+      ...fixtures,
+      tentaNasEnvironmentRequest: () => ({ environment: polls < 3 ? unset : environment }),
+      tentaNasElevationProvisionRequest: { job: job('running') },
+      tentaNasJobGetRequest: () => { polls += 1; return { job: job(polls < 3 ? 'running' : 'succeeded') }; },
+    });
+    const root = await mountScreen({ node: LOCAL, setup: '1' });
+    assert.equal(absent(root, '#nas-setup'), false);
+    Screen.openChannelWizard('helper');
+    await flush();
+    const win = document.querySelector('tf-window.nas-modal');
+    const pass = win.querySelector('#nas-wz-pass');
+    pass.value = 'hunter2';
+    pass.dispatchEvent(new window.CustomEvent('input', { bubbles: true, detail: { value: 'hunter2' } }));
+    win.querySelector('[data-wizard-next]').click();
+    await flush();
+    if (closes) win.remove();
+    await new Promise((resolve) => { real(resolve, 200); });
+    assert.equal(polls, 3);
+    assert.equal(absent(root, '#nas-setup'), true, 'the step gives way to the page behind it');
+    assert.match(root.querySelector('#nas-head-badges').innerHTML, /tryb A/i);
+  });
+}
 
 // -----------------------------------------------------------------------------
 // Straight after the install (the owner's actual requirement), the viewer's

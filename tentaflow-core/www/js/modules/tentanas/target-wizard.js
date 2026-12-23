@@ -484,6 +484,8 @@ export function openTargetWizard(screen, { target = null, capabilities = null, t
     enabled: target ? Boolean(target.enabled) : true,
     busy: false,
   };
+  // The pools of the node by name; `null` until it has answered.
+  let pools = null;
   const steps = [T('wizard_target.step_type'), T('wizard_target.step_source'), T('wizard_target.step_summary')];
 
   const win = document.createElement('tf-window');
@@ -561,8 +563,8 @@ export function openTargetWizard(screen, { target = null, capabilities = null, t
   // A new zvol lands in the first pool the node has, named after the target -
   // which is what makes the "+ Nowy zvol" option of n14 a single click.
   const suggestedVolume = () => {
-    const pool = (caps.volumes || [])[0]?.pool || 'tank';
-    return `${pool}/${state.name || 'target'}`;
+    const pool = (caps.volumes || [])[0]?.pool || pools?.[0];
+    return pool ? `${pool}/${state.name || 'target'}` : '';
   };
 
   const interfaceOptions = () => {
@@ -728,6 +730,7 @@ export function openTargetWizard(screen, { target = null, capabilities = null, t
         <tf-input id="nas-tw-newsize" label="${escapeAttr(T('wizard_target.new_size_label'))}" autocomplete="off" spellcheck="false" value="${escapeAttr(state.newSizeText)}" hint="${escapeAttr(T('wizard_target.new_size_hint'))}"></tf-input>
         <tf-input id="nas-tw-newname" label="${escapeAttr(T('wizard_target.volume_label'))}" autocomplete="off" spellcheck="false" value="${escapeAttr(state.newSourceName || suggestedVolume())}"></tf-input>
       </div>` : ''}
+      ${!editing && pools && !pools.length ? `<div class="wizard-warning danger">${sprite('alert')}<div>${escapeHtml(T('wizard_target.no_pool'))}</div></div>` : ''}
       <div class="hint mt-sm">${escapeHtml(T('wizard_target.portal_hint'))}</div>
       <div class="field mt-md" style="margin-bottom:0;">
         <label>${escapeHtml(T('wizard_target.transport_label'))}</label>
@@ -929,6 +932,7 @@ export function openTargetWizard(screen, { target = null, capabilities = null, t
     if (state.step === 1) {
       if (state.portalInterface === unselectedPortal) return false;
       if (selectPortal && state.portalInterface && !primaryAddress(caps, state.portalInterface)) return false;
+      if (!chosenVolume().name) return false;
       if (!state.source && parseSize(state.newSizeText) <= 0) return false;
       // §5.5(a): every interface is possible and never silent.
       if (state.portalInterface === '' && !state.confirmAll) return false;
@@ -1155,6 +1159,13 @@ export function openTargetWizard(screen, { target = null, capabilities = null, t
   });
   draw();
   document.body.appendChild(win);
+  // Without the answer the field stays empty and the name of the pool is typed.
+  if (!editing) {
+    screen.nas('tentaNasPoolsListRequest', {}).then((r) => {
+      pools = (r?.pools || []).map((p) => p.name);
+      if (win.isConnected && state.step === 1 && !state.newSourceName) draw();
+    }, () => {});
+  }
   return win;
 }
 
