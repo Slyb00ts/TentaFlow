@@ -162,6 +162,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
 - Każdy serwer zapisuje żądania do API w pliku `api-requests.db` w katalogu
   danych i kasuje je po 90 dniach. Przy dużym ruchu zostaw na to miejsce na dysku
   albo skróć ten czas w „Dzienniku audytu”.
+- Projekty dostają wbudowaną funkcję „Zamawiający” (`customer`), której nikt na
+  początku nie ma. Jeśli projekt miał już własną funkcję o tym identyfikatorze,
+  zostaje ona z tą samą nazwą i osobami pod identyfikatorem `customer-2`. Baza
+  projektów i baza każdego projektu mają nowe tabele na zgłoszenia serwisowe.
 
 ### Sieć i certyfikat
 

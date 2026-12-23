@@ -20,6 +20,8 @@ use super::models::{
     TaskKeyAlias, TaskLinkAlias, TaskLocation, TaskRelationRoute, TaskTransferJournal,
     TaskTypeRecord,
 };
+use super::service::notices::Person;
+use super::service::Side;
 use crate::db::models::ConversationOwner;
 use crate::db::DbPool;
 use tentaflow_protocol::project_studio::access::{
@@ -47,7 +49,7 @@ fn write_err(e: impl std::fmt::Display) -> anyhow::Error {
 
 /// Escapes LIKE wildcards so user input matches literally. Every query using
 /// the result must declare `ESCAPE '\'` on the LIKE clause.
-fn escape_like(input: &str) -> String {
+pub(super) fn escape_like(input: &str) -> String {
     input
         .replace('\\', "\\\\")
         .replace('%', "\\%")
@@ -195,10 +197,10 @@ pub fn create_project(
          VALUES (?1, ?2, 1, ?2)",
         params![project_id, owner_user_id],
     )?;
-    for function in &catalogue {
+    for function_id in super::models::owner_functions(&catalogue) {
         tx.execute(
             "INSERT INTO project_member_functions(project_id,user_id,function_id) VALUES (?1,?2,?3)",
-            params![project_id,owner_user_id,function.function_id],
+            params![project_id,owner_user_id,function_id],
         )?;
     }
     for member in &members {
@@ -994,7 +996,7 @@ pub fn touch_project(project_id: &str) -> Result<()> {
 // Central registry: members
 // =============================================================================
 
-fn list_functions_on(
+pub(super) fn list_functions_on(
     conn: &rusqlite::Connection,
     project_id: &str,
 ) -> Result<Vec<ProjectFunctionWire>> {
@@ -2079,14 +2081,16 @@ pub fn blob_ref_count(pool: &DbPool, sha256: &str) -> Result<u32> {
                  WHERE json_extract(j.value,'$.sha256') = ?1) \
               + (SELECT COUNT(*) FROM task_events e, \
                  json_each(CASE WHEN e.kind = 'attachments_json' THEN json_extract(e.after_json,'$') ELSE '[]' END) j \
-                 WHERE json_extract(j.value,'$.sha256') = ?1)",
+                 WHERE json_extract(j.value,'$.sha256') = ?1) \
+              + (SELECT COUNT(*) FROM service_report_entries t, json_each(t.attachments_json) j \
+                 WHERE json_extract(j.value, '$.sha256') = ?1)",
         params![sha256],
         |row| row.get(0),
     )?;
     Ok(n as u32)
 }
 
-/// Every sha256 referenced anywhere (source_files + the four attachments_json
+/// Every sha256 referenced anywhere (source_files + the five attachments_json
 /// tables), for the files-dir GC - one pass over the tables instead of a
 /// per-blob `blob_ref_count` query for each on-disk file.
 pub fn referenced_blob_sha256s(pool: &DbPool) -> Result<std::collections::HashSet<String>> {
@@ -2113,7 +2117,10 @@ pub fn referenced_blob_sha256s(pool: &DbPool) -> Result<std::collections::HashSe
          UNION \
          SELECT json_extract(j.value, '$.sha256') \
            FROM task_events e, json_each(CASE WHEN e.kind = 'attachments_json' \
-               THEN json_extract(e.after_json,'$') ELSE '[]' END) j",
+               THEN json_extract(e.after_json,'$') ELSE '[]' END) j \
+         UNION \
+         SELECT json_extract(j.value, '$.sha256') \
+           FROM service_report_entries t, json_each(t.attachments_json) j",
     )?;
     let rows = stmt.query_map([], |row| row.get::<_, Option<String>>(0))?;
     let mut set = std::collections::HashSet::new();
@@ -2126,7 +2133,7 @@ pub fn referenced_blob_sha256s(pool: &DbPool) -> Result<std::collections::HashSe
 }
 
 /// Resolves the MIME type recorded for an attachment blob: the first matching
-/// attachment entry across the four attachment-bearing tables, falling back to
+/// attachment entry across the five attachment-bearing tables, falling back to
 /// source_files (an attachment may share content with an uploaded source).
 pub fn attachment_mime(pool: &DbPool, sha256: &str) -> Result<Option<String>> {
     let conn = pool.read().map_err(read_err)?;
@@ -2146,6 +2153,10 @@ pub fn attachment_mime(pool: &DbPool, sha256: &str) -> Result<Option<String>> {
             UNION ALL \
             SELECT json_extract(j.value, '$.mime') \
               FROM tasks t, json_each(t.attachments_json) j \
+             WHERE json_extract(j.value, '$.sha256') = ?1 \
+            UNION ALL \
+            SELECT json_extract(j.value, '$.mime') \
+              FROM service_report_entries t, json_each(t.attachments_json) j \
              WHERE json_extract(j.value, '$.sha256') = ?1 \
             UNION ALL \
             SELECT mime FROM source_files WHERE sha256 = ?1 \
@@ -2801,6 +2812,51 @@ pub fn project_access(
     Ok(access)
 }
 
+/// Like [`project_access`], with the side the person is on in the service
+/// reports of the project.
+pub(crate) fn service_access(
+    project: &ProjectRecord,
+    user_id: &str,
+    app_admin: bool,
+) -> Result<(ProjectAccessWire, Side)> {
+    let pool = super::db::pool()?;
+    let conn = pool.read().map_err(read_err)?;
+    let snapshot = conn.unchecked_transaction()?;
+    let (access, functions) = access_and_functions_on(
+        &snapshot,
+        &project.org_id,
+        &project.project_id,
+        user_id,
+        app_admin,
+        chrono::Utc::now(),
+        None,
+    )?;
+    snapshot.commit()?;
+    let side = Side::of(&access, &functions);
+    Ok((access, side))
+}
+
+/// Everybody who is on a side in the service reports of a project.
+pub(crate) fn service_people(project_id: &str) -> Result<Vec<Person>> {
+    let pool = super::db::pool()?;
+    let conn = pool.read().map_err(read_err)?;
+    let snapshot = conn.unchecked_transaction()?;
+    let now = chrono::Utc::now();
+    let (org_id, members) = members_with_origins_on(&snapshot, project_id, now)?;
+    let mut people = Vec::new();
+    for user_id in members.into_keys() {
+        let (access, functions) =
+            access_and_functions_on(&snapshot, &org_id, project_id, &user_id, false, now, None)?;
+        let side = Side::of(&access, &functions);
+        if side.any() {
+            people.push(Person { user_id, side, project_admin: access.project_admin });
+        }
+    }
+    snapshot.commit()?;
+    people.sort_by(|left, right| left.user_id.cmp(&right.user_id));
+    Ok(people)
+}
+
 pub fn project_access_after_member_removal(
     project: &ProjectRecord,
     user_id: &str,
@@ -2918,6 +2974,23 @@ fn project_access_on(
     now: chrono::DateTime<chrono::Utc>,
     removed_project_id: Option<&str>,
 ) -> Result<ProjectAccessWire> {
+    let found = access_and_functions_on(
+        conn, org_id, project_id, user_id, app_admin, now, removed_project_id,
+    )?;
+    Ok(found.0)
+}
+
+/// The access of a person and the functions it comes from, with the grants
+/// each of them has where the person holds it.
+fn access_and_functions_on(
+    conn: &rusqlite::Connection,
+    org_id: &str,
+    project_id: &str,
+    user_id: &str,
+    app_admin: bool,
+    now: chrono::DateTime<chrono::Utc>,
+    removed_project_id: Option<&str>,
+) -> Result<(ProjectAccessWire, Vec<ProjectFunctionWire>)> {
     let ancestors = project_ancestry_on(conn, org_id, project_id)?;
     let mut target = ancestors
         .last()
@@ -3003,14 +3076,15 @@ fn project_access_on(
         member.project_id = project_id.to_string();
     }
     let catalogue: Vec<ProjectFunctionWire> = catalogue.into_values().collect();
-    Ok(super::models::evaluate_project_access(
+    let access = super::models::evaluate_project_access(
         &target,
         effective_member.as_ref(),
         &catalogue,
         app_admin,
         now,
         root_owner,
-    ))
+    );
+    Ok((access, catalogue))
 }
 
 #[derive(Debug, Clone)]
@@ -3040,6 +3114,29 @@ fn effective_principals_on(
     minimum: ProjectPermissionLevel,
     now: chrono::DateTime<chrono::Utc>,
 ) -> Result<Vec<EffectivePrincipal>> {
+    let (org_id, users) = members_with_origins_on(conn, project_id, now)?;
+    let mut result = Vec::new();
+    for (user_id, origin_project_ids) in users {
+        let access = project_access_on(conn, &org_id, project_id, &user_id, false, now, None)?;
+        if access.allows(area, minimum) {
+            result.push(EffectivePrincipal {
+                user_id,
+                origin_project_ids,
+                access,
+            });
+        }
+    }
+    result.sort_by(|left, right| left.user_id.cmp(&right.user_id));
+    Ok(result)
+}
+
+/// The organization of a project and everybody who is a member of it or of a
+/// project above it, with the projects that make them one.
+fn members_with_origins_on(
+    conn: &rusqlite::Connection,
+    project_id: &str,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Result<(String, HashMap<String, Vec<String>>)> {
     let org_id: String = conn.query_row(
         "SELECT org_id FROM projects WHERE project_id=?1",
         [project_id],
@@ -3070,19 +3167,7 @@ fn effective_principals_on(
     if !origins.contains(&root.project_id) {
         origins.push(root.project_id.clone());
     }
-    let mut result = Vec::new();
-    for (user_id, origin_project_ids) in users {
-        let access = project_access_on(conn, &org_id, project_id, &user_id, false, now, None)?;
-        if access.allows(area, minimum) {
-            result.push(EffectivePrincipal {
-                user_id,
-                origin_project_ids,
-                access,
-            });
-        }
-    }
-    result.sort_by(|left, right| left.user_id.cmp(&right.user_id));
-    Ok(result)
+    Ok((org_id, users))
 }
 
 pub fn effective_project_ids(
@@ -5234,10 +5319,10 @@ pub fn publish_project_tree_import(
             "INSERT INTO project_members(project_id,user_id,project_admin,invited_by) VALUES (?1,?2,1,?2)",
             params![node.project_id,node.owner_user_id],
         )?;
-        for function in &node.functions {
+        for function_id in super::models::owner_functions(&node.functions) {
             tx.execute(
                 "INSERT INTO project_member_functions(project_id,user_id,function_id) VALUES (?1,?2,?3)",
-                params![node.project_id,node.owner_user_id,function.function_id],
+                params![node.project_id,node.owner_user_id,function_id],
             )?;
         }
         for member in &node.members {

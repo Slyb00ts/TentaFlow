@@ -13,6 +13,7 @@
 use serde::{Deserialize, Serialize};
 
 pub mod access;
+pub mod service;
 
 /// A linked document visible to the caller in both the project and its addon.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -507,6 +508,7 @@ pub enum AttachmentOwnerKind {
     Case,
     RunItem,
     RunStep,
+    ServiceReport,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -3072,6 +3074,7 @@ pub enum ProjectStudioPayload {
         pages: u32,
         revision: String,
     },
+    Service(service::ProjectServicePayload),
 }
 
 #[cfg(test)]

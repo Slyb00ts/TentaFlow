@@ -2,7 +2,8 @@
 
 mod access;
 pub use access::{
-    default_project_functions, evaluate_project_access, function_level, validate_member_input,
+    completed_catalogue, default_project_functions, evaluate_project_access, function_level,
+    owner_functions, validate_member_input,
 };
 
 // =============================================================================

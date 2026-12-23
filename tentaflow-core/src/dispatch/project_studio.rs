@@ -9,6 +9,8 @@
 // Przykład: ProjectStudioPayload::ProjectsListRequest → ProjectsListResponse.
 // =============================================================================
 
+mod service;
+
 use std::collections::{HashMap, HashSet};
 
 use tentaflow_macros::{handler, observed, policy};
@@ -1083,6 +1085,7 @@ pub async fn project_studio_dispatch(
             operation,
         } => project_scope_preview(ctx, project_id, *scope, *operation),
         P::Access(access) => access_dispatch(ctx, access),
+        P::Service(payload) => service::dispatch(ctx, payload),
         P::ProjectsListRequest { include_archived } => projects_list_v1(ctx, *include_archived),
         P::ProjectCreateRequest {
             name,
@@ -2818,6 +2821,43 @@ register_project_studio_variant!(
 register_project_studio_variant!(
     "ProjectStudioMemberAccessSetRequest",
     "tentaflow_ws_handler_ps_member_access_set"
+);
+
+register_project_studio_variant!(
+    "ProjectStudioServiceReportsListRequest",
+    "tentaflow_ws_handler_ps_service_reports_list"
+);
+register_project_studio_variant!(
+    "ProjectStudioServiceReportGetRequest",
+    "tentaflow_ws_handler_ps_service_report_get"
+);
+register_project_studio_variant!(
+    "ProjectStudioServiceReportCreateRequest",
+    "tentaflow_ws_handler_ps_service_report_create"
+);
+register_project_studio_variant!(
+    "ProjectStudioServiceReportStepRequest",
+    "tentaflow_ws_handler_ps_service_report_step"
+);
+register_project_studio_variant!(
+    "ProjectStudioServiceStartPreviewRequest",
+    "tentaflow_ws_handler_ps_service_start_preview"
+);
+register_project_studio_variant!(
+    "ProjectStudioServiceSettingsGetRequest",
+    "tentaflow_ws_handler_ps_service_settings_get"
+);
+register_project_studio_variant!(
+    "ProjectStudioServiceSettingsSaveRequest",
+    "tentaflow_ws_handler_ps_service_settings_save"
+);
+register_project_studio_variant!(
+    "ProjectStudioServiceWatchTakeRequest",
+    "tentaflow_ws_handler_ps_service_watch_take"
+);
+register_project_studio_variant!(
+    "ProjectStudioServiceReportsExportRequest",
+    "tentaflow_ws_handler_ps_service_reports_export"
 );
 
 register_project_studio_variant!(
@@ -6573,16 +6613,21 @@ pub(crate) fn require_attachment(
             "step_index is required only for run_step attachments",
         ));
     }
-    let (record, _) = if owner.kind == AttachmentOwnerKind::Task {
-        require_task_access(ctx, org, project_id, ProjectPermissionLevel::Read)?
-    } else {
-        require_project(
-            ctx,
-            org,
-            project_id,
-            ProjectArea::Tests,
-            ProjectPermissionLevel::Read,
-        )?
+    let record = match owner.kind {
+        AttachmentOwnerKind::Task => {
+            require_task_access(ctx, org, project_id, ProjectPermissionLevel::Read)?.0
+        }
+        AttachmentOwnerKind::ServiceReport => service::require_reader(ctx, project_id)?,
+        AttachmentOwnerKind::Case | AttachmentOwnerKind::RunItem | AttachmentOwnerKind::RunStep => {
+            require_project(
+                ctx,
+                org,
+                project_id,
+                ProjectArea::Tests,
+                ProjectPermissionLevel::Read,
+            )?
+            .0
+        }
     };
     let attachment = if owner.kind == AttachmentOwnerKind::Task {
         tasks::task_attachment_metadata(pool, &owner.id, sha256).map_err(|e| db_error("task_attachment", e))?
@@ -6593,6 +6638,7 @@ pub(crate) fn require_attachment(
             AttachmentOwnerKind::Case => conn.query_row("SELECT attachments_json FROM test_cases WHERE case_id = ?1", [&owner.id], |row| row.get(0)).optional(),
             AttachmentOwnerKind::RunItem => conn.query_row("SELECT attachments_json FROM test_run_items WHERE item_id = ?1", [&owner.id], |row| row.get(0)).optional(),
             AttachmentOwnerKind::RunStep => conn.query_row("SELECT attachments_json FROM test_run_steps WHERE item_id = ?1 AND step_index = ?2", rusqlite::params![owner.id, owner.step_index], |row| row.get(0)).optional(),
+            AttachmentOwnerKind::ServiceReport => conn.query_row("SELECT json_group_array(json(j.value)) FROM service_report_entries e, json_each(e.attachments_json) j WHERE e.report_id = ?1", [&owner.id], |row| row.get(0)).optional(),
             AttachmentOwnerKind::Task => unreachable!(),
         }.map_err(|e| db_error("attachment_reference", e))?;
         match raw {
@@ -6667,6 +6713,7 @@ fn require_upload_access(
         ]
         .iter()
         .any(|area| access.allows(*area, ProjectPermissionLevel::Write))
+        && !service::may_write(ctx, project_id)?
     {
         return Err(ProtocolError::new(
             ProtocolErrorCode::PolicyDenied,
@@ -6823,7 +6870,8 @@ async fn attachment_usage(
     let (record, access) = require_project_access(ctx, org, project_id)?;
     let tasks_allowed = task_access(&access, ProjectPermissionLevel::Read);
     let tests_allowed = access.allows(ProjectArea::Tests, ProjectPermissionLevel::Read);
-    if !tasks_allowed && !tests_allowed {
+    let service_allowed = service::may_read(ctx, project_id)?;
+    if !tasks_allowed && !tests_allowed && !service_allowed {
         return Err(ProtocolError::new(
             ProtocolErrorCode::PolicyDenied,
             "attachment usage read access denied",
@@ -6837,6 +6885,7 @@ async fn attachment_usage(
             &dir,
             tasks_allowed,
             tests_allowed,
+            service_allowed,
             offset,
             limit.clamp(1, 100),
         )
@@ -6847,6 +6896,7 @@ async fn attachment_usage(
     let (_, current) = require_project_access(ctx, org, project_id)?;
     if (tasks_allowed && !task_access(&current, ProjectPermissionLevel::Read))
         || (tests_allowed && !current.allows(ProjectArea::Tests, ProjectPermissionLevel::Read))
+        || (service_allowed && !service::may_read(ctx, project_id)?)
     {
         return Err(ProtocolError::new(
             ProtocolErrorCode::PolicyDenied,
@@ -6861,6 +6911,7 @@ fn scan_attachment_usage(
     dir: &std::path::Path,
     tasks_allowed: bool,
     tests_allowed: bool,
+    service_allowed: bool,
     offset: u32,
     limit: u32,
 ) -> anyhow::Result<ProjectStudioPayload> {
@@ -6961,36 +7012,29 @@ fn scan_attachment_usage(
                 .clone();
         }
     }
-    if tests_allowed {
-        for (kind, table, id_column, step_column) in [
-            (AttachmentOwnerKind::Case, "test_cases", "case_id", "NULL"),
-            (
-                AttachmentOwnerKind::RunItem,
-                "test_run_items",
-                "item_id",
-                "NULL",
-            ),
-            (
-                AttachmentOwnerKind::RunStep,
-                "test_run_steps",
-                "item_id",
-                "step_index",
-            ),
-        ] {
-            let conn = pool.read()?;
-            let mut statement = conn.prepare(&format!("SELECT {id_column},{step_column},attachments_json FROM {table} ORDER BY {id_column}"))?;
-            let rows = statement.query_map([], |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, Option<u32>>(1)?,
-                    row.get::<_, String>(2)?,
-                ))
-            })?;
-            for row in rows {
-                let (id, index, raw) = row?;
-                for attachment in serde_json::from_str::<Vec<AttachmentWire>>(&raw)? {
-                    add(kind, &id, index, "", &attachment);
-                }
+    use AttachmentOwnerKind::{Case, RunItem, RunStep, ServiceReport};
+    for (allowed, kind, table, id_column, step_column) in [
+        (tests_allowed, Case, "test_cases", "case_id", "NULL"),
+        (tests_allowed, RunItem, "test_run_items", "item_id", "NULL"),
+        (tests_allowed, RunStep, "test_run_steps", "item_id", "step_index"),
+        (service_allowed, ServiceReport, "service_report_entries", "report_id", "NULL"),
+    ] {
+        if !allowed {
+            continue;
+        }
+        let conn = pool.read()?;
+        let mut statement = conn.prepare(&format!("SELECT {id_column},{step_column},attachments_json FROM {table} ORDER BY {id_column}"))?;
+        let rows = statement.query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, Option<u32>>(1)?,
+                row.get::<_, String>(2)?,
+            ))
+        })?;
+        for row in rows {
+            let (id, index, raw) = row?;
+            for attachment in serde_json::from_str::<Vec<AttachmentWire>>(&raw)? {
+                add(kind, &id, index, "", &attachment);
             }
         }
     }

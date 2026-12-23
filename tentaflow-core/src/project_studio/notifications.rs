@@ -267,22 +267,82 @@ pub fn notify(
     link_json: &str,
 ) {
     match insert_deduped(org_id, user_id, project_id, kind, title, body, link_json) {
-        Ok(Some(notification_id)) => {
-            crate::dispatch::system_event_broadcast::publish(
-                tentaflow_protocol::SystemEventPayload::UserNotification {
-                    user_id: user_id.to_string(),
-                    notification_id,
-                    project_id: project_id.to_string(),
-                    kind: kind.to_string(),
-                    title: title.to_string(),
-                    body: body.to_string(),
-                    link_json: link_json.to_string(),
-                },
-            );
-        }
+        Ok(Some(notification_id)) => push(
+            notification_id,
+            user_id,
+            project_id,
+            kind,
+            title,
+            body,
+            link_json,
+        ),
         Ok(None) => {}
         Err(e) => tracing::warn!(kind, "notification insert failed: {e}"),
     }
+}
+
+/// Like [`notify`], for an event that is announced again after a crash: a
+/// `notification_id` is stored and pushed once, whether it was read or not. The
+/// caller marks the event as announced, so it has to learn about a failure.
+#[allow(clippy::too_many_arguments)]
+pub fn notify_once(
+    notification_id: &str,
+    org_id: &str,
+    user_id: &str,
+    project_id: &str,
+    kind: &str,
+    title: &str,
+    body: &str,
+    link_json: &str,
+) -> Result<()> {
+    let inserted = super::db::pool()?.write().map_err(write_err)?.execute(
+        "INSERT OR IGNORE INTO notifications (notification_id, org_id, user_id, project_id, \
+            kind, title, body, link_json) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        params![
+            notification_id,
+            org_id,
+            user_id,
+            project_id,
+            kind,
+            title,
+            body,
+            link_json
+        ],
+    )?;
+    if inserted > 0 {
+        push(
+            notification_id.to_string(),
+            user_id,
+            project_id,
+            kind,
+            title,
+            body,
+            link_json,
+        );
+    }
+    Ok(())
+}
+
+fn push(
+    notification_id: String,
+    user_id: &str,
+    project_id: &str,
+    kind: &str,
+    title: &str,
+    body: &str,
+    link_json: &str,
+) {
+    crate::dispatch::system_event_broadcast::publish(
+        tentaflow_protocol::SystemEventPayload::UserNotification {
+            user_id: user_id.to_string(),
+            notification_id,
+            project_id: project_id.to_string(),
+            kind: kind.to_string(),
+            title: title.to_string(),
+            body: body.to_string(),
+            link_json: link_json.to_string(),
+        },
+    );
 }
 
 /// Returns the new notification id, or `None` when an unread duplicate
@@ -395,12 +455,15 @@ pub fn current_target(
     let Some(project) = super::repository::get_project(&org.org_id, &current_project_id)? else {
         return Ok(None);
     };
-    let access = super::repository::project_access(
-        &project,
-        &org.user_id,
-        crate::dispatch::project_studio::is_admin(ctx),
-    )?;
-    if !crate::dispatch::project_studio::notification_visible(&access, kind) {
+    let app_admin = crate::dispatch::project_studio::is_admin(ctx);
+    let visible = if kind.starts_with("service_") {
+        let (access, side) = super::repository::service_access(&project, &org.user_id, app_admin)?;
+        super::service::is_open_to(&access, side)
+    } else {
+        let access = super::repository::project_access(&project, &org.user_id, app_admin)?;
+        crate::dispatch::project_studio::notification_visible(&access, kind)
+    };
+    if !visible {
         return Ok(None);
     }
     Ok(Some(NotificationTarget {
