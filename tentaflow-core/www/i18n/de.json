@@ -8131,7 +8131,21 @@
     "model": "Sie haben kein Recht auf das Modell „{name}“. Wählen Sie ein anderes oder bitten Sie einen Administrator um Zugriff.",
     "every_model": "Der Name des Modells ergäbe sich erst während der Ausführung, daher brauchen Sie das Recht auf alle Modelle. Geben Sie ein bestimmtes Modell an oder bitten Sie einen Administrator um Zugriff.",
     "flow": "Sie haben kein Recht auf den Ablauf „{name}“. Wählen Sie einen anderen oder bitten Sie einen Administrator um Zugriff.",
-    "every_flow": "Der Ablauf ergäbe sich erst während der Ausführung, daher brauchen Sie das Recht auf alle Abläufe. Wählen Sie einen bestimmten Ablauf oder bitten Sie einen Administrator um Zugriff."
+    "every_flow": "Der Ablauf ergäbe sich erst während der Ausführung, daher brauchen Sie das Recht auf alle Abläufe. Wählen Sie einen bestimmten Ablauf oder bitten Sie einen Administrator um Zugriff.",
+    "see": "Sie haben kein Recht, dies in „{place}“ zu sehen. Bitten Sie einen Administrator um Zugriff.",
+    "do": "Sie haben kein Recht, dies in „{place}“ zu tun. Bitten Sie einen Administrator um Zugriff.",
+    "ask_owner": "Sie haben kein Recht, dies in „{place}“ zu tun. Bitten Sie den Eigentümer um Zugriff.",
+    "anything": "Sie haben kein Recht dazu. Bitten Sie einen Administrator um Zugriff.",
+    "process_starter_only": "Das kann nur die Person tun, die diesen Prozess gestartet hat. Bitten Sie sie darum.",
+    "process_task_not_open": "Sie können diese Aufgabe jetzt nicht abschließen: Jemand anderes bearbeitet sie oder sie ist bereits geschlossen. Aktualisieren Sie die Aufgabenliste.",
+    "not_in_organization": "Ihr Konto ist in dieser Organisation nicht aktiv. Bitten Sie einen Administrator, Sie hinzuzufügen."
+  },
+  "places": {
+    "processes": "Prozesse",
+    "cameras": "Kameras",
+    "vision": "Bilderkennung",
+    "live": "Live-Ansicht",
+    "virtual_machines": "Virtuelle Maschinen"
   },
   "ready_roles": {
     "administrator": "Administrator",

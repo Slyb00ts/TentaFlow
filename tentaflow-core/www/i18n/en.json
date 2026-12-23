@@ -8164,7 +8164,21 @@
     "model": "You have no right to the model “{name}”. Choose another one or ask an administrator for access.",
     "every_model": "The name of the model would only be worked out while the flow runs, so you need the right to every model. Enter a specific model or ask an administrator for access.",
     "flow": "You have no right to the flow “{name}”. Choose another one or ask an administrator for access.",
-    "every_flow": "The flow to run would only be worked out along the way, so you need the right to every flow. Choose a specific flow or ask an administrator for access."
+    "every_flow": "The flow to run would only be worked out along the way, so you need the right to every flow. Choose a specific flow or ask an administrator for access.",
+    "see": "You have no right to see this in “{place}”. Ask an administrator for access.",
+    "do": "You have no right to do this in “{place}”. Ask an administrator for access.",
+    "ask_owner": "You have no right to do this in “{place}”. Ask the owner for access.",
+    "anything": "You have no right to do this. Ask an administrator for access.",
+    "process_starter_only": "Only the person who started this process can do this. Ask them to do it.",
+    "process_task_not_open": "You cannot finish this task now: somebody else is doing it or it is already closed. Refresh the list of tasks.",
+    "not_in_organization": "Your account is not active in this organization. Ask an administrator to add you to it."
+  },
+  "places": {
+    "processes": "Processes",
+    "cameras": "Cameras",
+    "vision": "Image recognition",
+    "live": "Live view",
+    "virtual_machines": "Virtual machines"
   },
   "ready_roles": {
     "administrator": "Administrator",

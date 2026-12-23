@@ -66,10 +66,7 @@ fn require_member(ctx: &HandlerContext) -> Result<&OrgContext, ProtocolError> {
 fn require_admin(ctx: &HandlerContext) -> Result<&OrgContext, ProtocolError> {
     let org = require_member(ctx)?;
     if !org.has(PERM_ADMIN) {
-        return Err(ProtocolError::new(
-            ProtocolErrorCode::PolicyDenied,
-            format!("{PERM_ADMIN} permission required"),
-        ));
+        return Err(super::no_right(format!("{PERM_ADMIN} permission required")));
     }
     Ok(org)
 }
@@ -391,10 +388,9 @@ fn require_admin_for_past_day(
     };
     let today = svc::org_today(&ctx.state.db, &org.org_id).map_err(read_error)?;
     if day < today {
-        return Err(ProtocolError::new(
-            ProtocolErrorCode::PolicyDenied,
-            format!("{PERM_ADMIN} permission required to read a past day"),
-        ));
+        return Err(super::no_right(format!(
+            "{PERM_ADMIN} permission required to read a past day"
+        )));
     }
     Ok(())
 }

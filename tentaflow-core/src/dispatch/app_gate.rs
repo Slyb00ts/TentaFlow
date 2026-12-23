@@ -51,10 +51,9 @@ pub fn require_app_permission(
         .check(&addon_id, user_id, permission_id, None)
         .is_granted()
     {
-        return Err(ProtocolError::new(
-            ProtocolErrorCode::PolicyDenied,
-            format!("{permission_id} permission required"),
-        ));
+        return Err(super::no_right(format!(
+            "{permission_id} permission required"
+        )));
     }
     Ok(addon_id)
 }
@@ -109,10 +108,9 @@ pub fn require_instance_permission(
         .check(&resolved_addon_id, user_id, permission_id, None)
         .is_granted()
     {
-        return Err(ProtocolError::new(
-            ProtocolErrorCode::PolicyDenied,
-            format!("{permission_id} permission required"),
-        ));
+        return Err(super::no_right(format!(
+            "{permission_id} permission required"
+        )));
     }
     Ok(resolved_addon_id)
 }
@@ -133,10 +131,7 @@ pub fn require_instance_admin(
     let resolved_addon_id = require_instance_permission(ctx, package_id, addon_id, permission_id)?;
     let is_org_admin = ctx.org_context.as_ref().is_some_and(|o| o.has("org.admin"));
     if !is_org_admin {
-        return Err(ProtocolError::new(
-            ProtocolErrorCode::PolicyDenied,
-            "org Admin role required",
-        ));
+        return Err(super::no_right("org Admin role required"));
     }
     Ok(resolved_addon_id)
 }

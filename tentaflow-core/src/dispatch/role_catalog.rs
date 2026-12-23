@@ -52,10 +52,7 @@ fn is_admin(ctx: &HandlerContext) -> bool {
 
 fn require_admin(ctx: &HandlerContext) -> Result<(), ProtocolError> {
     if !is_admin(ctx) {
-        return Err(ProtocolError::new(
-            ProtocolErrorCode::PolicyDenied,
-            "admin required",
-        ));
+        return Err(super::no_right("admin required"));
     }
     Ok(())
 }

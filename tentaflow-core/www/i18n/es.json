@@ -8131,7 +8131,21 @@
     "model": "No tiene derecho al modelo «{name}». Elija otro o pida acceso a un administrador.",
     "every_model": "El nombre del modelo solo se calcularía durante la ejecución, por lo que necesita el derecho a todos los modelos. Indique un modelo concreto o pida acceso a un administrador.",
     "flow": "No tiene derecho al flujo «{name}». Elija otro o pida acceso a un administrador.",
-    "every_flow": "El flujo solo se calcularía durante la ejecución, por lo que necesita el derecho a todos los flujos. Elija un flujo concreto o pida acceso a un administrador."
+    "every_flow": "El flujo solo se calcularía durante la ejecución, por lo que necesita el derecho a todos los flujos. Elija un flujo concreto o pida acceso a un administrador.",
+    "see": "No tiene derecho a ver esto en «{place}». Pida acceso a un administrador.",
+    "do": "No tiene derecho a hacer esto en «{place}». Pida acceso a un administrador.",
+    "ask_owner": "No tiene derecho a hacer esto en «{place}». Pida acceso al propietario.",
+    "anything": "No tiene derecho a hacer esto. Pida acceso a un administrador.",
+    "process_starter_only": "Solo puede hacerlo la persona que inició este proceso. Pídaselo.",
+    "process_task_not_open": "Ahora no puede terminar esta tarea: la hace otra persona o ya está cerrada. Actualice la lista de tareas.",
+    "not_in_organization": "Su cuenta no está activa en esta organización. Pida a un administrador que le añada."
+  },
+  "places": {
+    "processes": "Procesos",
+    "cameras": "Cámaras",
+    "vision": "Reconocimiento de imágenes",
+    "live": "Vista en directo",
+    "virtual_machines": "Máquinas virtuales"
   },
   "ready_roles": {
     "administrator": "Administrador",

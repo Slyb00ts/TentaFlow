@@ -119,10 +119,7 @@ pub async fn external_services_dispatch(
     let services = services(ctx)?;
     let admin = SessionAuthKind::Admin.session_satisfies(&ctx.session);
     if !admin && !matches!(payload, P::ListRequest {} | P::OperationsRequest { .. }) {
-        return Err(ProtocolError::new(
-            ProtocolErrorCode::PolicyDenied,
-            "external_service.admin_only",
-        ));
+        return Err(super::no_right("external_service.admin_only"));
     }
     let mut secrets_changed = false;
     let answer = match payload.clone() {

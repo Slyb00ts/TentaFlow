@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { inWords } from './missing-right.js';
 
-const t = (key, args) => (args ? `${key}(${args.name})` : key);
+const t = (key, args) => (args ? `${key}(${args.name ?? args.place})` : key);
 const refusal = (code, params) => Object.assign(new Error('protocol error 3'), { reason: { code, params } });
 
 test('a missing right is named in the words of the page, any other error stays as it is', () => {
@@ -11,4 +11,16 @@ test('a missing right is named in the words of the page, any other error stays a
   assert.equal(inWords(refusal('last_administrator', {}), t).message, 'ready_roles.refused.last_administrator');
   assert.equal(inWords(refusal('role', {}), t).message, 'protocol error 3');
   assert.equal(inWords(new Error('gone'), t).message, 'gone');
+});
+
+test('a refusal says what the person may not do and where, never the name of the operation', () => {
+  const said = (request, code = 'no_right') => inWords(refusal(code, {}), t, request).message;
+  assert.equal(said('serviceListRequest'), 'no_right.see(nav.services)');
+  assert.equal(said('serviceControlRequest'), 'no_right.do(nav.services)');
+  assert.equal(said('processUserTaskCompleteRequest'), 'no_right.do(bpmn.my_work)');
+  assert.equal(said('somethingNewRequest'), 'no_right.anything');
+  assert.equal(said('projectStudioMembersSetRequest', 'ask_owner'), 'no_right.ask_owner(apps.projekty.name)');
+  assert.equal(said('processInstanceCancelRequest', 'process_starter_only'), 'no_right.process_starter_only');
+  assert.equal(said('processUserTaskCompleteRequest', 'process_task_not_open'), 'no_right.process_task_not_open');
+  assert.equal(said('processTaskListRequest', 'not_in_organization'), 'no_right.not_in_organization');
 });

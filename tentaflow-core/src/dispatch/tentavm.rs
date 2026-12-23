@@ -121,10 +121,7 @@ fn gate_any(
     instance_id: &str,
     permissions: &[&str],
 ) -> Result<Gate, ProtocolError> {
-    let mut last = ProtocolError::new(
-        ProtocolErrorCode::PolicyDenied,
-        "no permission was named for this operation",
-    );
+    let mut last = super::no_right("no permission was named for this operation");
     for permission in permissions {
         match gate(ctx, instance_id, permission) {
             Ok(g) => return Ok(g),
@@ -431,14 +428,11 @@ impl Access {
         if role_rank(&held) >= role_rank(needed) {
             return Ok(());
         }
-        Err(ProtocolError::new(
-            ProtocolErrorCode::PolicyDenied,
-            format!(
-                "this operation needs the '{needed}' grant on host '{host_id}'; \
-                 you hold '{}'",
-                if held.is_empty() { "none" } else { &held }
-            ),
-        ))
+        Err(super::no_right(format!(
+            "this operation needs the '{needed}' grant on host '{host_id}'; \
+             you hold '{}'",
+            if held.is_empty() { "none" } else { &held }
+        )))
     }
 
     /// Does the caller hold `deploy` or better on ANY host?
@@ -1751,13 +1745,10 @@ async fn host_grants_set(
 ) -> Result<MessageBody, ProtocolError> {
     visible_host(ctx, g, access, host_id)?;
     if !access.can_edit_grants(host_id) {
-        return Err(ProtocolError::new(
-            ProtocolErrorCode::PolicyDenied,
-            format!(
-                "rewriting the grants of host '{host_id}' needs the 'manage' grant on it \
-                 or the environment's {PERM_ADMIN} permission"
-            ),
-        ));
+        return Err(super::no_right(format!(
+            "rewriting the grants of host '{host_id}' needs the 'manage' grant on it \
+             or the environment's {PERM_ADMIN} permission"
+        )));
     }
     require_operator_issuer(ctx, "rewriting host grants")?;
 
@@ -1986,16 +1977,14 @@ async fn access_request_decide(
     // row's contents from the digest check or the term.
     if !access.is_env_admin {
         let Some(host_id) = request.host_id.as_deref() else {
-            return Err(ProtocolError::new(
-                ProtocolErrorCode::PolicyDenied,
-                format!("deciding an 'instance_create' request needs {PERM_ADMIN}"),
-            ));
+            return Err(super::no_right(format!(
+                "deciding an 'instance_create' request needs {PERM_ADMIN}"
+            )));
         };
         if !holds(ctx, &g.instance_id, PERM_HOSTS_MANAGE) {
-            return Err(ProtocolError::new(
-                ProtocolErrorCode::PolicyDenied,
-                format!("deciding a host request needs {PERM_HOSTS_MANAGE} or {PERM_ADMIN}"),
-            ));
+            return Err(super::no_right(format!(
+                "deciding a host request needs {PERM_HOSTS_MANAGE} or {PERM_ADMIN}"
+            )));
         }
         visible_host(ctx, g, access, host_id)?;
         access.require_role(host_id, "manage")?;
