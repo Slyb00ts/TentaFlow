@@ -2724,6 +2724,22 @@ export const encode = {
   },
 
   // -------------------------------------------------------------------------
+  // Register of models
+  // -------------------------------------------------------------------------
+
+  /** ModelRegisterBody::ListRequest */
+  modelRegisterListRequest(correlationId, _payload = {}, sequence = 1) {
+    assertReady();
+    return bodyFrame(correlationId, sequence, requests.encodeModelRegisterListRequest());
+  },
+
+  /** ModelRegisterBody::GetRequest - one model with everything that happened to it. */
+  modelRegisterGetRequest(correlationId, { id }, sequence = 1) {
+    assertReady();
+    return bodyFrame(correlationId, sequence, requests.encodeModelRegisterGetRequest(id));
+  },
+
+  // -------------------------------------------------------------------------
   // Prompts
   // -------------------------------------------------------------------------
 

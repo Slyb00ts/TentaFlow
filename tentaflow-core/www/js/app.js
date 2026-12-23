@@ -39,6 +39,7 @@ import FlowsScreen from '/js/modules/flows.js';
 import FlowBuilderScreen from '/js/modules/flows-builder.js';
 import ChatScreen from '/js/modules/chat.js';
 import PromptsScreen from '/js/modules/prompts.js';
+import ModelsScreen from '/js/modules/models.js';
 import RulesScreen from '/js/modules/rules.js';
 import DocumentsScreen from '/js/modules/documents.js';
 import UsersScreen from '/js/modules/users.js';
@@ -49,7 +50,7 @@ import AuditScreen from '/js/modules/audit.js';
 import EventsScreen from '/js/modules/events.js';
 import { ProtectionScreen, DataCatalogScreen, availableSections } from '/js/modules/governance/index.js';
 import { permission } from '/js/modules/governance/api.js';
-import { whileShown } from '/js/lib/session-rights.js';
+import { holds, whileShown } from '/js/lib/session-rights.js';
 import AddonsScreen from '/js/modules/addons.js';
 import AddonAppScreen from '/js/modules/addon-app.js';
 import MyAccountsScreen from '/js/modules/my-accounts.js';
@@ -159,6 +160,7 @@ const ADMIN_NAV = [
     icon: 'management',
     items: [
       { id: 'services', labelKey: 'nav.services', icon: 'services' },
+      { id: 'models', labelKey: 'nav.models', icon: 'model', userVisible: true, visible: (me) => holds(me, 'models.registry.read') },
       { id: 'catalog', labelKey: 'nav.catalog', icon: 'catalog' },
       { id: 'settings', labelKey: 'nav.settings', icon: 'settings' },
       { id: 'addons', labelKey: 'nav.addons', icon: 'puzzle' },
@@ -737,6 +739,7 @@ async function renderApp() {
   Router.register('hub', HubScreen);
   Router.register('catalog', CatalogScreen);
   Router.register('prompts', PromptsScreen);
+  Router.register('models', ModelsScreen);
   Router.register('flows', FlowsScreen);
   Router.register('flow-builder', FlowBuilderScreen);
   Router.register('scheduler', SchedulerScreen);

@@ -2,6 +2,9 @@
 
 import { escapeAttr, escapeHtml, toast } from '/js/utils.js';
 import { I18n } from '/js/i18n.js';
+import { when, who } from '/js/lib/who-when.js';
+
+export { when, who };
 
 export const T = (key, params) => I18n.t(`prompts.${key}`, params);
 
@@ -9,17 +12,6 @@ export const icon = (id) => `<svg class="icon"><use href="#i-${id}"/></svg>`;
 
 /** Stands for the text being typed wherever a version is chosen. */
 export const DRAFT = 'draft';
-
-export function when(epoch) {
-  return new Intl.DateTimeFormat(I18n.getLanguage(), { dateStyle: 'medium', timeStyle: 'short' })
-    .format(new Date(Number(epoch) * 1000));
-}
-
-/** Who wrote a version. A removed account keeps its number, and only that. */
-export function who(author) {
-  if (!author) return 'TentaFlow';
-  return author.name ?? T('author_gone', { id: author.id });
-}
 
 /** "23 gru 2026, 10:00, Anna", and the server when it was not this one. */
 export function written(version) {

@@ -2,6 +2,8 @@
 // File: tf-timeline.js
 // Description: <tf-timeline> - vertical activity stream with colored dots,
 //              tag chips and timestamps. Light DOM.
+//              With `icon` the dot carries a symbol, and `by` names a person
+//              under the time. Texts are inserted as HTML: escape them.
 // Example: const tl = document.querySelector('tf-timeline');
 //          tl.entries = [{title:'Created', time:'10:30', dotColor:'#22c55e'}];
 // =============================================================================
@@ -51,14 +53,18 @@ class TfTimeline extends HTMLElement {
         : '';
 
       const timeHtml = entry.time
-        ? `<span class="tf-timeline-time">${entry.time}</span>`
+        ? `<span class="tf-timeline-time">${entry.time}${entry.by ? `<span class="tf-timeline-by">${entry.by}</span>` : ''}</span>`
         : '';
+
+      const dotHtml = entry.icon
+        ? `<div class="tf-timeline-dot tf-timeline-dot--icon"><svg class="icon" aria-hidden="true"><use href="#i-${entry.icon}"/></svg></div>`
+        : `<div class="tf-timeline-dot"${dotStyle}></div>`;
 
       const descHtml = entry.description
         ? `<div class="tf-timeline-desc">${entry.description}</div>`
         : '';
 
-      return `<div class="tf-timeline-item"><div class="tf-timeline-dot"${dotStyle}></div><div class="tf-timeline-content"><div class="tf-timeline-head"><span class="tf-timeline-title">${entry.title || ''}</span>${tagHtml}${timeHtml}</div>${descHtml}</div></div>`;
+      return `<div class="tf-timeline-item">${dotHtml}<div class="tf-timeline-content"><div class="tf-timeline-head"><span class="tf-timeline-title">${entry.title || ''}</span>${tagHtml}${timeHtml}</div>${descHtml}</div></div>`;
     }).join('');
 
     this._container.innerHTML = html;
