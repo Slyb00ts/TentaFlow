@@ -202,3 +202,52 @@ test('a refusal is said in the language of the reader, without protocol words', 
   await go(root, 'Modele');
   assert.equal(said(), 'you can only view this project');
 });
+
+test('the list offers new projects only to an account that may work', async () => {
+  const listed = [{ projectId: 'p-1', name: 'Parking', projectType: 'recognition', role: 'viewer' }];
+  const starts = '#ml-studio-new, #ml-studio-import, #ml-studio-import-url, [data-new-project], tf-empty-state tf-button';
+  for (const [permissions, projects, offered] of [
+    [['mlstudio.read', 'mlstudio.write'], listed, 4],
+    [['mlstudio.read'], listed, 0],
+    [['mlstudio.read', 'mlstudio.write'], [], 4],
+    [['mlstudio.read'], [], 0],
+  ]) {
+    const table = answers('recognition', 'viewer', { mlStudioProjectsListRequest: { projects } });
+    ApiBinary.one = async (kind) => table[kind] ?? {};
+    ApiBinary.list = async (kind) => (kind === 'appsListRequest' ? [{ packageId: 'ml-studio', permissions }] : []);
+    document.body.innerHTML = `<main id="main">${Screen.render()}</main>`;
+    await Screen.mount();
+    await settle();
+    const root = document.getElementById('main');
+    const what = `${permissions}, ${projects.length} projects`;
+    assert.equal(root.querySelectorAll(starts).length, offered, what);
+    assert.equal(/Utwórz pierwszy projekt/.test(root.querySelector('tf-empty-state')?.getAttribute('message') ?? ''), offered > 0 && !projects.length, what);
+    Screen.unmount();
+  }
+});
+
+test('a finished training and its model are named in the language of the reader', async () => {
+  const cell = (root, host, key) => root.querySelector(`${host} tf-table`).rows[0][key];
+  for (const [type, config, kind] of [
+    ['recognition', '{"kind":"recognition","variant":"nano"}', 'Detekcja'],
+    ['ft_llm', '{"base_model":"qwen","method":"qlora"}', 'LLM'],
+  ]) {
+    const root = await open(type, 'viewer', {
+      mlStudioTrainingRunsListRequest: { runs: [{ runId: 'run-1', status: 'succeeded', modelName: 'x', configJson: config }] },
+      mlStudioModelsListRequest: { models: [{ ...DETECTOR, status: 'trained' }] },
+    });
+    assert.match(cell(root, '#ml-studio-ov-runs', 'job'), new RegExp(`>${kind}<`), type);
+    await go(root, 'Modele');
+    assert.match(cell(root, '#ml-studio-models-table', 'status'), /value="gotowy"/, type);
+  }
+});
+
+test('a published camera model says when it was added and where it comes from', async () => {
+  const root = await open('recognition', 'viewer', {
+    mlStudioVisionModelsListRequest: { models: [{ modelName: 'auta', op: 'detect', source: 'trained', classes: ['auto'], createdAt: Math.floor(Date.now() / 1000) - 7200 }] },
+  });
+  await go(root, 'Modele');
+  const [row] = root.querySelector('[data-vision-registry-body] tf-table').rows;
+  assert.equal(row.createdAt, '2 godz. temu');
+  assert.equal(row.source, 'wytrenowany tutaj');
+});

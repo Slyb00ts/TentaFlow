@@ -55,6 +55,7 @@ async function listDatasets(projectId) {
 let projects = [];
 let projectTypes = [];
 let activeTypeFilter = 'all';
+let mayWork = true;
 let detailProjectId = null;
 // Mesh node pool cached for the admin resources screen, so grant rows can resolve
 // nodeId → hostname without a second MeshNodeList round-trip.
@@ -211,7 +212,7 @@ function typeDescription(type) {
 // tf-badge only accepts accent/danger/success/warning/info (tf-badge.js:7).
 function statusTone(status) {
   const s = String(status || '').toLowerCase();
-  if (s === 'active' || s === 'ready' || s === 'done' || s === 'gotowy') return 'success';
+  if (['active', 'ready', 'done', 'trained', 'gotowy'].includes(s)) return 'success';
   if (s === 'training' || s === 'running' || s === 'trening') return 'warning';
   if (s === 'error' || s === 'failed' || s === 'blad') return 'danger';
   if (s === 'draft' || s === 'szkic') return 'info';
@@ -226,6 +227,7 @@ const STATUS_LABEL_KEY = {
   active: 'status.active',
   ready: 'status.ready',
   done: 'status.ready',
+  trained: 'status.ready',
   draft: 'status.draft',
   training: 'status.training',
   running: 'status.running',
@@ -272,9 +274,9 @@ const MlStudioScreen = {
         <div class="actions" id="ml-studio-actions">
           <tf-button variant="ghost" icon="refresh" id="ml-studio-refresh">${trh('refresh')}</tf-button>
           <tf-button variant="outline" icon="cpu" id="ml-studio-jobs">${trh('jobs.title')}</tf-button>
-          <tf-button variant="outline" icon="cloud" id="ml-studio-import">${trh('list.import_project')}</tf-button>
-          <tf-button variant="outline" icon="external-link" id="ml-studio-import-url">${trh('list.import_url')}</tf-button>
-          <tf-button variant="primary" icon="plus" id="ml-studio-new">${trh('list.new_project')}</tf-button>
+          <tf-button variant="outline" icon="cloud" id="ml-studio-import" data-work-only>${trh('list.import_project')}</tf-button>
+          <tf-button variant="outline" icon="external-link" id="ml-studio-import-url" data-work-only>${trh('list.import_url')}</tf-button>
+          <tf-button variant="primary" icon="plus" id="ml-studio-new" data-work-only>${trh('list.new_project')}</tf-button>
         </div>
       </div>
 
@@ -348,11 +350,17 @@ async function loadAll() {
   const list = byId('ml-studio-list');
   if (list) list.innerHTML = '<div class="ml-studio-loading"><tf-spinner></tf-spinner></div>';
   try {
-    const [typesResp, projectsResp] = await Promise.all([
+    const [typesResp, projectsResp, apps] = await Promise.all([
       ApiBinary.one('mlStudioProjectTypesListRequest'),
       ApiBinary.one('mlStudioProjectsListRequest'),
+      ApiBinary.list('appsListRequest', { arrayKey: 'apps' }).catch(() => []),
       ensureCurrentUser(),
     ]);
+    // The server refuses a new project to an account that may only look; without this it does so
+    // after the last step of the wizard. An account that does not list the application is let try.
+    const here = apps.filter((app) => app.packageId === 'ml-studio');
+    mayWork = !here.length || here.some((app) => app.permissions.includes('mlstudio.write'));
+    if (!mayWork) document.querySelectorAll('#ml-studio-actions [data-work-only]').forEach((el) => el.remove());
     projectTypes = Array.isArray(typesResp.types) ? typesResp.types : [];
     projects = Array.isArray(projectsResp.projects) ? projectsResp.projects : [];
     renderAdminEntry();
@@ -508,25 +516,29 @@ function renderList() {
     const empty = document.createElement('tf-empty-state');
     empty.setAttribute('icon', 'brain');
     empty.setAttribute('title', tr(projects.length ? 'list.empty_for_type' : 'list.empty'));
-    empty.setAttribute('message', tr('list.empty_message'));
+    empty.setAttribute('message', tr(mayWork ? 'list.empty_message' : 'list.empty_view'));
+    host.appendChild(empty);
+    if (!mayWork) return;
     const btn = document.createElement('tf-button');
     btn.setAttribute('variant', 'primary');
     btn.setAttribute('icon', 'plus');
     btn.textContent = tr('list.new_project');
     btn.addEventListener('click', () => Router.navigate('ml-studio', { create: '1' }));
     empty.appendChild(btn);
-    host.appendChild(empty);
     return;
   }
 
   const mine = visible.filter(isOwnerProject);
   const shared = visible.filter((p) => !isOwnerProject(p));
 
-  // "Moje projekty" zawsze pokazuje kartę „Nowy projekt"; sekcja „Udostępnione
-  // mi" pojawia się tylko gdy są jakieś projekty z rolą gościa.
-  let html = sectionHead('crown', tr('list.section_mine'), mine.length, 'accent',
-    tr('list.section_mine_sub'));
-  html += `<div class="ml-studio-grid">${mine.map((p) => projectCard(p, true)).join('')}${newProjectCard()}</div>`;
+  // "Moje projekty" pokazuje kartę „Nowy projekt" każdemu, kto może pracować;
+  // sekcja „Udostępnione mi" pojawia się tylko gdy są jakieś projekty z rolą gościa.
+  let html = '';
+  if (mayWork || mine.length) {
+    html += sectionHead('crown', tr('list.section_mine'), mine.length, 'accent',
+      tr('list.section_mine_sub'));
+    html += `<div class="ml-studio-grid">${mine.map((p) => projectCard(p, true)).join('')}${mayWork ? newProjectCard() : ''}</div>`;
+  }
 
   if (shared.length) {
     html += sectionHead('share', tr('list.section_shared'), shared.length, 'info',
@@ -5445,12 +5457,14 @@ function trainKindLabel(kind) {
 // liczy się jako trwający - job na węźle B jeszcze nie wystartował).
 const ACTIVE_RUN_STATUSES = ['running', 'syncing'];
 
-// Tor treningu runu: z `config_json.kind` (detection|classifier|ocr|llm). Wpisy
-// bez `kind` to stare runy detekcji, sprzed rozbicia na tory.
+// Tor treningu runu: z `config_json.kind` (recognition|classifier|ocr). Dostrajanie
+// LLM nie ma `kind`, ale ma `method`; reszta wpisów bez `kind` to stare runy
+// detekcji, sprzed rozbicia na tory.
 function runKind(run) {
   try {
     const cfg = JSON.parse(run.configJson ?? '{}');
-    return String(cfg.kind || 'detection');
+    if (cfg.kind && cfg.kind !== 'recognition') return String(cfg.kind);
+    return cfg.method ? 'llm' : 'detection';
   } catch (_) {
     return 'detection';
   }
@@ -6878,9 +6892,10 @@ function renderVisionRegistrySection(panel, p) {
       table.rows = models.map((m) => ({
         name: String(m.modelName ?? ''),
         op: tr(String(m.op ?? '') === 'detect' ? 'vision.op_detect' : 'train.task_classification'),
-        source: String(m.source ?? ''),
+        source: tr(`vision.origin.${m.source}`),
         classes: String((m.classes || []).length),
-        createdAt: formatRelative(m.createdAt),
+        // This registry counts in seconds, the rest of ML Studio in milliseconds.
+        createdAt: formatRelative(Number(m.createdAt) * 1000),
         _modelName: String(m.modelName ?? ''),
       }));
       if (editor) table.rowActions = (row, idx, currentRow) => {
