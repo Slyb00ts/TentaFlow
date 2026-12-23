@@ -397,6 +397,66 @@ async fn a_description_is_changed_and_its_changes_are_told() {
     assert_eq!(why(l.described(&stranger, "a.vcf")), "access_denied");
 }
 
+/// What an earlier version was described with is told only to who may open that
+/// version, also where the current one says what it replaced.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn changes_of_earlier_versions_need_the_right_to_them() {
+    let l = Live::start("describe-versions");
+    let owner = l.user("owner", &["s3.read", "s3.write", "s3.keys"]);
+    let reader = l.user("reader", &["s3.read"]);
+    let latest = l.user("latest", &["s3.read"]);
+    l.bucket(B, &owner, true).await;
+    for user in [&reader, &latest] {
+        l.acl(B, ("user", user), "read", "allow");
+    }
+    let policy = l.policy_text(&format!(
+        r#"{{"Effect":"Deny","Principal":{{"AWS":"arn:aws:iam::org-1:user/latest"}},
+             "Action":"s3:GetObjectVersion","Resource":"arn:aws:s3:::{B}/*"}}"#
+    ));
+    let engine = l.run().engine.clone();
+    engine
+        .put_bucket_policy(B, Some(&policy), Some(&l.principal(&owner)))
+        .await
+        .unwrap();
+
+    let key = l.key(&owner);
+    let write = |platform: &'static str| {
+        let headers = [("x-amz-meta-platform", platform)];
+        l.s3(&key, call("PUT", B, "a.vcf", &[], &headers), VCF)
+    };
+    assert!(write("NextSeq").await.ok());
+    l.describe(&owner, "a.vcf", vec![value("operator", Some("OP-1"))], None)
+        .unwrap();
+    assert!(write("NovaSeq X").await.ok());
+    l.describe(
+        &owner,
+        "a.vcf",
+        vec![value("platform", Some("MinION"))],
+        None,
+    )
+    .unwrap();
+
+    let told = |user: &str| -> Vec<String> {
+        let changes = l.described(user, "a.vcf").unwrap();
+        let mut told: Vec<_> = changes
+            .into_iter()
+            .map(|c| format!("{}: {:?} {:?}", c.name, c.old, c.new).replace("Some", ""))
+            .collect();
+        told.sort();
+        told
+    };
+    let of_now = r#"platform: ("NovaSeq X") ("MinION")"#;
+    let all = [
+        r#"operator: ("OP-1") None"#,
+        r#"operator: None ("OP-1")"#,
+        r#"platform: ("NextSeq") ("NovaSeq X")"#,
+        of_now,
+    ];
+    assert_eq!(told(&owner), all);
+    assert_eq!(told(&reader), all);
+    assert_eq!(told(&latest), [of_now, r#"platform: None ("NovaSeq X")"#]);
+}
+
 /// The fields are the bucket administrator's; the second of two saves is
 /// told, and a value has to be one of a list.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

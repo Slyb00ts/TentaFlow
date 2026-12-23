@@ -12,6 +12,7 @@
 //       who changed what stays in the bucket's history.
 // =============================================================================
 
+use std::collections::HashMap;
 use std::sync::LazyLock;
 
 use tentaflow_protocol::s3::{
@@ -297,8 +298,29 @@ pub(super) fn described(
             let params = [("operation", "GetObject".to_string())];
             return Err(refuse("access_denied", params));
         }
+        // An earlier version is opened with a right of its own, and what it
+        // was described with says as much.
+        let current = person.states(bucket, vec![(key.to_string(), None)]);
+        let current = current.await.map_err(engine_err)?.into_iter().flatten();
+        let mut opens: HashMap<_, _> = current.map(|v| (v.version_id, true)).collect();
         let changes = person.described(bucket, key, CHANGES).await;
-        changes.map_err(engine_err)
+        let mut told = Vec::new();
+        for mut c in changes.map_err(engine_err)? {
+            for id in [&c.version_id, &c.old_version].into_iter().flatten() {
+                if !opens.contains_key(id) {
+                    let may = person.may("GetObject", bucket, Some(key), Some(id));
+                    opens.insert(id.clone(), may.await.map_err(engine_err)?);
+                }
+            }
+            let shown = |id: &Option<String>| id.as_ref().is_none_or(|id| opens[id]);
+            if !shown(&c.old_version) {
+                c.old = None;
+            }
+            if shown(&c.version_id) && (c.old.is_some() || c.new.is_some()) {
+                told.push(c);
+            }
+        }
+        Ok(told)
     })??;
     let changes = changes
         .into_iter()
