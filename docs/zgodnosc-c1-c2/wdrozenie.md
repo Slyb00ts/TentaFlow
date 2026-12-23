@@ -61,7 +61,7 @@ Po aktualizacji ostatniego węzła sprawdź, czy wszystkie mają tę samą wersj
 | ML Studio, 10 | Historia i wersje próbek mowy. Próbki sprzed aktualizacji same trafiają do Katalogu. |
 | Baza każdego bucketu, 9 | Stała tożsamość obiektu. Starsza wersja programu nie otworzy tej bazy. Szczegóły są w [opisie S3](katalog-s3-tentanas.md#pierwsze-uruchomienie-po-aktualizacji). |
 
-Przebieg migracji sprawdź na kopii własnych baz. [Próby](wyniki-prob.md) odbyły się na bazach testowych w wersji 248, a dwa scenariusze także w wersji 249. Nie obejmowały danych produkcyjnych ani migracji 250.
+Przebieg migracji sprawdź na kopii własnych baz. [Próby](wyniki-prob.md) odbyły się na bazach testowych w wersjach 248, 249 i 250, w każdej z innym zakresem. Nie obejmowały danych produkcyjnych.
 
 ### Kto wykonał wywołanie
 
@@ -227,7 +227,7 @@ W trzecim trybie trening wymaga zatwierdzonej kopii. Zmiana trybu w trakcie wywo
 - Dane wykryte w wiadomościach rozmowy można przywrócić w odpowiedzi. W poleceniach systemowych, opisach i odpowiedziach narzędzi oraz w argumentach ich wywołań maska jest trwała.
 - Wyjątkiem są fragmenty projektów i źródeł wiedzy, które rdzeń sam odczytał dla pytającej osoby. Model widzi w nich znaczniki, a osoba dostaje w odpowiedzi oryginał, jeśli w chwili jej pokazania nadal ma prawo do wszystkich źródeł użytych w zadaniu. Bez tego prawa cała odpowiedź kończy się kodem `access_denied`.
 - Model może wpisać znacznik tylko do treści pytania w `core.knowledge_search` i `flow.knowledge_ask`. Prawdziwą wartość czyta wyłącznie wyszukiwanie po słowach na tym samym węźle. Wywołanie narzędzia, historia, zdarzenia i zapis przebiegu zawierają znacznik.
-- Odpowiedź jest zbierana w całości, sprawdzana i dopiero wtedy pokazywana, także w trybie strumieniowym. Dane wracają tylko w zwykłym tekście. W kodzie, JSON, znacznikach HTML, linkach, wywołaniach narzędzi i odpowiedziach o wymuszonym formacie zostaje `[ukryto]`.
+- Odpowiedź jest zbierana w całości, sprawdzana i dopiero wtedy pokazywana, także w trybie strumieniowym. Dane wracają tylko w zwykłym tekście. W kodzie, JSON, znacznikach HTML, linkach, wywołaniach narzędzi i odpowiedziach o wymuszonym formacie zostaje `[ukryto]`. Znacznik w odwrotnych apostrofach wraca tylko wtedy, gdy jest jedyny w swoim wierszu.
 - Wyjątkiem jest strona dokumentu odczytana z obrazu przez model na tym samym węźle. Jej tekst trafia do indeksu w oryginalnym brzmieniu, a ewidencja zapisuje wykryte rodzaje danych. Model tekstowy, który później dostanie ten tekst, zobaczy znaczniki.
 - Konto, członkostwo i ustawienia ochrony są sprawdzane przed wysłaniem i jeszcze raz przed wydaniem odpowiedzi. Zmiana w trakcie zatrzymuje wywołanie.
 - Wywołanie modelu na innym węźle może zawierać tylko tekst rozmowy, teksty do wyszukiwania i oceny trafności oraz tekst do syntezy mowy.
@@ -683,6 +683,7 @@ Podaj wersję programu, system, rolę węzła, godzinę, kod blokady i kroki pow
 - Profile głosu zapisane przez wcześniejsze wersje nie mają terminu ani ekranu usunięcia.
 - Trening Whisper LoRA na GPU i ponowny trening z tymi samymi danymi wymagają próby odbiorowej.
 - Dokument wklejony do wiadomości nie ma wersji w Katalogu.
+- Po zmianie wersji detektora przebudowa grafu wiedzy może odmówić dla pliku z danymi osobowymi z komunikatem o wektorach z innego modelu. Zindeksuj wtedy plik ponownie.
 - [Pliki dołączone w czacie](#pliki-dołączone-w-czacie) sprawdzono w przeglądarce na [dwóch małych dokumentach](wyniki-prob.md#czat-z-dwoma-plikami). Limity, odmowy i nazwy z danymi osobowymi wymagają kontroli odbiorowej.
 - Detektor nie ocenia obrazów ani nagrań przekazanych wprost do modelu.
 - AutoGluon i dostrajanie LLM wymagają próby z panelu na docelowym systemie, także w Dockerze, jeśli będzie używany. Dotąd wykonano tylko [testy na macOS](wyniki-prob.md#trening-z-prawdziwymi-usługami).

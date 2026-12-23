@@ -28,8 +28,9 @@ Tekst wysyłany w czacie jest sprawdzany przed każdym wywołaniem modelu, takż
 | **Lokalny detektor** | Pełny tekst wiadomości, dokumentu i odpowiedzi. Działa na węźle i wskazuje dane osobowe. |
 | **Model tekstowy**, lokalny lub zdalny | Tekst ze znacznikami w miejscu wykrytych danych. To, co detektor przeoczył, zostaje w tekście. |
 | **Model obrazu lub mowy** | Cały obraz, nagranie albo stronę dokumentu bez ukrywania. Detektor ich nie odczytuje, dlatego trafiają wyłącznie do modeli na tym węźle. |
+| **Głos czytający tekst** | Tekst, w którym wykryte dane są ukryte na stałe. W ich miejscu słychać „ukryto”. |
 
-W zwykłej odpowiedzi czatu znaczniki wracają do prawdziwych danych. W kodzie, linkach, wywołaniach narzędzi i odpowiedziach o wymuszonym formacie, na przykład JSON, zostaje `[ukryto]`. Danych z poleceń agenta, stron internetowych i dodatków nie da się przywrócić, bo są ukrywane na stałe. TentaFlow sprawdza całą odpowiedź przed pokazaniem, więc pierwsze słowa pojawiają się dopiero wtedy, gdy model skończy pisać.
+W zwykłej odpowiedzi czatu znaczniki wracają do prawdziwych danych, także znacznik ujęty w odwrotne apostrofy, jeśli jest jedyny w swoim wierszu. W kodzie, linkach, wywołaniach narzędzi i odpowiedziach o wymuszonym formacie, na przykład JSON, zostaje `[ukryto]`. Danych z poleceń agenta, stron internetowych i dodatków nie da się przywrócić, bo są ukrywane na stałe. TentaFlow sprawdza całą odpowiedź przed pokazaniem, więc pierwsze słowa pojawiają się dopiero wtedy, gdy model skończy pisać.
 
 ### Dane z wiedzy, którą możesz czytać
 
