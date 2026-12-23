@@ -1781,6 +1781,10 @@ fn served_in(target: &TargetRow, iscsi_root: &Path, nvmet_root: &Path) -> bool {
     }
 }
 
+fn served(target: &TargetRow) -> bool {
+    served_in(target, Path::new(block::TARGET_CONFIGFS), Path::new(block::NVMET_CONFIGFS))
+}
+
 /// The enabled targets this node judges FROZEN (portal drift): still in the
 /// kernel and serving, left exactly as they are by the drift policy. The
 /// sharing stop refuses while one exists (critic wave 10, M3): it would have
@@ -1875,13 +1879,7 @@ fn evaluate_rows(
         let (state, detail, verdict) = super::sharing::target_state_while(
             stopped,
             target,
-            target_state(
-                target,
-                volume_exists,
-                installed,
-                &addresses,
-                served_in(target, Path::new(block::TARGET_CONFIGFS), Path::new(block::NVMET_CONFIGFS)),
-            ),
+            target_state(target, volume_exists, installed, &addresses, served(target)),
         );
         let (state, mut detail) = judge_listeners(db, target, state, detail, lost, log);
         // The drift alert (§5.5, owner decision 2026-09-04). The admin who
@@ -2213,7 +2211,7 @@ pub fn evaluate(db: &DbPool) -> Result<Evaluation> {
         applies_pending: !rows_to_apply(
             &targets,
             &disposition,
-            &object_in_kernel,
+            &served,
             &apply_retry_pending,
         )
         .is_empty(),
@@ -2223,20 +2221,11 @@ pub fn evaluate(db: &DbPool) -> Result<Evaluation> {
 
 /// Targets whose last `apply_one` failed and that have not succeeded since.
 ///
-/// WHY this exists next to `object_in_kernel`. The apply gate asks "is the
-/// object there", and `apply_plan` STOPS AT THE FIRST FAILED STEP while the
-/// object's own `mkdir` is one of the earliest steps in both plans - nvmet's
-/// is the very first. So a plan that dies on the portal, on a namespace or on
-/// `{tpg}/enable` leaves a directory that serves nothing, and a gate that only
-/// looks for the directory reads that as "done": green chip, no retry, no
-/// alert, forever.
-///
-/// Remembering the failure is the cheap half of the answer. The expensive half
-/// would be observing what the kernel is actually SERVING (`{tpg}/enable`,
-/// `{port}/subsystems/<nqn>`) - reads this app has never measured as
-/// unprivileged, unlike the ones it already makes. This needs no new reading
-/// and closes the loop deterministically: whatever failed is retried under the
-/// same backoff until it stops failing.
+/// WHY this exists next to `served`. `apply_plan` STOPS AT THE FIRST FAILED
+/// STEP, and a new apply of a target that already takes logins can fail on a
+/// secret, a second LUN or an allowlist: clients still get in, so nothing the
+/// kernel shows says that what the admin saved is not all there. Whatever
+/// failed is retried under the same backoff until it stops failing.
 ///
 /// In-memory on purpose: after a restart nothing is remembered, and the
 /// one-shot restore re-applies every row anyway.
@@ -2374,14 +2363,8 @@ fn rows_to_remove<'a>(
         .collect()
 }
 
-/// The rows the apply sweep would act on: judged `Apply`, and either this node
-/// has no configfs object for them or their last apply failed.
-///
-/// The wording matters because the two are not the same question. "Not
-/// exporting" is what the gate WANTS to ask; "no directory" is what it can ask
-/// cheaply and without a reading this app has never measured as unprivileged.
-/// The gap between them - a plan that died after `mkdir` and before
-/// `{tpg}/enable` - is what the remembered failure covers.
+/// The rows the apply sweep would act on: judged `Apply`, and either no client
+/// can log in to them (`served`) or their last apply failed.
 ///
 /// The missing half of the reconcile, and its absence was the blocker. Every
 /// path that puts something INTO the kernel used to be a mutation of that one
@@ -2393,8 +2376,8 @@ fn rows_to_remove<'a>(
 /// more slowly than the app produced no targets at all and never even loaded
 /// the kernel modules.
 ///
-/// `object_in_kernel` is an unprivileged `is_dir`, so asking this costs a
-/// `stat` per row - the same price the removal gate pays. What that saves is
+/// `served` reads two or three configfs files anybody may read, so asking this
+/// costs next to nothing per row. What that saves is
 /// the CATALOG invocation, not the sudo: the tick reaches these gates from
 /// inside `channel_available`, which runs `sudo -n -- tentanas-helper
 /// --version` on every tick whatever they answer.
@@ -3216,7 +3199,7 @@ pub async fn sweep_applies(
     for target in rows_to_apply(
         &targets,
         &disposition,
-        &object_in_kernel,
+        &served,
         &apply_retry_pending,
     ) {
         out.push(format!(
