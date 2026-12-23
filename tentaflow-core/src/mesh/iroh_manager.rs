@@ -1120,7 +1120,10 @@ impl IrohMeshManager {
                     }
                     Some(Err(e)) => {
                         if last[index] != Last::Silent {
-                            warn!(address, "static_peers: no usable server there, trying on: {e:#}");
+                            warn!(
+                                address,
+                                "static_peers: no usable server there, trying on: {e:#}"
+                            );
                         }
                         Last::Silent
                     }
@@ -4899,6 +4902,14 @@ mod tie_break_tests {
             static_peers: static_peers.iter().map(|a| a.to_string()).collect(),
             ..Default::default()
         };
+        // A server that was just stopped holds its port until the handshakes begun
+        // with it are over, which takes some seconds.
+        for _ in 0..100 {
+            if std::net::UdpSocket::bind(address).is_ok() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
         let manager = IrohMeshManager::new(cfg, security.clone())
             .await
             .expect("manager new");
