@@ -977,6 +977,31 @@ pub async fn stop_all_supervised(
     errors
 }
 
+/// Services being stopped right now. A large model goes down slower than the
+/// supervisor waits before it starts a silent engine again, so a model somebody
+/// had just paused came straight back to the card.
+static STOPPING: std::sync::Mutex<std::collections::BTreeSet<i64>> =
+    std::sync::Mutex::new(std::collections::BTreeSet::new());
+
+pub(crate) struct Stopping(i64);
+
+impl Stopping {
+    pub(crate) fn begin(service_id: i64) -> Self {
+        STOPPING.lock().unwrap_or_else(|e| e.into_inner()).insert(service_id);
+        Self(service_id)
+    }
+}
+
+impl Drop for Stopping {
+    fn drop(&mut self) {
+        STOPPING.lock().unwrap_or_else(|e| e.into_inner()).remove(&self.0);
+    }
+}
+
+pub(crate) fn is_stopping(service_id: i64) -> bool {
+    STOPPING.lock().unwrap_or_else(|e| e.into_inner()).contains(&service_id)
+}
+
 /// into a single `DeployError::Other` so callers can surface them as a single
 /// "stop failed" message.
 pub async fn stop(
@@ -984,6 +1009,7 @@ pub async fn stop(
     ports: Arc<PortAllocator>,
 ) -> DeployResult<()> {
     use crate::services_repo::services::DeployMethod as DM;
+    let _stopping = Stopping::begin(svc.id);
 
     // Container shutdown: only docker deploys own a container at runtime.
     // We don't persist the container id on the row, so match by the
