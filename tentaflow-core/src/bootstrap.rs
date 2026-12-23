@@ -1220,6 +1220,7 @@ impl CoreNode {
             }
         }
 
+        crate::audit::repeats::flush();
         if let Err(e) = db::checkpoint_wal(&self.db) {
             warn!("Checkpoint WAL nieudany: {}", e);
         }

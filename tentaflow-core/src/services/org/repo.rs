@@ -839,6 +839,18 @@ pub fn add_membership(
     }
 
     let added = add_membership_tx(&tx, org_id, user_id, role_id, granted_by)?;
+    if added {
+        let to = Some(role_id);
+        log_membership_tx(
+            &tx,
+            Some(granted_by),
+            "org.member.add",
+            org_id,
+            user_id,
+            None,
+            to,
+        )?;
+    }
     tx.commit().map_err(map_db)?;
     drop(conn);
     if added {
@@ -860,6 +872,7 @@ pub fn set_membership_role(
     let mut conn = pool.write().map_err(|e| OrgError::DbError(e.to_string()))?;
     let tx = conn.transaction().map_err(map_db)?;
     crate::db::repository::erasures::refuse_if_deleted_tx(&tx, org_id).map_err(map_db)?;
+    let before = member_role_id(&tx, org_id, user_id)?;
     let changed = tx
         .execute(
             "UPDATE org_memberships SET role_id = ?3, granted_by = ?4 \
@@ -878,17 +891,105 @@ pub fn set_membership_role(
         org_membership_changed_fields(org_id, user_id, Some(role_id), Some(granted_by)),
         None,
     )?;
+    log_membership_tx(
+        &tx,
+        Some(granted_by),
+        "org.member.role",
+        org_id,
+        user_id,
+        before.as_deref(),
+        Some(role_id),
+    )?;
     tx.commit().map_err(map_db)?;
     drop(conn);
     membership_changed(org_id, user_id);
     Ok(true)
 }
 
-pub fn remove_membership(pool: &DbPool, org_id: &str, user_id: &str) -> Result<bool> {
+/// The role a member has, `None` for somebody who is no member.
+fn member_role_id(
+    tx: &rusqlite::Transaction<'_>,
+    org_id: &str,
+    user_id: &str,
+) -> Result<Option<String>> {
+    tx.query_row(
+        "SELECT role_id FROM org_memberships WHERE org_id = ?1 AND user_id = ?2",
+        params![org_id, user_id],
+        |row| row.get(0),
+    )
+    .optional()
+    .map_err(map_db)
+}
+
+/// The audit entry of a membership that began, changed or ended, in the
+/// transaction that changes it.
+fn log_membership_tx(
+    tx: &rusqlite::Transaction<'_>,
+    by: Option<&str>,
+    action: &str,
+    org_id: &str,
+    user_id: &str,
+    from: Option<&str>,
+    to: Option<&str>,
+) -> Result<()> {
+    let name = |role_id: Option<&str>| match role_id {
+        None => Ok(None),
+        Some(id) => tx
+            .query_row("SELECT name FROM roles WHERE role_id = ?1", [id], |row| {
+                row.get::<_, String>(0)
+            })
+            .optional()
+            .map_err(map_db),
+    };
+    let username: Option<String> = tx
+        .query_row(
+            "SELECT username FROM user_accounts WHERE id = ?1",
+            [user_id],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(map_db)?;
+    crate::db::repository::log_audit_tx(
+        tx,
+        by,
+        None,
+        action,
+        Some(&format!("user:{user_id}")),
+        Some(
+            &serde_json::json!({
+                "username": username,
+                "organization": org_id,
+                "role": { "from": name(from)?, "to": name(to)? },
+            })
+            .to_string(),
+        ),
+        None,
+        crate::sync::runtime::local_node_id().as_deref(),
+    )
+    .map_err(map_db)
+}
+
+pub fn remove_membership(
+    pool: &DbPool,
+    org_id: &str,
+    user_id: &str,
+    removed_by: Option<&str>,
+) -> Result<bool> {
     let mut conn = pool.write().map_err(|e| OrgError::DbError(e.to_string()))?;
     let tx = conn.transaction().map_err(map_db)?;
+    let before = member_role_id(&tx, org_id, user_id)?;
     let removed = remove_membership_tx(&tx, org_id, user_id)?;
     if removed {
+        let from = before.as_deref();
+        log_membership_tx(
+            &tx,
+            removed_by,
+            "org.member.remove",
+            org_id,
+            user_id,
+            from,
+            None,
+        )?;
         // Someone who left the organization no longer holds its positions.
         crate::services::org_structure::end_user_assignments_tx(&tx, org_id, user_id, None)
             .map_err(map_db)?;

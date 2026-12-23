@@ -314,11 +314,19 @@ fn v1_authorize(
     let snapshot = router.catalog_snapshot();
     match authorize_model(&snapshot, db, principal, requested_model) {
         AuthDecision::Allow => Ok(()),
-        AuthDecision::ModelNotInCatalog | AuthDecision::Denied => Err(error_response(
-            StatusCode::NOT_FOUND,
-            "model_not_found",
-            format!("model '{}' not found", requested_model),
-        )),
+        refused => {
+            // The answer is the same for both; only the log knows that the
+            // model is there.
+            if refused == AuthDecision::Denied {
+                let what = format!("model:{requested_model}");
+                crate::audit::access::refused_to(db, principal, what, "no_right");
+            }
+            Err(error_response(
+                StatusCode::NOT_FOUND,
+                "model_not_found",
+                format!("model '{}' not found", requested_model),
+            ))
+        }
     }
 }
 

@@ -213,7 +213,7 @@ mod core_sync_repository_tests {
         still.extend(moved("deactivation"));
         assert!(!org_admin(), "an inactive account administers nothing");
         // Without a membership there, whose own end would move the epoch.
-        crate::services::org::repo::remove_membership(&db, &org, &user).expect("remove");
+        crate::services::org::repo::remove_membership(&db, &org, &user, None).expect("remove");
         still.extend(moved("membership"));
         delete_user_account(&db, &user, None).expect("delete");
         still.extend(moved("delete"));
@@ -672,35 +672,39 @@ pub fn create_api_key_with_scopes(
         ),
         None,
     )?;
+    let by = access_changes::By {
+        user_id: actor_user_id,
+        node_id,
+        module: None,
+    };
+    let about = format!("apikey:{uid}");
+    by.log(
+        &tx,
+        "apikey.create",
+        &about,
+        serde_json::json!({ "name": name, "type": key_type, "for": subject_id }),
+    )?;
     for (resource_type, resource_id, action) in scopes {
-        // A topic scope is written only while its topic exists, like every
-        // other topic rule (`resource_permissions::set_topic_rule`).
-        if resource_type == "topic"
-            && !resource_permissions::topic_rule_target_exists(&tx, resource_id)?
-        {
-            anyhow::bail!("scope resource_id names no existing TentaBus topic");
-        }
-        resource_permissions::set_with_action_tx(
-            &tx,
+        let rule = access_changes::Rule {
             resource_type,
             resource_id,
-            "api_key",
-            &uid,
-            action,
-            "allow",
-        )?;
+            subject_type: "api_key",
+            subject_id: &uid,
+            action: Some(action),
+        };
+        let mut entries = vec![("apikey.scope.set", about.as_str())];
+        let topic = crate::sync::resource_id::decode_segments(resource_id)
+            .and_then(|parts| parts.last().map(|topic| topic.to_string()))
+            .filter(|_| resource_type == "topic");
+        if let Some(topic) = &topic {
+            entries.push(("bus.acl.set", topic));
+        }
+        access_changes::change_rule_tx(&tx, by, &entries, &rule, Some("allow"))?;
     }
-    log_audit_tx(
-        &tx,
-        actor_user_id,
-        None,
-        "apikey.create",
-        Some(&format!("apikey:{}", row_id)),
-        Some(&format!("{} ({})", name, key_type)),
-        None,
-        node_id,
-    )?;
     tx.commit()?;
+    if scopes.iter().any(|(resource_type, ..)| resource_type == "topic") {
+        resource_permissions::rule_committed("topic");
+    }
     Ok((row_id, uid))
 }
 
@@ -911,27 +915,13 @@ fn record_api_key_full_row_capture_tx(tx: &rusqlite::Transaction<'_>, uid: &str)
 /// a hit. Inactive keys are never returned. Hash comparison is constant-time to
 /// prevent timing attacks.
 pub fn verify_api_key(pool: &DbPool, key_verifier: &str) -> Result<Option<DbApiKey>> {
-    // A verifier is the lowercase-hex HMAC of a token. Anything else - above
-    // all the placeholder a bridge's key stores instead of a verifier - is not
-    // one and is never compared, whatever the caller hands in.
-    if !bus_bridges::is_token_verifier(key_verifier) {
-        return Ok(None);
-    }
-    let conn = acquire(pool)?;
-    let mut stmt = conn.prepare_cached(&format!(
-        "SELECT {} FROM api_keys WHERE key_verifier = ?1 AND is_active = 1 \
-         AND key_verifier NOT LIKE 'no-token:%'",
-        API_KEY_COLS
-    ))?;
-    let result = stmt
-        .query_row(rusqlite::params![key_verifier], row_to_api_key)
-        .optional()?;
+    let result = find_api_key(pool, key_verifier, true)?;
     if let Some(ref key) = result {
         // Throttle the write-on-read: under a shared Arc<Mutex<Connection>> a
         // stamp on every request would serialize verification. Only refresh
         // when the row was never used or last used more than 60s ago, keyed by
         // the indexed primary key.
-        conn.execute(
+        acquire(pool)?.execute(
             "UPDATE api_keys SET last_used_at = datetime('now') \
              WHERE id = ?1 \
                AND (last_used_at IS NULL \
@@ -940,6 +930,27 @@ pub fn verify_api_key(pool: &DbPool, key_verifier: &str) -> Result<Option<DbApiK
         )?;
     }
     Ok(result)
+}
+
+/// The key a token belongs to. `active: false` finds one that is switched off,
+/// to say in the audit log which key was refused; it lets nobody in.
+pub fn find_api_key(pool: &DbPool, key_verifier: &str, active: bool) -> Result<Option<DbApiKey>> {
+    // A verifier is the lowercase-hex HMAC of a token. Anything else - above
+    // all the placeholder a bridge's key stores instead of a verifier - is not
+    // one and is never compared, whatever the caller hands in.
+    if !bus_bridges::is_token_verifier(key_verifier) {
+        return Ok(None);
+    }
+    let conn = acquire_read(pool)?;
+    let mut stmt = conn.prepare_cached(&format!(
+        "SELECT {} FROM api_keys WHERE key_verifier = ?1 AND is_active = ?2 \
+         AND key_verifier NOT LIKE 'no-token:%'",
+        API_KEY_COLS
+    ))?;
+    let key = stmt
+        .query_row(rusqlite::params![key_verifier, active], row_to_api_key)
+        .optional()?;
+    Ok(key)
 }
 
 // --- Settings ---
@@ -3036,6 +3047,25 @@ pub fn revoke_model_consumer_audited(
     )?;
     tx.commit()?;
     Ok(transitions)
+}
+
+/// Who may use a model as it stands: `restricted` or `public`.
+pub fn model_visibility(pool: &DbPool, model_id: &str) -> Result<String> {
+    let conn = acquire(pool)?;
+    let tx = conn.unchecked_transaction()?;
+    lookup_model_visibility_within_tx(&tx, model_id)
+}
+
+/// Who may use an alias as it stands: `private`, `restricted` or `public`.
+pub fn alias_visibility(pool: &DbPool, alias_id: i64) -> Result<String> {
+    Ok(acquire_read(pool)?
+        .query_row(
+            "SELECT visibility FROM model_alias_visibility WHERE alias_id = ?1",
+            [alias_id],
+            |row| row.get(0),
+        )
+        .optional()?
+        .unwrap_or_else(|| "private".to_string()))
 }
 
 /// Sets alias visibility (by alias id), reconciles dependent
@@ -12835,9 +12865,15 @@ fn first_org_role(account_role: &str) -> &'static str {
 /// Ustaw role usera. Akceptuje tylko 'user' | 'power_user' | 'admin'.
 /// is_admin jest synchronizowany automatycznie (role='admin' → is_admin=1).
 pub fn set_user_role(pool: &DbPool, user_id: &str, role: &str) -> Result<()> {
-    let is_admin = is_admin_role(role)?;
     let mut conn = acquire(pool)?;
     let tx = conn.transaction()?;
+    set_user_role_tx(&tx, user_id, role)?;
+    tx.commit()?;
+    Ok(())
+}
+
+fn set_user_role_tx(tx: &rusqlite::Transaction<'_>, user_id: &str, role: &str) -> Result<()> {
+    let is_admin = is_admin_role(role)?;
     let rows_affected = tx.execute(
         "UPDATE user_accounts SET role = ?1, is_admin = ?2, updated_at = datetime('now') WHERE id = ?3",
         rusqlite::params![role, is_admin, user_id],
@@ -12850,16 +12886,15 @@ pub fn set_user_role(pool: &DbPool, user_id: &str, role: &str) -> Result<()> {
             crate::sync::ledger::FieldValue::Bool(is_admin),
         );
         record_core_capture_tx(
-            &tx,
+            tx,
             crate::sync::core_registry::CoreSyncResourceKind::UserAccount,
             user_id.to_string(),
             crate::sync::runtime::SqlWriteAction::Update,
             fields,
             None,
         )?;
-        bump_every_sync_permission_epoch_with_conn(&tx)?;
+        bump_every_sync_permission_epoch_with_conn(tx)?;
     }
-    tx.commit()?;
     Ok(())
 }
 
@@ -12964,17 +12999,26 @@ pub fn create_user_account_with_rights(
     account: &NewUserAccount<'_>,
     group_ids: &[String],
 ) -> Result<String> {
-    use crate::services::org::{repo as org_repo, DEFAULT_ORG_ID};
     let mut conn = acquire(pool)?;
     let tx = conn.transaction()?;
-    let id = insert_user_account_tx(&tx, account)?;
+    let id = create_user_account_with_rights_tx(&tx, account, group_ids)?;
+    tx.commit()?;
+    Ok(id)
+}
+
+fn create_user_account_with_rights_tx(
+    tx: &rusqlite::Transaction<'_>,
+    account: &NewUserAccount<'_>,
+    group_ids: &[String],
+) -> Result<String> {
+    use crate::services::org::{repo as org_repo, DEFAULT_ORG_ID};
+    let id = insert_user_account_tx(tx, account)?;
     let org_role = first_org_role(account.role);
-    org_repo::add_membership_tx(&tx, DEFAULT_ORG_ID, &id, org_role, "system")?;
+    org_repo::add_membership_tx(tx, DEFAULT_ORG_ID, &id, org_role, "system")?;
     for group_id in group_ids {
-        add_user_to_group_tx(&tx, group_id, &id)
+        add_user_to_group_tx(tx, group_id, &id)
             .map_err(|e| anyhow::anyhow!("group '{group_id}': {e}"))?;
     }
-    tx.commit()?;
     Ok(id)
 }
 
@@ -13052,13 +13096,24 @@ pub fn update_user_account_password(
 ) -> Result<()> {
     let mut conn = acquire(pool)?;
     let tx = conn.transaction()?;
+    update_user_account_password_tx(&tx, id, new_password_hash)?;
+    tx.commit()?;
+    Ok(())
+}
+
+/// `false` when there is no such account.
+fn update_user_account_password_tx(
+    tx: &rusqlite::Transaction<'_>,
+    id: &str,
+    new_password_hash: &str,
+) -> Result<bool> {
     let rows_affected = tx.execute(
         "UPDATE user_accounts SET password_hash = ?1, must_change_password = 0, updated_at = datetime('now') WHERE id = ?2",
         rusqlite::params![new_password_hash, id],
     )?;
     if rows_affected > 0 {
         record_core_capture_tx(
-            &tx,
+            tx,
             crate::sync::core_registry::CoreSyncResourceKind::UserAccount,
             id.to_string(),
             crate::sync::runtime::SqlWriteAction::Update,
@@ -13066,8 +13121,7 @@ pub fn update_user_account_password(
             None,
         )?;
     }
-    tx.commit()?;
-    Ok(())
+    Ok(rows_affected > 0)
 }
 
 /// Aktualizuje dane uzytkownika (display_name, email, is_active).
@@ -13080,6 +13134,24 @@ pub fn update_user_account(
 ) -> Result<()> {
     let mut conn = acquire(pool)?;
     let tx = conn.transaction()?;
+    let admission_changed = update_user_account_tx(&tx, id, display_name, email, is_active)?;
+    tx.commit()?;
+    drop(conn);
+    if admission_changed {
+        user_admission_changed(id);
+    }
+    Ok(())
+}
+
+/// Whether the account was let in or barred by it; whoever commits then calls
+/// `user_admission_changed`.
+fn update_user_account_tx(
+    tx: &rusqlite::Transaction<'_>,
+    id: &str,
+    display_name: &str,
+    email: &str,
+    is_active: bool,
+) -> Result<bool> {
     let was_active: Option<bool> = tx
         .query_row(
             "SELECT is_active FROM user_accounts WHERE id = ?1",
@@ -13087,36 +13159,36 @@ pub fn update_user_account(
             |row| row.get(0),
         )
         .optional()?;
-    let mut admission_changed = false;
     let rows_affected = tx.execute(
         "UPDATE user_accounts SET display_name = ?1, email = ?2, is_active = ?3, \
          updated_at = datetime('now') WHERE id = ?4",
         rusqlite::params![display_name, email, is_active, id],
     )?;
-    if rows_affected > 0 {
-        record_core_capture_tx(
-            &tx,
-            crate::sync::core_registry::CoreSyncResourceKind::UserAccount,
-            id.to_string(),
-            crate::sync::runtime::SqlWriteAction::Update,
-            user_account_changed_fields(None, Some(display_name), Some(email), Some(is_active)),
-            None,
-        )?;
-        if was_active != Some(is_active) {
-            bump_every_sync_permission_epoch_with_conn(&tx)?;
-            if is_active {
-                add_first_membership_tx(&tx, id)?;
-            }
-            admission_changed = true;
-        }
+    if rows_affected == 0 {
+        return Ok(false);
     }
-    tx.commit()?;
-    drop(conn);
-    // Also for a barred account: a page it left open is told only this way.
-    if admission_changed {
-        crate::services::org::repo::membership_changed(crate::services::org::DEFAULT_ORG_ID, id);
+    record_core_capture_tx(
+        tx,
+        crate::sync::core_registry::CoreSyncResourceKind::UserAccount,
+        id.to_string(),
+        crate::sync::runtime::SqlWriteAction::Update,
+        user_account_changed_fields(None, Some(display_name), Some(email), Some(is_active)),
+        None,
+    )?;
+    if was_active == Some(is_active) {
+        return Ok(false);
     }
-    Ok(())
+    bump_every_sync_permission_epoch_with_conn(tx)?;
+    if is_active {
+        add_first_membership_tx(tx, id)?;
+    }
+    Ok(true)
+}
+
+/// Tells the open pages of an account that was let in or barred. Also a barred
+/// one: a page it left open is told only this way.
+fn user_admission_changed(id: &str) {
+    crate::services::org::repo::membership_changed(crate::services::org::DEFAULT_ORG_ID, id);
 }
 
 /// Usuwa uzytkownika z tabeli user_accounts (kaskadowo czlonkostwa w grupach).
@@ -13128,6 +13200,20 @@ pub fn update_user_account(
 pub fn delete_user_account(pool: &DbPool, id: &str, actor: Option<&str>) -> Result<()> {
     let mut conn = acquire(pool)?;
     let tx = conn.transaction()?;
+    let left_orgs = delete_user_account_tx(&tx, id, actor)?;
+    tx.commit()?;
+    drop(conn);
+    user_left_organizations(&left_orgs, id);
+    Ok(())
+}
+
+/// The organizations the account was in; whoever commits then calls
+/// `user_left_organizations`.
+fn delete_user_account_tx(
+    tx: &rusqlite::Transaction<'_>,
+    id: &str,
+    actor: Option<&str>,
+) -> Result<Vec<String>> {
     let mut left_orgs = Vec::new();
     let rows_affected = tx.execute(
         "DELETE FROM user_accounts WHERE id = ?1",
@@ -13139,29 +13225,30 @@ pub fn delete_user_account(pool: &DbPool, id: &str, actor: Option<&str>) -> Resu
         // has not materialized), so the cascade a FK would have performed is
         // run explicitly - inside THIS transaction, or an interrupted commit
         // would leave a personal account, and its credential, owned by nobody.
-        crate::provider_accounts::repository::forget_user_tx(&tx, id, actor)?;
+        crate::provider_accounts::repository::forget_user_tx(tx, id, actor)?;
         // Same reasoning for org positions: the person no longer holds any.
-        crate::services::org_structure::end_user_assignments_everywhere_tx(&tx, id, actor)?;
+        crate::services::org_structure::end_user_assignments_everywhere_tx(tx, id, actor)?;
         // `org_memberships` has no FK to this table either.
-        left_orgs = crate::services::org::repo::remove_account_memberships_tx(&tx, id)?;
+        left_orgs = crate::services::org::repo::remove_account_memberships_tx(tx, id)?;
         let mut fields = BTreeMap::new();
         fields.insert("id".to_string(), field_string(id));
         record_core_capture_tx(
-            &tx,
+            tx,
             crate::sync::core_registry::CoreSyncResourceKind::UserAccount,
             id.to_string(),
             crate::sync::runtime::SqlWriteAction::Delete,
             fields,
             None,
         )?;
-        bump_every_sync_permission_epoch_with_conn(&tx)?;
+        bump_every_sync_permission_epoch_with_conn(tx)?;
     }
-    tx.commit()?;
-    drop(conn);
-    for org_id in &left_orgs {
-        crate::services::org::repo::membership_changed(org_id, id);
+    Ok(left_orgs)
+}
+
+fn user_left_organizations(org_ids: &[String], user_id: &str) {
+    for org_id in org_ids {
+        crate::services::org::repo::membership_changed(org_id, user_id);
     }
-    Ok(())
 }
 
 /// Weryfikuje haslo uzytkownika. Zwraca UserAccount jesli login i haslo poprawne.
@@ -13198,20 +13285,29 @@ pub fn verify_user_account_password(
 pub fn create_group(pool: &DbPool, name: &str, description: &str) -> Result<String> {
     let mut conn = acquire(pool)?;
     let tx = conn.transaction()?;
+    let id = create_group_tx(&tx, name, description)?;
+    tx.commit()?;
+    Ok(id)
+}
+
+fn create_group_tx(
+    tx: &rusqlite::Transaction<'_>,
+    name: &str,
+    description: &str,
+) -> Result<String> {
     let id = uuid::Uuid::new_v4().to_string();
     tx.execute(
         "INSERT INTO user_groups (id, name, description) VALUES (?1, ?2, ?3)",
         rusqlite::params![id, name, description],
     )?;
     record_core_capture_tx(
-        &tx,
+        tx,
         crate::sync::core_registry::CoreSyncResourceKind::UserGroup,
         id.clone(),
         crate::sync::runtime::SqlWriteAction::Insert,
         group_changed_fields(Some(name), Some(description)),
         None,
     )?;
-    tx.commit()?;
     Ok(id)
 }
 
@@ -13350,7 +13446,14 @@ pub fn set_user_groups(
             None,
             "iam.user.groups",
             Some(&format!("user:{user_id}")),
-            Some(&serde_json::json!({ "added": added, "removed": removed }).to_string()),
+            Some(
+                &serde_json::json!({
+                    "username": access_changes::username(tx, user_id)?,
+                    "added": access_changes::group_names(tx, &added)?,
+                    "removed": access_changes::group_names(tx, &removed)?,
+                })
+                .to_string(),
+            ),
             None,
             node_id,
         )?;
@@ -13811,14 +13914,25 @@ pub fn rollup_usage_for_quota(
 pub fn update_group(pool: &DbPool, id: &str, name: &str, description: &str) -> Result<()> {
     let mut conn = acquire(pool)?;
     let tx = conn.transaction()?;
+    update_group_tx(&tx, id, name, description)?;
+    tx.commit()?;
+    Ok(())
+}
+
+fn update_group_tx(
+    tx: &rusqlite::Transaction<'_>,
+    id: &str,
+    name: &str,
+    description: &str,
+) -> Result<()> {
     let rows_affected = tx.execute(
         "UPDATE user_groups SET name = ?1, description = ?2 WHERE id = ?3",
         rusqlite::params![name, description, id],
     )?;
     if rows_affected > 0 {
-        bump_every_sync_permission_epoch_with_conn(&tx)?;
+        bump_every_sync_permission_epoch_with_conn(tx)?;
         record_core_capture_tx(
-            &tx,
+            tx,
             crate::sync::core_registry::CoreSyncResourceKind::UserGroup,
             id.to_string(),
             crate::sync::runtime::SqlWriteAction::Update,
@@ -13826,7 +13940,6 @@ pub fn update_group(pool: &DbPool, id: &str, name: &str, description: &str) -> R
             None,
         )?;
     }
-    tx.commit()?;
     Ok(())
 }
 
@@ -13869,20 +13982,26 @@ pub fn get_group_by_id(pool: &DbPool, id: &str) -> Result<Option<UserGroup>> {
 pub fn delete_group(pool: &DbPool, id: &str) -> Result<bool> {
     let mut conn = acquire(pool)?;
     let tx = conn.transaction()?;
+    let deleted = delete_group_tx(&tx, id)?;
+    tx.commit()?;
+    Ok(deleted)
+}
+
+fn delete_group_tx(tx: &rusqlite::Transaction<'_>, id: &str) -> Result<bool> {
     let rows_affected = tx.execute(
         "DELETE FROM user_groups WHERE id = ?1",
         rusqlite::params![id],
     )?;
     if rows_affected > 0 {
-        bump_every_sync_permission_epoch_with_conn(&tx)?;
+        bump_every_sync_permission_epoch_with_conn(tx)?;
         // Same reason as `delete_user_account`: an account grant naming a group
         // that no longer exists would stay in the table as an access rule
         // pointing at nothing.
-        crate::provider_accounts::repository::forget_grant_subject_tx(&tx, "group", id)?;
+        crate::provider_accounts::repository::forget_grant_subject_tx(tx, "group", id)?;
         let mut fields = BTreeMap::new();
         fields.insert("id".to_string(), field_string(id));
         record_core_capture_tx(
-            &tx,
+            tx,
             crate::sync::core_registry::CoreSyncResourceKind::UserGroup,
             id.to_string(),
             crate::sync::runtime::SqlWriteAction::Delete,
@@ -13890,7 +14009,6 @@ pub fn delete_group(pool: &DbPool, id: &str) -> Result<bool> {
             None,
         )?;
     }
-    tx.commit()?;
     Ok(rows_affected > 0)
 }
 
@@ -14033,6 +14151,8 @@ pub(crate) fn log_audit_conn(
     ip_address: Option<&str>,
     node_id: Option<&str>,
 ) -> Result<()> {
+    let client_ip = crate::audit::client::ip();
+    let ip_address = ip_address.or(client_ip.as_deref());
     let timestamp = chrono::Utc::now().format("%Y-%m-%d %H:%M:%S").to_string();
     let hash_input = crate::audit::chain::AuditRowHashInput {
         user_id,
@@ -14062,6 +14182,57 @@ pub(crate) fn log_audit_conn(
     Ok(())
 }
 
+/// What an audit entry is about, whichever of its two forms the writer used.
+const AUDIT_RESOURCE: &str =
+    "COALESCE(a.resource, a.resource_type || ':' || a.resource_id, a.resource_type)";
+
+/// The conditions `filters` stand for, with their values.
+fn audit_conditions(filters: &AuditLogFilters) -> (String, Vec<rusqlite::types::Value>) {
+    let mut sql = String::from("1=1");
+    let mut values = Vec::new();
+    let mut add = |condition: &str, value: &Option<String>| {
+        if let Some(value) = value {
+            values.push(rusqlite::types::Value::from(value.clone()));
+            sql.push_str(" AND ");
+            sql.push_str(&condition.replace("?", &format!("?{}", values.len())));
+        }
+    };
+    add("a.user_id = ?", &filters.user_id);
+    add("a.addon_id = ?", &filters.addon_id);
+    add("a.action = ?", &filters.action);
+    add("a.timestamp >= ?", &filters.from_date);
+    add("a.timestamp <= ?", &filters.to_date);
+    // Somebody is in an entry as the one who did it or the one it is about.
+    let people = "SELECT id FROM user_accounts WHERE id = ? \
+         OR instr(lower(username), lower(?)) OR instr(lower(COALESCE(display_name, '')), lower(?))";
+    add(
+        &format!(
+            "(a.user_id = ? OR a.user_id IN ({people}) \
+             OR {AUDIT_RESOURCE} IN (SELECT 'user:' || id FROM ({people})) \
+             OR {AUDIT_RESOURCE} = 'user:' || ?)"
+        ),
+        &filters.person,
+    );
+    add(
+        &format!(
+            "(instr(lower(a.action), lower(?)) OR instr(lower({AUDIT_RESOURCE}), lower(?)) \
+             OR instr(lower(a.details), lower(?)) OR instr(a.ip_address, ?))"
+        ),
+        &filters.search,
+    );
+    match filters.severity.as_deref() {
+        None => {}
+        Some("warn") => sql.push_str(" AND a.severity IN ('warn', 'warning')"),
+        Some("err") => sql.push_str(" AND a.severity IN ('err', 'error', 'critical', 'fatal')"),
+        Some(_) => sql.push_str(" AND a.severity IN ('info', 'ok')"),
+    }
+    if let Some(kind) = filters.kind {
+        sql.push_str(" AND ");
+        sql.push_str(kind.condition());
+    }
+    (sql, values)
+}
+
 /// Lista wpisow logu audytowego z filtrami i paginacja.
 pub fn list_audit_logs(
     pool: &DbPool,
@@ -14070,53 +14241,18 @@ pub fn list_audit_logs(
     limit: i64,
 ) -> Result<Vec<AuditLogEntry>> {
     let conn = acquire_read(pool)?;
-
-    let mut sql = String::from(
-        "SELECT id, timestamp, user_id, addon_id, action, resource, details, ip_address, node_id, correlation_id, severity \
-         FROM audit_log WHERE 1=1",
-    );
-    let mut params: Vec<Box<dyn rusqlite::types::ToSql>> = Vec::new();
-    let mut idx = 1;
-
-    if let Some(uid) = filters.user_id.clone() {
-        sql.push_str(&format!(" AND user_id = ?{}", idx));
-        params.push(Box::new(uid));
-        idx += 1;
-    }
-    if let Some(ref aid) = filters.addon_id {
-        sql.push_str(&format!(" AND addon_id = ?{}", idx));
-        params.push(Box::new(aid.clone()));
-        idx += 1;
-    }
-    if let Some(ref act) = filters.action {
-        sql.push_str(&format!(" AND action = ?{}", idx));
-        params.push(Box::new(act.clone()));
-        idx += 1;
-    }
-    if let Some(ref from) = filters.from_date {
-        sql.push_str(&format!(" AND timestamp >= ?{}", idx));
-        params.push(Box::new(from.clone()));
-        idx += 1;
-    }
-    if let Some(ref to) = filters.to_date {
-        sql.push_str(&format!(" AND timestamp <= ?{}", idx));
-        params.push(Box::new(to.clone()));
-        idx += 1;
-    }
-
-    sql.push_str(&format!(
-        " ORDER BY id DESC LIMIT ?{} OFFSET ?{}",
-        idx,
-        idx + 1
-    ));
-    params.push(Box::new(limit));
-    params.push(Box::new(offset));
-
-    let param_refs: Vec<&dyn rusqlite::types::ToSql> = params.iter().map(|p| p.as_ref()).collect();
-
-    let mut stmt = conn.prepare_cached(&sql)?;
+    let (conditions, mut values) = audit_conditions(filters);
+    let (limit_at, offset_at) = (values.len() + 1, values.len() + 2);
+    values.extend([limit.into(), offset.into()]);
+    let mut stmt = conn.prepare_cached(&format!(
+        "SELECT a.id, a.timestamp, a.user_id, a.addon_id, a.action, {AUDIT_RESOURCE}, a.details, \
+                a.ip_address, a.node_id, a.correlation_id, a.severity, \
+                (SELECT username FROM user_accounts u WHERE u.id = a.user_id) \
+         FROM audit_log a WHERE {conditions} \
+         ORDER BY a.id DESC LIMIT ?{limit_at} OFFSET ?{offset_at}"
+    ))?;
     let rows = stmt
-        .query_map(param_refs.as_slice(), |row| {
+        .query_map(rusqlite::params_from_iter(values), |row| {
             Ok(AuditLogEntry {
                 id: row.get(0)?,
                 timestamp: row.get(1)?,
@@ -14129,6 +14265,7 @@ pub fn list_audit_logs(
                 node_id: row.get(8)?,
                 correlation_id: row.get(9)?,
                 severity: row.get(10)?,
+                user_name: row.get(11)?,
             })
         })?
         .collect::<std::result::Result<Vec<_>, _>>()?;
@@ -14138,40 +14275,24 @@ pub fn list_audit_logs(
 /// Zlicza wpisy logu audytowego spelniajace filtry (bez paginacji). Uzywane
 /// przy paginacji w GUI - pozwala wyswietlic "Strona X z Y".
 pub fn count_audit_logs(pool: &DbPool, filters: &AuditLogFilters) -> Result<u64> {
-    let conn = acquire(pool)?;
-
-    let mut sql = String::from("SELECT COUNT(*) FROM audit_log WHERE 1=1");
-    let mut params: Vec<Box<dyn rusqlite::types::ToSql>> = Vec::new();
-    let mut idx = 1;
-
-    if let Some(uid) = filters.user_id.clone() {
-        sql.push_str(&format!(" AND user_id = ?{}", idx));
-        params.push(Box::new(uid));
-        idx += 1;
-    }
-    if let Some(ref aid) = filters.addon_id {
-        sql.push_str(&format!(" AND addon_id = ?{}", idx));
-        params.push(Box::new(aid.clone()));
-        idx += 1;
-    }
-    if let Some(ref act) = filters.action {
-        sql.push_str(&format!(" AND action = ?{}", idx));
-        params.push(Box::new(act.clone()));
-        idx += 1;
-    }
-    if let Some(ref from) = filters.from_date {
-        sql.push_str(&format!(" AND timestamp >= ?{}", idx));
-        params.push(Box::new(from.clone()));
-        idx += 1;
-    }
-    if let Some(ref to) = filters.to_date {
-        sql.push_str(&format!(" AND timestamp <= ?{}", idx));
-        params.push(Box::new(to.clone()));
-    }
-
-    let param_refs: Vec<&dyn rusqlite::types::ToSql> = params.iter().map(|p| p.as_ref()).collect();
-    let count: i64 = conn.query_row(&sql, param_refs.as_slice(), |row| row.get(0))?;
+    let conn = acquire_read(pool)?;
+    let (conditions, values) = audit_conditions(filters);
+    let count: i64 = conn.query_row(
+        &format!("SELECT COUNT(*) FROM audit_log a WHERE {conditions}"),
+        rusqlite::params_from_iter(values),
+        |row| row.get(0),
+    )?;
     Ok(count.max(0) as u64)
+}
+
+/// Whether the account signed in to the console from `ip` in the last month.
+pub fn signed_in_from(pool: &DbPool, user_id: &str, ip: &str) -> Result<bool> {
+    Ok(acquire_read(pool)?.query_row(
+        "SELECT EXISTS(SELECT 1 FROM audit_log WHERE user_id = ?1 AND ip_address = ?2 \
+         AND action IN ('user.login', 'sso.login') AND timestamp >= datetime('now', '-30 days'))",
+        [user_id, ip],
+        |row| row.get(0),
+    )?)
 }
 
 /// Usuwa wpisy logu audytowego starsze niz podana liczba dni.
@@ -18868,6 +18989,8 @@ fn log_audit_full_conn(
     ip_address: Option<&str>,
     node_id: Option<&str>,
 ) -> Result<()> {
+    let client_ip = crate::audit::client::ip();
+    let ip_address = ip_address.or(client_ip.as_deref());
     let timestamp = chrono::Utc::now().format("%Y-%m-%d %H:%M:%S").to_string();
     let hash_input = crate::audit::chain::AuditRowHashInput {
         user_id,
@@ -20825,48 +20948,15 @@ pub mod resource_permissions {
         Ok(())
     }
 
-    /// Tells the open pages of S3 about a rule of a bucket, whichever handler
-    /// wrote it.
-    fn rule_committed(resource_type: &str) {
-        if resource_type == super::s3::S3_BUCKET_ACL_TYPE {
-            super::s3::s3_access_changed();
+    /// Tells who holds an answer about a rule that it changed, whichever handler
+    /// wrote it: the open pages of S3, and the open consumers of a topic, which
+    /// check their right again.
+    pub(super) fn rule_committed(resource_type: &str) {
+        match resource_type {
+            super::s3::S3_BUCKET_ACL_TYPE => super::s3::s3_access_changed(),
+            "topic" => crate::services::bus_authorizer::bump_acl_generation(),
+            _ => {}
         }
-    }
-
-    /// The one write path for a TentaBus topic rule (`resource_type =
-    /// 'topic'`, `resource_id` = `bus_authorizer::topic_acl_resource_id`):
-    /// written only while that topic exists, checked in the same writer
-    /// transaction a topic delete takes. A rule written ahead of its topic
-    /// would be removed when the topic is created (`bus_topic_create`) and on
-    /// every node that receives it, silently - so it is refused instead.
-    /// `Ok(false)` when the id names no existing topic (nothing written).
-    pub fn set_topic_rule(
-        pool: &DbPool,
-        resource_id: &str,
-        subject_type: &str,
-        subject_id: &str,
-        action: &str,
-        access_level: &str,
-    ) -> Result<bool> {
-        let written = super::with_writer_tx(pool, |tx| {
-            if !topic_rule_target_exists(tx, resource_id)? {
-                return Ok(false);
-            }
-            set_with_action_tx(
-                tx,
-                "topic",
-                resource_id,
-                subject_type,
-                subject_id,
-                action,
-                access_level,
-            )?;
-            Ok(true)
-        })?;
-        if written {
-            crate::services::bus_authorizer::bump_acl_generation();
-        }
-        Ok(written)
     }
 
     /// Whether a topic rule's `resource_id` (`(instance_id, org_id, topic)`
@@ -27944,6 +28034,7 @@ pub struct DbBusFieldPolicy {
     pub hashed_fields_json: Option<String>,
 }
 
+pub mod access_changes;
 pub mod bus_bridges;
 pub mod erasures;
 pub mod s3;
@@ -30254,7 +30345,7 @@ mod org_membership_lifecycle_tests {
         assert_eq!(actions(&db, "core.org_membership", &sso_id), ["insert"]);
 
         for user in [&admin, &sso] {
-            assert!(org_repo::remove_membership(&db, ORG, user).expect("remove"));
+            assert!(org_repo::remove_membership(&db, ORG, user, None).expect("remove"));
         }
         drop(db);
         let db = crate::db::init(&path).expect("restart");
@@ -30364,7 +30455,7 @@ mod org_membership_lifecycle_tests {
             tx.commit().expect("commit");
         }
 
-        assert!(org_repo::remove_membership(&db, ORG, &user).expect("remove"));
+        assert!(org_repo::remove_membership(&db, ORG, &user, None).expect("remove"));
         add_user_to_group(&db, &group, &user).expect("add to group");
         let operator = SyncNodeProfileUpdate {
             node_kind: None,

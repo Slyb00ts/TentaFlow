@@ -441,6 +441,8 @@ pub fn ml_studio_project_invite(
     .map_err(action_err)?;
     crate::project_studio::ml_link::relinquish_membership(&payload.project_id, &payload.invitee_user_id)
         .map_err(db_err)?;
+    let subject = ("user", payload.invitee_user_id.as_str());
+    log_project_right(ctx, &payload.project_id, subject, None, Some(&payload.role))?;
     let names =
         repository::resolve_display_names(&[member.user_id.clone(), member.invited_by.clone()]);
     Ok(MessageBody::MlStudioBody(
@@ -448,6 +450,49 @@ pub fn ml_studio_project_invite(
             member: to_member(member, &names),
         }),
     ))
+}
+
+fn role_slug(project_id: &str, user_id: &str) -> Result<Option<String>, ProtocolError> {
+    let members = repository::list_members(project_id).map_err(db_err)?;
+    Ok(members
+        .into_iter()
+        .find(|member| member.user_id == user_id)
+        .map(|member| member.role))
+}
+
+/// Writes in the audit log that somebody's right to a project changed.
+fn log_project_right(
+    ctx: &HandlerContext,
+    project_id: &str,
+    subject: (&str, &str),
+    from: Option<&str>,
+    to: Option<&str>,
+) -> Result<(), ProtocolError> {
+    log_right(
+        ctx,
+        "ml_studio.member",
+        &format!("ml_project:{project_id}"),
+        subject,
+        from,
+        to,
+    )
+}
+
+fn log_right(
+    ctx: &HandlerContext,
+    action: &str,
+    about: &str,
+    subject: (&str, &str),
+    from: Option<&str>,
+    to: Option<&str>,
+) -> Result<(), ProtocolError> {
+    use crate::db::repository::access_changes::{log_right, By, Right};
+    let by = By {
+        user_id: Some(&require_org(ctx)?.user_id),
+        node_id: Some(&ctx.state.local_node_id),
+        module: Some(PACKAGE_ID),
+    };
+    log_right(&ctx.state.db, by, action, about, &Right { subject, from, to }).map_err(db_err)
 }
 
 #[handler(variant = "MlStudioProjectMemberRemoveRequest", since = (1, 0))]
@@ -467,10 +512,13 @@ pub fn ml_studio_project_member_remove(
     };
     let org = require_write(ctx)?;
     require_project_owner(&org.user_id, &payload.project_id)?;
+    let role = role_slug(&payload.project_id, &payload.user_id)?;
     repository::remove_member(&payload.project_id, &org.user_id, &payload.user_id)
         .map_err(action_err)?;
     crate::project_studio::ml_link::relinquish_membership(&payload.project_id, &payload.user_id)
         .map_err(db_err)?;
+    let subject = ("user", payload.user_id.as_str());
+    log_project_right(ctx, &payload.project_id, subject, role.as_deref(), None)?;
     Ok(MessageBody::MlStudioBody(
         MlStudioPayload::ProjectMemberRemoveResponse(MlStudioProjectMemberRemoveResponse {
             project_id: payload.project_id.clone(),
@@ -496,6 +544,7 @@ pub fn ml_studio_project_member_role_set(
     };
     let org = require_write(ctx)?;
     require_project_owner(&org.user_id, &payload.project_id)?;
+    let was = role_slug(&payload.project_id, &payload.user_id)?;
     let member = repository::set_member_role(
         &payload.project_id,
         &org.user_id,
@@ -505,6 +554,9 @@ pub fn ml_studio_project_member_role_set(
     .map_err(action_err)?;
     crate::project_studio::ml_link::relinquish_membership(&payload.project_id, &payload.user_id)
         .map_err(db_err)?;
+    let subject = ("user", payload.user_id.as_str());
+    let role = Some(payload.role.as_str());
+    log_project_right(ctx, &payload.project_id, subject, was.as_deref(), role)?;
     let names =
         repository::resolve_display_names(&[member.user_id.clone(), member.invited_by.clone()]);
     Ok(MessageBody::MlStudioBody(
@@ -1997,6 +2049,28 @@ fn to_grant(
     }
 }
 
+/// Writes in the audit log that a grant on a node's resource was given or, for
+/// `revoked`, taken away.
+fn log_grant(
+    ctx: &HandlerContext,
+    grant: &crate::ml_studio::models::ResourceGrant,
+    revoked: bool,
+) -> Result<(), ProtocolError> {
+    let what = format!(
+        "{} {} {}",
+        grant.resource_kind, grant.resource_ref, grant.quota
+    );
+    let what = what.trim();
+    let (from, to) = if revoked {
+        (Some(what), None)
+    } else {
+        (None, Some(what))
+    };
+    let subject = (grant.subject_kind.as_str(), grant.subject_id.as_str());
+    let about = format!("node:{}", grant.node_id);
+    log_right(ctx, "ml_studio.grant", &about, subject, from, to)
+}
+
 #[handler(variant = "MlStudioResourceGrantCreateRequest", since = (1, 0))]
 #[policy(Admin)]
 #[observed]
@@ -2023,6 +2097,7 @@ pub fn ml_studio_resource_grant_create(
         &org.user_id,
     )
     .map_err(|e| ProtocolError::bad_request(format!("create grant failed: {}", e)))?;
+    log_grant(ctx, &grant, false)?;
     let grant = to_grants(ctx, vec![grant]).remove(0);
     Ok(MessageBody::MlStudioBody(
         MlStudioPayload::ResourceGrantCreateResponse(
@@ -2060,9 +2135,9 @@ pub fn ml_studio_resource_grants_list(
 #[observed]
 pub fn ml_studio_resource_grant_revoke(
     req: &MessageBody,
-    _ctx: &HandlerContext,
+    ctx: &HandlerContext,
 ) -> Result<MessageBody, ProtocolError> {
-    require_write(_ctx)?;
+    require_write(ctx)?;
     let payload = match req {
         MessageBody::MlStudioBody(MlStudioPayload::ResourceGrantRevokeRequest(p)) => p,
         _ => {
@@ -2071,7 +2146,14 @@ pub fn ml_studio_resource_grant_revoke(
             ))
         }
     };
+    let grant = repository::list_grants()
+        .map_err(db_err)?
+        .into_iter()
+        .find(|grant| grant.grant_id == payload.grant_id);
     let revoked = repository::revoke_grant(&payload.grant_id).map_err(db_err)?;
+    if let Some(grant) = grant.filter(|_| revoked) {
+        log_grant(ctx, &grant, true)?;
+    }
     Ok(MessageBody::MlStudioBody(
         MlStudioPayload::ResourceGrantRevokeResponse(
             tentaflow_protocol::MlStudioResourceGrantRevokeResponse {

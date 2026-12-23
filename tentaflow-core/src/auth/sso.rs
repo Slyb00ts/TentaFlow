@@ -244,6 +244,35 @@ pub fn provider_to_config(
     }
 }
 
+/// Why an identity provider's answer let nobody in: a code for the audit log,
+/// with the account it was about when there is one.
+#[derive(Debug, Clone)]
+pub struct SsoRefusal {
+    pub reason: &'static str,
+    pub provider: String,
+    /// Account id and username.
+    pub account: Option<(String, String)>,
+}
+
+impl SsoRefusal {
+    /// What the callback failed with, or that the answer could not be used.
+    pub fn of(error: &anyhow::Error) -> Self {
+        error.downcast_ref::<Self>().cloned().unwrap_or(Self {
+            reason: "invalid_answer",
+            provider: String::new(),
+            account: None,
+        })
+    }
+}
+
+impl std::fmt::Display for SsoRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "SSO login refused by {}: {}", self.provider, self.reason)
+    }
+}
+
+impl std::error::Error for SsoRefusal {}
+
 /// Pelny flow SSO callback:
 /// 1. Wymiana code na token
 /// 2. Pobranie user info
@@ -272,19 +301,12 @@ pub async fn handle_sso_callback(
     let (user_id, username, is_new_user) = if let Some(user) = existing_user {
         // A switched-off account signs in nowhere, whatever its provider says.
         if !user.is_active {
-            let _ = db::repository::log_audit(
-                db,
-                Some(&user.id),
-                None,
-                "sso.login_refused",
-                Some(&user.username),
-                Some(&format!("provider={provider_name}, account switched off")),
-                None,
-                None,
-            );
-            return Err(anyhow::anyhow!(
-                "Konto SSO jest wyłączone (provider={provider_name}, sub={subject})"
-            ));
+            return Err(SsoRefusal {
+                reason: "account_off",
+                provider: provider_name.clone(),
+                account: Some((user.id, user.username)),
+            }
+            .into());
         }
         // Uzytkownik juz istnieje - aktualizuj last_login
         let _ = db::repository::update_user_account_last_login(db, &user.id);
@@ -326,12 +348,12 @@ pub async fn handle_sso_callback(
 
         (user_id, username, true)
     } else {
-        return Err(anyhow::anyhow!(
-            "Użytkownik SSO nie istnieje i automatyczne tworzenie kont jest wyłączone \
-             (provider={}, sub={})",
-            provider_name,
-            subject
-        ));
+        return Err(SsoRefusal {
+            reason: "no_account",
+            provider: provider_name.clone(),
+            account: None,
+        }
+        .into());
     };
 
     // Krok 4: Wygenerowanie JWT
@@ -464,13 +486,12 @@ mod tests {
         };
 
         switch(false);
-        assert!(
-            handle_sso_callback(&node, &config, &discovery, "code", &cipher)
-                .await
-                .is_err()
-        );
+        let refused = handle_sso_callback(&node, &config, &discovery, "code", &cipher)
+            .await
+            .err()
+            .unwrap();
+        assert_eq!(SsoRefusal::of(&refused).reason, "account_off");
         assert_eq!(last_login(), None);
-        assert_eq!(on_record("sso.login_refused"), 1);
         assert_eq!(on_record("sso.login"), 0);
 
         switch(true);

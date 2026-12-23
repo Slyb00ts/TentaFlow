@@ -2038,29 +2038,40 @@ fn acl_put_tx(
     actor_user_id: Option<&str>,
     node_id: Option<&str>,
 ) -> Result<()> {
-    resource_permissions::set_with_action_tx(
-        tx,
-        S3_BUCKET_ACL_TYPE,
-        &acl_resource_id(instance_id, bucket_id),
-        &row.subject_type,
-        &row.subject_id,
-        &row.action,
-        &row.effect,
-    )?;
-    log_audit_tx(
-        tx,
-        actor_user_id,
-        Some(instance_id),
-        "s3.acl.set",
-        Some(&format!("s3_bucket:{bucket}")),
-        Some(&format!(
-            "{}:{} {} {}",
-            row.subject_type, row.subject_id, row.action, row.effect
-        )),
-        None,
+    let by = access_changes::By {
+        user_id: actor_user_id,
         node_id,
-    )?;
-    Ok(())
+        module: Some(instance_id),
+    };
+    acl_change_tx(
+        tx,
+        by,
+        "s3.acl.set",
+        bucket,
+        bucket_id,
+        row,
+        Some(&row.effect),
+    )
+}
+
+fn acl_change_tx(
+    tx: &rusqlite::Transaction<'_>,
+    by: access_changes::By<'_>,
+    entry: &str,
+    bucket: &str,
+    bucket_id: &str,
+    row: &AclRow,
+    effect: Option<&str>,
+) -> Result<()> {
+    let rule = access_changes::Rule {
+        resource_type: S3_BUCKET_ACL_TYPE,
+        resource_id: &acl_resource_id(by.module.unwrap_or_default(), bucket_id),
+        subject_type: &row.subject_type,
+        subject_id: &row.subject_id,
+        action: Some(&row.action),
+    };
+    let about = format!("s3_bucket:{bucket}");
+    access_changes::change_rule_tx(tx, by, &[(entry, &about)], &rule, effect)
 }
 
 /// Turns the access list somebody read (`before`) into `after`. `false`, and
@@ -2089,24 +2100,13 @@ pub fn s3_acl_replace(
         };
         let stays: BTreeSet<_> = after.iter().map(entry).collect();
         for r in before.iter().filter(|r| !stays.contains(&entry(r))) {
-            resource_permissions::clear_with_action_tx(
-                tx,
-                S3_BUCKET_ACL_TYPE,
-                &acl_resource_id(instance_id, &bucket.bucket_id),
-                &r.subject_type,
-                &r.subject_id,
-                &r.action,
-            )?;
-            log_audit_tx(
-                tx,
-                Some(actor_user_id),
-                Some(instance_id),
-                "s3.acl.clear",
-                Some(&format!("s3_bucket:{}", bucket.bucket)),
-                Some(&format!("{}:{} {}", r.subject_type, r.subject_id, r.action)),
-                None,
-                Some(node_id),
-            )?;
+            let by = access_changes::By {
+                user_id: Some(actor_user_id),
+                node_id: Some(node_id),
+                module: Some(instance_id),
+            };
+            let (name, id) = (&bucket.bucket, &bucket.bucket_id);
+            acl_change_tx(tx, by, "s3.acl.clear", name, id, r, None)?;
         }
         for r in after.difference(before) {
             acl_put_tx(

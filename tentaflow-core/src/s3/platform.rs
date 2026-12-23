@@ -1619,6 +1619,7 @@ impl Platform for CorePlatform {
         m.bytes_in.fetch_add(rec.bytes_in, Ordering::Relaxed);
         m.bytes_out.fetch_add(rec.bytes_out, Ordering::Relaxed);
         m.duration_us.fetch_add(rec.duration_us, Ordering::Relaxed);
+        crate::audit::access::s3_request(&self.db, &self.instance_id, &rec);
         if let Some(log) = &self.log {
             log.record(rec);
         }

@@ -245,6 +245,31 @@ pub fn all_handlers() -> impl Iterator<Item = &'static HandlerMeta> {
 // Dispatch helper - glowny entry point dla ws_binary
 // =============================================================================
 
+const PASSWORD_CHANGE_REQUIRED: &str = "password change required";
+
+/// Writes in the audit log that this session was refused `operation`. An answer
+/// that is no refusal of a right is left out, also the one that only sends the
+/// person to change their password first.
+pub(crate) fn record_refusal(ctx: &HandlerContext, operation: &str, error: &ProtocolError) {
+    if error.code != ProtocolErrorCode::PolicyDenied || error.message == PASSWORD_CHANGE_REQUIRED {
+        return;
+    }
+    let (user, reason) = match &ctx.session {
+        SessionAuth::UserSession { user_id, .. } => (
+            Some(uuid::Uuid::from_bytes(*user_id).to_string()),
+            "no_right",
+        ),
+        _ => (None, "not_signed_in"),
+    };
+    crate::audit::access::refused(
+        &ctx.state.db,
+        user.as_deref(),
+        format!("operation:{operation}"),
+        reason,
+        &error.message,
+    );
+}
+
 pub fn check_password_rotation(
     body: &MessageBody,
     ctx: &HandlerContext,
@@ -259,6 +284,7 @@ pub fn check_password_rotation(
             | MessageBody::AuthPasswordChangeRequest { .. }
             | MessageBody::MetaHeartbeat { .. }
             | MessageBody::MetaSchemaVersionCheck { .. }
+            | MessageBody::IamBody(tentaflow_protocol::IamPayload::ReqLogout)
     ) {
         return Ok(());
     }
@@ -283,7 +309,7 @@ pub fn check_password_rotation(
     {
         return Err(ProtocolError::new(
             ProtocolErrorCode::PolicyDenied,
-            "password change required",
+            PASSWORD_CHANGE_REQUIRED,
         ));
     }
     Ok(())
@@ -353,18 +379,15 @@ pub async fn dispatch(body: &MessageBody, ctx: &HandlerContext) -> (MessageBody,
     };
 
     if !handler.required_auth.session_satisfies(&ctx.session) {
-        return (
-            MessageBody::Error(ProtocolError {
-                code: ProtocolErrorCode::PolicyDenied,
-                message: format!(
-                    "{} requires {:?} session",
-                    variant_name, handler.required_auth
-                ),
-                trace_id: None,
-                reason: None,
-            }),
-            true,
+        let error = ProtocolError::new(
+            ProtocolErrorCode::PolicyDenied,
+            format!(
+                "{} requires {:?} session",
+                variant_name, handler.required_auth
+            ),
         );
+        record_refusal(ctx, variant_name, &error);
+        return (MessageBody::Error(error), true);
     }
 
     // Opt-in recording: jesli recorder zainicjalizowany (TENTAFLOW_TRACE_WSS=1),
@@ -402,6 +425,9 @@ pub async fn dispatch(body: &MessageBody, ctx: &HandlerContext) -> (MessageBody,
         Err(err) => (MessageBody::Error(err), true),
     };
     timer.finish(result.1);
+    if let MessageBody::Error(error) = &result.0 {
+        record_refusal(ctx, variant_name, error);
+    }
 
     if let Some(rec) = recorder::global() {
         let body_bytes = if is_sensitive_variant(&result.0) {
@@ -1737,6 +1763,7 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
             tentaflow_protocol::IamPayload::ReqRemoveOrganizationMember { .. } => {
                 "IamRemoveOrganizationMemberRequest"
             }
+            tentaflow_protocol::IamPayload::ReqLogout => "IamLogoutRequest",
         },
         MessageBody::AuditLogListRequestBody(_) => "AuditLogListRequest",
         MessageBody::AuditLogListResponseBody(_) => "AuditLogListResponse",
@@ -3548,6 +3575,9 @@ pub(crate) fn test_handler_context(
         org_context,
     }
 }
+
+#[cfg(test)]
+mod access_log_tests;
 
 #[cfg(test)]
 mod wire_name_guard {

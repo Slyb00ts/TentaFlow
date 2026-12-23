@@ -1374,6 +1374,15 @@ pub struct AuditLogFilters {
     pub from_date: Option<String>,
     pub to_date: Option<String>,
     pub search: Option<String>,
+    /// `info`, `warn` or `err`.
+    #[serde(default)]
+    pub severity: Option<String>,
+    /// Part of a name, or an id: entries by this person and about them.
+    #[serde(default)]
+    pub person: Option<String>,
+    /// `logins`, `refusals` or `changes` (of accounts, keys and rights).
+    #[serde(default)]
+    pub kind: Option<String>,
 }
 
 /// Single audit log row as returned to the Admin screen.
@@ -1400,6 +1409,9 @@ pub struct AuditLogEntry {
     /// `correlation_id` it is not part of `AuditRowHashInput`.
     #[serde(default)]
     pub severity: Option<String>,
+    /// The login `user_id` has now, `None` once the account is gone.
+    #[serde(default)]
+    pub user_name: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
@@ -8506,6 +8518,8 @@ pub enum IamPayload {
         org_id: String,
         user_id: String,
     },
+    /// The signed-in person ends their session.
+    ReqLogout,
 }
 
 /// Jeden fragment pliku wgrywanego z panelu UI addona do JEGO document store.

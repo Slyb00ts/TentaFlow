@@ -789,6 +789,15 @@ pub async fn handle_ws_connection<S>(
                     && !crate::auth::rate_limit::LOGIN_RATE_LIMITER
                         .check_and_record(&format!("ip:{client_ip}"), MAX_LOGINS_PER_CLIENT)
                 {
+                    crate::audit::client::with_ip(client_ip.clone(), async {
+                        crate::audit::access::login_failed(
+                            &app_state.db,
+                            "",
+                            None,
+                            "too_many_from_address",
+                        )
+                    })
+                    .await;
                     let _ = send_protocol_error(
                         &control_tx,
                         envelope.correlation_id,
@@ -826,6 +835,10 @@ pub async fn handle_ws_connection<S>(
                         )),
                     };
                     if let Err(error) = result {
+                        crate::audit::client::with_ip(client_ip.clone(), async {
+                            dispatch::record_refusal(&ctx, "UiChannel", &error)
+                        })
+                        .await;
                         let _ = send_refusal(&control_tx, envelope.correlation_id, error).await;
                     }
                     continue;
@@ -918,13 +931,15 @@ pub async fn handle_ws_connection<S>(
                 // odpowiedzi sync ani innych streamow.
                 if let Some(stream_meta) = subscription::find_stream_handler(variant_name) {
                     if !stream_meta.required_auth.session_satisfies(&session) {
-                        let _ = send_protocol_error(
-                            &control_tx,
-                            envelope.correlation_id,
+                        let error = ProtocolError::new(
                             ProtocolErrorCode::PolicyDenied,
                             "stream handler requires elevated session",
-                        )
+                        );
+                        crate::audit::client::with_ip(client_ip.clone(), async {
+                            dispatch::record_refusal(&ctx, variant_name, &error)
+                        })
                         .await;
+                        let _ = send_refusal(&control_tx, envelope.correlation_id, error).await;
                         continue;
                     }
                     let registry = subscription::global();
@@ -1134,12 +1149,17 @@ pub async fn handle_ws_connection<S>(
                 let control_tx_dispatch = control_tx.clone();
                 let correlation_id = envelope.correlation_id;
                 let message_kind = envelope.message_kind;
+                let client_ip = client_ip.clone();
                 let Ok(slot) = dispatch_slots.clone().acquire_owned().await else {
                     break;
                 };
                 tokio::spawn(async move {
                     let _slot = slot;
-                    let (resp_body, is_error) = dispatch::dispatch(&body, &ctx).await;
+                    let (resp_body, is_error) = crate::audit::client::with_ip(
+                        client_ip,
+                        dispatch::dispatch(&body, &ctx),
+                    )
+                    .await;
                     let flags = if is_error {
                         EnvelopeFlags::IS_ERROR
                     } else {
@@ -1755,7 +1775,7 @@ mod tests {
             .expect("organization")
             .org_id;
         join(&other);
-        org_repo::remove_membership(&db, ORG, &user).expect("remove");
+        org_repo::remove_membership(&db, ORG, &user, None).expect("remove");
         publish(3);
         let ended = loop {
             match receive(&mut client, 6).await {
@@ -1776,8 +1796,8 @@ mod tests {
         join(ORG);
         assert_eq!(ask(&mut client, 7).await, None);
         assert!(!connection(ORG) && connection(&other));
-        org_repo::remove_membership(&db, &other, &user).expect("remove");
-        org_repo::remove_membership(&db, ORG, &user).expect("remove");
+        org_repo::remove_membership(&db, &other, &user, None).expect("remove");
+        org_repo::remove_membership(&db, ORG, &user, None).expect("remove");
         assert_eq!(ask(&mut client, 8).await, no_org);
         assert!(!connection(ORG));
         crate::services::lidar_hub::LidarStreamHub::global().remove(ROBOT);

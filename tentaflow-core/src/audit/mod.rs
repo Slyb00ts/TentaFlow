@@ -13,7 +13,10 @@ use std::str::FromStr;
 use std::sync::Arc;
 use tracing::{debug, error, info, warn};
 
+pub mod access;
 pub mod chain;
+pub mod client;
+pub mod repeats;
 pub mod verify;
 
 // =============================================================================
@@ -214,6 +217,9 @@ impl AuditLogger {
         // Ustaw node_id jesli nie podano
         if entry.node_id.is_none() {
             entry.node_id = Some(self.node_id.clone());
+        }
+        if entry.ip_address.is_none() {
+            entry.ip_address = client::ip();
         }
 
         let should_flush = {

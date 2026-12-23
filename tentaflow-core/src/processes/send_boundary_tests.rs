@@ -182,7 +182,8 @@ fn revoked_initiator_cannot_dispatch_pending_send_and_gets_one_factual_failure()
     assert!(crate::services::org::repo::remove_membership(
         &fixture.db,
         &fixture.owner.org_id,
-        &fixture.owner.user_id
+        &fixture.owner.user_id,
+        None,
     )
     .unwrap());
     let committed = repository::admit_pending_send(

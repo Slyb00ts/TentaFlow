@@ -32,8 +32,8 @@ use tentaflow_protocol::{
 };
 
 use super::{
-    audit_acl_set, db_err, gate_bridge, require_topic_admin, run_blocking, Gate, HandlerContext,
-    SubjectLabels,
+    change_topic_rule, db_err, gate_bridge, require_topic_admin, run_blocking, Gate,
+    HandlerContext, SubjectLabels,
 };
 use crate::bus::bridge::cursor_reset::{self, MoveError, MoveRequest};
 use crate::bus::bridge::cursor_store::{BusCursorStore, CursorStore, Loaded};
@@ -361,7 +361,7 @@ fn reconcile_key_rights(
                     .then(|| (topic.to_string(), r.action.clone(), r.access_level.clone()))
             })
             .collect();
-    let mut changed = false;
+    let (node_id, key) = (&*ctx.state.local_node_id, ("api_key", key_uid));
     let mut failure: Option<ProtocolError> = None;
     for (topic, action) in &desired {
         if held
@@ -370,25 +370,13 @@ fn reconcile_key_rights(
         {
             continue;
         }
-        let resource_id =
-            crate::services::bus_authorizer::topic_acl_resource_id(instance, &g.org_id, topic);
-        let written = resource_permissions::set_topic_rule(
-            db,
-            &resource_id,
-            "api_key",
-            key_uid,
-            action,
-            "allow",
-        )
-        .map_err(|e| db_err("resource_permissions::set_topic_rule", e))?;
-        if !written {
-            failure.get_or_insert_with(|| {
-                ProtocolError::not_found(format!("bus.topic_not_found: '{topic}'"))
-            });
-            continue;
+        match change_topic_rule(db, node_id, g, topic, key, action, Some("allow")) {
+            Ok(()) => {}
+            Err(e) if e.code == ProtocolErrorCode::NotFound => {
+                failure.get_or_insert(e);
+            }
+            Err(e) => return Err(e),
         }
-        audit_acl_set(ctx, &g.user_id, topic, "api_key", key_uid, action, "allow");
-        changed = true;
     }
     for (topic, action, _) in &held {
         if desired
@@ -397,22 +385,7 @@ fn reconcile_key_rights(
         {
             continue;
         }
-        let resource_id =
-            crate::services::bus_authorizer::topic_acl_resource_id(instance, &g.org_id, topic);
-        resource_permissions::clear_with_action(
-            db,
-            "topic",
-            &resource_id,
-            "api_key",
-            key_uid,
-            action,
-        )
-        .map_err(|e| db_err("resource_permissions::clear_with_action", e))?;
-        audit_acl_set(ctx, &g.user_id, topic, "api_key", key_uid, action, "clear");
-        changed = true;
-    }
-    if changed {
-        crate::services::bus_authorizer::bump_acl_generation();
+        change_topic_rule(db, node_id, g, topic, key, action, None)?;
     }
     failure.map_or(Ok(()), Err)
 }

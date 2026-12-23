@@ -1151,31 +1151,49 @@ fn acl_set(
         )
         .because("invalid", [("field", "subject_id")]));
     }
-    repository::resource_permissions::set_with_action(
-        &ctx.state.db,
-        repo::S3_BUCKET_ACL_TYPE,
-        &repo::acl_resource_id(instance_id, &row.bucket_id),
-        stype,
-        &sid,
-        &grant.action,
-        &grant.effect,
-    )
-    .map_err(db_err)?;
-    repo::bump_s3_generation();
-    repository::log_audit(
-        &ctx.state.db,
-        Some(user_id(ctx)?),
-        Some(instance_id),
+    let effect = Some(grant.effect.as_str());
+    change_acl(
+        ctx,
+        instance_id,
+        &row,
         "s3.acl.set",
-        Some(&format!("s3_bucket:{bucket}")),
-        Some(&format!("{stype}:{sid} {} {}", grant.action, grant.effect)),
-        None,
-        Some(&app::local_node_id()),
-    )
-    .map_err(db_err)?;
+        (stype, &sid),
+        &grant.action,
+        effect,
+    )?;
     Ok(S3Payload::AclSetResponse {
         instance_id: instance_id.to_string(),
     })
+}
+
+/// Sets, or removes for `None`, one entry of a bucket's access list.
+fn change_acl(
+    ctx: &HandlerContext,
+    instance_id: &str,
+    bucket: &repo::DbS3Bucket,
+    entry: &str,
+    (subject_type, subject_id): (&str, &str),
+    action: &str,
+    effect: Option<&str>,
+) -> Result<(), ProtocolError> {
+    use repository::access_changes::{change_rule, By, Rule};
+    let node_id = app::local_node_id();
+    let by = By {
+        user_id: Some(user_id(ctx)?),
+        node_id: Some(&node_id),
+        module: Some(instance_id),
+    };
+    let rule = Rule {
+        resource_type: repo::S3_BUCKET_ACL_TYPE,
+        resource_id: &repo::acl_resource_id(instance_id, &bucket.bucket_id),
+        subject_type,
+        subject_id,
+        action: Some(action),
+    };
+    let about = format!("s3_bucket:{}", bucket.bucket);
+    change_rule(&ctx.state.db, by, &[(entry, &about)], &rule, effect).map_err(db_err)?;
+    repo::bump_s3_generation();
+    Ok(())
 }
 
 fn acl_clear(
@@ -1188,27 +1206,15 @@ fn acl_clear(
 ) -> Result<S3Payload, ProtocolError> {
     let row = require_bucket_admin(ctx, instance_id, bucket)?;
     let (stype, sid) = acl_subject(ctx, instance_id, subject_type, subject_id)?;
-    repository::resource_permissions::clear_with_action(
-        &ctx.state.db,
-        repo::S3_BUCKET_ACL_TYPE,
-        &repo::acl_resource_id(instance_id, &row.bucket_id),
-        stype,
-        &sid,
-        action,
-    )
-    .map_err(db_err)?;
-    repo::bump_s3_generation();
-    repository::log_audit(
-        &ctx.state.db,
-        Some(user_id(ctx)?),
-        Some(instance_id),
+    change_acl(
+        ctx,
+        instance_id,
+        &row,
         "s3.acl.clear",
-        Some(&format!("s3_bucket:{bucket}")),
-        Some(&format!("{stype}:{sid} {action}")),
+        (stype, &sid),
+        action,
         None,
-        Some(&app::local_node_id()),
-    )
-    .map_err(db_err)?;
+    )?;
     Ok(S3Payload::AclClearResponse {
         instance_id: instance_id.to_string(),
     })

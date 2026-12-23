@@ -280,7 +280,7 @@ where
     T: Send + 'static,
     F: FnOnce() -> Result<T, ProtocolError> + Send + 'static,
 {
-    tokio::task::spawn_blocking(f)
+    tokio::task::spawn_blocking(crate::audit::client::carry(f))
         .await
         .map_err(|e| ProtocolError::internal(format!("bus.blocking_task_failed: {e}")))?
 }
@@ -3674,97 +3674,70 @@ async fn acl_set_v1(
             )));
         }
     }
-    let db = ctx.state.db.clone();
-    let instance = g.instance.as_str().to_string();
-    let (org_id, topic2, subject_type2, subject_id2, access_level2, action2) = (
-        g.org_id.clone(),
-        topic.clone(),
-        subject_type.clone(),
-        subject_id.clone(),
-        access_level.clone(),
-        action.clone(),
-    );
-    run_blocking(move || {
-        let resource_id =
-            crate::services::bus_authorizer::topic_acl_resource_id(&instance, &org_id, &topic2);
-        if access_level2 == "clear" {
-            repository::resource_permissions::clear_with_action(
-                &db,
-                "topic",
-                &resource_id,
-                &subject_type2,
-                &subject_id2,
-                &action2,
-            )
-            .map_err(|e| db_err("resource_permissions::clear_with_action", e))
-        } else {
-            if !matches!(access_level2.as_str(), "allow" | "deny") {
-                return Err(ProtocolError::bad_request(
-                    "bus.invalid_argument: access_level must be 'allow', 'deny' or 'clear'",
-                ));
-            }
-            // An entry belongs to a topic that exists, like a data-hiding rule
-            // (`field_policies::set_policy`); see `set_topic_rule`.
-            let written = repository::resource_permissions::set_topic_rule(
-                &db,
-                &resource_id,
-                &subject_type2,
-                &subject_id2,
-                &action2,
-                &access_level2,
-            )
-            .map_err(|e| db_err("resource_permissions::set_topic_rule", e))?;
-            if written {
-                Ok(())
-            } else {
-                Err(map_bus_error(BusServiceError::TopicNotFound {
-                    name: topic2,
-                }))
-            }
+    let level = match access_level.as_str() {
+        "clear" => None,
+        "allow" | "deny" => Some(access_level),
+        _ => {
+            return Err(ProtocolError::bad_request(
+                "bus.invalid_argument: access_level must be 'allow', 'deny' or 'clear'",
+            ))
         }
+    };
+    let db = ctx.state.db.clone();
+    let node_id = ctx.state.local_node_id.clone();
+    run_blocking(move || {
+        change_topic_rule(
+            &db,
+            &node_id,
+            &g,
+            &topic,
+            (&subject_type, &subject_id),
+            &action,
+            level.as_deref(),
+        )
     })
     .await?;
-    // Any consumer holding a `ConsumerHandle` re-checks its permission
-    // generation on the very next `fetch`/`commit` (PLAN §8.1); this is
-    // what makes that generation counter actually move for an ACL edit -
-    // see `services::bus_authorizer::bump_acl_generation`'s doc.
-    crate::services::bus_authorizer::bump_acl_generation();
-    audit_acl_set(
-        ctx,
-        &g.user_id,
-        &topic,
-        &subject_type,
-        &subject_id,
-        &action,
-        &access_level,
-    );
     Ok(BusPayload::AclSetResponse)
 }
 
-/// The `bus.acl.set` audit row of one topic access change, whichever handler
-/// made it (`acl_set_v1`, or an API key's topic right set from the key's
-/// side, `require_key_topic_rights_admin`).
-pub(crate) fn audit_acl_set(
-    ctx: &HandlerContext,
-    user_id: &str,
+/// Sets, or removes for `None`, one access entry of a topic, and writes its
+/// `bus.acl.set` audit row. Whoever holds an open consumer checks their right
+/// again on the next fetch (PLAN §8.1). An entry belongs to a topic that
+/// exists, like a data-hiding rule (`field_policies::set_policy`).
+pub(crate) fn change_topic_rule(
+    db: &crate::db::DbPool,
+    node_id: &str,
+    g: &Gate,
     topic: &str,
-    subject_type: &str,
-    subject_id: &str,
+    (subject_type, subject_id): (&str, &str),
     action: &str,
-    access_level: &str,
-) {
-    let _ = repository::log_audit(
-        &ctx.state.db,
-        Some(user_id),
-        None,
-        "bus.acl.set",
-        Some(topic),
-        Some(&format!(
-            "subject_type={subject_type:?} subject_id={subject_id:?} action={action} access_level={access_level}"
-        )),
-        None,
-        Some(&ctx.state.local_node_id),
-    );
+    level: Option<&str>,
+) -> Result<(), ProtocolError> {
+    use repository::access_changes::{change_rule, By, NotThere, Rule};
+    let by = By {
+        user_id: Some(&g.user_id),
+        node_id: Some(node_id),
+        module: None,
+    };
+    let instance = g.instance.as_str();
+    let resource_id =
+        crate::services::bus_authorizer::topic_acl_resource_id(instance, &g.org_id, topic);
+    let rule = Rule {
+        resource_type: "topic",
+        resource_id: &resource_id,
+        subject_type,
+        subject_id,
+        action: Some(action),
+    };
+    change_rule(db, by, &[("bus.acl.set", topic)], &rule, level).map_err(|e| {
+        if e.is::<NotThere>() {
+            map_bus_error(BusServiceError::TopicNotFound {
+                name: topic.to_string(),
+            })
+        } else {
+            db_err("access_changes::change_rule", e)
+        }
+    })
 }
 
 /// Package K: an API key's right to a topic's messages is a topic access

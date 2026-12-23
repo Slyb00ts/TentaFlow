@@ -194,7 +194,8 @@ fn factual_signal_claim_revocation_settles_denied_without_delivery() {
     assert!(crate::services::org::repo::remove_membership(
         &fixture.db,
         &fixture.owner.org_id,
-        &fixture.owner.user_id
+        &fixture.owner.user_id,
+        None,
     )
     .unwrap());
     let before = all_transition_rows(&fixture);

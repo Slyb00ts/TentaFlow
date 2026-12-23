@@ -7893,7 +7893,7 @@ mod tests {
             assert!(!holds_compliance_right(db, "u-member"));
         }
 
-        assert!(remove_membership(&author, DEFAULT_ORG_ID, "u-member").unwrap());
+        assert!(remove_membership(&author, DEFAULT_ORG_ID, "u-member", None).unwrap());
         add(&author);
         let joined_again = sent(&author, "author");
         assert!(holds_compliance_right(&author, "u-member"));
