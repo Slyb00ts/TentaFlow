@@ -282,6 +282,30 @@ async fn a_host_is_turned_off_and_on_again_with_its_buckets() {
     assert_eq!(audited, ["s3.instance.host_off", "s3.instance.host_on"]);
 }
 
+/// The settings of another host arrive a moment after it was turned off, and
+/// the list is read at once: it says what the host says, not a failure.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_host_just_turned_off_elsewhere_is_not_shown_as_broken() {
+    let l = Live::start("believe");
+    let stored = this_host(&manager(&l), &l.inst);
+    let mut shown = stored.clone();
+    let said = S3HostInfo {
+        enabled: false,
+        running: Some(false),
+        volume_path: "/mnt/new".into(),
+        ..stored.clone()
+    };
+    hosts::believe(&mut shown, said);
+    assert_eq!((shown.enabled, shown.running), (false, Some(false)));
+    assert_eq!(shown.volume_path, "/mnt/new");
+    let older = S3HostInfo {
+        volume_path: String::new(),
+        ..stored.clone()
+    };
+    hosts::believe(&mut shown, older);
+    assert_eq!(shown.volume_path, "/mnt/new");
+}
+
 /// A host whose disk is not there says so, and is not turned on over an
 /// empty folder.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

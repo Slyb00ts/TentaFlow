@@ -104,11 +104,7 @@ pub(super) fn host_list(
         if h.local {
             tell_about_this_node(instance_id, h);
         } else if let Some(said) = told.remove(&h.node_id) {
-            h.free_bytes = said.free_bytes;
-            h.total_bytes = said.total_bytes;
-            h.volume_encryption = said.volume_encryption;
-            h.running = said.running;
-            h.problem = said.problem;
+            believe(h, said);
         }
         if let Some(reason) = &mut h.problem {
             name_the_node(ctx, reason);
@@ -126,6 +122,22 @@ pub(super) fn host_list(
         candidates,
         manage: require_host_admin(ctx, instance_id).is_ok(),
     })
+}
+
+/// What a host says of itself, over what this node has stored of it: a change
+/// made there a moment ago has not arrived here yet, and "turned on" from here
+/// beside "does not run" from there reads as a failure.
+pub(super) fn believe(h: &mut S3HostInfo, said: S3HostInfo) {
+    h.enabled = said.enabled;
+    h.free_bytes = said.free_bytes;
+    h.total_bytes = said.total_bytes;
+    h.volume_encryption = said.volume_encryption;
+    h.running = said.running;
+    h.problem = said.problem;
+    // A host of an older version does not say it.
+    if !said.volume_path.is_empty() {
+        h.volume_path = said.volume_path;
+    }
 }
 
 /// What this node alone knows of itself as a host.
