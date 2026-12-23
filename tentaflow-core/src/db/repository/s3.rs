@@ -1032,13 +1032,14 @@ pub fn s3_first_host(pool: &DbPool, instance_id: &str) -> Result<Option<String>>
         .map(|(node, _)| node))
 }
 
-/// Stores the settings that make `node` a host of the instance, with their
-/// audit entry. The time it became one stays from the first time.
+/// Stores the settings that make `node` a host of the instance, with an audit
+/// entry named `action`. The time it became one stays from the first time.
 pub fn s3_node_settings_set(
     pool: &DbPool,
     instance_id: &str,
     node: &str,
     mut settings: serde_json::Value,
+    action: &str,
     actor_user_id: &str,
 ) -> Result<()> {
     with_writer_tx(pool, |tx| {
@@ -1058,7 +1059,7 @@ pub fn s3_node_settings_set(
             tx,
             Some(actor_user_id),
             Some(instance_id),
-            "s3.instance.settings",
+            action,
             Some(&format!("s3_instance:{instance_id}")),
             Some(&format!("node={node} settings={value}")),
             None,

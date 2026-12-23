@@ -16,8 +16,9 @@
 //       the instance security settings (`security.rs`). S3-8 runs one
 //       instance on several nodes: every node of the mesh with settings for
 //       it is a host, each bucket has one home node, and the others pass its
-//       requests on (`cluster.rs`). The files of the buckets kept here stand
-//       in the organization's data catalogue (`governance.rs`).
+//       requests on (`cluster.rs`). A host is turned on, off and checked from
+//       the console (`setup.rs`). The files of the buckets kept here stand in
+//       the organization's data catalogue (`governance.rs`).
 // =============================================================================
 
 pub mod access_log;
@@ -32,6 +33,7 @@ pub mod native;
 pub mod platform;
 pub mod quota;
 pub mod security;
+pub mod setup;
 pub mod templates;
 pub mod volume_crypt;
 
@@ -43,6 +45,7 @@ use std::time::Duration;
 
 use anyhow::{anyhow, bail, Context, Result};
 use parking_lot::Mutex;
+use tentaflow_protocol::message_body::ErrorReason;
 use tentaflow_protocol::s3::S3NodeSettings;
 use tentaflow_s3::forward::S3Service;
 use tentaflow_s3::server::{self, ServerOptions, TlsProvider};
@@ -51,6 +54,8 @@ use tentaflow_s3::store::{Engine, EngineConfig};
 
 use crate::db::repository::{self, s3 as repo};
 use crate::db::DbPool;
+
+use setup::refusal;
 
 pub use crate::db::repository::s3::S3_PACKAGE_ID as PACKAGE_ID;
 
@@ -80,12 +85,21 @@ pub fn default_settings(volume_path: String) -> S3NodeSettings {
         durability: "strict".into(),
         access_log_retention_days: access_log::DEFAULT_RETENTION_DAYS,
         access_log_archive_days: archive::DEFAULT_ARCHIVE_DAYS,
+        enabled: true,
     }
 }
 
 pub fn validate_settings(s: &S3NodeSettings) -> Result<()> {
+    let bad_path = |text: &str| refusal("folder_path", [], text);
+    let bad_value = |field: &str, text: &str| refusal("invalid", [("field", field.into())], text);
+    let address = |field: &str, a: &str| {
+        a.parse::<SocketAddr>().map_err(|_| {
+            let params = [("address", a.to_string())];
+            refusal("address_wrong", params, format!("{field} must be ip:port"))
+        })
+    };
     if s.volume_path.is_empty() || !Path::new(&s.volume_path).is_absolute() {
-        bail!("volume_path must be an absolute path");
+        return Err(bad_path("volume_path must be an absolute path"));
     }
     // The system resolves a symbolic link before the `..` after it, so
     // `/srv/link/../volume` is not `/srv/volume`: no check by name would see
@@ -94,17 +108,17 @@ pub fn validate_settings(s: &S3NodeSettings) -> Result<()> {
         .components()
         .any(|c| matches!(c, std::path::Component::ParentDir))
     {
-        bail!("volume_path must not contain '..'");
+        return Err(bad_path("volume_path must not contain '..'"));
     }
-    s.bind
-        .parse::<SocketAddr>()
-        .map_err(|_| anyhow!("bind must be ip:port"))?;
+    let bind = address("bind", &s.bind)?;
     if let Some(p) = &s.plain_bind {
-        let plain = p
-            .parse::<SocketAddr>()
-            .map_err(|_| anyhow!("plain_bind must be ip:port"))?;
-        if p == &s.bind || plain.port() == s.bind.parse::<SocketAddr>()?.port() {
-            bail!("plain_bind must use another port than bind");
+        let plain = address("plain_bind", p)?;
+        if p == &s.bind || plain.port() == bind.port() {
+            return Err(refusal(
+                "port_taken",
+                [("port", plain.port().to_string())],
+                "plain_bind must use another port than bind",
+            ));
         }
     }
     if s.region.is_empty()
@@ -114,14 +128,24 @@ pub fn validate_settings(s: &S3NodeSettings) -> Result<()> {
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'-')
     {
-        bail!("region must be 1-32 characters [A-Za-z0-9-]");
+        return Err(bad_value(
+            "region",
+            "region must be 1-32 characters [A-Za-z0-9-]",
+        ));
     }
     if !matches!(s.durability.as_str(), "strict" | "relaxed") {
-        bail!("durability must be strict or relaxed");
+        return Err(bad_value(
+            "durability",
+            "durability must be strict or relaxed",
+        ));
     }
     let empty = |p: &Option<String>| p.as_deref().is_none_or(str::is_empty);
     if empty(&s.tls_cert_path) != empty(&s.tls_key_path) {
-        bail!("tls_cert_path and tls_key_path go together");
+        return Err(refusal(
+            "certificate_pair",
+            [],
+            "tls_cert_path and tls_key_path go together",
+        ));
     }
     if let Some(u) = s.public_url.as_deref().filter(|u| !u.is_empty()) {
         let plain = url::Url::parse(u).is_ok_and(|u| {
@@ -134,14 +158,24 @@ pub fn validate_settings(s: &S3NodeSettings) -> Result<()> {
                 && u.password().is_none()
         });
         if !plain {
-            bail!("public_url must be https://name or https://name:port");
+            return Err(refusal(
+                "public_address",
+                [],
+                "public_url must be https://name or https://name:port",
+            ));
         }
     }
     if !(1..=3650).contains(&s.access_log_retention_days) {
-        bail!("access_log_retention_days must be 1-3650");
+        return Err(bad_value(
+            "access_log_retention_days",
+            "access_log_retention_days must be 1-3650",
+        ));
     }
     if !(1..=36500).contains(&s.access_log_archive_days) {
-        bail!("access_log_archive_days must be 1-36500");
+        return Err(bad_value(
+            "access_log_archive_days",
+            "access_log_archive_days must be 1-36500",
+        ));
     }
     Ok(())
 }
@@ -248,17 +282,32 @@ pub fn check_volume_location(
         .components()
         .any(|c| matches!(c, std::path::Component::ParentDir))
     {
-        bail!("volume_path must not contain '..'");
+        return Err(refusal(
+            "folder_path",
+            [],
+            "volume_path must not contain '..'",
+        ));
     }
-    let vol_real = resolve(vol).with_context(|| format!("volume_path {volume_path}"))?;
+    let vol_real = resolve(vol).map_err(|e| match std::fs::metadata(vol) {
+        Err(io) if io.kind() == std::io::ErrorKind::PermissionDenied => setup::no_access(vol, &io),
+        _ => refusal(
+            "folder_unreadable",
+            [("folder", volume_path.to_string())],
+            format!("volume_path {volume_path}: {e:#}"),
+        ),
+    })?;
     let clash = |other: &Path| overlap(vol, other) || overlap(&vol_real, &real_path(other));
     for (dir, what) in removed_by_the_platform(instance_data_dir) {
         if clash(&dir) {
-            bail!(
-                "volume_path {volume_path} overlaps {what} ({}), which the platform removes \
-                 or moves on its own; put the volume on its own path",
-                dir.display()
-            );
+            return Err(refusal(
+                "folder_reserved",
+                [("folder", dir.display().to_string())],
+                format!(
+                    "volume_path {volume_path} overlaps {what} ({}), which the platform removes \
+                     or moves on its own; put the volume on its own path",
+                    dir.display()
+                ),
+            ));
         }
     }
     for (other, other_path) in configured_volumes(db, node_id)? {
@@ -266,10 +315,14 @@ pub fn check_volume_location(
             continue;
         }
         if clash(Path::new(&other_path)) {
-            bail!(
-                "volume_path {volume_path} overlaps the volume of instance {other} \
-                 ({other_path}) on this node"
-            );
+            return Err(refusal(
+                "folder_in_use",
+                [("folder", other_path.clone())],
+                format!(
+                    "volume_path {volume_path} overlaps the volume of instance {other} \
+                     ({other_path}) on this node"
+                ),
+            ));
         }
     }
     Ok(vol_real)
@@ -389,7 +442,9 @@ pub fn node_settings(
 }
 
 /// Stores settings (replicated with the instance) and audits the change.
-/// This makes the node a host of the instance.
+/// This makes the node a host of the instance. Settings the store could not
+/// start with here are refused before anything is stored ([`setup::check`]);
+/// for a store that is turned off only what they say is looked at.
 pub fn set_node_settings(
     db: &DbPool,
     instance_id: &str,
@@ -397,25 +452,21 @@ pub fn set_node_settings(
     settings: &S3NodeSettings,
     actor_user_id: &str,
 ) -> Result<()> {
-    validate_settings(settings)?;
-    check_volume_location(
+    let data_dir = instance_data_dir(instance_id)?;
+    if settings.enabled {
+        setup::check(db, instance_id, node_id, &data_dir, settings)?;
+    } else {
+        validate_settings(settings)?;
+        check_volume_location(db, instance_id, node_id, &data_dir, &settings.volume_path)?;
+    }
+    repo::s3_node_settings_set(
         db,
         instance_id,
         node_id,
-        &instance_data_dir(instance_id)?,
-        &settings.volume_path,
-    )?;
-    for (other, run) in all_running() {
-        if other != instance_id
-            && (run.settings.bind == settings.bind
-                || run.settings.plain_bind.is_some()
-                    && run.settings.plain_bind == settings.plain_bind)
-        {
-            bail!("instance {other} already listens on that address");
-        }
-    }
-    let settings = serde_json::to_value(settings)?;
-    repo::s3_node_settings_set(db, instance_id, node_id, settings, actor_user_id)
+        serde_json::to_value(settings)?,
+        "s3.instance.settings",
+        actor_user_id,
+    )
 }
 
 /// An instance serving on this node.
@@ -619,7 +670,13 @@ const WORK_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
 
 static RUNNING: LazyLock<Mutex<HashMap<String, Arc<Running>>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
-static LAST_ERROR: LazyLock<Mutex<HashMap<String, String>>> =
+/// Why an instance that should run here does not.
+struct Fault {
+    text: String,
+    reason: ErrorReason,
+}
+
+static LAST_ERROR: LazyLock<Mutex<HashMap<String, Fault>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 /// Serializes starts and stops (the enable hook can run from a reconcile and
 /// a dashboard toggle at once).
@@ -645,7 +702,12 @@ pub fn all_running() -> Vec<(String, Arc<Running>)> {
 }
 
 pub fn last_error(instance_id: &str) -> Option<String> {
-    LAST_ERROR.lock().get(instance_id).cloned()
+    LAST_ERROR.lock().get(instance_id).map(|f| f.text.clone())
+}
+
+/// [`last_error`] as a code the console words for a person.
+pub fn last_problem(instance_id: &str) -> Option<ErrorReason> {
+    LAST_ERROR.lock().get(instance_id).map(|f| f.reason.clone())
 }
 
 /// The 32-byte secret of this node's installation of the instance, kept in
@@ -787,30 +849,34 @@ pub fn hosts_changed(db: &DbPool, instance_id: &str) {
 /// host and have not arrived. `None` = nothing to wait for. A node that keeps
 /// buckets starts in any case, or a restart while the first host is down
 /// would take them away.
-fn waits_for_keys(db: &DbPool, instance_id: &str, node_id: &str) -> Result<Option<String>> {
+fn waits_for_keys(db: &DbPool, instance_id: &str, node_id: &str) -> Result<Option<Fault>> {
     let first = repo::s3_first_host(db, instance_id)?;
     let Some(first) = first.filter(|first| first != node_id) else {
         return Ok(None);
     };
     let ready = !repo::s3_instance_key_list(db, Some(instance_id))?.is_empty()
-        || repo::s3_bucket_list(db, instance_id)?
-            .iter()
-            .any(|b| b.home_node == node_id);
-    Ok((!ready).then(|| {
-        format!(
+        || setup::keeps_buckets(db, instance_id, node_id)?;
+    Ok((!ready).then(|| Fault {
+        text: format!(
             "this node waits for the instance's keys from node {first}, its first host, and \
              starts by itself once they arrive"
-        )
+        ),
+        reason: ErrorReason {
+            code: "keys_pending".into(),
+            params: [("node".to_string(), first)].into(),
+        },
     }))
 }
 
 /// Starts the instance on this node, or restarts it when its settings
 /// changed. `Ok(false)` = this node does not serve the instance: it has no
-/// settings for it, or waits for its keys ([`last_error`] says so).
+/// settings for it, an administrator turned it off here, or it waits for its
+/// keys ([`last_error`] says so).
 pub fn start(db: &DbPool, instance_id: &str, data_dir: &Path) -> Result<bool> {
     let _guard = LIFECYCLE.lock();
     let node_id = local_node_id();
-    let Some(settings) = node_settings(db, instance_id, &node_id)? else {
+    let settings = node_settings(db, instance_id, &node_id)?.filter(|s| s.enabled);
+    let Some(settings) = settings else {
         stop_locked(instance_id);
         LAST_ERROR.lock().remove(instance_id);
         return Ok(false);
@@ -824,7 +890,7 @@ pub fn start(db: &DbPool, instance_id: &str, data_dir: &Path) -> Result<bool> {
     }
     if let Some(why) = waits_for_keys(db, instance_id, &node_id)? {
         stop_locked(instance_id);
-        tracing::info!("s3 instance {instance_id}: not started: {why}");
+        tracing::info!("s3 instance {instance_id}: not started: {}", why.text);
         LAST_ERROR.lock().insert(instance_id.to_string(), why);
         return Ok(false);
     }
@@ -832,7 +898,7 @@ pub fn start(db: &DbPool, instance_id: &str, data_dir: &Path) -> Result<bool> {
         return Ok(true);
     }
     stop_locked(instance_id);
-    match start_locked(db, instance_id, data_dir, &node_id, settings) {
+    match start_locked(db, instance_id, data_dir, &node_id, settings.clone()) {
         Ok(run) => {
             tracing::info!(
                 "s3 instance {instance_id}: serving {} (plain: {})",
@@ -846,9 +912,21 @@ pub fn start(db: &DbPool, instance_id: &str, data_dir: &Path) -> Result<bool> {
             Ok(true)
         }
         Err(e) => {
-            let msg = format!("{e:#}");
-            tracing::error!("s3 instance {instance_id}: not started: {msg}");
-            LAST_ERROR.lock().insert(instance_id.to_string(), msg);
+            let text = format!("{e:#}");
+            tracing::error!("s3 instance {instance_id}: not started: {text}");
+            // The engine says what it met in words of its own; the check
+            // names the same trouble with a code.
+            let reason = setup::reason_of(&e).or_else(|| {
+                let looked = setup::check(db, instance_id, &node_id, data_dir, &settings);
+                setup::reason_of(&looked.err()?)
+            });
+            let reason = reason.unwrap_or_else(|| ErrorReason {
+                code: "start_failed".into(),
+                ..Default::default()
+            });
+            LAST_ERROR
+                .lock()
+                .insert(instance_id.to_string(), Fault { text, reason });
             Err(e)
         }
     }
@@ -900,9 +978,7 @@ fn start_locked(
     // Owner decision P14: an instance that keeps buckets on this node needs
     // its volume's identity file; without it the path is not the volume (not
     // mounted, not unlocked, changed) and nothing is written there.
-    cfg.expect_initialized = repo::s3_bucket_list(db, instance_id)?
-        .iter()
-        .any(|b| b.home_node == node_id);
+    cfg.expect_initialized = setup::keeps_buckets(db, instance_id, node_id)?;
     let engine = Engine::open(cfg, platform.clone())
         .with_context(|| format!("volume {}", settings.volume_path))?;
     let (cert, key) = tls_paths(&settings)?;
@@ -1097,6 +1173,7 @@ mod tests {
             durability: "strict".into(),
             access_log_retention_days: 30,
             access_log_archive_days: 365,
+            enabled: true,
         };
         repository::upsert_addon_config_value(
             &db,
@@ -1171,6 +1248,7 @@ mod tests {
                 durability: "relaxed".into(),
                 access_log_retention_days: 30,
                 access_log_archive_days: 365,
+                enabled: true,
             };
             repository::upsert_addon_config_value(
                 &db,

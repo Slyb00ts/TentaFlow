@@ -20,6 +20,8 @@ pub(crate) struct Live {
     pub admin: String,
     /// The address of the S3 API of the instance.
     pub base: String,
+    /// The settings of this node, as they were when it started.
+    pub settings: tentaflow_protocol::s3::S3NodeSettings,
     http: reqwest::Client,
     _cipher: Arc<SettingsCipher>,
     _dir: tempfile::TempDir,
@@ -100,6 +102,7 @@ impl Live {
             state,
             inst,
             admin,
+            settings,
             _cipher: cipher,
             _dir: dir,
         };

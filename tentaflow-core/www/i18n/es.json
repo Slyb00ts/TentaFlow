@@ -10820,7 +10820,12 @@
         "wear": "{n}% de desgaste",
         "no_smart_data": "sin datos SMART",
         "zfs_faulted": "ZFS retiró el disco como averiado (FAULTED)",
-        "zfs_unavail": "ZFS no ve el disco (UNAVAIL)"
+        "zfs_unavail": "ZFS no ve el disco (UNAVAIL)",
+        "zfs_removed": "ZFS dejó de usar el disco porque estuvo desconectado (REMOVED)",
+        "zfs_degraded": "ZFS ve demasiados errores en el disco (DEGRADED)",
+        "zfs_offline": "el disco está apagado en su pool (OFFLINE)",
+        "zfs_errors": "ZFS contó errores de lectura o escritura en el disco",
+        "disk_missing": "el disco ha desaparecido del servidor - compruebe que esté conectado o sustitúyalo"
       }
     },
     "role": {
@@ -10894,6 +10899,13 @@
       "reason_temp": "{t}°C",
       "reason_zfs_faulted": "ZFS: averiado (FAULTED)",
       "reason_zfs_unavail": "ZFS: no disponible (UNAVAIL)",
+      "reason_zfs_removed": "ZFS: estuvo desconectado (REMOVED)",
+      "reason_zfs_degraded": "ZFS: demasiados errores (DEGRADED)",
+      "reason_zfs_offline": "ZFS: apagado (OFFLINE)",
+      "reason_zfs_errors": "ZFS: errores de lectura o escritura",
+      "reason_missing": "desaparecido del servidor",
+      "missing_name": "{name} (falta)",
+      "missing_unnamed": "disco que falta",
       "reason_no_smart": "sin datos SMART"
     },
     "disk": {
@@ -11232,6 +11244,7 @@
     "node": {
       "head_sub_node": "nodo {name}",
       "chip_disks_warn": "Atención: {n} {n|disco|discos}",
+      "chip_disks_failed": "Avería: {n} {n|disco|discos}",
       "chip_ok": "Discos OK",
       "badge_zfs": "OpenZFS {v}",
       "badge_channel": "Canal de privilegios: {mode}",
@@ -18620,7 +18633,11 @@
       "tentanas_iscsi_targets_continue": "{n} {n|destino iSCSI sigue|destinos iSCSI siguen} exportando zvol, también tras reiniciar el nodo.",
       "tentanas_nvmet_targets_continue": "{n} {n|subsistema NVMe-oF sigue|subsistemas NVMe-oF siguen} exportando zvol, también tras reiniciar el nodo.",
       "tentanas_iscsi_targets_until_reboot": "{n} {n|destino iSCSI funciona|destinos iSCSI funcionan} hasta que el nodo se reinicie; después no vuelven mientras TentaNas esté desactivado (sin helper de privilegios).",
-      "tentanas_nvmet_targets_until_reboot": "{n} {n|subsistema NVMe-oF funciona|subsistemas NVMe-oF funcionan} hasta que el nodo se reinicie; después no vuelven mientras TentaNas esté desactivado (sin helper de privilegios)."
+      "tentanas_nvmet_targets_until_reboot": "{n} {n|subsistema NVMe-oF funciona|subsistemas NVMe-oF funcionan} hasta que el nodo se reinicie; después no vuelven mientras TentaNas esté desactivado (sin helper de privilegios).",
+      "s3_programs_cut_off": "Los programas y las personas no podrán conectarse al almacén de este nodo.",
+      "s3_buckets_stop": "{n|Dejará de estar disponible este bucket|Dejarán de estar disponibles estos buckets}: {names}.",
+      "s3_buckets_stop_other": "También {n|dejará de estar disponible|dejarán de estar disponibles} {n} {n|bucket de otra organización|buckets de otras organizaciones}.",
+      "s3_no_files_here": "Este nodo no guarda archivos del almacén."
     },
     "col_effects": "Efectos",
     "node_unpaired": "separado de la flota - la desactivación no le llegará",
@@ -24283,7 +24300,8 @@
     "title": "Almacén de datos",
     "tab": {
       "buckets": "Buckets",
-      "keys": "Claves"
+      "keys": "Claves",
+      "nodes": "Nodos"
     },
     "section": {
       "files": "Archivos",
@@ -24309,7 +24327,8 @@
       "full": "queda poco espacio",
       "off": "acceso interrumpido",
       "silent": "el nodo no responde",
-      "away": "no disponible por ahora"
+      "away": "no disponible por ahora",
+      "stopped": "el almacén no funciona"
     },
     "size": {
       "used_of": "{used} de {limit}",
@@ -24354,7 +24373,8 @@
       "pick": "Elige un almacén.",
       "none": "Todavía no hay ningún almacén. Un administrador lo instala en las aplicaciones.",
       "unknown": "No hay ningún almacén en esta dirección.",
-      "apps": "Abrir aplicaciones"
+      "apps": "Abrir aplicaciones",
+      "off": "El almacén está instalado, pero desactivado. Un administrador lo activa en Addons."
     },
     "leave": {
       "title": "¿Salir de esta página?",
@@ -24377,7 +24397,8 @@
       "incomplete": "Una parte del almacenamiento no responde por ahora, así que no todos los buckets están en la lista. Inténtalo dentro de unos minutos. Si sigue así, avisa al administrador del almacenamiento.",
       "unsure_title": "Ahora no se ve ningún bucket",
       "unsure": "La lista se completará sola cuando todo el almacenamiento vuelva a responder.",
-      "what": "Un bucket es un conjunto aparte de archivos con su propio acceso y límite de espacio."
+      "what": "Un bucket es un conjunto aparte de archivos con su propio acceso y límite de espacio.",
+      "node_stopped": "El almacén del nodo {name} no funciona. Los archivos de {n} {n|bucket|buckets} no están disponibles ahora. En la pestaña Nodos verás por qué."
     },
     "bucket": {
       "new": "Nuevo bucket",
@@ -25089,7 +25110,25 @@
       "cleanup_changed": "Alguien ha cambiado mientras tanto la limpieza de este bucket. Revisa los cambios y guarda otra vez.",
       "tags_changed": "Alguien ha cambiado las etiquetas mientras tanto. Revisa los cambios y guarda otra vez.",
       "cors_changed": "Alguien ha cambiado el acceso desde páginas web mientras tanto. Revisa los cambios y guarda otra vez.",
-      "part_silent": "Una parte del almacenamiento no responde por ahora. Inténtalo dentro de unos minutos. Si sigue así, avisa al administrador del almacenamiento."
+      "part_silent": "Una parte del almacenamiento no responde por ahora. Inténtalo dentro de unos minutos. Si sigue así, avisa al administrador del almacenamiento.",
+      "folder_path": "Escribe la ruta completa de la carpeta, por ejemplo /srv/tentaflow-s3.",
+      "folder_is_file": "{folder} es un archivo, no una carpeta. Elige otro lugar.",
+      "folder_no_access": "El programa no puede escribir en {folder}. Elige otra carpeta o da permiso de escritura a la cuenta {account} en este nodo.",
+      "folder_unreadable": "No se puede comprobar la carpeta {folder}. Elige otra o pide al administrador de este nodo que revise el disco.",
+      "folder_reserved": "Esta carpeta la usa el propio programa ({folder}). Elige una carpeta fuera de ella.",
+      "folder_in_use": "Otro almacén de este nodo ya usa la carpeta {folder}. Elige otra.",
+      "folder_other_store": "La carpeta {folder} contiene archivos de otro almacén. Elige otra.",
+      "folder_without_store": "En la carpeta {folder} no están los archivos de este almacén, aunque deberían estar. Comprueba que el disco está conectado y desbloqueado.",
+      "folder_full": "Ahí solo hay {size} libres y se necesitan al menos {need}. Elige otro disco.",
+      "port_taken": "Otro programa ya usa el puerto {port}. Escribe otro, por ejemplo 9001.",
+      "port_forbidden": "El sistema no permite que el programa use el puerto {port}. Escribe un número entre 1024 y 65535.",
+      "port_wrong": "Un puerto es un número entre 1 y 65535.",
+      "address_wrong": "Este nodo no tiene la dirección {address}. Elige otra opción.",
+      "public_address": "Escribe la dirección como https://nombre o https://nombre:puerto.",
+      "certificate_pair": "Indica los dos archivos: el certificado y su clave. También puedes dejar vacíos los dos campos.",
+      "certificate_unreadable": "No se puede leer el certificado o la clave. Comprueba las dos rutas y que los archivos correspondan entre sí.",
+      "keys_pending": "Este nodo espera las claves del nodo {name} y se activará solo cuando las reciba. Comprueba que {name} funciona.",
+      "start_failed": "El almacén de este nodo no ha arrancado. Intenta activarlo otra vez. Si no ayuda, avisa al administrador de la plataforma."
     },
     "field": {
       "name": "nombre",
@@ -25124,6 +25163,59 @@
       "no_access": "sin acceso",
       "removed": "eliminada",
       "kept_theirs": "Se queda el cambio de la otra persona. No se ha guardado nada."
+    },
+    "node": {
+      "what": "El almacén guarda los archivos en estos nodos. Cada bucket está entero en uno de ellos.",
+      "together": "{total} en total, {free} libres, en {n} {n|nodo|nodos}",
+      "none_works": "El almacén no funciona ahora",
+      "see_nodes": "En la pestaña Nodos verás por qué. También puedes activarlo allí.",
+      "to_nodes": "Ir a los nodos",
+      "add": "Añadir un nodo",
+      "add_none": "Para añadir otro nodo, emparéjalo primero en Mesh.",
+      "unnamed": "nodo sin nombre",
+      "state_ok": "funciona",
+      "state_off": "desactivado",
+      "state_broken": "no funciona",
+      "state_silent": "no responde",
+      "disk": "Ocupado {used}, libre {free}",
+      "buckets": "{n} {n|bucket|buckets}",
+      "turn_on": "Activar",
+      "turn_off": "Desactivar",
+      "settings": "Ajustes",
+      "save": "Guardar",
+      "setup_title": "El almacén todavía no está activado",
+      "setup": "Elige un nodo y una carpeta para los archivos. El resto se ajusta solo.",
+      "setup_other": "Lo activará un administrador.",
+      "on_title": "Activar el almacén",
+      "on_text": "Elige dónde debe guardar el almacén los archivos.",
+      "add_title": "Añadir un nodo",
+      "add_text": "El almacén tendrá más espacio. Los buckets nuevos también podrán estar en este nodo.",
+      "settings_title": "Almacén en el nodo {name}",
+      "node": "Nodo",
+      "on_node": "Nodo:",
+      "folder": "Carpeta para los archivos",
+      "folder_fixed": "Ya contiene buckets, por eso no se puede cambiar aquí.",
+      "folder_new": "La carpeta se crea al activarlo.",
+      "room": "{free} libres de {total}.",
+      "checking": "Comprobando este nodo…",
+      "look_again": "Comprobar de nuevo",
+      "port": "Puerto",
+      "port_hint": "Los programas se conectan por este puerto.",
+      "reach": "Quién puede conectarse",
+      "reach_all": "cualquier ordenador de la red",
+      "reach_here": "solo los programas de este nodo",
+      "reach_one": "por la dirección {address}",
+      "address": "Dirección para los programas",
+      "address_hint": "Un campo vacío significa el nombre del nodo y el puerto.",
+      "cert": "Archivo del certificado",
+      "cert_key": "Archivo de la clave del certificado",
+      "cert_hint": "Rutas en este nodo. Los campos vacíos significan su propio certificado.",
+      "turned_on": "El almacén funciona en el nodo {name}.",
+      "turned_off": "El almacén del nodo {name} está desactivado.",
+      "off_title": "¿Desactivar el almacén en el nodo {name}?",
+      "off_text": "Las personas y los programas perderán el acceso a los archivos de este nodo. Los archivos se quedan en el disco y vuelven cuando lo actives otra vez.",
+      "off_buckets": "{n|Dejará de estar disponible este bucket|Dejarán de estar disponibles estos buckets}:",
+      "off_none": "En este nodo todavía no hay buckets."
     }
   },
   "data_assessment": {

@@ -36,7 +36,7 @@ test('every text the screens ask for is there, and none is left that they do not
   const asked = new Set([...src.matchAll(/'([a-z_]+(?:\.[a-z_]+)?)'/g)].map((m) => m[1]).filter((k) => texts.pl.has(k)));
   // Names put together from a value: each with every value it can have.
   const built = {
-    kind: KINDS, tab: TABS, section: SECTIONS, state: ['ok', 'full', 'silent', 'off'], purge: ['kept', 'kept_until', 'kept_hold', 'kept_other', 'left', 'left_until', 'left_hold', 'left_other'],
+    kind: KINDS, tab: TABS, section: SECTIONS, state: ['ok', 'full', 'silent', 'stopped', 'off'], node: ['state_ok', 'state_off', 'state_broken', 'state_silent'], purge: ['kept', 'kept_until', 'kept_hold', 'kept_other', 'left', 'left_until', 'left_hold', 'left_other'],
     who: ['user', 'group', 'key', 'other', ...['user', 'group', 'key'].flatMap((t) => [`tab_${t}`, `pick_${t}`]), 'type_user', 'type_group'],
     level: ['read', 'write', 'full', 'deny', 'listing', 'rule'], action: ['read', 'write', 'admin'],
     key: ['folder_rw', 'folder_r'], rotate: ['after_day', 'after_week', 'after_now'], unsaved: ['rotated_day', 'rotated_week', 'rotated_now'],
@@ -56,11 +56,11 @@ test('every text the screens ask for is there, and none is left that they do not
 
 test('every refusal the server can give has its own words in every language', async () => {
   const rust = join(WWW_ROOT, '..', 'src');
-  const files = ['dispatch/s3.rs', 's3/console.rs', ...readdirSync(join(rust, 'dispatch/s3')).map((f) => `dispatch/s3/${f}`)].filter((f) => f.endsWith('.rs'));
-  const codes = new Set(files.flatMap((f) => [...readFileSync(join(rust, f), 'utf8').matchAll(/\b(?:refuse|reason)\(\s*"([a-z_]+)"/g)].map((m) => m[1])));
+  const files = ['dispatch/s3.rs', 's3/console.rs', 's3/mod.rs', 's3/setup.rs', ...readdirSync(join(rust, 'dispatch/s3')).map((f) => `dispatch/s3/${f}`)].filter((f) => f.endsWith('.rs'));
+  const codes = new Set(files.flatMap((f) => [...readFileSync(join(rust, f), 'utf8').matchAll(/\b(?:refuse|reason|refusal)\(\s*"([a-z_]+)"/g)].map((m) => m[1])));
   assert.ok(codes.size > 20, `found ${codes.size} codes in the server`);
   assert.deepEqual([...codes].filter((c) => !REASONS.includes(c) && !GROUNDS.includes(c)), []);
-  const params = { until_ms: '1829084400000', mode: 'GOVERNANCE', name: 'vm-s3-2', node: 'n2', limit: '1000', max_secs: '604800', field: 'name', permission: 's3.read' };
+  const params = { until_ms: '1829084400000', mode: 'GOVERNANCE', name: 'vm-s3-2', node: 'n2', limit: '1000', max_secs: '604800', field: 'name', permission: 's3.read', folder: '/srv/s3', account: 'tentaflow', port: '9000', address: '10.0.0.9', size: '1024', need: '1073741824' };
   for (const l of LOCALES) {
     await I18n.setLanguage(l);
     const general = errorText(localError('a_code_from_a_newer_server'));
@@ -69,6 +69,17 @@ test('every refusal the server can give has its own words in every language', as
       assert.notEqual(text, general, `${code} in ${l}`);
       assert.doesNotMatch(text, /s3\.error|raw server text|\{\w|undefined|NaN/, `${code} in ${l}`);
     }
+  }
+});
+
+test('what turning the addon off does to the store has its own words in every language', () => {
+  const rust = readFileSync(join(WWW_ROOT, '..', 'src/s3/native.rs'), 'utf8');
+  const [, disabling] = rust.split('fn native_disable_consequences');
+  const kinds = new Set([...disabling.split('\n}\n')[0].matchAll(/kind: "([a-z0-9_]+)"/g)].map((m) => m[1]));
+  assert.ok(kinds.size > 2, `found ${kinds.size} kinds in the server`);
+  for (const l of LOCALES) {
+    const worded = JSON.parse(readFileSync(join(WWW_ROOT, 'i18n', `${l}.json`), 'utf8')).addon_disable.consequences;
+    assert.deepEqual([...kinds].filter((k) => !worded[k]), [], l);
   }
 });
 

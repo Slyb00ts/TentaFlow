@@ -151,6 +151,7 @@ export async function drawPoolDetail(screen, body) {
 // serial of the pool's spares, which `zpool status` does not carry.
 async function loadDisks(screen) {
   const r = await screen.nas('tentaNasDisksListRequest', {});
+  screen.noteDisks?.(r.disks || []);
   return r.disks || [];
 }
 const freeOf = (disks) => disks.filter((d) => d.role === 'free');
@@ -463,7 +464,8 @@ function inventoryOf(disks) {
   const inventory = new Map();
   for (const d of disks) {
     if (d.diskId) inventory.set(d.diskId, d);
-    if (d.name) inventory.set(d.name, d);
+    // A missing disk's old name may be another disk's by now.
+    if (d.name && !d.missing) inventory.set(d.name, d);
   }
   return inventory;
 }

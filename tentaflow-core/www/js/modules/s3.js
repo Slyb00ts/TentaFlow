@@ -24,6 +24,7 @@ import { bucketPage } from '/js/modules/s3/bucket-page.js';
 import { filePage } from '/js/modules/s3/file-page.js';
 import { keysPage } from '/js/modules/s3/keys.js';
 import { keyPage } from '/js/modules/s3/key-page.js';
+import { nodesPage } from '/js/modules/s3/nodes.js';
 import '/js/components/tf-breadcrumb.js';
 import '/js/components/tf-select.js';
 import '/js/components/tf-tabs.js';
@@ -86,7 +87,7 @@ const titleHtml = () => `${ico('database')} ${escapeHtml(T('title'))}`;
 /** No instance is open: the address names one that is gone, or there are several to choose from. */
 function drawChoice(root, all, unknown) {
   const open = all.filter((a) => a.enabled);
-  const why = unknown ? T('instance.unknown') : open.length ? T('instance.pick') : T('instance.none');
+  const why = unknown ? T('instance.unknown') : open.length ? T('instance.pick') : T(all.length ? 'instance.off' : 'instance.none');
   root.innerHTML = `<div class="page-header"><div><h1>${titleHtml()}</h1></div></div>
     <div class="section-card">${open.length
     ? `<p class="s3p-text">${escapeHtml(why)}</p><div class="s3p-list">${open.map((a) => `<a class="s3p-item" href="${escapeAttr(href({ instance: a.id }))}"><span class="s3p-main"><span class="s3p-name">${escapeHtml(a.title)}</span></span>${ico('chevron-right')}</a>`).join('')}</div>`
@@ -102,7 +103,7 @@ function createShell(root, instance, all) {
   root.innerHTML = FRAME;
   const at = (name) => root.querySelector(`[data-f="${name}"]`);
   const api = createApi(instance.id);
-  const self = { view: null, page: null, alive: true, shown: 0 };
+  const self = { view: null, page: null, alive: true, shown: 0, admin: false };
   const shared = new Map();
   const once = (key, read) => {
     if (!shared.has(key)) shared.set(key, read().catch((err) => { shared.delete(key); throw err; }));
@@ -144,10 +145,11 @@ function createShell(root, instance, all) {
     async store(fresh = false) {
       if (fresh) shared.delete('store');
       return once('store', async () => {
-        const [hosts, overview, me] = await Promise.all([api.hosts(), api.overview(), ctx.me().catch(() => null)]);
-        viewerIsAdmin(hosts !== null);
+        const [mine, overview, me] = await Promise.all([api.hosts(), api.overview(), ctx.me().catch(() => null)]);
+        self.admin = mine !== null;
+        viewerIsAdmin(self.admin);
         viewerRunsPlatform(Boolean(me?.platform));
-        return { admin: hosts !== null, hosts: hosts || [], addresses: overview.addresses, pathStyle: overview.pathStyle };
+        return { admin: self.admin, hosts: [], candidates: [], manage: false, ...mine, addresses: overview.addresses, pathStyle: overview.pathStyle };
       });
     },
     /** The account with its rights outside this store. */
@@ -177,13 +179,13 @@ function createShell(root, instance, all) {
       self.active = active;
       drawTabs(tabs, active);
     },
-    /** The frame of the two main tabs. */
+    /** The frame of the main tabs; the nodes are shown to whoever the server told of them. */
     mainFrame(tab, actions = '') {
       const open = all.filter((a) => a.enabled || a.id === instance.id);
       const name = open.length > 1
         ? `<tf-select data-role="instance" aria-label="${escapeAttr(T('instance.label'))}" value="${escapeAttr(instance.id)}">${open.map((a) => `<option value="${escapeAttr(a.id)}"${a.id === instance.id ? ' selected' : ''}>${escapeHtml(a.title)}</option>`).join('')}</tf-select>`
         : instance.title === T('title') ? '' : escapeHtml(instance.title);
-      ctx.frame({ title: titleHtml(), sub: name, actions, tabs: TABS.map((id) => [id, T(`tab.${id}`)]), active: tab });
+      ctx.frame({ title: titleHtml(), sub: name, actions, tabs: TABS.filter((id) => id !== 'nodes' || self.admin || tab === id).map((id) => [id, T(`tab.${id}`)]), active: tab });
     },
     /** Draws the open view from the start, as after a reload. */
     reload() { show(self.view); },
@@ -254,7 +256,7 @@ function createShell(root, instance, all) {
     self.view = view;
     self.drawn = null;
     ctx.notice('');
-    const make = view.access ? keyPage : view.tab === 'keys' ? keysPage : !view.bucket ? bucketsPage : view.key ? filePage : bucketPage;
+    const make = view.access ? keyPage : view.tab === 'keys' ? keysPage : view.tab === 'nodes' ? nodesPage : !view.bucket ? bucketsPage : view.key ? filePage : bucketPage;
     self.shown += 1;
     const mine = self.shown;
     self.page = make(contextOf(() => self.alive && mine === self.shown), view);

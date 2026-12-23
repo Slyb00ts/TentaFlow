@@ -10820,7 +10820,12 @@
         "wear": "usure de {n} %",
         "no_smart_data": "aucune donnée SMART",
         "zfs_faulted": "ZFS a retiré le disque comme défaillant (FAULTED)",
-        "zfs_unavail": "ZFS ne voit pas le disque (UNAVAIL)"
+        "zfs_unavail": "ZFS ne voit pas le disque (UNAVAIL)",
+        "zfs_removed": "ZFS n'utilise plus le disque car il a été débranché (REMOVED)",
+        "zfs_degraded": "ZFS voit trop d'erreurs sur le disque (DEGRADED)",
+        "zfs_offline": "le disque est désactivé dans son pool (OFFLINE)",
+        "zfs_errors": "ZFS a compté des erreurs de lecture ou d'écriture sur le disque",
+        "disk_missing": "le disque a disparu du serveur - vérifiez qu'il est branché ou remplacez-le"
       }
     },
     "role": {
@@ -10894,6 +10899,13 @@
       "reason_temp": "{t}°C",
       "reason_zfs_faulted": "ZFS : en panne (FAULTED)",
       "reason_zfs_unavail": "ZFS : indisponible (UNAVAIL)",
+      "reason_zfs_removed": "ZFS : a été débranché (REMOVED)",
+      "reason_zfs_degraded": "ZFS : trop d'erreurs (DEGRADED)",
+      "reason_zfs_offline": "ZFS : désactivé (OFFLINE)",
+      "reason_zfs_errors": "ZFS : erreurs de lecture ou d'écriture",
+      "reason_missing": "disparu du serveur",
+      "missing_name": "{name} (manquant)",
+      "missing_unnamed": "disque manquant",
       "reason_no_smart": "aucune donnée SMART"
     },
     "disk": {
@@ -11232,6 +11244,7 @@
     "node": {
       "head_sub_node": "nœud {name}",
       "chip_disks_warn": "Attention : {n} {n|disque|disques}",
+      "chip_disks_failed": "Panne : {n} {n|disque|disques}",
       "chip_ok": "Disques OK",
       "badge_zfs": "OpenZFS {v}",
       "badge_channel": "Canal de privilèges : {mode}",
@@ -18620,7 +18633,11 @@
       "tentanas_iscsi_targets_continue": "{n} {n|cible iSCSI continue|cibles iSCSI continuent} d’exporter des zvol - y compris après un redémarrage du nœud.",
       "tentanas_nvmet_targets_continue": "{n} {n|sous-système NVMe-oF continue|sous-systèmes NVMe-oF continuent} d’exporter des zvol - y compris après un redémarrage du nœud.",
       "tentanas_iscsi_targets_until_reboot": "{n} {n|cible iSCSI tourne|cibles iSCSI tournent} jusqu’au redémarrage du nœud - ensuite elles ne reviennent pas tant que TentaNas est désactivé (pas de helper de privilèges).",
-      "tentanas_nvmet_targets_until_reboot": "{n} {n|sous-système NVMe-oF tourne|sous-systèmes NVMe-oF tournent} jusqu’au redémarrage du nœud - ensuite ils ne reviennent pas tant que TentaNas est désactivé (pas de helper de privilèges)."
+      "tentanas_nvmet_targets_until_reboot": "{n} {n|sous-système NVMe-oF tourne|sous-systèmes NVMe-oF tournent} jusqu’au redémarrage du nœud - ensuite ils ne reviennent pas tant que TentaNas est désactivé (pas de helper de privilèges).",
+      "s3_programs_cut_off": "Les programmes et les personnes ne pourront plus se connecter au stockage de ce nœud.",
+      "s3_buckets_stop": "{n|Ce bucket ne sera plus disponible|Ces buckets ne seront plus disponibles} : {names}.",
+      "s3_buckets_stop_other": "{n} {n|bucket d’une autre organisation ne sera plus disponible|buckets d’autres organisations ne seront plus disponibles} non plus.",
+      "s3_no_files_here": "Ce nœud ne garde aucun fichier du stockage."
     },
     "col_effects": "Effets",
     "node_unpaired": "détaché de la flotte - la désactivation ne l'atteindra pas",
@@ -24283,7 +24300,8 @@
     "title": "Stockage de données",
     "tab": {
       "buckets": "Buckets",
-      "keys": "Clés"
+      "keys": "Clés",
+      "nodes": "Nœuds"
     },
     "section": {
       "files": "Fichiers",
@@ -24309,7 +24327,8 @@
       "full": "bientôt plein",
       "off": "accès interrompu",
       "silent": "le nœud ne répond pas",
-      "away": "momentanément indisponible"
+      "away": "momentanément indisponible",
+      "stopped": "le stockage ne fonctionne pas"
     },
     "size": {
       "used_of": "{used} sur {limit}",
@@ -24354,7 +24373,8 @@
       "pick": "Choisissez un stockage.",
       "none": "Il n’y a pas encore de stockage. Un administrateur l’installe dans les applications.",
       "unknown": "Aucun stockage à cette adresse.",
-      "apps": "Ouvrir les applications"
+      "apps": "Ouvrir les applications",
+      "off": "Le stockage est installé, mais désactivé. Un administrateur l’active dans Addons."
     },
     "leave": {
       "title": "Quitter cette page ?",
@@ -24377,7 +24397,8 @@
       "incomplete": "Une partie du stockage ne répond pas pour l’instant, donc tous les buckets ne sont pas dans la liste. Réessayez dans quelques minutes. Si cela dure, signalez-le à l’administrateur du stockage.",
       "unsure_title": "Aucun bucket n’est visible pour le moment",
       "unsure": "La liste se complétera d’elle-même quand tout le stockage répondra de nouveau.",
-      "what": "Un bucket est un ensemble de fichiers à part, avec son propre accès et sa propre limite d’espace."
+      "what": "Un bucket est un ensemble de fichiers à part, avec son propre accès et sa propre limite d’espace.",
+      "node_stopped": "Le stockage du nœud {name} ne fonctionne pas. Les fichiers de {n} {n|bucket|buckets} sont indisponibles pour le moment. L’onglet Nœuds montre pourquoi."
     },
     "bucket": {
       "new": "Nouveau bucket",
@@ -25089,7 +25110,25 @@
       "cleanup_changed": "Quelqu’un a modifié entre-temps le nettoyage de ce bucket. Vérifiez les modifications et enregistrez à nouveau.",
       "tags_changed": "Quelqu’un a modifié les étiquettes entre-temps. Vérifiez les modifications et enregistrez à nouveau.",
       "cors_changed": "Quelqu’un a modifié l’accès depuis des pages web entre-temps. Vérifiez les modifications et enregistrez à nouveau.",
-      "part_silent": "Une partie du stockage ne répond pas pour l’instant. Réessayez dans quelques minutes. Si cela dure, signalez-le à l’administrateur du stockage."
+      "part_silent": "Une partie du stockage ne répond pas pour l’instant. Réessayez dans quelques minutes. Si cela dure, signalez-le à l’administrateur du stockage.",
+      "folder_path": "Entrez le chemin complet du dossier, par exemple /srv/tentaflow-s3.",
+      "folder_is_file": "{folder} est un fichier, pas un dossier. Choisissez un autre endroit.",
+      "folder_no_access": "Le programme ne peut pas écrire dans {folder}. Choisissez un autre dossier ou donnez le droit d’écriture au compte {account} sur ce nœud.",
+      "folder_unreadable": "Impossible de vérifier le dossier {folder}. Choisissez-en un autre ou demandez à l’administrateur de ce nœud de vérifier le disque.",
+      "folder_reserved": "Le programme lui-même utilise ce dossier ({folder}). Choisissez un dossier en dehors.",
+      "folder_in_use": "Un autre stockage de ce nœud utilise déjà le dossier {folder}. Choisissez-en un autre.",
+      "folder_other_store": "Le dossier {folder} contient les fichiers d’un autre stockage. Choisissez-en un autre.",
+      "folder_without_store": "Le dossier {folder} ne contient pas les fichiers de ce stockage, alors qu’ils devraient y être. Vérifiez que le disque est connecté et déverrouillé.",
+      "folder_full": "Il n’y a que {size} de libre à cet endroit et il faut au moins {need}. Choisissez un autre disque.",
+      "port_taken": "Un autre programme utilise déjà le port {port}. Entrez-en un autre, par exemple 9001.",
+      "port_forbidden": "Le système n’autorise pas le programme à utiliser le port {port}. Entrez un nombre de 1024 à 65535.",
+      "port_wrong": "Un port est un nombre de 1 à 65535.",
+      "address_wrong": "Ce nœud n’a pas l’adresse {address}. Choisissez une autre possibilité.",
+      "public_address": "Entrez l’adresse sous la forme https://nom ou https://nom:port.",
+      "certificate_pair": "Indiquez les deux fichiers : le certificat et sa clé. Vous pouvez aussi laisser les deux champs vides.",
+      "certificate_unreadable": "Impossible de lire le certificat ou la clé. Vérifiez les deux chemins et que les fichiers vont ensemble.",
+      "keys_pending": "Ce nœud attend les clés du nœud {name} et s’activera tout seul quand il les aura. Vérifiez que {name} fonctionne.",
+      "start_failed": "Le stockage de ce nœud n’a pas démarré. Essayez de l’activer à nouveau. Si cela n’aide pas, signalez-le à l’administrateur de la plateforme."
     },
     "field": {
       "name": "nom",
@@ -25124,6 +25163,59 @@
       "no_access": "aucun accès",
       "removed": "supprimée",
       "kept_theirs": "La modification de l’autre personne reste. Rien n’a été enregistré."
+    },
+    "node": {
+      "what": "Le stockage garde ses fichiers sur ces nœuds. Chaque bucket se trouve entièrement sur l’un d’eux.",
+      "together": "{total} au total, {free} libres, sur {n} {n|nœud|nœuds}",
+      "none_works": "Le stockage ne fonctionne pas pour le moment",
+      "see_nodes": "L’onglet Nœuds montre pourquoi. Vous pouvez aussi l’y activer.",
+      "to_nodes": "Aller aux nœuds",
+      "add": "Ajouter un nœud",
+      "add_none": "Pour ajouter un autre nœud, appairez-le d’abord dans Mesh.",
+      "unnamed": "nœud sans nom",
+      "state_ok": "fonctionne",
+      "state_off": "désactivé",
+      "state_broken": "ne fonctionne pas",
+      "state_silent": "ne répond pas",
+      "disk": "Occupé {used}, libre {free}",
+      "buckets": "{n} {n|bucket|buckets}",
+      "turn_on": "Activer",
+      "turn_off": "Désactiver",
+      "settings": "Paramètres",
+      "save": "Enregistrer",
+      "setup_title": "Le stockage n’est pas encore activé",
+      "setup": "Choisissez un nœud et un dossier pour les fichiers. Le reste se règle tout seul.",
+      "setup_other": "Un administrateur l’activera.",
+      "on_title": "Activer le stockage",
+      "on_text": "Choisissez où le stockage doit garder ses fichiers.",
+      "add_title": "Ajouter un nœud",
+      "add_text": "Le stockage aura plus de place. Les nouveaux buckets pourront aussi se trouver sur ce nœud.",
+      "settings_title": "Stockage sur le nœud {name}",
+      "node": "Nœud",
+      "on_node": "Nœud :",
+      "folder": "Dossier pour les fichiers",
+      "folder_fixed": "Il contient déjà des buckets, il ne peut donc pas être changé ici.",
+      "folder_new": "Le dossier est créé à l’activation.",
+      "room": "{free} libres sur {total}.",
+      "checking": "Vérification de ce nœud…",
+      "look_again": "Vérifier à nouveau",
+      "port": "Port",
+      "port_hint": "Les programmes se connectent par ce port.",
+      "reach": "Qui peut se connecter",
+      "reach_all": "n’importe quel ordinateur du réseau",
+      "reach_here": "seulement les programmes de ce nœud",
+      "reach_one": "par l’adresse {address}",
+      "address": "Adresse pour les programmes",
+      "address_hint": "Un champ vide signifie le nom du nœud et le port.",
+      "cert": "Fichier du certificat",
+      "cert_key": "Fichier de la clé du certificat",
+      "cert_hint": "Chemins sur ce nœud. Des champs vides signifient son propre certificat.",
+      "turned_on": "Le stockage fonctionne sur le nœud {name}.",
+      "turned_off": "Le stockage du nœud {name} est désactivé.",
+      "off_title": "Désactiver le stockage sur le nœud {name} ?",
+      "off_text": "Les personnes et les programmes perdront l’accès aux fichiers de ce nœud. Les fichiers restent sur le disque et reviennent quand vous l’activez à nouveau.",
+      "off_buckets": "{n|Ce bucket ne sera plus disponible|Ces buckets ne seront plus disponibles} :",
+      "off_none": "Il n’y a pas encore de bucket sur ce nœud."
     }
   },
   "data_assessment": {

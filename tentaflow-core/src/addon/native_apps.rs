@@ -678,7 +678,7 @@ pub(crate) static REGISTRY: &[NativeAppHooks] = &[
         on_disable: Some(crate::s3::native::native_on_disable),
         teardown_plan: crate::s3::native::native_teardown_plan,
         teardown: crate::s3::native::native_teardown,
-        disable_consequences: None,
+        disable_consequences: Some(crate::s3::native::native_disable_consequences),
         // Never refuses: the instance keys are not deleted by an uninstall
         // (owner decision P13), so there is nothing to protect by refusing.
         refusable_teardown: false,

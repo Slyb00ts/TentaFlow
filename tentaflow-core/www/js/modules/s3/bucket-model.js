@@ -37,7 +37,10 @@ export function nodeOf(nodeId, store) {
   const free = host?.freeBytes == null ? null : Number(host.freeBytes);
   // `encrypted`, `not_encrypted`, `unknown`; null when the console was not told (not an administrator, or an older node).
   const encryption = host?.volumeEncryption || null;
-  return { name: address?.name || '', known, free, encryption, down: known && (host?.online === false || address?.running === false) };
+  const away = host?.online === false;
+  // The node answers and the store on it does not work; only an administrator is told the two apart.
+  const stopped = known && host?.online === true && (host.enabled === false || address?.running === false);
+  return { name: address?.name || host?.name || '', known, free, encryption, stopped, down: known && (away || address?.running === false || stopped) };
 }
 
 /** A limit no disk can hold: more than is used now and free on the node together. */
@@ -69,11 +72,13 @@ export function placeOf(nodes, kind, chosen) {
 const isSilent = (info, store, away) => nodeOf(info.homeNode, store).down || away.some((n) => n.nodeId === info.homeNode);
 
 /**
- * `ok`, `full` (running out of room), `silent` (its node does not answer) or
- * `off` (its settings do not read, so the store lets nobody in). `away` are
- * the nodes that did not answer when the list was read.
+ * `ok`, `full` (running out of room), `silent` (its node does not answer),
+ * `stopped` (the store does not work on its node) or `off` (its settings do
+ * not read, so the store lets nobody in). `away` are the nodes that did not
+ * answer when the list was read.
  */
 export function stateOf(info, store, away = []) {
+  if (nodeOf(info.homeNode, store).stopped) return 'stopped';
   if (isSilent(info, store, away)) return 'silent';
   if (info.unreadable) return 'off';
   const { share } = roomOf(info);
@@ -81,10 +86,14 @@ export function stateOf(info, store, away = []) {
 }
 
 /** Nodes that do not answer, with the buckets they hold: `[{ name, buckets: n }]`. */
-export function silentNodes(buckets, store, away = []) {
+export const silentNodes = (buckets, store, away = []) => holders(buckets, store, away, 'silent');
+/** The same for nodes that answer and on which the store does not work. */
+export const stoppedNodes = (buckets, store, away = []) => holders(buckets, store, away, 'stopped');
+
+function holders(buckets, store, away, state) {
   const out = new Map();
   for (const b of buckets) {
-    if (!isSilent(b, store, away)) continue;
+    if (stateOf(b, store, away) !== state) continue;
     const name = nodeOf(b.homeNode, store).name || away.find((n) => n.nodeId === b.homeNode)?.name || b.homeNode;
     out.set(b.homeNode, { name, buckets: (out.get(b.homeNode)?.buckets || 0) + 1 });
   }

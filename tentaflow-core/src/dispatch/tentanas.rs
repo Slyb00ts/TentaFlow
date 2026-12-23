@@ -800,14 +800,14 @@ fn job_cancel(ctx: &HandlerContext, job_id: &str) -> Result<MessageBody, Protoco
 
 async fn disks_list(ctx: &HandlerContext) -> Result<MessageBody, ProtocolError> {
     let g = gate(ctx, PERM_READ)?;
-    let (mut disks, telemetry) = tentanas::disks::snapshot();
+    let (mut disks, telemetry) = tentanas::disks::answered_for();
     if disks.is_empty() && telemetry.sampled_at.is_none() {
         // First request before the sampler's first tick (or on a node where
         // the sampler could not start): answer from a fresh scan.
         if let Err(e) = tentanas::disks::refresh_inventory(&g.db).await {
             tracing::warn!("tentanas: on-demand inventory failed: {e}");
         }
-        disks = tentanas::disks::snapshot().0;
+        disks = tentanas::disks::answered_for().0;
     }
     // BEFORE the advice: a replacement advice names the disk's `member_of`.
     let own_arrays = own_array_names(&g)?;
@@ -825,8 +825,9 @@ async fn disks_list(ctx: &HandlerContext) -> Result<MessageBody, ProtocolError> 
 
 fn disk_get(ctx: &HandlerContext, disk_id: &str) -> Result<MessageBody, ProtocolError> {
     let g = gate(ctx, PERM_READ)?;
-    let mut disk =
-        tentanas::disks::disk(disk_id).ok_or_else(|| ProtocolError::not_found("disk not found"))?;
+    let mut disk = tentanas::disks::disk(disk_id)
+        .or_else(|| tentanas::disks::missing_disk(disk_id))
+        .ok_or_else(|| ProtocolError::not_found("disk not found"))?;
     tentanas::disks::hide_other_org_array(&mut disk, &own_array_names(&g)?);
     let row = store::disk_row(&g.db, disk_id).map_err(|e| internal("disk", e))?;
     let (mut attributes, self_tests) = row

@@ -263,6 +263,24 @@ export function poolCrumbTail(nodeId, name) {
 // Every numeric parameter must read as a finite number, or the code counts as
 // unknown: "NaN realok." is no better than English.
 
+// A disk as a person reads it. One that is gone keeps the kernel name it was
+// last seen under, marked, because the kernel may have given that name to
+// another disk since.
+export function diskName(d) {
+  if (!d.missing) return d.name;
+  return d.name ? T('disks.missing_name', { name: d.name }) : d.serial || T('disks.missing_unnamed');
+}
+
+// The one count of failing and failed disks behind the node header, the
+// Overview tile and the Disks tab. The node grades them all and lists the ones
+// that are gone too (`missing`), so nothing here adds a second opinion.
+export function diskFaults(disks) {
+  return {
+    critical: disks.filter((d) => d.health === 'critical'),
+    warnings: disks.filter((d) => d.health === 'warning'),
+  };
+}
+
 function numParams(params, keys) {
   const out = {};
   for (const key of keys) {
@@ -294,6 +312,11 @@ const DISK_REASON_WORDS = new Map([
   ['no_smart_data', [[], () => T('disks.reason_no_smart')]],
   ['zfs_faulted', [[], () => T('disks.reason_zfs_faulted')]],
   ['zfs_unavail', [[], () => T('disks.reason_zfs_unavail')]],
+  ['zfs_removed', [[], () => T('disks.reason_zfs_removed')]],
+  ['zfs_degraded', [[], () => T('disks.reason_zfs_degraded')]],
+  ['zfs_offline', [[], () => T('disks.reason_zfs_offline')]],
+  ['zfs_errors', [[], () => T('disks.reason_zfs_errors')]],
+  ['disk_missing', [[], () => T('disks.reason_missing')]],
   // The two codes only a replacement advice carries, ahead of the disk's own.
   ['reallocated_grew', [['from', 'to'], (n) => T('replace_advice.reason_grew', { from: n.from, to: n.to })]],
   ['unhealthy_for_days', [['days'], (n, p) => (UNHEALTHY.has(p.health)
@@ -427,6 +450,11 @@ const DISK_REASON_SENTENCES = new Map([
   ['no_smart_data', [[], () => T('alerts.disk_reason.no_smart_data')]],
   ['zfs_faulted', [[], () => T('alerts.disk_reason.zfs_faulted')]],
   ['zfs_unavail', [[], () => T('alerts.disk_reason.zfs_unavail')]],
+  ['zfs_removed', [[], () => T('alerts.disk_reason.zfs_removed')]],
+  ['zfs_degraded', [[], () => T('alerts.disk_reason.zfs_degraded')]],
+  ['zfs_offline', [[], () => T('alerts.disk_reason.zfs_offline')]],
+  ['zfs_errors', [[], () => T('alerts.disk_reason.zfs_errors')]],
+  ['disk_missing', [[], () => T('alerts.disk_reason.disk_missing')]],
   ['reallocated_grew', [['from', 'to'], (n) => T('replace_advice.reason_grew', { from: n.from, to: n.to })]],
   ['unhealthy_for_days', [['days'], (n, p) => (UNHEALTHY.has(p.health)
     ? T('replace_advice.reason_for_days', { status: T('health.' + p.health), days: n.days })

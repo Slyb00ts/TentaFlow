@@ -142,7 +142,10 @@ async function refreshPools(screen, body, state) {
     ['disks', 'tentaNasDisksListRequest', (res) => {
       state.diskKinds = new Map((res.disks || []).map((d) => [d.diskId, d.kind]));
       // For naming a spare leaf the pool can no longer find (`leafDisplayName`).
-      state.diskInventory = new Map((res.disks || []).flatMap((d) => [[d.diskId, d], [d.name, d]]));
+      // By name only a disk that is here: a missing one's old name may be
+      // another disk's by now.
+      state.diskInventory = new Map((res.disks || []).flatMap((d) => (d.missing ? [[d.diskId, d]] : [[d.diskId, d], [d.name, d]])));
+      screen.noteDisks?.(res.disks || []);
     }],
   ].map(async ([source, kind, accept]) => {
     try {
@@ -577,7 +580,7 @@ export function openImportDialog(screen, onDone) {
     if (!res) { win.close(true); return; }
     const inventory = await screen.nas('tentaNasDisksListRequest', {}).catch(() => ({ disks: [] }));
     if (!win.isConnected) return;
-    state.kinds = new Map((inventory.disks || []).map((d) => [d.name, d.kind]));
+    state.kinds = new Map((inventory.disks || []).filter((d) => !d.missing).map((d) => [d.name, d.kind]));
     state.scanning = false;
     state.pools = res.pools || [];
     state.picked = state.pools.length === 1 ? state.pools[0] : null;

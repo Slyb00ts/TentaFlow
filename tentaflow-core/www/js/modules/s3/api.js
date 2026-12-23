@@ -14,7 +14,7 @@ export const PAGE = 200;
 const CATCH_UP_MS = 15_000;
 
 /** The bucket that keeps the store's journal; it has a screen of its own and is nobody's place for files. */
-const isJournal = (b) => b.name.startsWith('tentaflow-audit-');
+export const isJournal = (name) => name.startsWith('tentaflow-audit-');
 
 /**
  * What a change has just answered about buckets. The list comes from the node
@@ -87,25 +87,34 @@ export function createApi(instanceId) {
     /** `{ buckets, away }` for an administrator of the store. */
     async bucketList() {
       const { buckets, away = [] } = await ask('BucketList');
-      return { buckets: memory.list(buckets).filter((b) => !isJournal(b)), away };
+      return { buckets: memory.list(buckets).filter((b) => !isJournal(b.name)), away };
     },
     /** The same, with the rights, for anybody else. Who administers a bucket is told its limit, project and the room it takes. */
     async shared() {
       const answer = await ask('SharedBucketList');
-      return { ...answer, buckets: answer.buckets.filter((b) => !isJournal(b)).map(({ admin, ...b }) => ({ ...b, ...admin })) };
+      return { ...answer, buckets: answer.buckets.filter((b) => !isJournal(b.name)).map(({ admin, ...b }) => ({ ...b, ...admin })) };
     },
     /** The buckets I may use, whichever of the two lists answers me. */
     async buckets(admin) { return (await (admin ? this.bucketList() : this.shared())).buckets; },
-    /** The hosts, for an administrator of the store; `null` for anybody else: the server decides who that is. */
+    /**
+     * `{ hosts, candidates, manage }`: the nodes that keep files, those that could, and whether I may turn them on and
+     * off. For an administrator of the store; `null` for anybody else: the server decides who that is.
+     */
     async hosts() {
       try {
-        return (await ask('HostList')).hosts;
+        const { hosts, candidates = [], manage = false } = await ask('HostList');
+        return { hosts, candidates, manage };
       } catch (err) {
         if (['role', 'not_administrator'].includes(reasonCode(err))) return null;
         throw err;
       }
     },
     overview: () => ask('InstanceOverview'),
+    /** Whether a node could keep files with these settings; without any, with its own or the ones it proposes. */
+    nodeCheck: (nodeId, settings = null) => ask('NodeCheck', { settings }, { ...SLOW, targetNodeId: nodeId }),
+    /** Turns the store on on a node with these settings, or changes them. */
+    nodeSet: (nodeId, settings) => send('NodeSettingsSet', { settings }, { ...SLOW, targetNodeId: nodeId }),
+    nodeSwitch: (nodeId, on) => send('HostSwitch', { on }, { ...SLOW, targetNodeId: nodeId }),
     /** What I, a person or a key may do in a bucket. */
     rights: (bucket, subjectType = 'me', subjectId = '') => ask('BucketRights', { bucket, subjectType, subjectId }),
     config: async (bucket) => (await ask('BucketConfigGet', { bucket })).config,

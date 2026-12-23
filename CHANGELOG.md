@@ -135,6 +135,14 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   etykiety i CORS. Gdy dwie osoby zmieniają to samo, okno pokazuje obie wersje
   i pozwala wybrać. Okno nowego bucketu z danymi pacjentów ostrzega przed
   dyskiem bez szyfrowania.
+- Magazyn włącza się w konsoli: administrator wybiera węzeł i folder na pliki,
+  program sam proponuje miejsce i sprawdza folder, port i certyfikat, zanim
+  cokolwiek zapisze. Tak samo dodaje się kolejne sparowane węzły, z konsoli
+  dowolnego z nich.
+- Zakładka „Węzły”: które węzły trzymają pliki, czy działają, ile mają miejsca
+  i ile jest go razem. Węzeł można wyłączyć i włączyć; przed wyłączeniem okno
+  wymienia buckety, które przestaną być dostępne. Tak samo pyta przełącznik
+  w Addons.
 - Pliki o tej samej nazwie można odróżnić w Katalogu danych, na karcie zasobu,
   przy powiązaniach w rejestrach oraz na liście, w filtrze i w danych wejściowych
   „Zadań AI”. Pod nazwą stoi projekt, źródło i folder, a dla innych zasobów projekt
@@ -183,6 +191,16 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   i zmiana konta czyszczą cały widok. O zmianie listy dostępu, reguły folderu albo
   składu grupy widok dowiaduje się od razu, a zmiana z innego węzła dociera po
   synchronizacji.
+
+### TentaNas
+
+- Pierwszy dysk iSCSI na świeżym serwerze uruchamia się od razu, a usunięcie
+  ostatniego nie zostawia po sobie nic w jądrze. `tentanas-helper` ma wersję
+  `0.17.5` (bramka wersji wymaga dokładnie tej wersji): po aktualizacji trzeba
+  ponowić konfigurację kanału uprawnień.
+- Nagłówek, „Przegląd” i „Pule” biorą stan dysków z jednego miejsca. Dysk,
+  który zniknął z puli albo macierzy, jest pokazany jako awaria także po
+  zniknięciu z systemu, a po powrocie ostrzeżenie samo znika.
 
 ### TentaBus
 

@@ -16569,7 +16569,7 @@ dependencies = [
 
 [[package]]
 name = "tentanas-helper"
-version = "0.17.4"
+version = "0.17.5"
 dependencies = [
  "libc",
  "serde",

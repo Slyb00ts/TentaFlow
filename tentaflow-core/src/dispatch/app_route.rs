@@ -306,6 +306,7 @@ const READ_ONLY_VARIANTS: &[&str] = &[
     "S3InstanceOverviewRequest",
     "S3KeyListRequest",
     "S3KeyRightsRequest",
+    "S3NodeCheckRequest",
     "S3NodeStatusRequest",
     "S3ObjectHeadRequest",
     "S3ObjectListRequest",

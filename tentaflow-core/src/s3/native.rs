@@ -28,7 +28,7 @@ use std::path::PathBuf;
 
 use anyhow::Result;
 
-use crate::addon::native_apps::{NativeAppContext, TeardownEntry};
+use crate::addon::native_apps::{DisableConsequence, NativeAppContext, TeardownEntry};
 use crate::db::repository::s3 as repo;
 
 /// Every file an instance writes into its data directory.
@@ -58,6 +58,68 @@ pub fn native_on_enable(ctx: &NativeAppContext) -> Result<()> {
 
 pub fn native_on_disable(ctx: &NativeAppContext) {
     super::stop(ctx.addon_id);
+}
+
+/// Most buckets the question before a disable names; the rest is counted.
+const NAMED_BUCKETS: usize = 20;
+
+/// What disabling "Magazyn danych" takes away on this node: the programs that
+/// use its buckets lose their files. Only the buckets of the asking
+/// organization are named (owner decision P16); the store's own journal is
+/// nobody's place for files.
+pub fn native_disable_consequences(
+    ctx: &NativeAppContext,
+    viewer_org: &str,
+) -> Result<Vec<DisableConsequence>> {
+    let node = super::local_node_id();
+    let serves = super::node_settings(ctx.db, ctx.addon_id, &node)?.is_some_and(|s| s.enabled);
+    if !serves {
+        // The app goes off on every node, so a node that keeps nothing still
+        // has the question asked: the others answer it for themselves.
+        let elsewhere = !repo::s3_hosts(ctx.db, ctx.addon_id)?.is_empty();
+        return Ok(elsewhere
+            .then(|| DisableConsequence {
+                kind: "s3_no_files_here",
+                effect: "kept",
+                ..Default::default()
+            })
+            .into_iter()
+            .collect());
+    }
+    let mut out = vec![DisableConsequence {
+        kind: "s3_programs_cut_off",
+        effect: "stops",
+        ..Default::default()
+    }];
+    let journal = super::archive::archive_bucket(ctx.addon_id);
+    let kept: Vec<_> = repo::s3_bucket_list(ctx.db, ctx.addon_id)?
+        .into_iter()
+        .filter(|b| b.home_node == node && !b.bucket.starts_with(&journal))
+        .collect();
+    let (own, others): (Vec<_>, Vec<_>) = kept.into_iter().partition(|b| b.org_id == viewer_org);
+    let count = |n: usize| [("n".to_string(), n as i64)].into();
+    if !own.is_empty() {
+        let mut names: Vec<String> = own.iter().map(|b| b.bucket.clone()).collect();
+        names.sort();
+        let more = names.len() > NAMED_BUCKETS;
+        names.truncate(NAMED_BUCKETS);
+        names.extend(more.then(|| "…".to_string()));
+        out.push(DisableConsequence {
+            kind: "s3_buckets_stop",
+            effect: "stops",
+            count_vars: count(own.len()),
+            names,
+        });
+    }
+    if !others.is_empty() {
+        out.push(DisableConsequence {
+            kind: "s3_buckets_stop_other",
+            effect: "stops",
+            count_vars: count(others.len()),
+            ..Default::default()
+        });
+    }
+    Ok(out)
 }
 
 pub fn native_teardown_plan(ctx: &NativeAppContext) -> Result<Vec<TeardownEntry>> {
@@ -164,6 +226,7 @@ mod tests {
             durability: "strict".into(),
             access_log_retention_days: 30,
             access_log_archive_days: 365,
+            enabled: true,
         };
         let settings_key = super::super::settings_key(&super::super::local_node_id());
         crate::db::repository::upsert_addon_config_value(
@@ -241,6 +304,85 @@ mod tests {
             .unwrap();
         assert_eq!(audited, 1);
     }
+
+    /// The switch of the app asks first and names the buckets the programs
+    /// lose: those of the asking organization by name, others by number, the
+    /// store's own journal not at all.
+    #[test]
+    fn a_disable_names_the_buckets_that_stop_being_available() {
+        let db = db();
+        let ctx = NativeAppContext {
+            db: &db,
+            addon_id: INSTANCE,
+            org_id: "org-lab",
+            data_dir: PathBuf::from("/nowhere"),
+        };
+        let kinds = || {
+            native_disable_consequences(&ctx, "org-lab")
+                .unwrap()
+                .into_iter()
+                .map(|c| (c.kind, c.count_vars.get("n").copied(), c.names))
+                .collect::<Vec<_>>()
+        };
+        assert!(
+            kinds().is_empty(),
+            "a store that runs nowhere takes nothing"
+        );
+        let host = |node: &str, enabled: bool| {
+            let mut s = super::super::default_settings("/srv/s3".into());
+            s.enabled = enabled;
+            let value = serde_json::to_string(&s).unwrap();
+            let key = super::super::settings_key(node);
+            crate::db::repository::upsert_addon_config_value(
+                &db, INSTANCE, &key, &value, false, None,
+            )
+            .unwrap();
+        };
+        host("node-x", true);
+        assert_eq!(kinds(), [("s3_no_files_here", None, vec![])]);
+
+        let here = super::super::local_node_id();
+        host(&here, true);
+        let journal = super::super::archive::archive_bucket(INSTANCE);
+        db.write()
+            .unwrap()
+            .execute_batch(
+                "INSERT OR IGNORE INTO organizations (org_id, name, slug, created_at) VALUES \
+                 ('org-lab', 'org-lab', 'org-lab', ''), ('org-2', 'org-2', 'org-2', '')",
+            )
+            .unwrap();
+        for (bucket, org, node) in [
+            ("wyniki", "org-lab", here.as_str()),
+            ("dicom", "org-lab", &here),
+            ("obcy", "org-2", &here),
+            ("dalej", "org-lab", "node-x"),
+            (&journal, "org-lab", &here),
+        ] {
+            db.write()
+                .unwrap()
+                .execute(
+                    "INSERT INTO s3_buckets (instance_id, bucket, bucket_id, org_id, owner_kind, \
+                     owner_id, created_at, home_node, updated_at) \
+                     VALUES (?1, ?2, ?2, ?3, 'user', 'u-1', 7, ?4, 7)",
+                    rusqlite::params![INSTANCE, bucket, org, node],
+                )
+                .unwrap();
+        }
+        assert_eq!(
+            kinds(),
+            [
+                ("s3_programs_cut_off", None, vec![]),
+                (
+                    "s3_buckets_stop",
+                    Some(2),
+                    vec!["dicom".to_string(), "wyniki".into()]
+                ),
+                ("s3_buckets_stop_other", Some(1), vec![]),
+            ]
+        );
+        host(&here, false);
+        assert_eq!(kinds(), [("s3_no_files_here", None, vec![])]);
+    }
 }
 
 /// Review S3-6-3 B5: a volume in, at or around the instance data
@@ -294,6 +436,7 @@ mod volume_location_tests {
             durability: "strict".into(),
             access_log_retention_days: 30,
             access_log_archive_days: 365,
+            enabled: true,
         }
     }
 

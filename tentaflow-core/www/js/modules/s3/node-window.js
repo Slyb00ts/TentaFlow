@@ -1,0 +1,166 @@
+// ===== File: modules/s3/node-window.js - the window that turns the store on on a node, and the one that asks before it is turned off =====
+
+import { T, fmtSize } from '/js/modules/s3/format.js';
+import { isJournal } from '/js/modules/s3/api.js';
+import { localError } from '/js/modules/s3/errors.js';
+import { fieldOf, isPort, problemText, splitBind, withFields } from '/js/modules/s3/node-model.js';
+import { btn, cancelBtn, disclosure, esc, hint, input, mark, openWindow, select, text } from '/js/modules/s3/ui.js';
+
+const EVERYWHERE = '0.0.0.0';
+const HERE = '127.0.0.1';
+/** How long somebody types on before the folder is looked at. */
+const TYPING_MS = 600;
+/** Most buckets the question before turning off names one by one. */
+const NAMED = 12;
+export const bucketsOf = (host) => (host.buckets || []).filter((name) => !isJournal(name)).sort((a, b) => a.localeCompare(b));
+
+/**
+ * "Włącz magazyn": which node, which folder, one button. `nodes` are
+ * `[{ nodeId, name }]` to choose from; `host` is a node that keeps files
+ * already, whose settings are changed instead. The node itself proposes the
+ * folder and says what is wrong with one, before anything is changed.
+ */
+export function openNodeWindow(ctx, { nodes, host = null, first = false, onDone }) {
+  const fixed = host ? bucketsOf(host).length > 0 : false;
+  let nodeId = host ? host.nodeId : nodes[0].nodeId;
+  let settings = null;
+  let problem = null;
+  let checking = true;
+  let asked = 0;
+  let timer = null;
+  const nameOf = (id) => (host || nodes.find((n) => n.nodeId === id))?.name || T('node.unnamed');
+
+  const typed = (w) => withFields(settings, {
+    folder: w.role('folder').value, port: w.role('port').value, ip: w.role('reach').value,
+    address: w.role('address').value, cert: w.role('cert').value, key: w.role('cert-key').value,
+  });
+
+  function fill(w) {
+    const { ip, port } = splitBind(settings.bind);
+    w.role('folder').value = settings.volumePath;
+    w.role('port').value = port;
+    const other = ![EVERYWHERE, HERE].includes(ip) ? [{ value: ip, label: T('node.reach_one', { address: ip }) }] : [];
+    w.role('reach').setOptions([{ value: EVERYWHERE, label: T('node.reach_all') }, { value: HERE, label: T('node.reach_here') }, ...other], ip);
+    w.role('address').value = settings.publicUrl || '';
+    w.role('cert').value = settings.tlsCertPath || '';
+    w.role('cert-key').value = settings.tlsKeyPath || '';
+  }
+
+  /** The fields wait for the node to say what is in them. */
+  const known = (w) => { for (const part of ['folder-field', 'settings']) w.role(part).hidden = !settings; };
+
+  /** What the node says of the folder, under its field; what is wrong elsewhere, at that field. */
+  function show(w, answer) {
+    const at = problem ? fieldOf(problem.code) : '';
+    for (const field of ['folder', 'port', 'reach', 'address', 'cert']) mark(w.role(field), problem && at === field ? problemText(problem) : '');
+    if (at && at !== 'folder') w.role('more').setAttribute('open', '');
+    w.error(problem && !at ? problemText(problem) : null);
+    w.role('again').hidden = !problem;
+    const room = answer?.freeBytes == null ? '' : T('node.room', { free: fmtSize(answer.freeBytes), total: fmtSize(answer.totalBytes) });
+    w.role('room').textContent = checking ? T('node.checking') : at === 'folder' ? '' : [room, answer && !answer.folderExists ? T('node.folder_new') : ''].filter(Boolean).join(' ');
+    w.sync();
+  }
+
+  async function look(w, wanted) {
+    const mine = ++asked;
+    clearTimeout(timer);
+    checking = true;
+    problem = null;
+    show(w, null);
+    let answer = null;
+    let refusal = null;
+    try { answer = await ctx.api.nodeCheck(nodeId, wanted); } catch (err) { refusal = err; }
+    // A later question, or a closed window, makes this answer nobody's.
+    if (!w.open || mine !== asked) return;
+    checking = false;
+    if (answer) {
+      settings = answer.settings;
+      problem = answer.problem;
+      if (!wanted) fill(w);
+    }
+    known(w);
+    show(w, answer);
+    if (refusal) { w.role('again').hidden = false; w.error(refusal); }
+  }
+  /** Looks at what is typed, or says that a port is no number without asking. */
+  function lookAtTyped(w) {
+    clearTimeout(timer);
+    if (!isPort(w.role('port').value)) {
+      asked += 1;
+      checking = false;
+      problem = { code: 'port_wrong' };
+      show(w, null);
+      return;
+    }
+    look(w, typed(w));
+  }
+
+  const pick = !host && nodes.length > 1;
+  const w = openWindow({
+    title: host ? T('node.settings_title', { name: nameOf(nodeId) }) : T(first ? 'node.on_title' : 'node.add_title'),
+    icon: 'database',
+    body: `${host ? '' : text(T(first ? 'node.on_text' : 'node.add_text'))}
+      ${pick ? select('node', T('node.node'), nodes.map((n) => [n.nodeId, n.name || T('node.unnamed')]), nodeId) : host ? '' : `<div class="s3p-line">${esc(T('node.on_node'))} <b>${esc(nameOf(nodeId))}</b></div>`}
+      <div data-role="place"><div data-role="folder-field" hidden>${input('folder', T('node.folder'), '', { mono: true, readonly: fixed, hint: fixed ? T('node.folder_fixed') : '' })}</div>
+        <div class="s3p-hint" data-role="room" aria-live="polite">${esc(T('node.checking'))}</div></div>
+      <div data-role="settings" hidden>${disclosure(T('common.more_settings'), `<div class="form-grid-2">${input('port', T('node.port'), '', { hint: T('node.port_hint') })}
+          ${select('reach', T('node.reach'), [[EVERYWHERE, T('node.reach_all')], [HERE, T('node.reach_here')]], EVERYWHERE)}</div>
+          ${input('address', T('node.address'), '', { placeholder: 'https://', hint: T('node.address_hint') })}
+          <div class="form-grid-2">${input('cert', T('node.cert'), '', { mono: true })}${input('cert-key', T('node.cert_key'), '', { mono: true })}</div>${hint(T('node.cert_hint'))}`, { role: 'more' })}</div>
+      <div data-role="again" hidden>${btn(T('node.look_again'), { size: 'sm', icon: 'refresh', act: 'again' })}</div>`,
+    footer: cancelBtn() + btn(T(host ? 'node.save' : 'node.turn_on'), { variant: 'primary', act: 'turn-on', main: true }),
+    ready: () => Boolean(settings) && !checking && !problem,
+    onClosed: () => { asked += 1; clearTimeout(timer); },
+    wire(win) {
+      win.role('node')?.addEventListener('change', (e) => { nodeId = e.detail.value; settings = null; known(win); look(win, null); });
+      for (const fields of [win.role('place'), win.role('settings')]) {
+        fields.addEventListener('input', () => {
+          clearTimeout(timer);
+          asked += 1;
+          checking = true;
+          problem = null;
+          show(win, null);
+          timer = setTimeout(() => lookAtTyped(win), TYPING_MS);
+        });
+        fields.addEventListener('change', () => { if (settings) lookAtTyped(win); });
+      }
+    },
+    on: {
+      again(win) { if (settings) lookAtTyped(win); else look(win, null); },
+      async 'turn-on'(win) {
+        const answer = await ctx.api.nodeSet(nodeId, typed(win));
+        onDone();
+        // It waits for the keys of the first node and starts by itself: that is no failure.
+        const waits = answer.problem?.code === 'keys_pending';
+        const off = settings.enabled === false;
+        if (!answer.running && !waits && !off) throw localError(answer.problem?.code || 'start_failed', answer.problem?.params || {}, answer.error || '');
+        win.close();
+        ctx.said(waits ? problemText(answer.problem) : host ? T('settings.saved') : T('node.turned_on', { name: nameOf(nodeId) }));
+      },
+    },
+  });
+  look(w, null);
+  return w;
+}
+
+/** Asks before the store on a node goes off, and names the buckets that go with it. */
+export function openTurnOff(ctx, host, { onDone }) {
+  const buckets = bucketsOf(host);
+  const more = buckets.length - NAMED;
+  const name = host.name || T('node.unnamed');
+  openWindow({
+    title: T('node.off_title', { name }), icon: 'alert',
+    body: `${text(T('node.off_text'))}${buckets.length
+      ? `<div><p class="s3p-text">${esc(T('node.off_buckets', { n: buckets.length }))}</p><ul class="s3p-met-list" data-role="lost">${buckets.slice(0, NAMED).map((b) => `<li>${esc(b)}</li>`).join('')}${more > 0 ? `<li>${esc(T('connect.more_buckets', { n: more }))}</li>` : ''}</ul></div>`
+      : text(T('node.off_none'))}`,
+    footer: cancelBtn() + btn(T('node.turn_off'), { variant: 'danger', act: 'turn-off', main: true }),
+    on: {
+      async 'turn-off'(w) {
+        await ctx.api.nodeSwitch(host.nodeId, false);
+        w.close();
+        ctx.said(T('node.turned_off', { name }));
+        onDone();
+      },
+    },
+  });
+}

@@ -9413,7 +9413,12 @@
         "wear": "zużycie {n}%",
         "no_smart_data": "brak danych SMART",
         "zfs_faulted": "ZFS wyłączył dysk jako uszkodzony (FAULTED)",
-        "zfs_unavail": "ZFS nie widzi dysku (UNAVAIL)"
+        "zfs_unavail": "ZFS nie widzi dysku (UNAVAIL)",
+        "zfs_removed": "ZFS przestał używać dysku, bo był odłączony (REMOVED)",
+        "zfs_degraded": "ZFS widzi na dysku zbyt wiele błędów (DEGRADED)",
+        "zfs_offline": "dysk jest wyłączony z puli (OFFLINE)",
+        "zfs_errors": "ZFS naliczył na dysku błędy odczytu lub zapisu",
+        "disk_missing": "dysk zniknął z serwera - sprawdź, czy jest podłączony, albo wymień go"
       }
     },
     "role": {
@@ -9487,6 +9492,13 @@
       "reason_temp": "{t}°C",
       "reason_zfs_faulted": "ZFS: awaria (FAULTED)",
       "reason_zfs_unavail": "ZFS: niedostępny (UNAVAIL)",
+      "reason_zfs_removed": "ZFS: był odłączony (REMOVED)",
+      "reason_zfs_degraded": "ZFS: zbyt wiele błędów (DEGRADED)",
+      "reason_zfs_offline": "ZFS: wyłączony (OFFLINE)",
+      "reason_zfs_errors": "ZFS: błędy odczytu lub zapisu",
+      "reason_missing": "zniknął z serwera",
+      "missing_name": "{name} (brak)",
+      "missing_unnamed": "brakujący dysk",
       "reason_no_smart": "brak danych SMART"
     },
     "disk": {
@@ -11327,6 +11339,7 @@
     "node": {
       "head_sub_node": "node {name}",
       "chip_disks_warn": "Uwaga: {n} {n|dysk|dyski|dysków}",
+      "chip_disks_failed": "Awaria: {n} {n|dysk|dyski|dysków}",
       "chip_ok": "Dyski OK",
       "badge_zfs": "OpenZFS {v}",
       "badge_channel": "Kanał uprawnień: {mode}",
@@ -18620,7 +18633,11 @@
       "tentanas_iscsi_targets_continue": "{n} {n|target|targety|targetów} iSCSI nadal {n|udostępnia|udostępniają|udostępnia} zvole - także po restarcie węzła.",
       "tentanas_nvmet_targets_continue": "{n} {n|subsystem|subsystemy|subsystemów} NVMe-oF nadal {n|udostępnia|udostępniają|udostępnia} zvole - także po restarcie węzła.",
       "tentanas_iscsi_targets_until_reboot": "{n} {n|target|targety|targetów} iSCSI {n|działa|działają|działa} do restartu węzła - potem nie wrócą, dopóki TentaNas jest wyłączony (brak helpera uprawnień).",
-      "tentanas_nvmet_targets_until_reboot": "{n} {n|subsystem|subsystemy|subsystemów} NVMe-oF {n|działa|działają|działa} do restartu węzła - potem nie wrócą, dopóki TentaNas jest wyłączony (brak helpera uprawnień)."
+      "tentanas_nvmet_targets_until_reboot": "{n} {n|subsystem|subsystemy|subsystemów} NVMe-oF {n|działa|działają|działa} do restartu węzła - potem nie wrócą, dopóki TentaNas jest wyłączony (brak helpera uprawnień).",
+      "s3_programs_cut_off": "Programy i ludzie nie połączą się z magazynem na tym węźle.",
+      "s3_buckets_stop": "{n|Przestanie być dostępny bucket|Przestaną być dostępne buckety|Przestaną być dostępne buckety}: {names}.",
+      "s3_buckets_stop_other": "{n|Przestanie być dostępny|Przestaną być dostępne|Przestanie być dostępnych} też {n} {n|bucket innej organizacji|buckety innych organizacji|bucketów innych organizacji}.",
+      "s3_no_files_here": "Ten węzeł nie trzyma plików magazynu."
     },
     "col_effects": "Skutki",
     "node_unpaired": "odłączony od floty - wyłączenie do niego nie dotrze",
@@ -24283,7 +24300,8 @@
     "title": "Magazyn danych",
     "tab": {
       "buckets": "Buckety",
-      "keys": "Klucze"
+      "keys": "Klucze",
+      "nodes": "Węzły"
     },
     "section": {
       "files": "Pliki",
@@ -24309,7 +24327,8 @@
       "full": "kończy się miejsce",
       "off": "dostęp wstrzymany",
       "silent": "węzeł nie odpowiada",
-      "away": "chwilowo niedostępny"
+      "away": "chwilowo niedostępny",
+      "stopped": "magazyn nie działa"
     },
     "size": {
       "used_of": "{used} z {limit}",
@@ -24354,7 +24373,8 @@
       "pick": "Wybierz magazyn.",
       "none": "Nie ma jeszcze żadnego magazynu. Zainstaluje go administrator w aplikacjach.",
       "unknown": "Nie ma magazynu o tym adresie.",
-      "apps": "Otwórz aplikacje"
+      "apps": "Otwórz aplikacje",
+      "off": "Magazyn jest zainstalowany, ale wyłączony. Administrator włączy go w Addons."
     },
     "leave": {
       "title": "Opuścić tę stronę?",
@@ -24377,7 +24397,8 @@
       "incomplete": "Część magazynu chwilowo nie odpowiada, więc nie wszystkie buckety są na liście. Spróbuj za kilka minut. Jeśli to potrwa, zgłoś to administratorowi magazynu.",
       "unsure_title": "Nie widać teraz żadnego bucketu",
       "unsure": "Lista uzupełni się sama, gdy cały magazyn znów odpowie.",
-      "what": "Bucket to osobny zbiór plików z własnym dostępem i limitem miejsca."
+      "what": "Bucket to osobny zbiór plików z własnym dostępem i limitem miejsca.",
+      "node_stopped": "Magazyn na węźle {name} nie działa. Pliki w {n} {n|buckecie|bucketach|bucketach} są teraz niedostępne. Dlaczego, zobaczysz w zakładce Węzły."
     },
     "bucket": {
       "new": "Nowy bucket",
@@ -25089,7 +25110,25 @@
       "cleanup_changed": "Ktoś zmienił w międzyczasie sprzątanie tego bucketu. Sprawdź zmiany i zapisz jeszcze raz.",
       "tags_changed": "Ktoś zmienił etykiety w międzyczasie. Sprawdź zmiany i zapisz jeszcze raz.",
       "cors_changed": "Ktoś zmienił dostęp ze stron WWW w międzyczasie. Sprawdź zmiany i zapisz jeszcze raz.",
-      "part_silent": "Część magazynu chwilowo nie odpowiada. Spróbuj za kilka minut. Jeśli to potrwa, zgłoś to administratorowi magazynu."
+      "part_silent": "Część magazynu chwilowo nie odpowiada. Spróbuj za kilka minut. Jeśli to potrwa, zgłoś to administratorowi magazynu.",
+      "folder_path": "Wpisz pełną ścieżkę do folderu, na przykład /srv/tentaflow-s3.",
+      "folder_is_file": "{folder} to plik, a nie folder. Wybierz inne miejsce.",
+      "folder_no_access": "Program nie może zapisywać w {folder}. Wybierz inny folder albo daj prawo zapisu kontu {account} na tym węźle.",
+      "folder_unreadable": "Nie da się sprawdzić folderu {folder}. Wybierz inny albo poproś administratora tego węzła o sprawdzenie dysku.",
+      "folder_reserved": "Tego folderu używa sam program ({folder}). Wybierz folder poza nim.",
+      "folder_in_use": "Folder {folder} zajmuje już inny magazyn na tym węźle. Wybierz inny.",
+      "folder_other_store": "W folderze {folder} są pliki innego magazynu. Wybierz inny.",
+      "folder_without_store": "W folderze {folder} nie ma plików tego magazynu, a powinny tam być. Sprawdź, czy dysk jest podłączony i odblokowany.",
+      "folder_full": "W tym miejscu jest tylko {size} wolnego, a potrzeba co najmniej {need}. Wybierz inny dysk.",
+      "port_taken": "Port {port} zajmuje już inny program. Wpisz inny, na przykład 9001.",
+      "port_forbidden": "System nie pozwala programowi użyć portu {port}. Wpisz numer od 1024 do 65535.",
+      "port_wrong": "Port to liczba od 1 do 65535.",
+      "address_wrong": "Ten węzeł nie ma adresu {address}. Wybierz inną możliwość.",
+      "public_address": "Wpisz adres w postaci https://nazwa albo https://nazwa:port.",
+      "certificate_pair": "Podaj oba pliki: certyfikat i jego klucz. Możesz też zostawić oba pola puste.",
+      "certificate_unreadable": "Nie da się odczytać certyfikatu albo klucza. Sprawdź obie ścieżki i to, czy pliki do siebie pasują.",
+      "keys_pending": "Ten węzeł czeka na klucze od węzła {name} i włączy się sam, gdy je dostanie. Sprawdź, czy {name} działa.",
+      "start_failed": "Magazyn na tym węźle nie uruchomił się. Spróbuj włączyć go jeszcze raz. Jeśli to nie pomoże, zgłoś to administratorowi platformy."
     },
     "field": {
       "name": "nazwa",
@@ -25124,6 +25163,59 @@
       "no_access": "bez dostępu",
       "removed": "usunięta",
       "kept_theirs": "Zostaje zmiana innej osoby. Nic nie zapisano."
+    },
+    "node": {
+      "what": "Na tych węzłach magazyn trzyma pliki. Każdy bucket leży w całości na jednym z nich.",
+      "together": "Razem {total}, wolne {free}, na {n} {n|węźle|węzłach|węzłach}",
+      "none_works": "Magazyn teraz nie działa",
+      "see_nodes": "W zakładce Węzły zobaczysz, dlaczego. Tam też go włączysz.",
+      "to_nodes": "Przejdź do węzłów",
+      "add": "Dodaj węzeł",
+      "add_none": "Aby dodać kolejny węzeł, najpierw sparuj go w Mesh.",
+      "unnamed": "węzeł bez nazwy",
+      "state_ok": "działa",
+      "state_off": "wyłączony",
+      "state_broken": "nie działa",
+      "state_silent": "nie odpowiada",
+      "disk": "Zajęte {used}, wolne {free}",
+      "buckets": "{n} {n|bucket|buckety|bucketów}",
+      "turn_on": "Włącz",
+      "turn_off": "Wyłącz",
+      "settings": "Ustawienia",
+      "save": "Zapisz",
+      "setup_title": "Magazyn nie jest jeszcze włączony",
+      "setup": "Wybierz węzeł i folder na pliki. Reszta ustawi się sama.",
+      "setup_other": "Włączy go administrator.",
+      "on_title": "Włącz magazyn",
+      "on_text": "Wybierz, gdzie magazyn ma trzymać pliki.",
+      "add_title": "Dodaj węzeł",
+      "add_text": "Magazyn dostanie więcej miejsca. Nowe buckety będą mogły leżeć także na tym węźle.",
+      "settings_title": "Magazyn na węźle {name}",
+      "node": "Węzeł",
+      "on_node": "Węzeł:",
+      "folder": "Folder na pliki",
+      "folder_fixed": "Są w nim już buckety, więc nie da się go tu zmienić.",
+      "folder_new": "Folder powstanie po włączeniu.",
+      "room": "Wolne {free} z {total}.",
+      "checking": "Sprawdzam ten węzeł…",
+      "look_again": "Sprawdź ponownie",
+      "port": "Port",
+      "port_hint": "Przez ten port łączą się programy.",
+      "reach": "Kto może się połączyć",
+      "reach_all": "każdy komputer w sieci",
+      "reach_here": "tylko programy na tym węźle",
+      "reach_one": "przez adres {address}",
+      "address": "Adres dla programów",
+      "address_hint": "Puste pole to nazwa węzła i port.",
+      "cert": "Plik certyfikatu",
+      "cert_key": "Plik klucza certyfikatu",
+      "cert_hint": "Ścieżki na tym węźle. Puste pola to jego własny certyfikat.",
+      "turned_on": "Magazyn działa na węźle {name}.",
+      "turned_off": "Magazyn na węźle {name} jest wyłączony.",
+      "off_title": "Wyłączyć magazyn na węźle {name}?",
+      "off_text": "Ludzie i programy stracą dostęp do plików z tego węzła. Pliki zostaną na dysku i wrócą, gdy znów go włączysz.",
+      "off_buckets": "{n|Przestanie być dostępny bucket|Przestaną być dostępne buckety|Przestaną być dostępne buckety}:",
+      "off_none": "Na tym węźle nie ma jeszcze żadnego bucketu."
     }
   },
   "data_assessment": {

@@ -1,13 +1,14 @@
 // ===== File: modules/s3/routes.js - the address of "Magazyn danych": which instance, tab and thing the screen shows =====
 //
-// `#/s3?instance=…&tab=keys&access=…` and
+// `#/s3?instance=…&tab=nodes`, `#/s3?instance=…&tab=keys&access=…` and
 // `#/s3?instance=…&bucket=…&section=…&prefix=…&key=…&version=…`.
 // Written with the router's own `replaceParams`/`pushParams`, read back by
 // `mount(params)`, so a reload or a pasted link opens the same view. A link
 // of the data catalogue has `write` in place of `version`: it is the one name
 // of a version that never passes to another content.
 
-export const TABS = ['buckets', 'keys'];
+/** `nodes` is for administrators of the store only. */
+export const TABS = ['buckets', 'keys', 'nodes'];
 export const SECTIONS = ['files', 'access', 'protection', 'settings'];
 
 const text = (v) => (v == null || v === '' ? null : String(v));
