@@ -241,6 +241,7 @@
     "empty_list": "You don't belong to any project yet",
     "add_card_sub": "Create a project from a template in 3 steps",
     "load_failed": "Failed to load projects",
+    "no_access": "You have no access to projects. Ask an administrator for it.",
     "action_open": "Open",
     "action_archive": "Archive",
     "action_unarchive": "Restore from archive",

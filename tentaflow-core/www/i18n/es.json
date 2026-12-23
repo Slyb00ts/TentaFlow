@@ -241,6 +241,7 @@
     "empty_list": "Aún no perteneces a ningún proyecto",
     "add_card_sub": "Crea un proyecto desde una plantilla en 3 pasos",
     "load_failed": "No se pudieron cargar los proyectos",
+    "no_access": "No tienes acceso a los proyectos. Pídeselo a un administrador.",
     "action_open": "Abrir",
     "action_archive": "Archivar",
     "action_unarchive": "Restaurar del archivo",

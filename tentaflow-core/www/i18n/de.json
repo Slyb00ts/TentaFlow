@@ -241,6 +241,7 @@
     "empty_list": "Du gehörst noch keinem Projekt an",
     "add_card_sub": "Erstelle ein Projekt aus einer Vorlage in 3 Schritten",
     "load_failed": "Projekte konnten nicht geladen werden",
+    "no_access": "Sie haben keinen Zugriff auf Projekte. Bitten Sie einen Administrator darum.",
     "action_open": "Öffnen",
     "action_archive": "Archivieren",
     "action_unarchive": "Aus dem Archiv wiederherstellen",

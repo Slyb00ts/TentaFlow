@@ -241,6 +241,7 @@
     "empty_list": "Nie należysz jeszcze do żadnego projektu",
     "add_card_sub": "Utwórz projekt z szablonu w 3 krokach",
     "load_failed": "Nie udało się wczytać projektów",
+    "no_access": "Nie masz dostępu do projektów. Poproś o niego administratora.",
     "action_open": "Otwórz",
     "action_archive": "Archiwizuj",
     "action_unarchive": "Przywróć z archiwum",

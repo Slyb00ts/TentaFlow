@@ -241,6 +241,7 @@
     "empty_list": "Vous n'appartenez encore à aucun projet",
     "add_card_sub": "Créez un projet à partir d'un modèle en 3 étapes",
     "load_failed": "Échec du chargement des projets",
+    "no_access": "Vous n’avez pas accès aux projets. Demandez-le à un administrateur.",
     "action_open": "Ouvrir",
     "action_archive": "Archiver",
     "action_unarchive": "Restaurer depuis l'archive",
