@@ -2247,7 +2247,11 @@
     "password": "Hasło",
     "submit": "Zaloguj",
     "tagline": "Twój lokalny asystent",
-    "error_session_expired": "Sesja wygasła - zaloguj się ponownie"
+    "error_session_expired": "Sesja wygasła - zaloguj się ponownie",
+    "error_credentials": "Zły login albo hasło. Sprawdź je i spróbuj ponownie.",
+    "error_current_password": "Obecne hasło się nie zgadza. Wpisz je jeszcze raz.",
+    "error_too_many": "Za dużo prób logowania. Odczekaj minutę i spróbuj ponownie.",
+    "error_account_off": "To konto jest wyłączone. Poproś administratora, aby je włączył."
   },
   "nav": {
     "home": "Strona główna",

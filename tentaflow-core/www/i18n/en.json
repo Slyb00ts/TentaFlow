@@ -2247,7 +2247,11 @@
     "password": "Password",
     "submit": "Sign in",
     "tagline": "Your local assistant",
-    "error_session_expired": "Session expired - please log in again"
+    "error_session_expired": "Session expired - please log in again",
+    "error_credentials": "Wrong username or password. Check them and try again.",
+    "error_current_password": "The current password does not match. Type it again.",
+    "error_too_many": "Too many sign-in attempts. Wait a minute and try again.",
+    "error_account_off": "This account is turned off. Ask an administrator to turn it on."
   },
   "nav": {
     "home": "Home",

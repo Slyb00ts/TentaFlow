@@ -12,6 +12,15 @@ import { I18n, SUPPORTED_LANGS } from '/js/i18n.js';
 import FaceBackground from '/js/modules/faceBackground.js';
 import { Sfx } from '/js/lib/sfx.js';
 
+/** What the person reads when the server lets nobody in. */
+function refusalText(err, passwordRotation) {
+  const message = String(err?.message ?? '');
+  if (err?.code === 'RateLimited') return I18n.t('login.error_too_many');
+  if (err?.code !== 'AuthRequired') return message || I18n.t('common.error');
+  if (message.includes('disabled')) return I18n.t('login.error_account_off');
+  return I18n.t(passwordRotation ? 'login.error_current_password' : 'login.error_credentials');
+}
+
 const LoginScreen = {
   render({ passwordRotation = false } = {}) {
     return `
@@ -109,7 +118,7 @@ const LoginScreen = {
           throw new Error(I18n.t('common.error'));
         }
       } catch (err) {
-        errorEl.textContent = err.message ?? I18n.t('common.error');
+        errorEl.textContent = refusalText(err, passwordRotation);
         errorEl.style.display = 'block';
         submitBtn.removeAttribute('disabled');
         submitBtn.setAttribute('label', I18n.t(passwordRotation ? 'login.change_password' : 'login.submit'));

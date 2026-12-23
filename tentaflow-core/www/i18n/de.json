@@ -2247,7 +2247,11 @@
     "password": "Passwort",
     "submit": "Anmelden",
     "tagline": "Dein lokaler Assistent",
-    "error_session_expired": "Sitzung abgelaufen - bitte erneut anmelden"
+    "error_session_expired": "Sitzung abgelaufen - bitte erneut anmelden",
+    "error_credentials": "Falscher Benutzername oder falsches Passwort. Prüfen Sie beides und versuchen Sie es erneut.",
+    "error_current_password": "Das aktuelle Passwort stimmt nicht. Geben Sie es noch einmal ein.",
+    "error_too_many": "Zu viele Anmeldeversuche. Warten Sie eine Minute und versuchen Sie es erneut.",
+    "error_account_off": "Dieses Konto ist deaktiviert. Bitten Sie einen Administrator, es zu aktivieren."
   },
   "nav": {
     "home": "Startseite",

@@ -2247,7 +2247,11 @@
     "password": "Contraseña",
     "submit": "Iniciar sesión",
     "tagline": "Tu asistente local",
-    "error_session_expired": "Sesión expirada - vuelve a iniciar sesión"
+    "error_session_expired": "Sesión expirada - vuelve a iniciar sesión",
+    "error_credentials": "Usuario o contraseña incorrectos. Compruébalos e inténtalo de nuevo.",
+    "error_current_password": "La contraseña actual no coincide. Escríbela otra vez.",
+    "error_too_many": "Demasiados intentos de inicio de sesión. Espera un minuto e inténtalo de nuevo.",
+    "error_account_off": "Esta cuenta está desactivada. Pide a un administrador que la active."
   },
   "nav": {
     "home": "Inicio",
