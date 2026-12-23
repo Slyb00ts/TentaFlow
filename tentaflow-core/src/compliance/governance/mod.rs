@@ -431,7 +431,7 @@ pub(crate) fn execute(
                     &Actor::load(tx, scope, node)?,
                     &user_id,
                     &previous,
-                    &permissions,
+                    permissions.as_deref(),
                 )
             })?;
             membership_changed(&scope.org_id, &user_id);
