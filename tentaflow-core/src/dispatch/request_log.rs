@@ -153,7 +153,7 @@ pub async fn request_log_export(
 
 fn line(r: &RequestLogEntry) -> String {
     let result = match r.status {
-        0..400 => "ok",
+        0..=399 => "ok",
         401 | 403 | 429 => "refused",
         _ => "failed",
     };
