@@ -32,6 +32,7 @@ const OPERATIONS = {
   ListObjects: 'list',
   ListObjectsV2: 'list',
   ListObjectVersions: 'list',
+  SearchFiles: 'search',
   ListBuckets: 'buckets',
   HeadBucket: 'bucket_look',
   CreateBucket: 'bucket_create',

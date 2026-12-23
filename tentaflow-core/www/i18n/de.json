@@ -5340,7 +5340,9 @@
       "s3_key_rotate": "S3-Schlüssel ersetzt",
       "s3_key_off": "S3-Schlüssel ausgeschaltet",
       "s3_key_on": "S3-Schlüssel eingeschaltet",
-      "owner_change": "Eigentümer geändert"
+      "owner_change": "Eigentümer geändert",
+      "file_described": "Beschreibung einer Datei geändert",
+      "file_fields": "Beschreibungsfelder eines Buckets geändert"
     },
     "reason": {
       "wrong_password": "falsches Passwort",
@@ -5427,7 +5429,8 @@
         "tags_delete": "Datei-Tags gelöscht",
         "protect": "Dateischutz geändert",
         "settings_read": "Bucket-Einstellungen gelesen",
-        "settings_write": "Bucket-Einstellungen geändert"
+        "settings_write": "Bucket-Einstellungen geändert",
+        "search": "Dateisuche"
       }
     }
   },

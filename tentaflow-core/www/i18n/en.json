@@ -5125,7 +5125,9 @@
       "s3_key_rotate": "S3 key replaced",
       "s3_key_off": "S3 key switched off",
       "s3_key_on": "S3 key switched on",
-      "owner_change": "Owner changed"
+      "owner_change": "Owner changed",
+      "file_described": "File description changed",
+      "file_fields": "Description fields of a bucket changed"
     },
     "reason": {
       "wrong_password": "wrong password",
@@ -5212,7 +5214,8 @@
         "tags_delete": "File tags deleted",
         "protect": "File protection changed",
         "settings_read": "Bucket settings read",
-        "settings_write": "Bucket settings changed"
+        "settings_write": "Bucket settings changed",
+        "search": "File search"
       }
     }
   },

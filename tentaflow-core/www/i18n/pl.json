@@ -5187,7 +5187,9 @@
       "s3_key_rotate": "Wymiana klucza S3",
       "s3_key_off": "Wyłączenie klucza S3",
       "s3_key_on": "Włączenie klucza S3",
-      "owner_change": "Zmiana właściciela"
+      "owner_change": "Zmiana właściciela",
+      "file_described": "Zmiana opisu pliku",
+      "file_fields": "Zmiana pól opisu plików w buckecie"
     },
     "reason": {
       "wrong_password": "złe hasło",
@@ -5274,7 +5276,8 @@
         "tags_delete": "Usunięcie tagów pliku",
         "protect": "Zmiana ochrony pliku",
         "settings_read": "Odczyt ustawień bucketu",
-        "settings_write": "Zmiana ustawień bucketu"
+        "settings_write": "Zmiana ustawień bucketu",
+        "search": "Szukanie plików"
       }
     }
   },

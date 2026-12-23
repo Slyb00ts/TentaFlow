@@ -28,6 +28,8 @@ const WHAT = {
   's3.login': 's3_key_used',
   's3.login_failed': 's3_key_refused',
   's3.object.refused': 'denied',
+  's3.object.describe': 'file_described',
+  's3.bucket.fields': 'file_fields',
   'access.denied': 'denied',
   'iam.user.create': 'user_create',
   'iam.user.update': 'user_update',

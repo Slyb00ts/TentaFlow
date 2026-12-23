@@ -107,6 +107,7 @@ const PLAIN_DETAILS: &[&str] = &[
     "access_key",
     "count",
     "expires_at_ms",
+    "fields",
     "first_at",
     "last_at",
     "operation",

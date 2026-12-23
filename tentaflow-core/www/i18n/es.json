@@ -5340,7 +5340,9 @@
       "s3_key_rotate": "Clave S3 sustituida",
       "s3_key_off": "Clave S3 desactivada",
       "s3_key_on": "Clave S3 activada",
-      "owner_change": "Propietario cambiado"
+      "owner_change": "Propietario cambiado",
+      "file_described": "Descripción de un archivo cambiada",
+      "file_fields": "Campos de descripción de un bucket cambiados"
     },
     "reason": {
       "wrong_password": "contraseña incorrecta",
@@ -5427,7 +5429,8 @@
         "tags_delete": "Etiquetas del archivo eliminadas",
         "protect": "Protección del archivo cambiada",
         "settings_read": "Ajustes del bucket leídos",
-        "settings_write": "Ajustes del bucket cambiados"
+        "settings_write": "Ajustes del bucket cambiados",
+        "search": "Búsqueda de archivos"
       }
     }
   },
