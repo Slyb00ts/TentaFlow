@@ -15,8 +15,10 @@ import { ApiBinary } from '/js/protocol/api-binary-shim.js';
 import { byId, escapeHtml, escapeAttr, toast, formatDate } from '/js/utils.js';
 import { I18n } from '/js/i18n.js';
 import { TfWindow } from '/js/components/tf-window.js';
+import { downloadText } from '/js/lib/download.js';
 import { createRefresher } from '/js/lib/refresh.js';
 import { mountFiles } from '/js/modules/audit/files.js';
+import { mountRequests } from '/js/modules/audit/requests.js';
 import { entryRowHtml, showEntry } from '/js/modules/audit/entry.js';
 import '/js/components/tf-button.js';
 import '/js/components/tf-tabs.js';
@@ -33,7 +35,8 @@ const NO_FILTERS = { kind: 'main', severity: '', person: '', search: '', fromDat
 let filters = { ...NO_FILTERS };
 let refresher = null;
 let unsubscribePush = null;
-let filesTab = null; // the operations on files, once that tab was opened
+let shown = 'events'; // the tab in view: events, files or api
+let opened = {}; // the tabs besides the first, once they were opened: { files, api }
 
 function sprite(id) {
   return `<svg class="icon"><use href="#i-${id}"/></svg>`;
@@ -46,12 +49,14 @@ const AuditScreen = {
   render(params = {}) {
     filters = { ...NO_FILTERS, person: params.person ?? '', kind: params.kind ?? NO_FILTERS.kind };
     return `
+      <div class="audit-screen">
       <div class="page-header">
         <div>
           <h1>${sprite('audit')} ${escapeHtml(I18n.t('audit.title'))}</h1>
-          <div class="sub" id="audit-sub">${escapeHtml(I18n.t('common.loading'))}</div>
+          <div class="sub" id="audit-sub" data-on-tab="events">${escapeHtml(I18n.t('common.loading'))}</div>
+          <div class="sub" id="audit-api-sub" data-on-tab="api" hidden></div>
         </div>
-        <div class="actions" id="audit-actions">
+        <div class="actions" data-on-tab="events">
           <tf-button variant="ghost" icon="download" id="audit-export">
             ${escapeHtml(I18n.t('audit.export_csv'))}
           </tf-button>
@@ -59,14 +64,20 @@ const AuditScreen = {
             ${escapeHtml(I18n.t('audit.cleanup'))}
           </tf-button>
         </div>
+        <div class="actions" data-on-tab="api" hidden>
+          <tf-button variant="ghost" icon="download" id="audit-api-export">${escapeHtml(I18n.t('audit.export_csv'))}</tf-button>
+          <tf-button data-write variant="ghost" icon="settings" id="audit-api-keeping">${escapeHtml(I18n.t('audit.requests.keeping'))}</tf-button>
+        </div>
       </div>
 
       <tf-tabs variant="underline" value="events" id="audit-tabs">
         <tf-tab id="events" icon="audit">${escapeHtml(I18n.t('audit.tab_events'))}</tf-tab>
         <tf-tab id="files" icon="file">${escapeHtml(I18n.t('audit.tab_files'))}</tf-tab>
+        <tf-tab id="api" icon="key">${escapeHtml(I18n.t('audit.tab_requests'))}</tf-tab>
       </tf-tabs>
-      <div id="audit-files" hidden></div>
-      <div id="audit-events">
+      <div id="audit-files" data-on-tab="files" hidden></div>
+      <div id="audit-api" data-on-tab="api" hidden></div>
+      <div data-on-tab="events">
       <div class="card" style="padding: 14px; margin-bottom: 14px;">
         <div class="audit-filters">
           <tf-searchbox id="audit-f-search" placeholder="${escapeAttr(I18n.t('audit.filter_search'))}" debounce="300"></tf-searchbox>
@@ -103,6 +114,7 @@ const AuditScreen = {
 
       <div id="audit-pagination" style="display: flex; justify-content: center; align-items: center; gap: 12px; margin-top: 14px;"></div>
       </div>
+      </div>
     `;
   },
 
@@ -111,13 +123,15 @@ const AuditScreen = {
     byId('audit-export')?.addEventListener('click', onExport);
     byId('audit-cleanup')?.addEventListener('click', onCleanup);
     byId('audit-tabs')?.addEventListener('change', (e) => showTab(e.detail?.value));
+    byId('audit-api-export')?.addEventListener('click', () => opened.api.exportCsv());
+    byId('audit-api-keeping')?.addEventListener('click', () => opened.api.keeping());
 
     renderBody();
     renderPagination();
     await loadEntries();
 
     refresher = createRefresher({
-      run: () => (byId('audit-files')?.hidden === false ? filesTab.refresh() : loadEntries()),
+      run: () => (shown === 'events' ? loadEntries() : opened[shown].refresh()),
       intervalMs: REFRESH_MS,
       hiddenIntervalMs: REFRESH_MS * 4,
     });
@@ -142,15 +156,16 @@ const AuditScreen = {
     totalCount = 0;
     offset = 0;
     filters = { ...NO_FILTERS };
-    filesTab = null;
+    opened = {};
+    shown = 'events';
   },
 };
 
 function showTab(tab) {
-  const files = tab === 'files';
-  byId('audit-files').hidden = !files;
-  for (const id of ['audit-events', 'audit-actions', 'audit-sub']) byId(id).hidden = files;
-  if (files) filesTab ??= mountFiles(byId('audit-files'));
+  shown = tab;
+  for (const el of document.querySelectorAll('.audit-screen [data-on-tab]')) el.hidden = el.dataset.onTab !== tab;
+  if (tab === 'files') opened.files ??= mountFiles(byId('audit-files'));
+  if (tab === 'api') opened.api ??= mountRequests(byId('audit-api'), { says: (text) => { byId('audit-api-sub').textContent = text; } });
 }
 
 function attachFilterHandlers() {
@@ -294,17 +309,7 @@ function updateSubtitle() {
 async function onExport() {
   try {
     const resp = await ApiBinary.one('auditLogExportRequest', buildFilterPayload());
-    const csv = resp.csv || '';
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    const stamp = new Date().toISOString().slice(0, 10).replace(/-/g, '');
-    a.href = url;
-    a.download = `audit-${stamp}.csv`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
+    downloadText(`audit-${new Date().toISOString().slice(0, 10)}.csv`, resp.csv || '', 'text/csv');
     toast(I18n.t('audit.export_done', { rows: resp.rowCount ?? 0 }), 'success');
   } catch (err) {
     toast(`${I18n.t('common.error')}: ${err.message}`, 'error');

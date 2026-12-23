@@ -362,13 +362,7 @@ pub async fn handle_sso_callback(
 
     let account = db::repository::get_user_account_by_id(db, &user_id)?
         .ok_or_else(|| anyhow::anyhow!("SSO account no longer exists"))?;
-    let token = crate::api::dashboard::auth::generate_jwt(
-        &user_id,
-        &username,
-        &jwt_secret,
-        expiry_hours,
-        account.must_change_password,
-    )?;
+    let token = super::sessions::open(db, &account, &jwt_secret, expiry_hours)?;
 
     // Audit log
     let _ = db::repository::log_audit(

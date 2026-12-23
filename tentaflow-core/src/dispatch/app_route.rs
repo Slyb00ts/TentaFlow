@@ -294,6 +294,8 @@ const READ_ONLY_VARIANTS: &[&str] = &[
     "ProviderAccountRuntimeListRequest",
     "ProviderAccountSessionListRequest",
     "RegistryListRequest",
+    "RequestLogListRequest",
+    "RequestLogStoreRequest",
     "RobotGeoAnchorGetRequest",
     "RobotsListRequest",
     "RoleCatalogGetRequest",

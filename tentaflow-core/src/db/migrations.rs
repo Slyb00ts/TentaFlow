@@ -1575,6 +1575,11 @@ fn get_migrations() -> Vec<(i64, &'static str, MigrationStep)> {
         (259, "external_services", MigrationStep::Sql(EXTERNAL_SERVICES)),
         (260, "external_service_releases", MigrationStep::Sql(EXTERNAL_SERVICE_RELEASES)),
         (261, "scheduled_jobs_node", MigrationStep::Sql(SCHEDULED_JOBS_NODE)),
+        (
+            262,
+            "login_sessions",
+            MigrationStep::Rust(crate::auth::sessions::create),
+        ),
     ]
 }
 
@@ -17429,6 +17434,7 @@ mod tests {
                 (259, "external_services".into()),
                 (260, "external_service_releases".into()),
                 (261, "scheduled_jobs_node".into()),
+                (262, "login_sessions".into()),
             ]
         );
         conn.execute(
@@ -17595,7 +17601,7 @@ mod tests {
             assert_eq!(*version, index as i64 + 1, "the ladder must stay contiguous");
         }
         let head = ladder.last().unwrap().0;
-        assert_eq!(head, 261);
+        assert_eq!(head, 262);
 
         let fresh = Connection::open_in_memory().unwrap();
         run(&fresh).unwrap();
@@ -17616,7 +17622,7 @@ mod tests {
             .unwrap();
         // Rung 216 (`bus_bridges`) comes from parallel work; the rungs of the
         // knowledge rewrite follow it.
-        assert_eq!(applied_after_179.len(), 82);
+        assert_eq!(applied_after_179.len(), 83);
         assert_eq!(applied_after_179[0], "org_structure");
         assert_eq!(applied_after_179[19], "bpmn_activity_io_witnesses");
         assert_eq!(applied_after_179[20], "org_absences_drop_reason");
@@ -17690,6 +17696,7 @@ mod tests {
         assert_eq!(applied_after_179[79], "external_services");
         assert_eq!(applied_after_179[80], "external_service_releases");
         assert_eq!(applied_after_179[81], "scheduled_jobs_node");
+        assert_eq!(applied_after_179[82], "login_sessions");
         let tables = |conn: &Connection| -> Vec<String> {
             conn.prepare("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")
                 .unwrap()

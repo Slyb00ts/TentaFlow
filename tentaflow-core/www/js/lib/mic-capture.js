@@ -7,6 +7,8 @@
 // consumers never duplicate that DSP code.
 // =============================================================================
 
+import { holdPresence } from '/js/lib/idle/presence.js';
+
 // Default VAD / capture tuning shared by both consumers. Comments explain WHY.
 // - rmsThreshold 0.012: RMS of a quiet room on a laptop mic; higher = false
 //   negatives, lower = false positives on hum.
@@ -101,7 +103,10 @@ export async function openMicSource({ onFrame } = {}) {
   // Resume within the tap, before the browser permission dialog consumes activation.
   const audioCtx = new Ctx();
   let mediaStream, workletNode, sourceNode, analyser, muteGain;
+  // Whoever talks to the computer is here, though no key is pressed.
+  const leave = holdPresence();
   const close = () => {
+    leave();
     if (workletNode) workletNode.port.onmessage = null;
     for (const track of mediaStream?.getTracks() ?? []) track.stop();
     for (const node of [workletNode, sourceNode, analyser, muteGain]) node?.disconnect();

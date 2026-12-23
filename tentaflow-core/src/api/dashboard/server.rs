@@ -3,7 +3,8 @@
 // Opis: HTTP server dashboardu - routing, middleware JWT auth, CORS.
 // =============================================================================
 
-use super::{api_addon_system, auth, static_files};
+use super::{api_addon_system, static_files};
+use crate::auth::sessions;
 use crate::db::{self, DbPool};
 use crate::license::{LicenseChecker, StaticLicenseChecker};
 use crate::mesh::peer_store::MeshPeerStore;
@@ -1192,7 +1193,7 @@ pub async fn handle_request(
 
     // WebSocket upgrade /ws/metrics
     if method == Method::GET && path == "/ws/metrics" {
-        let (_ws_key, accept, ws_subprotocol) = match validate_ws_upgrade(
+        let (_ws_key, accept, ws_subprotocol, login) = match validate_ws_upgrade(
             &req,
             &db,
             &query_string,
@@ -1205,12 +1206,16 @@ pub async fn handle_request(
 
         let upgrade = hyper::upgrade::on(&mut req);
         let metrics_clone = metrics.clone();
+        let db = db.clone();
 
         tokio::spawn(async move {
             match upgrade.await {
                 Ok(upgraded) => {
                     let io = TokioIo::new(upgraded);
-                    super::ws_metrics::handle_ws_connection(io, metrics_clone).await;
+                    tokio::select! {
+                        () = super::ws_metrics::handle_ws_connection(io, metrics_clone) => {}
+                        _ = sessions::over(db, login) => {}
+                    }
                 }
                 Err(e) => {
                     error!("Blad WebSocket upgrade: {}", e);
@@ -2869,9 +2874,9 @@ pub async fn handle_request(
             }
         };
 
-        match auth::validate_jwt(token, &jwt_secret) {
-            Ok(c) => Some(c),
-            Err(_) => {
+        match sessions::claims(&db, token, &jwt_secret) {
+            Some(c) => Some(c),
+            None => {
                 return Ok(json_error_cors(
                     401,
                     "Niepoprawny lub wygaśnięty token",
@@ -2973,13 +2978,14 @@ fn compute_ws_accept(key: &str) -> String {
 /// VULN-007: Token TYLKO z Sec-WebSocket-Protocol - unikaj wycieku w logach/query string.
 /// Zwraca (ws_key, ws_accept, subprotocol) lub gotowy error response.
 /// subprotocol musi byc odzwierciedlony w odpowiedzi WebSocket (RFC 6455).
+/// The last one is the sign-in the socket is opened with.
 fn validate_ws_upgrade(
     req: &Request<Incoming>,
     db: &DbPool,
     _query_string: &str,
     cors_origin: Option<&str>,
     settings_cipher: &crate::crypto::SettingsCipher,
-) -> Result<(String, String, Option<String>), Response<DashboardBody>> {
+) -> Result<(String, String, Option<String>, uuid::Uuid), Response<DashboardBody>> {
     let is_upgrade = req
         .headers()
         .get("upgrade")
@@ -3023,19 +3029,19 @@ fn validate_ws_upgrade(
         .and_then(|s| s.strip_prefix("bearer."))
         .map(|s| s.to_string());
 
-    match ws_token {
-        Some(ref t) if auth::validate_jwt(t, &jwt_secret).ok().is_some_and(|claims| {
+    let claims = ws_token
+        .and_then(|token| sessions::claims(db, &token, &jwt_secret))
+        .filter(|claims| {
             !claims.password_change_only && db::repository::get_user_account_by_id(db, &claims.user_id)
-                .ok().flatten().is_some_and(|account| account.is_active && !account.must_change_password)
-        }) => {}
-        _ => {
-            return Err(json_error_cors(
-                401,
-                "Brak lub niepoprawny token autoryzacji",
-                cors_origin,
-            ))
-        }
-    }
+                .ok().flatten().is_some_and(|account| !account.must_change_password)
+        });
+    let Some(claims) = claims else {
+        return Err(json_error_cors(
+            401,
+            "Brak lub niepoprawny token autoryzacji",
+            cors_origin,
+        ));
+    };
 
     let ws_key = match req.headers().get("sec-websocket-key") {
         Some(key) => key.to_str().unwrap_or("").to_string(),
@@ -3043,7 +3049,7 @@ fn validate_ws_upgrade(
     };
 
     let accept = compute_ws_accept(&ws_key);
-    Ok((ws_key, accept, subprotocol))
+    Ok((ws_key, accept, subprotocol, claims.jti))
 }
 
 /// Walidacja WS upgrade dla `/ws/api` - pozwala anonymous (login flow musi
@@ -3094,7 +3100,7 @@ fn validate_ws_upgrade_optional_auth(
                         ))
                     }
                 };
-            if auth::validate_jwt(token, &jwt_secret).is_err() {
+            if sessions::claims(db, token, &jwt_secret).is_none() {
                 return Err(json_error_cors(401, "Niepoprawny token", cors_origin));
             }
         }
@@ -3132,7 +3138,7 @@ fn extract_ws_user_session(
         .find(|s| s.trim().starts_with("bearer."))
         .and_then(|s| s.trim().strip_prefix("bearer."))?;
 
-    let claims = auth::validate_jwt(token, &jwt_secret).ok()?;
+    let claims = sessions::claims(db, token, &jwt_secret)?;
 
     // Zero Trust: role z DB lookup, nie z JWT (chroni przed token-replay z
     // odebranymi uprawnieniami). A still-valid JWT must NOT mint a session when
@@ -3360,6 +3366,7 @@ pub fn reconcile_code_studio(db: &DbPool, node_id: &str) -> CodeStudioRecovery {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::api::dashboard::auth;
     use std::sync::Arc;
     use tempfile::tempdir;
 
@@ -3395,7 +3402,7 @@ mod tests {
     }
 
     #[test]
-    fn ws_session_rejected_for_unknown_and_inactive_accounts() {
+    fn a_socket_gets_a_session_only_from_a_sign_in_that_stands() {
         let dir = tempdir().expect("tempdir");
         let db = db::init(&dir.path().join("core.db")).expect("db init");
         let cipher = Arc::new(crate::crypto::SettingsCipher::new(&[7u8; 32]));
@@ -3403,40 +3410,26 @@ mod tests {
         let secret = "test-jwt-secret-please-rotate";
         db::repository::set_setting_secure(&db, "jwt_secret", secret, &cipher)
             .expect("store jwt secret");
+        let session =
+            |token: &str| extract_ws_user_session(&header_map_with_bearer(token), &db, &cipher);
 
-        // A valid JWT whose user_id matches no account must NOT mint a session.
-        let unknown_id = uuid::Uuid::new_v4().to_string();
-        let unknown_token = auth::generate_jwt(&unknown_id, "ghost", secret, 1, false).expect("jwt");
-        assert!(
-            extract_ws_user_session(&header_map_with_bearer(&unknown_token), &db, &cipher)
-                .is_none(),
-            "deleted/unknown user must not get a session"
-        );
+        // Signed with the right secret, and no sign-in of this node.
+        let unknown = uuid::Uuid::new_v4();
+        let unknown_token =
+            auth::generate_jwt(unknown, &unknown.to_string(), "ghost", secret, 1, false).unwrap();
+        assert!(session(&unknown_token).is_none());
 
-        // An existing but deactivated account must also be rejected.
-        let active_id =
-            db::repository::create_user_account(&db, "alice", "hash", "Alice", "a@example.com")
-                .expect("create user");
-        db::repository::update_user_account(&db, &active_id, "Alice", "a@example.com", false)
-            .expect("deactivate user");
-        let inactive_token = auth::generate_jwt(&active_id, "alice", secret, 1, false).expect("jwt");
-        assert!(
-            extract_ws_user_session(&header_map_with_bearer(&inactive_token), &db, &cipher)
-                .is_none(),
-            "inactive user must not get a session"
-        );
+        let id = db::repository::create_user_account(&db, "alice", "hash", "Alice", "a@example.com")
+            .expect("create user");
+        let account = || db::repository::get_user_account_by_id(&db, &id).unwrap().unwrap();
+        let sign_in = || sessions::open(&db, &account(), secret, 1).expect("sign in");
 
-        // Re-activating the account restores the session.
-        db::repository::update_user_account(&db, &active_id, "Alice", "a@example.com", true)
-            .expect("reactivate user");
-        let active_token = auth::generate_jwt(&active_id, "alice", secret, 1, false).expect("jwt");
-        let session = extract_ws_user_session(&header_map_with_bearer(&active_token), &db, &cipher)
-            .expect("active user gets a session");
-        assert_eq!(session.0, active_id);
-        assert_eq!(session.1.as_deref(), Some("user"));
-        let login = session.2;
-        let mut unsigned =
-            serde_json::to_value(auth::validate_jwt(&active_token, secret).unwrap()).unwrap();
+        let token = sign_in();
+        let (user, role, login) = session(&token).expect("active user gets a session");
+        assert_eq!((user.as_str(), role.as_deref()), (id.as_str(), Some("user")));
+        assert_eq!(session(&token).unwrap().2, login);
+        assert_ne!(session(&sign_in()).unwrap().2, login);
+        let mut unsigned = serde_json::to_value(auth::validate_jwt(&token, secret).unwrap()).unwrap();
         unsigned.as_object_mut().unwrap().remove("jti");
         let missing_login = jsonwebtoken::encode(
             &jsonwebtoken::Header::default(),
@@ -3445,24 +3438,21 @@ mod tests {
         )
         .unwrap();
         assert!(auth::validate_jwt(&missing_login, secret).is_err());
-        let another = auth::generate_jwt(&active_id, "alice", secret, 1, false).unwrap();
-        let login_of = |token| {
-            extract_ws_user_session(&header_map_with_bearer(token), &db, &cipher)
-                .unwrap()
-                .2
-        };
-        assert_eq!(login_of(&active_token), login);
-        assert_ne!(login_of(&another), login);
 
-        let bootstrap_token = auth::generate_jwt(&active_id, "alice", secret, 1, true)
-            .expect("bootstrap jwt");
-        db::repository::update_user_account_password(&db, &active_id, "rotated-hash")
+        for active in [false, true] {
+            db::repository::update_user_account(&db, &id, "Alice", "a@example.com", active)
+                .expect("switch the account");
+            assert!(session(&token).is_none(), "active: {active}");
+        }
+
+        let must_change = "UPDATE user_accounts SET must_change_password = 1 WHERE id = ?1";
+        db.write().unwrap().execute(must_change, [&id]).unwrap();
+        let bootstrap_token = sign_in();
+        let bootstrap = session(&bootstrap_token).expect("a session for the new password only");
+        db::repository::update_user_account_password(&db, &id, "rotated-hash", Some(bootstrap.2))
             .expect("rotate password");
-        let bootstrap_session =
-            extract_ws_user_session(&header_map_with_bearer(&bootstrap_token), &db, &cipher)
-                .expect("bootstrap session remains limited");
         assert_eq!(
-            bootstrap_session.1.as_deref(),
+            session(&bootstrap_token).expect("bootstrap session remains limited").1.as_deref(),
             Some("password_change_required"),
             "password rotation must not promote an already-issued bootstrap token"
         );

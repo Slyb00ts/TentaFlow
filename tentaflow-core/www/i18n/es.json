@@ -2233,6 +2233,14 @@
     "tentagraf_build_error": "No se pudo iniciar la construcción de TentaGraf"
   },
   "title": "TentaFlow",
+  "idle": {
+    "title": "¿Sigue aquí?",
+    "nobody": "Hace {count} {count|minuto|minutos} que nadie hace nada aquí.",
+    "left": "Cerraremos su sesión en {count} {count|segundo|segundos}.",
+    "unsaved": "Los cambios sin guardar se perderán.",
+    "stay": "Sigo aquí",
+    "end": "Cerrar sesión ahora"
+  },
   "login": {
     "back_to_login": "Volver al inicio de sesión",
     "current_password": "Contraseña actual",
@@ -2251,7 +2259,8 @@
     "error_credentials": "Usuario o contraseña incorrectos. Compruébalos e inténtalo de nuevo.",
     "error_current_password": "La contraseña actual no coincide. Escríbela otra vez.",
     "error_too_many": "Demasiados intentos de inicio de sesión. Espera un minuto e inténtalo de nuevo.",
-    "error_account_off": "Esta cuenta está desactivada. Pide a un administrador que la active."
+    "error_account_off": "Esta cuenta está desactivada. Pide a un administrador que la active.",
+    "idle_end": "Cerramos su sesión porque nadie hizo nada aquí durante {count} {count|minuto|minutos}. Inicie sesión de nuevo."
   },
   "nav": {
     "home": "Inicio",
@@ -5331,7 +5340,7 @@
     "addon": "Aplicación",
     "action": "Código del evento",
     "resource": "Sobre qué",
-    "ip": "Dirección",
+    "ip": "Dirección IP",
     "node": "Nodo",
     "page_of": "Página {page} de {pages}",
     "prev": "Anterior",
@@ -5412,7 +5421,11 @@
       "s3_key_on": "Clave S3 activada",
       "owner_change": "Propietario cambiado",
       "file_described": "Descripción de un archivo cambiada",
-      "file_fields": "Campos de descripción de un bucket cambiados"
+      "file_fields": "Campos de descripción de un bucket cambiados",
+      "site_add": "Sitio autorizado a usar la API",
+      "site_remove": "Sitio sin permiso para usar la API",
+      "requests_kept": "Cambio en la conservación de solicitudes a la API",
+      "idle_end": "Cierre de sesión por inactividad"
     },
     "reason": {
       "wrong_password": "contraseña incorrecta",
@@ -5510,7 +5523,72 @@
     "number": "Número de entrada",
     "every_right": "todos los permisos",
     "operation_view": "{place}: consulta",
-    "operation_change": "{place}: cambio"
+    "operation_change": "{place}: cambio",
+    "tab_requests": "Solicitudes a la API",
+    "requests": {
+      "subtitle": "{shown} {count|solicitud|solicitudes} de los últimos {days} días",
+      "search": "Buscar por solicitud, persona o clave…",
+      "any_result": "Cualquier resultado",
+      "only_ok": "Correctas",
+      "only_refused": "Rechazos",
+      "only_failed": "Errores",
+      "result": "Resultado",
+      "ok": "correcta",
+      "refused": "rechazada",
+      "failed": "error",
+      "lasted": "Duró",
+      "more": "Mostrar anteriores",
+      "none_yet": "Nadie ha usado la API todavía. La primera solicitud aparecerá aquí en un momento.",
+      "none_found": "Ninguna solicitud coincide con este filtro.",
+      "away": "Faltan solicitudes de nodos que ahora no responden: {names}.",
+      "nobody": "sin clave",
+      "key": "clave «{name}»",
+      "key_of": "clave «{name}», {who}",
+      "path": "Método y ruta",
+      "status": "Código de respuesta",
+      "keeping": "Conservación",
+      "keeping_title": "Conservación de solicitudes",
+      "delete_older": "Eliminar solicitudes con más de",
+      "days": "{count} {count|día|días}",
+      "now": "Ahora: {shown} {count|solicitud|solicitudes}, {size}. No guardamos el contenido de preguntas ni respuestas.",
+      "lost": "Desde el {since} {count|falta|faltan} {count} {count|entrada|entradas}, porque el servidor no pudo escribirlas a tiempo. Las solicitudes sí se atendieron.",
+      "lost_do": "Si el número crece, pase las entradas a una base PostgreSQL en «Más ajustes».",
+      "lost_do_postgres": "Si el número crece, compruebe que la base PostgreSQL funciona y tiene espacio libre.",
+      "more_settings": "Más ajustes",
+      "place": "Dónde guardarlas",
+      "place_node": "Un archivo propio en cada nodo",
+      "place_postgres": "Base PostgreSQL: {name}",
+      "place_hint": "Si elige una base de datos PostgreSQL, también se trasladan a ella las solicitudes guardadas antes.",
+      "place_none": "Para guardarlas en PostgreSQL, añada antes una conexión con la base en TentaBus, en los puentes del diario.",
+      "saved": "Guardado.",
+      "name": {
+        "chat": "Conversación con un modelo",
+        "count_tokens": "Contar la longitud del texto",
+        "embeddings": "Convertir texto en vectores",
+        "rerank": "Ordenar resultados de búsqueda",
+        "read_image": "Lectura de una imagen",
+        "depth": "Mapa de profundidad de una imagen",
+        "make_image": "Crear una imagen",
+        "speak": "Convertir texto en voz",
+        "transcribe": "Convertir voz en texto",
+        "models": "Lista de modelos",
+        "flow": "Ejecución de un flujo",
+        "callback": "Resultado de otro sistema",
+        "bus_send": "Envío de mensajes a TentaBus",
+        "bus_read": "Lectura de mensajes de TentaBus",
+        "bus_done": "Confirmación de lectura de TentaBus",
+        "bus_schemas": "Esquemas de mensajes de TentaBus",
+        "metrics": "Lectura de mediciones",
+        "health": "Comprobar si el servidor funciona",
+        "docs": "Descripción de la API",
+        "sso": "Inicio de sesión de empresa (SSO)",
+        "console": "Consola",
+        "model_files": "Descarga de un modelo",
+        "exports": "Descarga de una exportación"
+      },
+      "over": "más de {count}",
+      "export_more": "El archivo solo contiene las solicitudes más recientes. Para descargar las anteriores, elija un periodo más corto."
+    }
   },
   "mesh": {
     "title": "Malla",
@@ -6858,6 +6936,18 @@
       "whole_module": "Todo el módulo",
       "each_right": "Todos los permisos del módulo ({n})",
       "follow_all": "Los modelos y flujos que no aparecen aquí siguen la fila «Todos». Para verlos, elige un tipo o escribe un nombre."
+    },
+    "tab_signin": "Inicio de sesión",
+    "signin": {
+      "idle_title": "Cierre de sesión por inactividad",
+      "idle_sub": "Protege la cuenta cuando alguien se aleja de un ordenador encendido.",
+      "idle_label": "Cerrar la sesión si nadie hace nada durante",
+      "idle_hint": "Una conversación de voz, una reunión y la espera de la respuesta de un modelo no cuentan como inactividad.",
+      "never": "Nunca",
+      "minutes": "{count} {count|minuto|minutos}",
+      "hours": "{count} {count|hora|horas}",
+      "save": "Guardar cambios",
+      "saved": "Guardado. El nuevo tiempo se aplica enseguida, en todos los nodos."
     }
   },
   "member_access": {
@@ -7895,7 +7985,7 @@
     "refused": {
       "last_administrator": "Es el último administrador activo. Da antes este rol a otra persona.",
       "built_in_group": "El nombre y la descripción de este grupo no se pueden cambiar: forma parte del sistema.",
-      "role_group": "Este grupo pertenece a un rol preparado. Cambia el rol de la persona y el grupo cambiará con él.",
+      "role_group": "Este grupo pertenece a un rol preparado, así que no se puede eliminar ni se pueden cambiar aquí sus personas. Para añadir o quitar a alguien, cambia el rol de esa persona.",
       "sso_role_missing": "Elige un rol para las personas a las que este proveedor creará una cuenta."
     },
     "previous_access_count": "En el grupo «Acceso anterior» hay {count} {count|persona|personas}. Este grupo ve también cada modelo y flujo nuevo.",
@@ -19317,7 +19407,7 @@
   },
   "access_keys": {
     "title": "Acceso y claves API",
-    "subtitle": "/v1 externo - DENY por defecto, claves y permisos sincronizados por el mesh",
+    "subtitle": "Quién puede usar modelos y flujos desde fuera de la consola",
     "tab_keys": "Claves",
     "tab_matrix": "Matriz de acceso",
     "tab_by_resource": "Por recurso",
@@ -19419,7 +19509,23 @@
     "bus_schema_pick_action": "Marca lectura, escritura o ambas.",
     "bus_schema_pending_incomplete": "La elección de esquemas de mensajes no está terminada: {reason} O borra esa elección.",
     "bus_schema_unknown_instance": "TentaBus eliminado",
-    "bus_schema_unknown_org": "Organización eliminada"
+    "bus_schema_unknown_org": "Organización eliminada",
+    "tab_sites": "Sitios web",
+    "sites": {
+      "lead": "Solo estos sitios pueden usar la API directamente desde el navegador. La lista no se aplica a programas ni servidores.",
+      "empty": "Ahora ningún sitio puede usar la API desde el navegador. Si su portal debe hacerlo, añada su dirección.",
+      "col_site": "Sitio",
+      "col_added": "Añadido",
+      "col_by": "Añadido por",
+      "add": "Añadir sitio",
+      "add_submit": "Añadir",
+      "address": "Dirección del sitio",
+      "address_hint": "Cópiela de la barra del navegador. Sus páginas quedan incluidas enseguida.",
+      "address_wrong": "Esta no es la dirección de un sitio. Escriba por ejemplo https://portal.example.org.",
+      "added": "El sitio {site} ya puede usar la API.",
+      "remove": "Quitar sitio",
+      "remove_lead": "El sitio {site} dejará de funcionar donde usa la API desde el navegador."
+    }
   },
   "addon_disable": {
     "title": "Desactivar {name}",

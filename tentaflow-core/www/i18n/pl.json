@@ -2233,6 +2233,14 @@
     "tentagraf_build_error": "Nie udało się uruchomić budowy TentaGrafu"
   },
   "title": "TentaFlow - Dashboard",
+  "idle": {
+    "title": "Czy nadal tu jesteś?",
+    "nobody": "Od {count} {count|minuty|minut|minut} nikt nic tu nie robił.",
+    "left": "Wylogujemy Cię za {count} {count|sekundę|sekundy|sekund}.",
+    "unsaved": "Niezapisane zmiany przepadną.",
+    "stay": "Zostaję",
+    "end": "Wyloguj teraz"
+  },
   "login": {
     "back_to_login": "Wróć do logowania",
     "current_password": "Obecne hasło",
@@ -2251,7 +2259,8 @@
     "error_credentials": "Zły login albo hasło. Sprawdź je i spróbuj ponownie.",
     "error_current_password": "Obecne hasło się nie zgadza. Wpisz je jeszcze raz.",
     "error_too_many": "Za dużo prób logowania. Odczekaj minutę i spróbuj ponownie.",
-    "error_account_off": "To konto jest wyłączone. Poproś administratora, aby je włączył."
+    "error_account_off": "To konto jest wyłączone. Poproś administratora, aby je włączył.",
+    "idle_end": "Wylogowaliśmy Cię, bo przez {count} {count|minutę|minuty|minut} nikt nic tu nie robił. Zaloguj się ponownie."
   },
   "nav": {
     "home": "Strona główna",
@@ -5178,7 +5187,7 @@
     "addon": "Aplikacja",
     "action": "Kod zdarzenia",
     "resource": "Czego dotyczy",
-    "ip": "Adres",
+    "ip": "Adres IP",
     "node": "Węzeł",
     "page_of": "Strona {page} z {pages}",
     "prev": "Poprzednia",
@@ -5259,7 +5268,11 @@
       "s3_key_on": "Włączenie klucza S3",
       "owner_change": "Zmiana właściciela",
       "file_described": "Zmiana opisu pliku",
-      "file_fields": "Zmiana pól opisu plików w buckecie"
+      "file_fields": "Zmiana pól opisu plików w buckecie",
+      "site_add": "Strona dostała dostęp do API",
+      "site_remove": "Strona straciła dostęp do API",
+      "requests_kept": "Zmiana przechowywania żądań do API",
+      "idle_end": "Wylogowanie po bezczynności"
     },
     "reason": {
       "wrong_password": "złe hasło",
@@ -5357,7 +5370,72 @@
     "number": "Numer wpisu",
     "every_right": "wszystkie prawa",
     "operation_view": "{place}: podgląd",
-    "operation_change": "{place}: zmiana"
+    "operation_change": "{place}: zmiana",
+    "tab_requests": "Żądania do API",
+    "requests": {
+      "subtitle": "{shown} {count|żądanie|żądania|żądań} z ostatnich {days} dni",
+      "search": "Szukaj po żądaniu, osobie albo kluczu…",
+      "any_result": "Każdy wynik",
+      "only_ok": "Udane",
+      "only_refused": "Odmowy",
+      "only_failed": "Błędy",
+      "result": "Wynik",
+      "ok": "udane",
+      "refused": "odmowa",
+      "failed": "błąd",
+      "lasted": "Trwało",
+      "more": "Pokaż starsze",
+      "none_yet": "Nikt jeszcze nie używał API. Pierwsze żądanie pojawi się tu po chwili.",
+      "none_found": "Żadne żądanie nie pasuje do tego filtra.",
+      "away": "Brakuje żądań z węzłów, które teraz nie odpowiadają: {names}.",
+      "nobody": "bez klucza",
+      "key": "klucz „{name}”",
+      "key_of": "klucz „{name}”, {who}",
+      "path": "Metoda i ścieżka",
+      "status": "Kod odpowiedzi",
+      "keeping": "Przechowywanie",
+      "keeping_title": "Przechowywanie żądań",
+      "delete_older": "Usuwaj żądania starsze niż",
+      "days": "{count} {count|dzień|dni|dni}",
+      "now": "Teraz: {shown} {count|żądanie|żądania|żądań}, {size}. Treści pytań i odpowiedzi nie zapisujemy.",
+      "lost": "Od {since} brakuje {count} {count|wpisu|wpisów|wpisów}, bo serwer nie nadążał z zapisem. Same żądania zostały obsłużone.",
+      "lost_do": "Jeżeli ta liczba rośnie, przenieś zapis do bazy PostgreSQL w „Więcej ustawień”.",
+      "lost_do_postgres": "Jeżeli ta liczba rośnie, sprawdź, czy baza PostgreSQL działa i ma wolne miejsce.",
+      "more_settings": "Więcej ustawień",
+      "place": "Gdzie zapisywać",
+      "place_node": "Osobny plik na każdym węźle",
+      "place_postgres": "Baza PostgreSQL: {name}",
+      "place_hint": "Po wybraniu bazy PostgreSQL przeniesiemy do niej także żądania zapisane wcześniej.",
+      "place_none": "Żeby zapisywać do PostgreSQL, dodaj najpierw połączenie z bazą w TentaBus, w mostach dziennika.",
+      "saved": "Zapisano.",
+      "name": {
+        "chat": "Rozmowa z modelem",
+        "count_tokens": "Policzenie długości tekstu",
+        "embeddings": "Zamiana tekstu na wektory",
+        "rerank": "Ułożenie wyników wyszukiwania",
+        "read_image": "Odczyt obrazu",
+        "depth": "Mapa głębi obrazu",
+        "make_image": "Utworzenie obrazu",
+        "speak": "Zamiana tekstu na mowę",
+        "transcribe": "Zamiana mowy na tekst",
+        "models": "Lista modeli",
+        "flow": "Uruchomienie przepływu",
+        "callback": "Wynik z innego systemu",
+        "bus_send": "Wysłanie wiadomości do TentaBus",
+        "bus_read": "Odczyt wiadomości z TentaBus",
+        "bus_done": "Potwierdzenie odczytu z TentaBus",
+        "bus_schemas": "Wzory wiadomości TentaBus",
+        "metrics": "Odczyt pomiarów",
+        "health": "Sprawdzenie, czy serwer działa",
+        "docs": "Opis API",
+        "sso": "Logowanie firmowe (SSO)",
+        "console": "Konsola",
+        "model_files": "Pobranie modelu",
+        "exports": "Pobranie eksportu"
+      },
+      "over": "ponad {count}",
+      "export_more": "W pliku są tylko najnowsze żądania. Żeby pobrać starsze, wybierz krótszy okres."
+    }
   },
   "mesh": {
     "title": "Mesh",
@@ -6705,6 +6783,18 @@
       "whole_module": "Cały moduł",
       "each_right": "Wszystkie prawa modułu ({n})",
       "follow_all": "Modele i przepływy, których tu nie widać, działają tak jak wiersz „Wszystkie”. Żeby je zobaczyć, wybierz rodzaj albo wpisz nazwę."
+    },
+    "tab_signin": "Logowanie",
+    "signin": {
+      "idle_title": "Wylogowanie po bezczynności",
+      "idle_sub": "Chroni konto, gdy ktoś odejdzie od włączonego komputera.",
+      "idle_label": "Wyloguj, gdy nikt nic nie robi przez",
+      "idle_hint": "Rozmowa głosowa, spotkanie i czekanie na odpowiedź modelu nie liczą się jako bezczynność.",
+      "never": "Nigdy",
+      "minutes": "{count} {count|minutę|minuty|minut}",
+      "hours": "{count} {count|godzinę|godziny|godzin}",
+      "save": "Zapisz zmiany",
+      "saved": "Zapisano. Nowy czas obowiązuje od razu, na wszystkich węzłach."
     }
   },
   "member_access": {
@@ -7990,7 +8080,7 @@
     "refused": {
       "last_administrator": "To ostatni czynny administrator. Najpierw nadaj tę rolę komuś innemu.",
       "built_in_group": "Nazwy i opisu tej grupy nie można zmienić, bo jest częścią systemu.",
-      "role_group": "Ta grupa należy do gotowej roli. Zmień rolę osoby, a grupa zmieni się razem z nią.",
+      "role_group": "Ta grupa należy do gotowej roli, więc nie można jej usunąć ani zmieniać w niej osób. Żeby kogoś dodać lub usunąć, zmień rolę tej osoby.",
       "sso_role_missing": "Wybierz rolę dla osób, którym ten dostawca założy konto."
     },
     "previous_access_count": "W grupie „Dotychczasowy dostęp” {count|jest|są|jest} {count} {count|osoba|osoby|osób}. Ta grupa widzi też każdy nowy model i przepływ.",
@@ -19317,7 +19407,7 @@
   },
   "access_keys": {
     "title": "Dostęp i klucze API",
-    "subtitle": "Zewnętrzne /v1 - default-DENY, klucze i uprawnienia synchronizowane przez mesh",
+    "subtitle": "Kto spoza konsoli może używać modeli i przepływów",
     "tab_keys": "Klucze",
     "tab_matrix": "Macierz dostępu",
     "tab_by_resource": "Wg zasobu",
@@ -19419,7 +19509,23 @@
     "bus_schema_pick_action": "Zaznacz czytanie, zapisywanie albo oba.",
     "bus_schema_pending_incomplete": "Wybór wzorów wiadomości nie jest skończony: {reason} Albo wyczyść ten wybór.",
     "bus_schema_unknown_instance": "Usunięty TentaBus",
-    "bus_schema_unknown_org": "Usunięta organizacja"
+    "bus_schema_unknown_org": "Usunięta organizacja",
+    "tab_sites": "Strony internetowe",
+    "sites": {
+      "lead": "Tylko te strony mogą używać API prosto z przeglądarki. Programów i serwerów ta lista nie dotyczy.",
+      "empty": "Żadna strona nie może teraz używać API z przeglądarki. Jeżeli Twój portal ma to robić, dodaj jego adres.",
+      "col_site": "Strona",
+      "col_added": "Dodano",
+      "col_by": "Kto dodał",
+      "add": "Dodaj stronę",
+      "add_submit": "Dodaj",
+      "address": "Adres strony",
+      "address_hint": "Skopiuj go z paska przeglądarki. Podstrony są objęte od razu.",
+      "address_wrong": "To nie jest adres strony. Wpisz na przykład https://portal.example.org.",
+      "added": "Strona {site} może już używać API.",
+      "remove": "Usuń stronę",
+      "remove_lead": "Strona {site} przestanie działać tam, gdzie używa API z przeglądarki."
+    }
   },
   "addon_disable": {
     "title": "Wyłącz {name}",

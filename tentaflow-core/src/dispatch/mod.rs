@@ -28,6 +28,7 @@ pub mod addon_files;
 mod addon_client;
 pub mod addon_perm_broadcast;
 pub mod app_gate;
+pub mod api_sites;
 pub mod app_route;
 pub mod audit_broadcast;
 pub mod benchmark;
@@ -63,6 +64,7 @@ pub mod processes;
 pub mod project_studio;
 pub mod provider_account;
 pub mod recorder;
+pub mod request_log;
 pub mod resume_token;
 pub mod robot_cloud;
 pub mod robots;
@@ -306,7 +308,10 @@ fn check_account(
             | MessageBody::AuthPasswordChangeRequest { .. }
             | MessageBody::MetaHeartbeat { .. }
             | MessageBody::MetaSchemaVersionCheck { .. }
-            | MessageBody::IamBody(tentaflow_protocol::IamPayload::ReqLogout)
+            | MessageBody::IamBody(
+                tentaflow_protocol::IamPayload::ReqLogout
+                    | tentaflow_protocol::IamPayload::ReqSessionActivity { .. }
+            )
     ) {
         return Ok(None);
     }
@@ -1800,6 +1805,16 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
                 "IamRemoveOrganizationMemberRequest"
             }
             tentaflow_protocol::IamPayload::ReqLogout => "IamLogoutRequest",
+            tentaflow_protocol::IamPayload::ReqSessionActivity { .. } => {
+                "IamSessionActivityRequest"
+            }
+            tentaflow_protocol::IamPayload::ResSessionActivity { .. } => {
+                "IamSessionActivityResponse"
+            }
+            tentaflow_protocol::IamPayload::ReqApiSites => "IamApiSitesRequest",
+            tentaflow_protocol::IamPayload::ReqApiSiteAdd { .. } => "IamApiSiteAddRequest",
+            tentaflow_protocol::IamPayload::ReqApiSiteRemove { .. } => "IamApiSiteRemoveRequest",
+            tentaflow_protocol::IamPayload::ResApiSites { .. } => "IamApiSitesResponse",
         },
         MessageBody::AuditLogListRequestBody(_) => "AuditLogListRequest",
         MessageBody::AuditLogListResponseBody(_) => "AuditLogListResponse",
@@ -3472,6 +3487,18 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
             tentaflow_protocol::FlowTrialPayload::Request { .. } => "FlowTrialRequest",
             tentaflow_protocol::FlowTrialPayload::Response {} => "FlowTrialResponse",
         },
+        MessageBody::RequestLogBody(p) => {
+            use tentaflow_protocol::request_log::RequestLogPayload as R;
+            match p {
+                R::ListRequest { .. } => "RequestLogListRequest",
+                R::ListResponse { .. } => "RequestLogListResponse",
+                R::ExportRequest { .. } => "RequestLogExportRequest",
+                R::ExportResponse { .. } => "RequestLogExportResponse",
+                R::StoreRequest { .. } => "RequestLogStoreRequest",
+                R::StoreSetRequest { .. } => "RequestLogStoreSetRequest",
+                R::StoreResponse { .. } => "RequestLogStoreResponse",
+            }
+        }
         MessageBody::S3Body(p) => {
             use tentaflow_protocol::s3::S3Payload as S;
             // A request for one bucket only goes by its own name.

@@ -120,3 +120,11 @@
   .access-keys-body .perm-matrix td.func { min-width: 72px; }
   .ak-bus-action { flex-basis: 100%; }
 }
+
+/* The websites that may use the API from a browser. */
+.sites-head { display: flex; justify-content: space-between; align-items: center; gap: 16px; margin-bottom: 14px; }
+.sites-head .section-sub { margin: 0; }
+.sites-said { color: var(--text-3); }
+@media (max-width: 720px) {
+  .sites-head { flex-direction: column; align-items: stretch; }
+}

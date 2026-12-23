@@ -504,9 +504,9 @@ async fn a_search_says_that_the_index_lags_behind() {
 }
 
 /// A server without encryption, for a test on one machine.
-struct Server {
-    addr: std::net::SocketAddr,
-    schema: String,
+pub(crate) struct Server {
+    pub addr: std::net::SocketAddr,
+    pub schema: String,
 }
 
 #[async_trait]
