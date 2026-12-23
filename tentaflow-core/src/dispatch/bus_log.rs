@@ -73,7 +73,7 @@ use crate::bus::bridge::store::{self, BridgeStoreError};
 use crate::bus::replication::frames::BUS_FEATURE_JOURNAL_BROWSE;
 use crate::bus::{self, BusCallContext};
 use crate::code_studio::remote_proxy;
-use crate::db::repository;
+use crate::db::repository::{self, bus_bridges::DbBusBridge};
 use crate::dispatch::RequestOrigin;
 use crate::metrics::traffic::cluster::PeerTarget;
 
@@ -445,22 +445,14 @@ async fn finish_rows(
 /// The secrets of the bridge this node can open.
 async fn local_secrets(
     ctx: &HandlerContext,
-    g: &Gate,
-    bridge_id: &str,
+    row: &DbBusBridge,
 ) -> Result<std::collections::BTreeMap<String, BridgeSecret>, ProtocolError> {
-    let (ctx2, g2, id) = (ctx.clone(), g.clone(), bridge_id.to_string());
+    let (ctx2, row) = (ctx.clone(), row.clone());
     run_blocking(move || {
         let mut found = std::collections::BTreeMap::new();
         for name in SECRET_NAMES {
-            let secret = store::secret_get(
-                &ctx2.state.db,
-                &ctx2.state.settings_cipher,
-                g2.instance.as_str(),
-                &g2.org_id,
-                &id,
-                name,
-            )
-            .map_err(store_error)?;
+            let secret = store::secret_get(&ctx2.state.db, &ctx2.state.settings_cipher, &row, name)
+                .map_err(store_error)?;
             if let Some(secret) = secret {
                 found.insert((*name).to_string(), secret);
             }
@@ -476,11 +468,12 @@ async fn local_secrets(
 async fn ask_postgres(
     ctx: &HandlerContext,
     g: &Gate,
+    row: &DbBusBridge,
     config: &BridgeConfig,
     params: &Params,
     query: Query,
 ) -> Result<Option<NodeAnswer>, ProtocolError> {
-    let secrets = local_secrets(ctx, g, &params.bridge_id).await?;
+    let secrets = local_secrets(ctx, row).await?;
     let browser = match browse::PgBrowser::connect(
         config,
         &secrets,
@@ -746,7 +739,7 @@ pub(super) async fn log_query_at(
     let on_behalf = remote_proxy::current_remote_origin_id().is_some();
 
     let (ctx2, g2, id) = (ctx.clone(), g.clone(), params.bridge_id.clone());
-    let (config, environment) = run_blocking(move || {
+    let (config, row) = run_blocking(move || {
         let row = store::get(&ctx2.state.db, g2.instance.as_str(), &g2.org_id, &id)
             .map_err(store_error)?
             .ok_or_else(|| ProtocolError::not_found("bus.bridge_not_found"))?;
@@ -754,7 +747,7 @@ pub(super) async fn log_query_at(
             tracing::warn!(bridge = %row.bridge_id, error = %e, "stored bridge configuration is unreadable");
             ProtocolError::internal("bus.bridge_corrupt")
         })?;
-        Ok((config, row.environment))
+        Ok((config, row))
     })
     .await?;
     if config.kind != BridgeKind::MessageLog {
@@ -765,11 +758,11 @@ pub(super) async fn log_query_at(
     // Before anything of the journal is opened: the secret, the file, the
     // connection (the supervisor refuses to run such a bridge the same way).
     let node_environment = g.svc.node_environment();
-    if tentaflow_protocol::environment::NodeEnvironment::parse(&environment)
+    if tentaflow_protocol::environment::NodeEnvironment::parse(&row.environment)
         != Some(node_environment)
     {
         return Err(environment_mismatch(
-            &environment,
+            &row.environment,
             node_environment.as_str(),
         ));
     }
@@ -819,7 +812,7 @@ pub(super) async fn log_query_at(
     match settings.backend {
         Backend::Postgres => {
             let own = match query {
-                Ok(query) => ask_postgres(ctx, &g, &config, &params, query)
+                Ok(query) => ask_postgres(ctx, &g, &row, &config, &params, query)
                     .await?
                     .ok_or_else(secret_unavailable),
                 Err(e) => Err(e),

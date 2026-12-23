@@ -135,6 +135,7 @@ fn bridge_secret_entries(
             org_id: row.org_id,
             bridge_id: row.bridge_id,
             name: row.name,
+            place: row.place,
             hlc_wall_ms: row.hlc.wall_time_ms,
             hlc_logical: row.hlc.logical,
             hlc_node: row.hlc.node_id,
@@ -991,6 +992,20 @@ fn adopt_bridge_secret(
             &secret_context(&entry.instance_id, &entry.org_id, &entry.bridge_id, &entry.name),
         )?)
     };
+    // A node of an earlier version does not say the place: there the secret goes
+    // with the bridge, whatever its address.
+    let place = if entry.place.is_empty() {
+        repository::bus_bridges::bus_bridge_get(
+            &security.db,
+            &entry.instance_id,
+            &entry.org_id,
+            &entry.bridge_id,
+        )?
+        .map(|bridge| crate::bus::bridge::store::place(&bridge))
+        .unwrap_or_default()
+    } else {
+        entry.place
+    };
     // The clock follows the version that was adopted, so a later local write on
     // this node is stamped above it (the stamp is bounded by the lead check
     // above, so one frame cannot drag the clock far).
@@ -1001,6 +1016,7 @@ fn adopt_bridge_secret(
             org_id: entry.org_id,
             bridge_id: entry.bridge_id,
             name: entry.name,
+            place,
             encrypted_value,
             hlc: hlc.clone(),
             updated_by: None,
@@ -1209,6 +1225,105 @@ mod tests {
         bridges::bus_bridge_get(&origin.db, INSTANCE, ORG, &created.bridge_id)
             .unwrap()
             .unwrap()
+    }
+
+    /// The bridge row as it is replicated to `n`, connecting to `host`.
+    fn bridge_row_at(n: &MeshSecurity, row: &DbBusBridge, host: &str) -> DbBusBridge {
+        let conn = n.db.write().unwrap();
+        conn.execute(
+            "INSERT OR REPLACE INTO addons (addon_id, name, version, package_id) VALUES (?1, 'Bus', '1', 'tentabus')",
+            [INSTANCE],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT OR REPLACE INTO bus_bridges (instance_id, org_id, bridge_id, name, kind, enabled, \
+             environment, endpoint_json, tls_json, auth_json, limits_json, routes_json, key_uid, \
+             created_by, created_at_ms, updated_at_ms, generation) \
+             VALUES (?1, ?2, ?3, ?4, ?5, 1, ?6, ?7, ?8, ?9, NULL, ?10, ?11, NULL, 1, 2, 2)",
+            rusqlite::params![
+                row.instance_id,
+                row.org_id,
+                row.bridge_id,
+                row.name,
+                row.kind,
+                row.environment,
+                serde_json::json!({ "hosts": [host] }).to_string(),
+                row.tls_json,
+                row.auth_json,
+                row.routes_json,
+                row.key_uid,
+            ],
+        )
+        .unwrap();
+        drop(conn);
+        bridges::bus_bridge_get(&n.db, INSTANCE, ORG, &row.bridge_id)
+            .unwrap()
+            .unwrap()
+    }
+
+    /// The row of a bridge and its password reach another node one after the
+    /// other. In whichever order they come, the password goes only to the
+    /// address it was entered for.
+    #[test]
+    fn a_password_never_follows_a_bridge_to_another_address() {
+        let (origin, receiver) = (node(), node());
+        let (origin_id, receiver_id) = (
+            origin.ed25519_public_key_hex(),
+            receiver.ed25519_public_key_hex(),
+        );
+        trust(&origin, &receiver, true);
+        trust(&receiver, &origin, true);
+        assign(&origin, &origin_id, &[&receiver_id]);
+        let set = |password: &str, bridge: &DbBusBridge| {
+            store::secret_set(
+                &origin.db,
+                origin.settings_cipher(),
+                INSTANCE,
+                ORG,
+                &bridge.bridge_id,
+                "password",
+                BridgeSecret::new(password.to_string()),
+                Actor::default(),
+            )
+            .unwrap();
+        };
+        let send = |change: fn(&mut BusBridgeSecretEntry)| {
+            let mut payload = build_for_peer(&origin, &receiver_id)
+                .unwrap()
+                .expect("payload");
+            payload.bus_bridge_secrets.iter_mut().for_each(change);
+            ingest(&receiver, &origin_id, payload, now_ms()).unwrap()
+        };
+        let password = |bridge: &DbBusBridge| {
+            store::secret_get(&receiver.db, receiver.settings_cipher(), bridge, "password")
+                .unwrap()
+                .map(|secret| secret.expose().to_string())
+        };
+        let created = bridge_with_secret(&origin);
+        let old = bridge_row_at(&origin, &created, "Old.example:1883");
+        set("old", &old);
+        let there = bridge_row_at(&receiver, &created, "old.example:1883");
+        assert_eq!(send(|_| ()), 1);
+        assert_eq!(password(&there).as_deref(), Some("old"));
+
+        // The new address comes first: the password held is of the old one.
+        let moved = bridge_row_at(&receiver, &created, "new.example:1883");
+        assert_eq!(password(&moved), None);
+        assert!(!store::secret_known(&receiver.db, &moved, "password").unwrap());
+        assert!(store::secret_meta(&receiver.db, &moved).unwrap().is_empty());
+        let new = bridge_row_at(&origin, &created, "new.example:1883");
+        set("new", &new);
+        assert_eq!(send(|_| ()), 1);
+        assert_eq!(password(&moved).as_deref(), Some("new"));
+
+        // The new password comes first: the bridge still goes to another address.
+        let behind = bridge_row_at(&receiver, &created, "old.example:1883");
+        assert_eq!(password(&behind), None);
+
+        // A node of an earlier version says no address: then it is the one held here.
+        set("newer", &new);
+        assert_eq!(send(|entry| entry.place.clear()), 1);
+        assert_eq!(password(&behind).as_deref(), Some("newer"));
     }
 
     /// The instance's single partition: led by `leader`, replicated on `replicas`.

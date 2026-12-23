@@ -380,6 +380,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
 
 ### TentaBus
 
+- Hasło mostka zapamiętuje adres, do którego je wpisano, i trafia tylko tam. Gdy
+  ktoś zmienił adres mostka, drugi serwer mógł przez chwilę znać już nowy adres,
+  a jeszcze nie wiedzieć o skasowaniu hasła, i wysłać stare hasło pod nowy adres
+  (v265).
 - Replikacja partycji między węzłami: lider wybierany z epokami i trwałą
   obietnicą głosu, zestawy kopii i ich zmiana zapisywana w ledgerze, węzeł
   opuszczający zestaw czeka, aż pozostałe kopie znają nowy skład, a nowy lider
