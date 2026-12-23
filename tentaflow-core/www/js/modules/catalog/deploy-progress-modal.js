@@ -14,6 +14,7 @@ import { ApiBinary } from '/js/protocol/api-binary-shim.js';
 import { I18n } from '/js/i18n.js';
 import { escapeHtml, fmtDuration, fmtMs, toast } from '/js/utils.js';
 import { engineName, methodName, stageName } from '/js/modules/catalog/deploy-labels.js';
+import { deployProblem } from '/js/modules/catalog/deploy-problems.js';
 import '/js/components/tf-disclosure.js';
 
 // 2000 linii ≈ kilkaset kB docker buildu - dolny ogon, który przeglądarka
@@ -162,7 +163,7 @@ export function openDeployProgressModal({ deployId, engineId, deployMethod }) {
   function showError(message) {
     const box = errorBox();
     if (!box) return;
-    box.textContent = message || I18n.t('deploy.err_generic');
+    box.textContent = deployProblem(message) || I18n.t('deploy.err_generic');
     box.hidden = false;
   }
 
@@ -247,7 +248,7 @@ export function openDeployProgressModal({ deployId, engineId, deployMethod }) {
     // A deploy that stopped keeps the stage and the percentage it stopped at.
     if (status === 'failed' || status === 'interrupted' || status === 'cancelled') {
       showError(errorMessage);
-      toast([I18n.t('deploy.failed'), errorMessage].filter(Boolean).join(': '), 'error');
+      toast([I18n.t('deploy.failed'), deployProblem(errorMessage)].filter(Boolean).join(': '), 'error');
       return;
     }
     applyProgress(100);

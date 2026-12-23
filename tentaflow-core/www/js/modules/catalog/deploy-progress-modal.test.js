@@ -38,6 +38,7 @@ const makeModule = new Function(
   'engineName',
   'methodName',
   'stageName',
+  'deployProblem',
   `${source}\nreturn { openDeployProgressModal, cleanLogLine };`,
 );
 
@@ -184,6 +185,7 @@ function mount({ deployId = 'dep-1', summaries = [], engineId = 'teams-bot', esc
     () => 'Teams Bot',
     () => 'Docker',
     (stage) => (stage ? 'Building the image' : ''),
+    (message) => message,
   );
 
   mod.openDeployProgressModal({ deployId, engineId, deployMethod: 'docker' });

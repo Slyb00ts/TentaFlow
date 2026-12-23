@@ -279,6 +279,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
 - Trening w kontenerze znów się uruchamia, a wytrenowany w nim model zostaje po
   ponownym uruchomieniu TentaFlow.
 - Podgląd zbioru JSONL i zbioru zdjęć nie kończy się już błędem.
+- Nieudane wdrożenie modelu mówi, co się stało i co z tym zrobić (na przykład brak
+  pamięci karty, brak zgody Hugging Face, zajęty port), zamiast odsyłać do pliku
+  na serwerze. Gdy przyczyna jest inna, okno cytuje ostatni błąd silnika.
 - Gotowy zestaw llama.cpp („Qwen 3.5 0.8B Q4_K_M”) nie kończy się już w kreatorze
   błędem o brakującym pliku `.gguf`: program sam znajduje plik wybranej
   kwantyzacji i liczy pamięć z rozmiaru wszystkich jego części.

@@ -11,6 +11,7 @@ pub mod cluster_stop;
 pub mod distributed;
 pub mod docker;
 pub mod embedded;
+mod engine_stop;
 pub mod external;
 pub mod gpu_topology;
 mod managed_cli;
@@ -51,6 +52,9 @@ pub enum DeployError {
     Docker(String),
     #[error("process spawn failed: {0}")]
     Spawn(String),
+    /// The engine ended before it was ready; the cause as `engine_stop` tells it.
+    #[error("engine stopped while starting {0}")]
+    EngineStopped(String),
     #[error("manifest validation: {0}")]
     Manifest(String),
     #[error("db error: {0}")]
