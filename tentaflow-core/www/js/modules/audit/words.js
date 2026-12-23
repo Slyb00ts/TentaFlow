@@ -98,6 +98,11 @@ const WHAT = {
   'ai.completion': 'model_answer',
   'flow_run.request_started': 'flow_start',
   'mesh.network_config.update': 'network_change',
+  'takeout.start': 'takeout_start',
+  'takeout.pause': 'takeout_pause',
+  'takeout.resume': 'takeout_resume',
+  'takeout.stop': 'takeout_stop',
+  'takeout.end': 'takeout_end',
 };
 
 /** Actions this file knows whose details are a sentence of the server that belongs under the name. */
@@ -160,6 +165,7 @@ export function subjectOf(entry, details) {
   const [kind, ...rest] = String(entry.resource ?? '').split(':');
   const id = rest.join(':');
   if (kind === 'operation') return operationName(id);
+  if (kind === 'takeout') return String(details.folder ?? '');
   if (kind === 'api_requests') return details.keep_days ? t('requests.days', { count: details.keep_days }) : t('tab_requests');
   if (['auth', 'login', 'many', 'user', 'apikey', 's3_key'].includes(kind) && !id) return '';
   return id || kind;

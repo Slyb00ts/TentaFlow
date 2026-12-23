@@ -38,6 +38,7 @@ const SCHEMA: &str = "
     CREATE TABLE IF NOT EXISTS total (
         part        TEXT PRIMARY KEY,
         expected    INTEGER NOT NULL DEFAULT 0,
+        last_step   INTEGER,
         files       INTEGER NOT NULL DEFAULT 0,
         bytes       INTEGER NOT NULL DEFAULT 0
     ) STRICT;
@@ -125,7 +126,6 @@ pub enum Lost {
     NotRunning,
     NotAFile,
     NotBpmn,
-    Secret,
     NoRight,
     KeyOfSender,
     GoneThere,
@@ -133,7 +133,7 @@ pub enum Lost {
 }
 
 impl Lost {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 11] = [
         Self::Gone,
         Self::Unreadable,
         Self::Damaged,
@@ -141,7 +141,6 @@ impl Lost {
         Self::NotRunning,
         Self::NotAFile,
         Self::NotBpmn,
-        Self::Secret,
         Self::NoRight,
         Self::KeyOfSender,
         Self::GoneThere,
@@ -167,7 +166,6 @@ impl Lost {
                 "not_bpmn",
                 "Could not be written as a BPMN file; the tables have it",
             ),
-            Self::Secret => ("holds_secret", "Useless without the secrets in it"),
             Self::NoRight => ("no_right", "Whoever started the takeout has no right to it"),
             Self::KeyOfSender => ("key_of_sender", "Encrypted with a key only the sender has"),
             Self::GoneThere => (
@@ -197,11 +195,20 @@ pub struct Filed {
     pub about: String,
 }
 
+/// About how much a part has, and the last step that adds something to it.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Share {
+    pub bytes: u64,
+    pub last_step: usize,
+}
+
 pub struct Total {
     pub part: String,
     pub expected: u64,
     pub files: u64,
     pub bytes: u64,
+    /// Nothing more comes to it.
+    pub whole: bool,
 }
 
 pub struct State {
@@ -271,12 +278,12 @@ impl State {
         Ok(())
     }
 
-    /// Writes down what the takeout consists of: its steps, about how many
-    /// bytes each part has, and the folders that stay.
+    /// Writes down what the takeout consists of: its steps, its parts and the
+    /// folders that stay.
     pub fn plan<W: Serialize>(
         &mut self,
         steps: &[W],
-        expected: &[(&str, u64)],
+        parts: &[(&str, Share)],
         left: &impl Serialize,
     ) -> Result<()> {
         let tx = self.conn.transaction()?;
@@ -286,10 +293,14 @@ impl State {
                 params![i64::try_from(ord)?, serde_json::to_string(work)?],
             )?;
         }
-        for (part, bytes) in expected {
+        for (part, share) in parts {
             tx.execute(
-                "INSERT INTO total (part, expected) VALUES (?1, ?2)",
-                params![part, i64::try_from(*bytes)?],
+                "INSERT INTO total (part, expected, last_step) VALUES (?1, ?2, ?3)",
+                params![
+                    part,
+                    i64::try_from(share.bytes)?,
+                    i64::try_from(share.last_step)?
+                ],
             )?;
         }
         tx.execute(
@@ -508,15 +519,19 @@ impl State {
     }
 
     pub fn totals(&self) -> Result<Vec<Total>> {
-        let mut query = self
-            .conn
-            .prepare("SELECT part, expected, files, bytes FROM total ORDER BY rowid")?;
+        // Of a part nobody could measure the last step is not known.
+        let mut query = self.conn.prepare(
+            "SELECT part, expected, files, bytes, NOT EXISTS (\
+                 SELECT 1 FROM step WHERE done = 0 AND ord <= ifnull(last_step, ord)\
+             ) FROM total ORDER BY rowid",
+        )?;
         let rows = query.query_map([], |row| {
             Ok(Total {
                 part: row.get(0)?,
                 expected: row.get::<_, i64>(1)?.unsigned_abs(),
                 files: row.get::<_, i64>(2)?.unsigned_abs(),
                 bytes: row.get::<_, i64>(3)?.unsigned_abs(),
+                whole: row.get(4)?,
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -639,5 +654,33 @@ mod tests {
             state.forget(id).unwrap();
         }
         assert_eq!(total(&state), 0);
+    }
+
+    #[test]
+    fn a_part_is_whole_after_the_last_step_that_adds_to_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut state = State::open(&dir.path().join(FILE_NAME)).unwrap();
+        let share = |last_step| Share {
+            bytes: 1,
+            last_step,
+        };
+        let parts = [("people", share(0)), ("projects", share(1))];
+        state
+            .plan(&["main", "projects", "s3"], &parts, &())
+            .unwrap();
+        // Something that nobody could measure.
+        state.claim(2, Group::Files, "a", "files/a").unwrap();
+        state.filed("a", 7, "00", &()).unwrap();
+        let whole = |state: &State| -> Vec<String> {
+            let totals = state.totals().unwrap().into_iter();
+            totals.filter(|t| t.whole).map(|t| t.part).collect()
+        };
+        assert!(whole(&state).is_empty());
+        state.finish_step(0, &()).unwrap();
+        assert_eq!(whole(&state), ["people"]);
+        state.finish_step(1, &()).unwrap();
+        assert_eq!(whole(&state), ["people", "projects"]);
+        state.finish_step(2, &()).unwrap();
+        assert_eq!(whole(&state), ["people", "projects", "files"]);
     }
 }

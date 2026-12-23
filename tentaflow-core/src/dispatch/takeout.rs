@@ -74,11 +74,12 @@ fn answer(server: &Server, user: &str, payload: P) -> Result<P, ProtocolError> {
                 parts: survey
                     .parts
                     .iter()
-                    .map(|(part, bytes)| TakeoutPart {
+                    .map(|(part, share)| TakeoutPart {
                         part: part.folder().to_string(),
-                        expected: *bytes,
+                        expected: share.bytes,
                         written: 0,
                         files: 0,
+                        whole: false,
                     })
                     .collect(),
                 people: u32::try_from(survey.people).unwrap_or(u32::MAX),
@@ -86,8 +87,8 @@ fn answer(server: &Server, user: &str, payload: P) -> Result<P, ProtocolError> {
             });
             return Ok(P::SurveyResponse { survey });
         }
-        P::PlaceRequest { folder } => {
-            let place = service::check(server, &folder).map_err(Refusal::Place)?;
+        P::PlaceRequest { inside } => {
+            let place = service::place(server, inside.as_deref()).map_err(Refusal::Place)?;
             return Ok(P::PlaceResponse {
                 place: TakeoutPlace {
                     folder: place.root.display().to_string(),
@@ -157,6 +158,7 @@ fn shown(db: &DbPool, status: Status) -> TakeoutStatus {
                 expected: total.expected,
                 written: total.bytes,
                 files: total.files,
+                whole: total.whole,
             })
             .collect(),
         file: status.now.name,

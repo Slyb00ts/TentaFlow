@@ -15,7 +15,7 @@ use super::folder::Folder;
 use super::place::{self, Place, Problem};
 use super::run::{Halt, Live, Now, Run};
 use super::sources::{self, Found};
-use super::state::{Job, Phase, State, Total, FILE_NAME};
+use super::state::{Job, Phase, Share, State, Total, FILE_NAME};
 use super::tables::Group;
 use crate::db::{repository, DbPool};
 use crate::paths;
@@ -61,7 +61,7 @@ pub enum Refusal {
 /// What a takeout started now would hold.
 #[derive(Debug, Clone, Default)]
 pub struct Survey {
-    pub parts: BTreeMap<Group, u64>,
+    pub parts: BTreeMap<Group, Share>,
     /// Accounts with private data, which stays.
     pub people: usize,
     /// Folders and tables without a rule.
@@ -126,7 +126,9 @@ pub fn survey(server: &Server, again: bool) -> Result<Option<Survey>> {
     let spawned = std::thread::Builder::new()
         .name("takeout-survey".into())
         .spawn(move || {
-            let looked = server.found("").map(|found| measured(&found, &runtime));
+            let looked = server
+                .found("")
+                .and_then(|found| Ok(measured(&found, &runtime, || Ok(()))?));
             self::shared().survey = match looked {
                 Ok(survey) => Looked::Yes(survey),
                 Err(e) => {
@@ -142,17 +144,26 @@ pub fn survey(server: &Server, again: bool) -> Result<Option<Survey>> {
     Ok(None)
 }
 
-fn measured(found: &Found, runtime: &tokio::runtime::Handle) -> Survey {
+/// `go_on` is asked before each piece: a store with millions of files takes its
+/// time.
+fn measured(
+    found: &Found,
+    runtime: &tokio::runtime::Handle,
+    go_on: impl Fn() -> Result<(), Halt>,
+) -> Result<Survey, Halt> {
     let mut survey = Survey {
         unknown: found.unknown.len(),
         ..Survey::default()
     };
     let mut people = BTreeSet::new();
-    for work in &found.work {
+    for (step, work) in found.work.iter().enumerate() {
+        go_on()?;
         match work.measure(runtime) {
             Ok(size) => {
                 for (part, bytes) in size.by_group {
-                    *survey.parts.entry(part).or_default() += bytes;
+                    let share = survey.parts.entry(part).or_default();
+                    share.bytes += bytes;
+                    share.last_step = step;
                 }
                 people.extend(size.people);
                 survey.unknown += size.unknown;
@@ -162,7 +173,7 @@ fn measured(found: &Found, runtime: &tokio::runtime::Handle) -> Survey {
         }
     }
     survey.people = people.len();
-    survey
+    Ok(survey)
 }
 
 fn free_to_work(shared: &Shared) -> Result<(), Refusal> {
@@ -175,15 +186,21 @@ fn free_to_work(shared: &Shared) -> Result<(), Refusal> {
     }
 }
 
-pub fn check(server: &Server, folder: &str) -> Result<Place, Problem> {
-    place::check(&server.db, Path::new(folder.trim()))
+/// A new folder for a takeout, inside the one chosen by the person or, until
+/// they choose, next to the folder of the program.
+pub fn place(server: &Server, inside: Option<&str>) -> Result<Place, Problem> {
+    let around = match inside {
+        Some(folder) => Path::new(folder),
+        None => paths::tentaflow_home().parent().ok_or(Problem::Missing)?,
+    };
+    place::check(&server.db, &place::new_folder(around))
 }
 
 /// Starts a takeout into `folder` in the name of the account `user`.
 pub fn start(server: &Server, user: &str, language: &str, folder: &str) -> Result<(), Refusal> {
     let mut shared = shared();
     free_to_work(&shared)?;
-    let place = check(server, folder)?;
+    let place = place::check(&server.db, Path::new(folder))?;
     let job = Job {
         id: uuid::Uuid::new_v4().to_string(),
         folder: place.root,
@@ -289,12 +306,12 @@ fn work(
 fn planned(mut run: Run, server: &Server, job: &Job) -> Result<Run> {
     if job.left.is_none() {
         let found = server.found(&job.started_by)?;
-        let sizes = measured(&found, &run.runtime).parts;
-        let sizes: Vec<_> = sizes
+        let parts = measured(&found, &run.runtime, || run.live.go_on())?.parts;
+        let parts: Vec<_> = parts
             .iter()
-            .map(|(part, bytes)| (part.folder(), *bytes))
+            .map(|(part, share)| (part.folder(), *share))
             .collect();
-        run.state.plan(&found.work, &sizes, &found.left())?;
+        run.state.plan(&found.work, &parts, &found.left())?;
     }
     Ok(run)
 }

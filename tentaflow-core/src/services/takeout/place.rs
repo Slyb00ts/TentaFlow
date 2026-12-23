@@ -54,6 +54,18 @@ pub struct Place {
     pub keeps_rights: bool,
 }
 
+/// A folder that is not there yet, for a takeout made today inside `around`.
+pub fn new_folder(around: &Path) -> PathBuf {
+    let name = format!("tentaflow-{}", chrono::Local::now().format("%Y-%m-%d"));
+    let mut folder = around.join(&name);
+    let mut next = 2;
+    while fs::symlink_metadata(&folder).is_ok() {
+        folder = around.join(format!("{name}-{next}"));
+        next += 1;
+    }
+    folder
+}
+
 /// Looks at a folder chosen for a new takeout and changes nothing in it.
 pub fn check(db: &DbPool, chosen: &Path) -> Result<Place, Problem> {
     if !chosen.is_absolute() || chosen.components().any(|c| c == Component::ParentDir) {
@@ -236,6 +248,13 @@ mod tests {
         let place = check(&db, &disk.path().join("export")).unwrap();
         assert!(place.keeps_rights);
         assert!(!place.root.exists(), "looking must not make the folder");
+
+        let first = new_folder(disk.path());
+        fs::write(&first, "x").unwrap();
+        let second = new_folder(disk.path());
+        assert!(first != second && !second.exists());
+        assert!(check(&db, &second).is_ok());
+        assert_eq!(refused(&new_folder(own.path())), Problem::ProgramData);
         paths::set_category_override(
             StorageCategory::Recordings,
             before.map(|path| path.to_string_lossy().into_owned()),

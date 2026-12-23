@@ -17,6 +17,7 @@
 
 import { byId, escapeHtml, escapeAttr, toast, formatDate, formatRelative, formatBytes } from '/js/utils.js';
 import { I18n } from '/js/i18n.js';
+import { Router } from '/js/router.js';
 import { ApiBinary } from '/js/protocol/api-binary-shim.js';
 import { TfWindow } from '/js/components/tf-window.js';
 import { lockForReaders } from '/js/lib/read-only.js';
@@ -100,6 +101,7 @@ const SettingsScreen = {
         <div>
           <h1>${sprite('settings')} ${escapeHtml(I18n.t('settings.title'))}</h1>
         </div>
+        <div class="actions" data-write><tf-button variant="secondary" icon="arrow-right" id="settings-takeout">${escapeHtml(I18n.t('takeout.screen'))}</tf-button></div>
       </div>
 
       <tf-tabs variant="underline" value="${currentTab}" id="settings-tabs">
@@ -122,6 +124,7 @@ const SettingsScreen = {
 
   async mount() {
     byId('settings-tabs')?.addEventListener('change', handleTabChange);
+    byId('settings-takeout')?.addEventListener('click', () => void Router.navigate('takeout'));
     lockForReaders(byId('settings-tab-body'));
     await loadAll();
     renderTab();

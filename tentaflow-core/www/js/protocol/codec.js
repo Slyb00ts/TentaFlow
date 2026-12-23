@@ -7751,6 +7751,42 @@ export const encode = {
     const body = requests.encodeRequestLogStoreSetRequest(p);
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
+  // The takeout of all data of the server.
+  takeoutStatusRequest(correlationId, _payload, sequence = 1) {
+    assertReady();
+    const body = requests.encodeTakeoutStatusRequest();
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+  takeoutSurveyRequest(correlationId, { again }, sequence = 1) {
+    assertReady();
+    const body = requests.encodeTakeoutSurveyRequest(Boolean(again));
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+  takeoutPlaceRequest(correlationId, { inside }, sequence = 1) {
+    assertReady();
+    const body = requests.encodeTakeoutPlaceRequest(inside ?? null);
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+  takeoutStartRequest(correlationId, { folder, language }, sequence = 1) {
+    assertReady();
+    const body = requests.encodeTakeoutStartRequest(String(folder), String(language));
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+  takeoutPauseRequest(correlationId, _payload, sequence = 1) {
+    assertReady();
+    const body = requests.encodeTakeoutPauseRequest();
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+  takeoutResumeRequest(correlationId, _payload, sequence = 1) {
+    assertReady();
+    const body = requests.encodeTakeoutResumeRequest();
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+  takeoutMissedRequest(correlationId, _payload, sequence = 1) {
+    assertReady();
+    const body = requests.encodeTakeoutMissedRequest();
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
   iamListPermsForSubjectRequest(correlationId, p, sequence = 1) {
     assertReady();
     const body = requests.encodeIamListPermsForSubjectRequest(String(p.subjectType), String(p.subjectId));

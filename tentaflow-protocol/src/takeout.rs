@@ -15,6 +15,8 @@ pub struct TakeoutPart {
     pub expected: u64,
     pub written: u64,
     pub files: u64,
+    /// Nothing more comes to it.
+    pub whole: bool,
 }
 
 /// What a takeout started now would hold.
@@ -27,7 +29,7 @@ pub struct TakeoutSurvey {
     pub unknown: u32,
 }
 
-/// Whether a takeout may be written to a folder.
+/// A new folder a takeout may be written to.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TakeoutPlace {
     /// The folder without links on the way.
@@ -95,12 +97,15 @@ pub enum TakeoutPayload {
     SurveyResponse {
         survey: Option<TakeoutSurvey>,
     },
+    /// The takeout makes a new folder inside the one chosen by the person;
+    /// `None` = nobody chose yet, the server proposes a place.
     PlaceRequest {
-        folder: String,
+        inside: Option<String>,
     },
     PlaceResponse {
         place: TakeoutPlace,
     },
+    /// `folder` comes from `PlaceResponse`.
     StartRequest {
         folder: String,
         language: String,
