@@ -220,6 +220,27 @@ impl<'a> Plan<'a> {
         out
     }
 
+    /// Joins to each row before it the file `on` leads to, looked up by its
+    /// index; `keep`: a row without a file stays. PostgreSQL takes `OFFSET 0`
+    /// as an order to do just that, as SQLite does `CROSS JOIN`: on tables
+    /// just filled it has no statistics yet, and would compare every row with
+    /// every file.
+    fn each(&self, on: &str, keep: bool) -> String {
+        match self.dialect {
+            Dialect::Sqlite => {
+                let kind = if keep { "LEFT" } else { "CROSS" };
+                format!(" {kind} JOIN s3_files f ON {on}")
+            }
+            Dialect::Postgres { .. } => {
+                let kind = if keep { "LEFT" } else { "INNER" };
+                format!(
+                    " {kind} JOIN LATERAL (SELECT * FROM s3_files f WHERE {on} OFFSET 0) f \
+                     ON 1 = 1"
+                )
+            }
+        }
+    }
+
     /// `AND` with the bounds of the date on the table `t`.
     fn dates(&self, sql: &mut Sql, t: &str) {
         for (bound, op) in [(self.criteria.from_ms, ">="), (self.criteria.to_ms, "<")] {
@@ -269,10 +290,9 @@ impl<'a> Plan<'a> {
                     .text(part.clone());
             }
             Pick::Said(i) => {
-                sql.push(
-                    "SELECT f.id FROM s3_file_said s CROSS JOIN s3_files f \
-                     WHERE f.bucket = s.bucket AND f.seq = s.seq",
-                );
+                sql.push("SELECT f.id FROM s3_file_said s")
+                    .push(&self.each("f.bucket = s.bucket AND f.seq = s.seq", false))
+                    .push(" WHERE 1 = 1");
                 self.says(sql, &self.said[*i]);
                 self.dates(sql, "s");
             }
@@ -324,7 +344,10 @@ impl<'a> Plan<'a> {
                  WHERE s.bucket = f.bucket AND s.seq = f.seq",
             );
             self.says(sql, said);
-            sql.push(")");
+            sql.push(match self.dialect {
+                Dialect::Sqlite => ")",
+                Dialect::Postgres { .. } => " OFFSET 0)",
+            });
         }
     }
 
@@ -354,10 +377,9 @@ impl<'a> Plan<'a> {
         let mut sql = Sql::new(self.dialect);
         sql.push("WITH p AS MATERIALIZED (");
         self.picked(&mut sql, pick);
-        sql.push(
-            ") SELECT f.modified_ms, f.bucket, f.seq, f.key \
-             FROM p CROSS JOIN s3_files f WHERE f.id = p.id",
-        );
+        sql.push(") SELECT f.modified_ms, f.bucket, f.seq, f.key FROM p")
+            .push(&self.each("f.id = p.id", false))
+            .push(" WHERE 1 = 1");
         self.filters(&mut sql);
         self.after(&mut sql, "f", self.after);
         sql.push(" ORDER BY f.modified_ms DESC, f.bucket DESC, f.seq DESC LIMIT ")
@@ -389,10 +411,8 @@ impl<'a> Plan<'a> {
             " ORDER BY {t}.modified_ms DESC, {t}.bucket DESC, {t}.seq DESC LIMIT "
         ))
         .int(stretch as i64)
-        .push(
-            ") SELECT w.modified_ms, w.bucket, w.seq, f.key FROM w \
-             LEFT JOIN s3_files f ON f.bucket = w.bucket AND f.seq = w.seq",
-        );
+        .push(") SELECT w.modified_ms, w.bucket, w.seq, f.key FROM w")
+        .push(&self.each("f.bucket = w.bucket AND f.seq = w.seq", true));
         self.filters(&mut sql);
         sql.push(" ORDER BY w.modified_ms DESC, w.bucket DESC, w.seq DESC");
         sql
