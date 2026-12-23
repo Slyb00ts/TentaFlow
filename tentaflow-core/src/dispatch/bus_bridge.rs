@@ -1258,10 +1258,9 @@ fn load_row(ctx: &HandlerContext, g: &Gate, bridge_id: &str) -> Result<DbBusBrid
 fn secrets_wire(
     ctx: &HandlerContext,
     g: &Gate,
-    bridge_id: &str,
+    row: &DbBusBridge,
 ) -> Result<Vec<BusBridgeSecretWire>, ProtocolError> {
-    let meta = store::secret_meta(&ctx.state.db, g.instance.as_str(), &g.org_id, bridge_id)
-        .map_err(map_store_error)?;
+    let meta = store::secret_meta(&ctx.state.db, row).map_err(map_store_error)?;
     let actors: Vec<String> = meta.iter().filter_map(|m| m.set_by.clone()).collect();
     let labels = SubjectLabels::resolve(&ctx.state.db, &g.org_id, &[], &actors)?;
     Ok(meta
@@ -1314,7 +1313,7 @@ fn detail_of(
         generation: row.generation,
         created_by_label: row.created_by.as_deref().and_then(|a| labels.actor(a)),
         secret_names: SECRET_NAMES.iter().map(|n| (*n).to_string()).collect(),
-        secrets: secrets_wire(ctx, g, &row.bridge_id)?,
+        secrets: secrets_wire(ctx, g, row)?,
         status,
         status_complete: read.complete,
     })
@@ -1600,26 +1599,6 @@ pub(super) async fn bridge_create_v1(
     })
 }
 
-/// The `(host, port)` pairs a connection names, lowercased, for comparing; an
-/// endpoint that does not parse compares by its raw `hosts` and `port`.
-fn endpoint_targets(config: &BridgeConfig) -> Vec<String> {
-    match supervisor::parse_hosts(&config.endpoint) {
-        Ok(hosts) => {
-            let mut v: Vec<String> = hosts
-                .into_iter()
-                .map(|(h, p)| format!("{}:{p}", h.to_lowercase()))
-                .collect();
-            v.sort();
-            v
-        }
-        Err(_) => vec![format!(
-            "raw:{}:{}",
-            config.endpoint.get("hosts").unwrap_or(&Value::Null),
-            config.endpoint.get("port").unwrap_or(&Value::Null)
-        )],
-    }
-}
-
 /// Stores `config` over the bridge, then brings the rights of its key to what
 /// the committed routes need. A connection that now names other hosts first
 /// loses its stored secrets (audited as `bus.bridge.secret_clear` with reason
@@ -1644,30 +1623,22 @@ async fn apply_config(
     ));
     require_new_rights(ctx, g, &old_config.routes, &config.routes).await?;
     require_content_rules(ctx, g, Some(&row.key_uid), &old_config.routes, &config).await?;
-    let hosts_changed = endpoint_targets(&old_config) != endpoint_targets(&config);
-    let (ctx2, g2, config2, bridge_id) = (
-        ctx.clone(),
-        g.clone(),
-        config.clone(),
-        row.bridge_id.clone(),
-    );
-    let stored_updated_at = row.updated_at_ms;
+    let hosts_changed = store::place(row) != store::place_of(&config.endpoint);
+    let (ctx2, g2, config2, old) = (ctx.clone(), g.clone(), config.clone(), row.clone());
     let (updated, cleared) = run_blocking(move || {
         let mut cleared = false;
         if hosts_changed {
             // Not for a request that is going to be refused as stale anyway.
-            if stored_updated_at != expected_updated_at_ms {
+            if old.updated_at_ms != expected_updated_at_ms {
                 return Err(refusal(ProtocolErrorCode::Conflict, "bus.bridge_changed"));
             }
-            let held =
-                store::secret_meta(&ctx2.state.db, g2.instance.as_str(), &g2.org_id, &bridge_id)
-                    .map_err(map_store_error)?;
+            let held = store::secret_meta(&ctx2.state.db, &old).map_err(map_store_error)?;
             for secret in held {
                 store::secret_clear_because(
                     &ctx2.state.db,
                     g2.instance.as_str(),
                     &g2.org_id,
-                    &bridge_id,
+                    &old.bridge_id,
                     &secret.name,
                     actor(&g2, &ctx2),
                     Some("hosts_changed"),
@@ -1680,7 +1651,7 @@ async fn apply_config(
             &ctx2.state.db,
             g2.instance.as_str(),
             &g2.org_id,
-            &bridge_id,
+            &old.bridge_id,
             &config2,
             expected_updated_at_ms,
             actor(&g2, &ctx2),
@@ -1957,7 +1928,7 @@ pub(super) async fn bridge_secret_set_v1(
             actor(&g2, &ctx2),
         )
         .map_err(map_store_error)?;
-        secrets_wire(&ctx2, &g2, &bridge_id)
+        secrets_wire(&ctx2, &g2, &load_row(&ctx2, &g2, &bridge_id)?)
     })
     .await?;
     super::push_shared_secrets(ctx);
@@ -1982,7 +1953,7 @@ pub(super) async fn bridge_secret_clear_v1(
             actor(&g2, &ctx2),
         )
         .map_err(map_store_error)?;
-        secrets_wire(&ctx2, &g2, &bridge_id)
+        secrets_wire(&ctx2, &g2, &load_row(&ctx2, &g2, &bridge_id)?)
     })
     .await?;
     super::push_shared_secrets(ctx);
@@ -2236,15 +2207,9 @@ pub(super) async fn bridge_test_v1(
                 let row = load_row(&ctx2, &g2, &id2)?;
                 let mut stored = BTreeMap::new();
                 for name in SECRET_NAMES {
-                    if let Some(secret) = store::secret_get(
-                        &ctx2.state.db,
-                        &ctx2.state.settings_cipher,
-                        g2.instance.as_str(),
-                        &g2.org_id,
-                        &id2,
-                        name,
-                    )
-                    .map_err(map_store_error)?
+                    if let Some(secret) =
+                        store::secret_get(&ctx2.state.db, &ctx2.state.settings_cipher, &row, name)
+                            .map_err(map_store_error)?
                     {
                         stored.insert((*name).to_string(), secret);
                     }

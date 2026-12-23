@@ -10512,6 +10512,7 @@ mod tests {
                     org_id: row.org_id.clone(),
                     bridge_id: row.bridge_id.clone(),
                     name: "password".to_string(),
+                    place: "kafka-1:9092".to_string(),
                     encrypted_value: Some("ciphertext".to_string()),
                     hlc: HybridLogicalTimestamp { wall_time_ms: 5, logical: 0, node_id: "n".to_string() },
                     updated_by: None,

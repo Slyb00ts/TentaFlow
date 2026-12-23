@@ -2026,6 +2026,11 @@ pub struct BusBridgeSecretEntry {
     pub cleared: bool,
     #[serde(with = "serde_bytes")]
     pub sealed: Vec<u8>,
+    /// The hosts and ports the secret was entered for. Empty from a node of an
+    /// earlier version, which cannot open a seal bound to it either, so the
+    /// seal does not cover it.
+    #[serde(default)]
+    pub place: String,
 }
 
 /// One organization's hash key inside `SharedSecretsSyncPayload`. The version

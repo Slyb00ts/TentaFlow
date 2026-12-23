@@ -1582,6 +1582,11 @@ fn get_migrations() -> Vec<(i64, &'static str, MigrationStep)> {
         ),
         (263, "prompt_library", MigrationStep::Sql(PROMPT_LIBRARY)),
         (264, "model_history", MigrationStep::Sql(MODEL_HISTORY)),
+        (
+            265,
+            "bridge_secret_place",
+            MigrationStep::Rust(crate::bus::bridge::store::keep_secret_places),
+        ),
     ]
 }
 
@@ -17522,6 +17527,7 @@ mod tests {
                 (262, "login_sessions".into()),
                 (263, "prompt_library".into()),
                 (264, "model_history".into()),
+                (265, "bridge_secret_place".into()),
             ]
         );
         conn.execute(
@@ -17688,7 +17694,7 @@ mod tests {
             assert_eq!(*version, index as i64 + 1, "the ladder must stay contiguous");
         }
         let head = ladder.last().unwrap().0;
-        assert_eq!(head, 264);
+        assert_eq!(head, 265);
 
         let fresh = Connection::open_in_memory().unwrap();
         run(&fresh).unwrap();
@@ -17709,7 +17715,7 @@ mod tests {
             .unwrap();
         // Rung 216 (`bus_bridges`) comes from parallel work; the rungs of the
         // knowledge rewrite follow it.
-        assert_eq!(applied_after_179.len(), 85);
+        assert_eq!(applied_after_179.len(), 86);
         assert_eq!(applied_after_179[0], "org_structure");
         assert_eq!(applied_after_179[19], "bpmn_activity_io_witnesses");
         assert_eq!(applied_after_179[20], "org_absences_drop_reason");
@@ -17784,6 +17790,9 @@ mod tests {
         assert_eq!(applied_after_179[80], "external_service_releases");
         assert_eq!(applied_after_179[81], "scheduled_jobs_node");
         assert_eq!(applied_after_179[82], "login_sessions");
+        assert_eq!(applied_after_179[83], "prompt_library");
+        assert_eq!(applied_after_179[84], "model_history");
+        assert_eq!(applied_after_179[85], "bridge_secret_place");
         let tables = |conn: &Connection| -> Vec<String> {
             conn.prepare("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")
                 .unwrap()

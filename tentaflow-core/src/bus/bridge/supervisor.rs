@@ -1063,14 +1063,7 @@ impl BridgeSupervisor {
         let mut secrets: BTreeMap<String, BridgeSecret> = BTreeMap::new();
         if let Some(cipher) = &self.cipher {
             for name in SECRET_NAMES {
-                match store::secret_get(
-                    self.svc.db(),
-                    cipher,
-                    &row.instance_id,
-                    &row.org_id,
-                    &row.bridge_id,
-                    name,
-                ) {
+                match store::secret_get(self.svc.db(), cipher, row, name) {
                     Ok(Some(secret)) => {
                         secrets.insert((*name).to_string(), secret);
                     }
@@ -1083,14 +1076,8 @@ impl BridgeSupervisor {
             && login_needs_password(&cfg.auth)
             && !secrets.contains_key("password")
         {
-            let known = store::secret_known(
-                self.svc.db(),
-                &row.instance_id,
-                &row.org_id,
-                &row.bridge_id,
-                "password",
-            )
-            .map_err(|e| format!("secret 'password' cannot be read: {e}"))?;
+            let known = store::secret_known(self.svc.db(), row, "password")
+                .map_err(|e| format!("secret 'password' cannot be read: {e}"))?;
             let code = if known {
                 "secret_missing"
             } else {

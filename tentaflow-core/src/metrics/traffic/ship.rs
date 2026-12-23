@@ -395,10 +395,8 @@ fn read_bridge(
         ));
     }
     connection_of(&row, env, |name| match cipher {
-        Some(cipher) => {
-            bridge_store::secret_get(pool, cipher, &r.instance_id, &r.org_id, &r.bridge_id, name)
-                .map_err(|_| ShipError::local("pg_secret_unreadable", format!("secret={name}")))
-        }
+        Some(cipher) => bridge_store::secret_get(pool, cipher, &row, name)
+            .map_err(|_| ShipError::local("pg_secret_unreadable", format!("secret={name}"))),
         None if name == "password" => {
             Err(ShipError::local("pg_secret_unreadable", "secret=password"))
         }
