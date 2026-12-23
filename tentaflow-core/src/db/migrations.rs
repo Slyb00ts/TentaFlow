@@ -17212,7 +17212,7 @@ mod tests {
             .unwrap();
         // Rung 216 (`bus_bridges`) comes from parallel work; the rungs of the
         // knowledge rewrite follow it.
-        assert_eq!(applied_after_179.len(), 71);
+        assert_eq!(applied_after_179.len(), 73);
         assert_eq!(applied_after_179[0], "org_structure");
         assert_eq!(applied_after_179[19], "bpmn_activity_io_witnesses");
         assert_eq!(applied_after_179[20], "org_absences_drop_reason");
@@ -17275,6 +17275,8 @@ mod tests {
         assert_eq!(applied_after_179[68], "model_call_performers");
         assert_eq!(applied_after_179[69], "conversation_turns");
         assert_eq!(applied_after_179[70], "agent_result_sources");
+        assert_eq!(applied_after_179[71], "relay_from_config_file");
+        assert_eq!(applied_after_179[72], "drop_unused_tls_settings");
         let tables = |conn: &Connection| -> Vec<String> {
             conn.prepare("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")
                 .unwrap()
