@@ -22,6 +22,8 @@ import '/js/components/tf-key-value.js';
 
 // Far above any chain with its key; a wrong file of gigabytes is not read.
 const MAX_FILE_BYTES = 1024 * 1024;
+// Long enough to read what has to be done next.
+const NEXT_STEP_TOAST_MS = 10_000;
 
 const t = (key, vars) => I18n.t(`settings.tls.${key}`, vars);
 
@@ -182,7 +184,7 @@ export function bindTlsTab(host) {
       }
       status = answer.status;
       files = { cert: null, key: null };
-      toast(t('save_success'), 'success');
+      toast(t('save_success'), 'success', NEXT_STEP_TOAST_MS);
       rerender();
     } catch (err) {
       console.error('[settings] certificate:', err);
@@ -203,7 +205,7 @@ export function bindTlsTab(host) {
     try {
       status = (await ApiBinary.one('tlsCertificateResetRequest')).status;
       refused = null;
-      toast(t('reset_success'), 'success');
+      toast(t('reset_success'), 'success', NEXT_STEP_TOAST_MS);
       rerender();
     } catch (err) {
       console.error('[settings] certificate:', err);
