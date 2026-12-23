@@ -148,11 +148,12 @@ fn resolve_field_value(field: &str, envelope: &FlowEnvelope) -> Value {
         return value_at(entry, path);
     }
     match (head, path) {
-        // Plain text has no fields; its text is the only thing to read.
-        ("payload", Some("text")) if envelope.payload.as_text().is_some() => {
-            flow_value_to_json(&envelope.payload)
-        }
-        ("payload", path) => value_at(&flow_value_to_json(&envelope.payload), path),
+        ("payload", path) => match flow_value_to_json(&envelope.payload) {
+            // Plain text has no fields; its text is the only thing to read. A
+            // text from TentaBus arrives as a JSON string.
+            text @ Value::String(_) if path == Some("text") => text,
+            payload => value_at(&payload, path),
+        },
         ("vars" | "artifacts" | "meta", Some(path)) => {
             let (name, rest) = split_head(path);
             let entry = match head {
@@ -758,9 +759,14 @@ mod tests {
 
         // The form used to suggest `payload.text` for a plain text message.
         let text = json!({"field": "payload.text", "operator": "contains", "value": "150"});
-        assert!(decide(text, envelope(FlowValue::Text("alarm 150".into())))
-            .await
-            .unwrap());
+        for message in [
+            FlowValue::Text("alarm 150".into()),
+            FlowValue::Json(json!("alarm 150")),
+        ] {
+            assert!(decide(text.clone(), envelope(message)).await.unwrap());
+        }
+        let own_field = envelope(FlowValue::Json(json!({"text": "alarm 150"})));
+        assert!(decide(text, own_field).await.unwrap());
     }
 
     #[tokio::test]
