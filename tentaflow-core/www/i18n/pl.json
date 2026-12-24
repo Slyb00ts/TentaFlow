@@ -3378,7 +3378,7 @@
         "services": "Usługa przestała działać albo odpowiada za wolno",
         "nodes": "Serwer jest wyłączony albo jego certyfikat traci ważność",
         "storage": "Dysk się zapełnia, magazyn danych nie działa",
-        "flows": "Przepływ zakończył się błędem, proces stanął",
+        "flows": "Przepływ zakończył się błędem, proces stanął, zadanie z harmonogramu nie ruszyło",
         "security": "Ktoś zgaduje hasła, przybył nowy administrator"
       },
       "address": "Adres",

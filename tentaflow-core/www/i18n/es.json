@@ -3345,7 +3345,7 @@
         "services": "Un servicio dejó de funcionar o responde demasiado lento",
         "nodes": "Un servidor está apagado o su certificado está a punto de caducar",
         "storage": "Un disco se está llenando, un almacén de datos no funciona",
-        "flows": "Un flujo terminó con un error, un proceso se detuvo",
+        "flows": "Un flujo terminó con un error, un proceso se detuvo, una tarea programada no empezó",
         "security": "Alguien adivina contraseñas, hay un nuevo administrador"
       },
       "address": "Dirección",

@@ -655,7 +655,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   zepsuje, i drugi, gdy wszystko wróci do normy. Mówi o usłudze, która przestała
   działać albo odpowiada za wolno, serwerze bez łączności, kończącym się
   certyfikacie, pełnym dysku, magazynie danych, który nie działa, przepływie
-  z błędem, procesie, który stanął, zgadywaniu haseł, nowym administratorze,
+  z błędem, procesie, który stanął, zadaniu z harmonogramu, które się nie udało,
+  nie ruszyło albo ruszyło za późno, zgadywaniu haseł, nowym administratorze,
   zdjęciu kodu z telefonu i zabieraniu danych. Każda osoba wybiera, o czym chce
   wiedzieć i w jakim języku. Zamiast osoby można wpisać adres https programu,
   który dostanie to samo jako JSON. Wiadomość, która nie wyszła, jest ponawiana

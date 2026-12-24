@@ -3345,7 +3345,7 @@
         "services": "Un service est tombé en panne ou répond trop lentement",
         "nodes": "Un serveur est éteint ou son certificat arrive à expiration",
         "storage": "Un disque se remplit, un stockage de données est en panne",
-        "flows": "Un flux s’est terminé par une erreur, un processus est bloqué",
+        "flows": "Un flux s’est terminé par une erreur, un processus est bloqué, une tâche planifiée n’a pas démarré",
         "security": "Quelqu’un devine des mots de passe, il y a un nouvel administrateur"
       },
       "address": "Adresse",

@@ -3378,7 +3378,7 @@
         "services": "A service stopped working or answers too slowly",
         "nodes": "A server is off or its certificate is about to expire",
         "storage": "A disk is filling up, a data storage is not working",
-        "flows": "A flow ended with an error, a process got stuck",
+        "flows": "A flow ended with an error, a process got stuck, a scheduled task did not start",
         "security": "Somebody is guessing passwords, there is a new administrator"
       },
       "address": "Address",

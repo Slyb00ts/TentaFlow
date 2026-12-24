@@ -128,6 +128,10 @@ pub fn sentence(
             let ms = params.get("date_ms")?.parse().ok()?;
             Some(clock.day(language, ms))
         }
+        "planned" | "started" => {
+            let ms = params.get(&format!("{name}_ms"))?.parse().ok()?;
+            Some(clock.time(language, ms))
+        }
         _ => params.get(name).cloned(),
     })
 }

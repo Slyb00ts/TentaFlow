@@ -3345,7 +3345,7 @@
         "services": "Ein Dienst ist ausgefallen oder antwortet zu langsam",
         "nodes": "Ein Server ist aus oder sein Zertifikat läuft bald ab",
         "storage": "Eine Festplatte wird voll, ein Datenspeicher ist ausgefallen",
-        "flows": "Ein Ablauf endete mit einem Fehler, ein Prozess steht",
+        "flows": "Ein Ablauf endete mit einem Fehler, ein Prozess steht, eine geplante Aufgabe ist nicht gestartet",
         "security": "Jemand errät Passwörter, es gibt einen neuen Administrator"
       },
       "address": "Adresse",
