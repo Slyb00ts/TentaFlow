@@ -383,6 +383,11 @@ impl SettingsCipher {
             || SECRET_NAME_PARTS.iter().any(|part| key.contains(part))
     }
 
+    /// Whether a stored value is a ciphertext, bound to its row or not.
+    pub fn is_encrypted(value: &str) -> bool {
+        value.starts_with(ENCRYPTED_PREFIX) || value.starts_with(BOUND_PREFIX)
+    }
+
     /// Szyfruj wartosc. Zwraca "enc:base64(nonce||ciphertext)"
     pub fn encrypt(&self, plaintext: &str) -> anyhow::Result<String> {
         let mut nonce_bytes = [0u8; 12];

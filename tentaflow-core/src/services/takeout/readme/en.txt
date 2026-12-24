@@ -1,0 +1,90 @@
+ALL DATA FROM TENTAFLOW
+
+Server: {server}
+Started: {started}
+Finished: {finished}
+
+
+WARNING: THESE FILES ARE NOT ENCRYPTED
+
+Whoever has this disk can open and read them. They may hold personal data,
+also data of patients. Look after this disk the way you look after the
+original data, and delete the files when they are no longer needed.
+
+
+WHAT IS IN THE FOLDERS
+
+people      accounts, roles, groups, structure of the organization
+setup       settings and dictionaries
+flows       flows, processes, cases and tasks; in "processes" the processes
+            as BPMN 2.0 files, which other programs open
+log         log of events and usage
+messages    messages from topics
+projects    projects, tasks, tests, reports, code, sources of knowledge
+documents   templates and finished documents
+media       recordings, images and maps
+files       files from the S3 store; earlier versions of files are in the
+            folder marked "(older versions)"
+addons      data of addons
+models      models trained on this server and the data they were trained on
+
+A folder is missing when there was nothing to put into it.
+
+
+HOW TO OPEN IT
+
+.jsonl      Every line is one entry in JSON, the text is UTF-8. This is the
+            exact form of the data. What is not text looks like this:
+            {"base64": "..."}.
+.csv        The same entries as a table for a spreadsheet. A text starting
+            with =, +, - or @ has an apostrophe in front, so that the
+            spreadsheet does not take it for a formula.
+list.jsonl  A list of the files in its folder, with their real names. A name
+            with "~" was changed, because not every system would accept it.
+
+Everything else are files the way somebody added them.
+
+manifest.json describes every file with entries: what is in it, how many
+entries and which columns it has, and which moment it comes from.
+
+
+HOW TO CHECK THAT THE FILES ARE WHOLE
+
+In this folder, run:
+
+Linux       sha256sum -c SHA256SUMS
+macOS       shasum -a 256 -c SHA256SUMS
+
+
+WHAT IS NOT HERE, AND WHY
+
+- Passwords, keys and tokens. With them anybody could enter your systems.
+  In the new system they have to be set again. Where one of them stood, it
+  says [redacted].
+- Private conversations, notes and files that only their owner can see.
+- Part of the data protection records. "people/data-protection" holds the
+  register of activities, the breaches and the AI jobs. The program does not
+  export the other lists yet.
+- What is made again from the data taken, such as indexes.
+- Settings of the server itself and its connections to other servers.
+- Queues and working notes of the program.
+- What came with the program, such as downloaded models.
+- Disks of virtual machines and shared folders. They are ordinary files
+  already and can be copied without the program.
+
+Tables and folders the program did not recognize: {unknown}.
+Files that could not be taken: {missing}.
+
+The exact lists with reasons are in manifest.json, under "not_taken" and
+"missing".
+
+
+GOOD TO KNOW
+
+- Entries of one database come from one moment. The databases were read one
+  after another; the times are in manifest.json ("read_at").
+- Messages have all their fields, also those hidden from some people in the
+  program.
+- If you have several connected servers, take the data from each of them.
+  Some data is on all of them. In manifest.json such entries have
+  "repeats": true: one copy of them is enough.

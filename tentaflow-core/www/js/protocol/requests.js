@@ -528,7 +528,7 @@ export const requests = {
   encodeIamGetUserRequest: (userId) => encode('IamBody', 'ReqGetUser', { user_id: userId }),
   encodeIamUpdateUserRequest: (userId, displayName, email, isActive, role) => encode('IamBody', 'ReqUpdateUser', { user_id: userId, display_name: displayName, email, is_active: isActive, role }),
   encodeIamDeleteUserRequest: (userId) => encode('IamBody', 'ReqDeleteUser', { user_id: userId }),
-  encodeIamResetUserPasswordRequest: (userId, newPassword) => encode('IamBody', 'ReqResetUserPassword', { user_id: userId, new_password: newPassword }),
+  encodeIamResetUserPasswordRequest: (userId, newPassword, mustChange) => encode('IamBody', 'ReqResetUserPassword', { user_id: userId, new_password: newPassword, must_change_password: mustChange }),
   encodeIamListGroupsRequest: () => encode('IamBody', 'ReqListGroups', {}),
   encodeIamListOrganizationsRequest: () => encode('IamBody', 'ReqListOrganizations', {}),
   encodeIamOrganizationsOverviewRequest: () => encode('IamBody', 'ReqOrganizationsOverview', {}),
@@ -566,6 +566,13 @@ export const requests = {
   encodeRequestLogExportRequest: (p) => encode('RequestLogBody', 'ExportRequest', { filters: requestLogFilters(p.filters ?? {}) }),
   encodeRequestLogStoreRequest: () => encode('RequestLogBody', 'StoreRequest', {}),
   encodeRequestLogStoreSetRequest: (p) => encode('RequestLogBody', 'StoreSetRequest', { keep_days: Number(p.keepDays), storage: String(p.storage), pg_bridge_id: p.pgBridgeId ?? null }),
+  encodeTakeoutStatusRequest: () => encode('TakeoutBody', 'StatusRequest', {}),
+  encodeTakeoutSurveyRequest: (again) => encode('TakeoutBody', 'SurveyRequest', { again }),
+  encodeTakeoutPlaceRequest: (inside) => encode('TakeoutBody', 'PlaceRequest', { inside }),
+  encodeTakeoutStartRequest: (folder, language) => encode('TakeoutBody', 'StartRequest', { folder, language }),
+  encodeTakeoutPauseRequest: () => encode('TakeoutBody', 'PauseRequest', {}),
+  encodeTakeoutResumeRequest: () => encode('TakeoutBody', 'ResumeRequest', {}),
+  encodeTakeoutMissedRequest: () => encode('TakeoutBody', 'MissedRequest', {}),
   encodeIamListPermsForSubjectRequest: (subjectType, subjectId) => encode('IamBody', 'ReqListPermsForSubject', { subject_type: subjectType, subject_id: subjectId }),
   encodeAppsListRequest: () => encode('AddonUiBody', 'ReqAppsList', {}),
   encodeNetworkInterfacesListRequest: () => encode('NetworkBody', 'ReqInterfacesList', {}),
@@ -1143,8 +1150,8 @@ export const requests = {
   encodeTentaNasTargetSessionResetRequest: (requestJson) => encodeJson('TentaNasBody', 'TargetSessionResetRequest', requestJson),
   encodeTentaNasTargetOpenRequest: (requestJson) => encodeJson('TentaNasBody', 'TargetOpenRequest', requestJson),
   encodeTentaNasTrimScheduleSetRequest: (requestJson) => encodeJson('TentaNasBody', 'TrimScheduleSetRequest', requestJson),
-  encodeIamCreateUserRequest: (username, password, displayName, email, role, groupIdsCsv) => encode('IamBody', 'ReqCreateUser', {
-    username, password, display_name: displayName, email, role, group_ids: csvList(groupIdsCsv),
+  encodeIamCreateUserRequest: (username, password, displayName, email, role, groupIdsCsv, mustChange) => encode('IamBody', 'ReqCreateUser', {
+    username, password, display_name: displayName, email, role, group_ids: csvList(groupIdsCsv), must_change_password: mustChange,
   }),
   encodeIamSetUserGroupsRequest: (userId, groupIdsCsv) => encode('IamBody', 'ReqSetUserGroups', { user_id: userId, group_ids: csvList(groupIdsCsv) }),
   encodeMlStudioDistillGenerateRequest: (projectId, datasetName, questionSource, sourceDatasetId, questionField, generatePrompt, questionModel, numQuestions, teacherModel, answerInstruction, temperature, maxTokens, objective, rejectedModel, rejectedInstruction) => encode('MlStudioBody', 'DistillGenerateRequest', {

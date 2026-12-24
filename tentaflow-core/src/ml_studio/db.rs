@@ -60,6 +60,21 @@ pub fn init(db_path: &Path) -> Result<DbPool> {
         std::fs::create_dir_all(parent)?;
     }
 
+    let pool = open_pool_at(db_path)?;
+    pool.write()?.execute(
+        "UPDATE training_runs SET status='failed',finished_at=datetime('now'),
+         config_json=json_set(config_json,'$.error','Trening przerwany przez restart węzła')
+         WHERE status='running' AND json_valid(config_json) AND json_extract(config_json,'$.kind')='speech'",
+        [],
+    )?;
+    let _ = ML_STUDIO_POOL.set(pool.clone());
+    info!("Baza ML Studio zainicjalizowana pomyslnie");
+    Ok(pool)
+}
+
+/// Opens the database at `db_path` without publishing it as the pool of the
+/// process.
+pub(crate) fn open_pool_at(db_path: &Path) -> Result<DbPool> {
     let conn = Connection::open(db_path)?;
     conn.execute_batch(
         "PRAGMA journal_mode=WAL;\
@@ -73,17 +88,7 @@ pub fn init(db_path: &Path) -> Result<DbPool> {
     )?;
 
     run_migrations(&conn)?;
-    conn.execute(
-        "UPDATE training_runs SET status='failed',finished_at=datetime('now'),
-         config_json=json_set(config_json,'$.error','Trening przerwany przez restart węzła')
-         WHERE status='running' AND json_valid(config_json) AND json_extract(config_json,'$.kind')='speech'",
-        [],
-    )?;
-
-    let pool = Arc::new(crate::db::Db::from_connection(conn));
-    let _ = ML_STUDIO_POOL.set(pool.clone());
-    info!("Baza ML Studio zainicjalizowana pomyslnie");
-    Ok(pool)
+    Ok(Arc::new(crate::db::Db::from_connection(conn)))
 }
 
 /// Versioned migration runner for the ML Studio database. Tracks applied

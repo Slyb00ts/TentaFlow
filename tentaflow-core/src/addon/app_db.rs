@@ -133,7 +133,7 @@ pub fn open_for_package(
 /// runs `migrate` and registers the pool under `addon_id`. Same contract as
 /// `db::init` for the main file: WAL, a writer plus a read pool so reads never
 /// queue behind writes.
-fn open_at(addon_id: &str, path: &Path, migrate: Migrate) -> Result<DbPool> {
+pub(crate) fn open_at(addon_id: &str, path: &Path, migrate: Migrate) -> Result<DbPool> {
     info!(
         "native app '{addon_id}': opening content database {}",
         path.display()

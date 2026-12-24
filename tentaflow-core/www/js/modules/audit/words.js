@@ -2,14 +2,14 @@
 // File: modules/audit/words.js
 // Purpose: What an audit entry says, in words. The log keeps action codes and
 //          JSON; the screen shows what happened, to whom, from what to what and
-//          why. An action this file does not know is shown by its code.
+//          why. An action without words of its own gets them from operations.js.
 // Example: whatHappened(entry) -> 'Nieudane logowanie'
 //          whatAbout(entry)    -> 'anna · złe hasło · 12 razy'
 // =============================================================================
 
 import { I18n } from '/js/i18n.js';
 import { ROLES, roleName } from '/js/lib/ready-roles.js';
-import { operationName } from '/js/modules/audit/operations.js';
+import { eventName, operationName } from '/js/modules/audit/operations.js';
 
 const t = (key, vars) => I18n.t(`audit.${key}`, vars);
 
@@ -106,6 +106,11 @@ const WHAT = {
   'ai.completion': 'model_answer',
   'flow_run.request_started': 'flow_start',
   'mesh.network_config.update': 'network_change',
+  'takeout.start': 'takeout_start',
+  'takeout.pause': 'takeout_pause',
+  'takeout.resume': 'takeout_resume',
+  'takeout.stop': 'takeout_stop',
+  'takeout.end': 'takeout_end',
 };
 
 /** Actions this file knows whose details are a sentence of the server that belongs under the name. */
@@ -135,7 +140,7 @@ export function detailsOf(entry) {
 
 export function whatHappened(entry) {
   const key = WHAT[entry.action];
-  return key ? t(`what.${key}`) : entry.action;
+  return key ? t(`what.${key}`) : eventName(entry.action) || entry.action;
 }
 
 export function reasonOf(details) {
@@ -168,6 +173,7 @@ export function subjectOf(entry, details) {
   const [kind, ...rest] = String(entry.resource ?? '').split(':');
   const id = rest.join(':');
   if (kind === 'operation') return operationName(id);
+  if (kind === 'takeout') return String(details.folder ?? '');
   if (kind === 'api_requests') return details.keep_days ? t('requests.days', { count: details.keep_days }) : t('tab_requests');
   if (['auth', 'login', 'many', 'user', 'apikey', 's3_key'].includes(kind) && !id) return '';
   return id || kind;
@@ -213,7 +219,8 @@ export function whatAbout(entry) {
     details.left === undefined ? '' : t('codes_left', { count: details.left }),
     reasonOf(details),
     count > 1 ? t('times', { count }) : '',
-    details.text && (!WHAT[entry.action] || TELLING.has(entry.action)) ? details.text : '',
+    // Written for the program, so it stands here only where nothing else says what happened.
+    details.text && (TELLING.has(entry.action) || !(WHAT[entry.action] || eventName(entry.action))) ? details.text : '',
   ].filter(Boolean).join(' · ');
 }
 
