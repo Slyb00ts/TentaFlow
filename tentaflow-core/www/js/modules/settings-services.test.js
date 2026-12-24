@@ -122,7 +122,9 @@ test('an address is enough: the program says what it is and fills the page in', 
 });
 
 test('a description behind a login asks for it on the same page and loads again', async () => {
-  const answers = [new Error('external_service.load_fetch:login'), new Error('external_service.load_fetch:login'), { description: { ...described, ports: [{ ...port, password: '' }] } }];
+  // The second refusal comes as the page shows one it has worded: its own sentence, and the text of the server kept aside.
+  const worded = Object.assign(new Error('Serwer odmówił.'), { said: 'external_service.load_fetch:login' });
+  const answers = [new Error('external_service.load_fetch:login'), worded, { description: { ...described, ports: [{ ...port, password: '' }] } }];
   const page = await open({ List: { services: [] }, Load: () => answers.shift() });
   await page.click('add');
   page.field('source').value = 'https://rejestr.example/uslugi/Pacjenci.svc?wsdl';

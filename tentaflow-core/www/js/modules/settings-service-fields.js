@@ -3,6 +3,7 @@
 import { escapeAttr, escapeHtml } from '/js/utils.js';
 import { I18n } from '/js/i18n.js';
 import { ApiBinary } from '/js/protocol/api-binary-shim.js';
+import { serverText } from '/js/protocol/server-words.js';
 import '/js/components/tf-button.js';
 import '/js/components/tf-chip.js';
 import '/js/components/tf-file-input.js';
@@ -15,7 +16,7 @@ export const t = (key, vars) => I18n.t(`external_services.${key}`, vars);
 export const send = async (action, fields) => ApiBinary.action('externalServiceRequest', { action, fields });
 
 /** The code of a refusal; '' when the server did not answer with one. */
-export const codeOf = (error) => /external_service\.([a-z_]+)/.exec(error?.message ?? '')?.[1] ?? '';
+export const codeOf = (error) => /external_service\.([a-z_]+)/.exec(serverText(error))?.[1] ?? '';
 
 /** Why the server refused, in words. */
 export function serviceErrorText(error) {

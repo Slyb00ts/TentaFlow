@@ -7,6 +7,7 @@
 
 import { I18n } from '/js/i18n.js';
 import { ApiBinary } from '/js/protocol/api-binary-shim.js';
+import { serverText } from '/js/protocol/server-words.js';
 import { TfWindow } from '/js/components/tf-window.js';
 import { escapeAttr, escapeHtml } from '/js/utils.js';
 import { findOperations, openapiErrorText, operationPatch } from './service-openapi.js';
@@ -38,7 +39,7 @@ export function soapPatch(operation, messagePaths = []) {
 
 /** Why there is no list, in words. */
 export function soapErrorText(error) {
-  return /external_service\.soap_description/.test(error?.message ?? '') ? t('no_description') : openapiErrorText(error);
+  return /external_service\.soap_description/.test(serverText(error)) ? t('no_description') : openapiErrorText(error);
 }
 
 /** Opens the list of operations; gives the chosen one, or null when the window is closed without a choice. */

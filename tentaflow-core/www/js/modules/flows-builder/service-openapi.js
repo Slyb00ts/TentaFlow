@@ -8,6 +8,7 @@
 
 import { I18n } from '/js/i18n.js';
 import { ApiBinary } from '/js/protocol/api-binary-shim.js';
+import { serverText } from '/js/protocol/server-words.js';
 import { TfWindow } from '/js/components/tf-window.js';
 import { escapeAttr, escapeHtml } from '/js/utils.js';
 import { celPath } from './message-fields.js';
@@ -82,7 +83,7 @@ export function findOperations(operations, query) {
 
 /** Why there is no list, in words. */
 export function openapiErrorText(error) {
-  const [, code, fault] = /external_service\.openapi_([a-z]+)(?::([a-z_]+))?/.exec(error?.message ?? '') ?? [];
+  const [, code, fault] = /external_service\.openapi_([a-z]+)(?::([a-z_]+))?/.exec(serverText(error)) ?? [];
   if (!code) return t('error.failed');
   const cause = fault && fault !== 'status' ? ` ${I18n.t(`external_services.check.${fault}`)}` : '';
   return t(`error.${code}`) + cause;

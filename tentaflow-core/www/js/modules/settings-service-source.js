@@ -8,6 +8,7 @@
 
 import { escapeAttr, escapeHtml } from '/js/utils.js';
 import { I18n } from '/js/i18n.js';
+import { serverText } from '/js/protocol/server-words.js';
 import {
   bindAuthority, bindLogin, card, codeOf, input, readLogin, readSecret, renderAuthority, renderLogin, send, serviceErrorText, t, toggle, valuesOf,
 } from './settings-service-fields.js';
@@ -20,14 +21,14 @@ const MAX_DESCRIPTION = 1000;
 // What a refused connection needs from the administrator.
 const NEEDED = { login: 'login', address: 'internal', address_https: 'internal', certificate: 'ca' };
 
-const fetchFault = (error) => /external_service\.load_fetch:([a-z_]+)/.exec(error?.message ?? '')?.[1] ?? '';
+const fetchFault = (error) => /external_service\.load_fetch:([a-z_]+)/.exec(serverText(error))?.[1] ?? '';
 
 /** Why nothing was loaded, in words. `signedIn`: the login was already sent. */
 export function loadErrorText(error, signedIn = false) {
   const fault = fetchFault(error);
   if (fault === 'login') return t(signedIn ? 'check.login' : 'load.login');
   if (fault) return t(fault === 'too_large' ? 'load.too_large' : `check.${fault}`);
-  const [, code, detail = ''] = /external_service\.load_([a-z0-9_]+)(?::(.*))?/s.exec(error?.message ?? '') ?? [];
+  const [, code, detail = ''] = /external_service\.load_([a-z0-9_]+)(?::(.*))?/s.exec(serverText(error)) ?? [];
   return code ? t(`load.${code}`, { detail: detail.trim() }) : serviceErrorText(error);
 }
 
