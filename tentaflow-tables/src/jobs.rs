@@ -143,7 +143,11 @@ pub fn ended(code: i64, out: &str, err: &str) -> Ended {
             _ => {}
         }
     }
-    let has = |words: &[&str]| words.iter().any(|w| err.contains(w));
+    // spark-submit gives what the Python of the job writes to its errors on
+    // the standard output; it comes after what Spark wrote to its own.
+    let written: Vec<&str> = out.lines().filter(|l| !l.starts_with(MARK)).collect();
+    let all = format!("{err}\n{}", written.join("\n"));
+    let has = |words: &[&str]| words.iter().any(|w| all.contains(w));
     if has(&[
         "MALFORMED_RECORD_IN_PARSING",
         "CANNOT_READ_FILE_FOOTER",
@@ -167,7 +171,7 @@ pub fn ended(code: i64, out: &str, err: &str) -> Ended {
         "failed"
     };
     // The end of a long text is where the reason is.
-    let letters: Vec<char> = err.trim_end().chars().collect();
+    let letters: Vec<char> = all.trim_end().chars().collect();
     let tail: String = letters[letters.len().saturating_sub(DETAIL_LETTERS)..]
         .iter()
         .collect();
