@@ -1,4 +1,4 @@
-# Tabele i zapytania: uruchomienie, kopie spisu, bezpieczeństwo
+# Tabele i zapytania: uruchomienie, prawa, kopie spisu, bezpieczeństwo
 
 Dokument dla administratora serwera. „Tabele i zapytania” trzyma tabele jako pliki
 w Magazynie danych i odpowiada na zapytania SQL. Te same tabele czytają i zapisują
@@ -39,6 +39,49 @@ dotyczy ponownego uruchomienia serwera i wyłączonego Magazynu danych.
 Wyłączenie robi kopię spisu tabel i usuwa kontenery. Tabele i spis zostają. Odinstalowanie
 usuwa także spis z serwera, ale zostawia bucket z plikami i kopiami spisu. Po ponownej
 instalacji aplikacja znajduje ten bucket i proponuje przywrócenie spisu.
+
+## Zbiory i prawa
+
+Tabele są podzielone na zbiory, a prawa nadaje się do całego zbioru. Są trzy poziomy:
+odczyt, zmiana danych i zarządzanie zbiorem. Każdy następny zawiera poprzedni.
+
+Prawo można nadać osobie albo grupie. Wyjątkiem jest zbiór z danymi osobowymi: ma do
+niego dostęp tylko osoba wpisana po nazwisku. Administrator aplikacji może nadać do
+niego prawa, ale sam z tego powodu go nie czyta. Schemat, który nie ma zbioru (na
+przykład wrócił z kopii spisu), traktujemy tak, jakby miał dane osobowe.
+
+## Zapytania i ich granice
+
+Zapytanie działa, dopóki osoba ma prawa, z którymi je zaczęła. Program sprawdza to
+dwa razy na sekundę i przerywa zapytanie, gdy:
+
+- odebrano prawo do zbioru albo do aplikacji,
+- konto zostało wyłączone albo osoba się wylogowała,
+- strona z wynikiem jest zamknięta od 15 sekund.
+
+Granice ustawia administrator aplikacji:
+
+| Granica | Na początku | Można ustawić |
+| --- | --- | --- |
+| Najdłuższy czas zapytania | 30 minut | 1 do 1440 minut |
+| Wiersze w pobranym pliku CSV | 1 000 000 | 1000 do 10 000 000 |
+| Pamięć na wszystkie zapytania razem | 8 GB | 4 do 1024 GB |
+| Przechowywanie dziennika zapytań | 365 dni | 30 do 3650 dni |
+
+Zmiana pamięci uruchamia Trino od nowa i przerywa trwające zapytania. Jedna osoba może
+mieć naraz pięć zapytań.
+
+Zapis przerwany w połowie, także przez pełny dysk albo zatrzymany magazyn, nie zmienia
+tabeli. Zostają po nim niedokończone części plików, które magazyn sam usuwa po dwóch
+dniach.
+
+## Dziennik zapytań
+
+Każde zapytanie ma wpis: kto, kiedy, do których tabel sięgnęło, czy je zmieniało, ile
+wierszy zwróciło, jak długo trwało i jak się skończyło. Wpis powstaje, zanim zapytanie
+ruszy. Treści zapytania ani danych w nim nie ma, bo w zapytaniu może być czyjś numer
+PESEL. Ten sam numer (`trace`) stoi w dzienniku dostępu magazynu przy każdym pliku,
+który zapytanie przeczytało.
 
 ## Kopie spisu tabel
 
@@ -94,5 +137,3 @@ Poprzednich obrazów nie należy usuwać z serwera, dopóki nowe nie zadziałaj�
   czytałby pliki wprost, ominąłby prawa do tabel. W Magazynie danych nie da się nadać
   do niego dostępu, zmienić jego ustawień ani usunąć kluczy programów.
 - Klucz programu sięga tylko folderu z tabelami. Kopie spisu są poza jego zasięgiem.
-- W dzienniku dostępu magazynu przy żądaniach Trino jest numer zapytania
-  (kolumna `trace`).
