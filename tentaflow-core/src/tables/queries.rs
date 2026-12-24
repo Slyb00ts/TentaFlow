@@ -150,6 +150,7 @@ impl Run {
             schema: schema.clone(),
             table: table.clone(),
             changed: *level > Level::View,
+            refused: false,
         });
         used.collect()
     }

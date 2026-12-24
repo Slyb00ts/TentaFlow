@@ -57,12 +57,15 @@ pub struct Entry {
     pub outcome: String,
 }
 
-/// A table a query was let into.
+/// A table a query was let into, or was refused.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Used {
     pub schema: String,
     pub table: String,
     pub changed: bool,
+    /// The query was not let into it; entries written before have none.
+    #[serde(default)]
+    pub refused: bool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -234,6 +237,7 @@ mod tests {
                 schema: "onkologia".into(),
                 table: table.into(),
                 changed: false,
+                refused: false,
             }],
             rows: 3,
             duration_ms: 10,

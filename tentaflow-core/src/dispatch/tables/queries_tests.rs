@@ -87,10 +87,14 @@ impl Room {
 
     /// What Trino asks before a query does `operation` on a table.
     fn asks(&self, user: &str, run: &str, operation: &str, table: &str) -> bool {
+        self.asks_in(user, run, operation, "onkologia", table)
+    }
+
+    fn asks_in(&self, user: &str, run: &str, operation: &str, schema: &str, table: &str) -> bool {
         let asked = json!({ "input": {
             "context": { "identity": { "user": user, "extraCredentials": { "run": run } } },
             "action": { "operation": operation, "resource": { "table": {
-                "catalogName": "dane", "schemaName": "onkologia", "tableName": table,
+                "catalogName": "dane", "schemaName": schema, "tableName": table,
             } } },
         } });
         let asked: Asked = serde_json::from_value(asked).unwrap();
@@ -202,4 +206,28 @@ async fn a_person_stops_and_reads_only_their_own_queries() {
     for run in more {
         assert!(runs::stop(&run, hers));
     }
+}
+
+/// A refusal leaves in the journal the table the query was not let into;
+/// a table only kept out of a list leaves nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_journal_names_the_table_a_query_was_refused() {
+    let room = Room::new("tables-refused").await;
+    let ewa = room.reader("ewa");
+    let hers = person(&ewa).unwrap();
+    let run = room.running(&ewa).await;
+    assert!(!room.asks(hers, &run, "InsertIntoTable", "pacjenci"));
+    assert!(!room.asks_in(hers, &run, "FilterTables", "kardiologia", "ekg"));
+    assert!(runs::stop(&run, hers));
+    room.ended(&ewa, &run).await;
+    let entry = room.entry(&run);
+    let tables: Vec<_> = entry
+        .tables
+        .iter()
+        .map(|t| (t.table.as_str(), t.changed, t.refused))
+        .collect();
+    assert_eq!(
+        tables,
+        [("badania", false, false), ("pacjenci", true, true)]
+    );
 }
