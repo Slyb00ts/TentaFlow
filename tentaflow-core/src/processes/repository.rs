@@ -12420,8 +12420,19 @@ fn validate_termination_immediate_failure_on(
         // Signal payload and admission are replayed before this token proof.
         return Ok(());
     }
-    ensure!(!plan.event_sources.values().any(|id| id == &source.token_id),
-        "termination immediate failure has an unrelated sourced effect");
+    if matches!(&node.kind, ProcessNodeKind::SendTask { .. }) {
+        // A Send whose message cannot be made names its parked activation as the
+        // source of the incident and of nothing else; no message leaves it. The
+        // failure itself is recomputed below like that of a Throw.
+        ensure!(plan.event_sources.get(&event_index) == Some(&source.token_id)
+            && plan.event_sources.values().filter(|id| *id == &source.token_id).count() == 1
+            && plan.create_messages.iter().all(|message|
+                message.source_activation_id != source.token_id),
+            "parked Send failure lacks its unique source-linked incident");
+    } else {
+        ensure!(!plan.event_sources.values().any(|id| id == &source.token_id),
+            "termination immediate failure has an unrelated sourced effect");
+    }
     let (code, message, expected) = match &node.kind {
         ProcessNodeKind::ExclusiveGateway { default_flow_id } => {
             let mut matches = Vec::new();
