@@ -42,13 +42,13 @@ use crate::flow_engine::executor::{
 };
 use crate::flow_engine::node_adapter::{AdapterRegistry, ExecutionContext, NodeAdapter, UsageSink};
 use crate::flow_engine::node_adapters::{
-    external_service, hl7_message, settings::SettingsError, AgentContextNodeAdapter, AgentNodeAdapter, AgentRouterNodeAdapter, AskUserNodeAdapter,
+    external_service, fhir_resource, files, hl7_message, settings::SettingsError, AgentContextNodeAdapter, AgentNodeAdapter, AgentRouterNodeAdapter, AskUserNodeAdapter,
     AwaitSubagentsNodeAdapter, CameraAlertNodeAdapter, CameraVerdictNodeAdapter, ChunkNodeAdapter,
     CombineNodeAdapter, CompactContextNodeAdapter, ConditionNodeAdapter,
     ConversationHistoryNodeAdapter, CriticGateNodeAdapter, DelegateCliNodeAdapter,
     DocumentMergeNodeAdapter, DocumentParseNodeAdapter, DocumentRouterNodeAdapter,
     EmbedChunksNodeAdapter, EmbeddingsNodeAdapter, ExcelExtractNodeAdapter, ExecCommandNodeAdapter,
-    ExternalServiceNodeAdapter,
+    ExternalServiceNodeAdapter, FhirResourceNodeAdapter, FileNodeAdapter,
     GraphicElementsNodeAdapter, Hl7MessageNodeAdapter, IntervalNodeAdapter, LlmNodeAdapter,
     LoopNodeAdapter, MapNodeAdapter, MemoryNodeAdapter, OcrNodeAdapter, OcrPagesNodeAdapter,
     OnSubagentCompleteNodeAdapter, OutputNodeAdapter, PageDetectNodeAdapter,
@@ -332,8 +332,11 @@ fn node_expressions(node: &FlowNode) -> Vec<(String, &str, &'static [&'static st
             _ => {}
         }
     }
-    if node.node_type == hl7_message::NODE_TYPE {
-        found.extend(hl7_message::expressions(&node.config));
+    match node.node_type.as_str() {
+        hl7_message::NODE_TYPE => found.extend(hl7_message::expressions(&node.config)),
+        fhir_resource::NODE_TYPE => found.extend(fhir_resource::expressions(&node.config)),
+        files::NODE_TYPE => found.extend(files::expressions(&node.config)),
+        _ => {}
     }
     found
 }
@@ -1247,6 +1250,8 @@ impl FlowDispatcher {
                     external_service::Settings::parse(&node.config).map(|_| ())
                 }
                 hl7_message::NODE_TYPE => hl7_message::check_settings(&node.config),
+                fhir_resource::NODE_TYPE => fhir_resource::check_settings(&node.config),
+                files::NODE_TYPE => files::check_settings(&node.config),
                 _ => continue,
             };
             checked.map_err(|error| FlowSaveValidationError::BlockSettings {
@@ -3115,6 +3120,8 @@ fn build_registry(
     r.register(Arc::new(MapNodeAdapter::new(subflow_runner.clone())));
     r.register(Arc::new(ExternalServiceNodeAdapter::new(external_services)));
     r.register(Arc::new(Hl7MessageNodeAdapter));
+    r.register(Arc::new(FhirResourceNodeAdapter));
+    r.register(Arc::new(FileNodeAdapter));
     r.register_stream_producer(Arc::new(AgentNodeAdapter::new(
         agent_service,
         subflow_runner,
@@ -3538,6 +3545,8 @@ mod tests {
             ("map", serde_json::json!({"items": "item"}), Some("item")),
             ("external_service", serde_json::json!({"body_fields": {"pesel": "pesel"}}), Some("pesel")),
             ("hl7_message", serde_json::json!({"action": "change", "set": [{"place": "PID-5.1", "value": "nazwisko"}]}), Some("nazwisko")),
+            ("fhir_resource", serde_json::json!({"action": "create", "kind": "Patient", "set": [{"place": "gender", "value": "plec"}]}), Some("plec")),
+            ("file", serde_json::json!({"action": "write", "place": "wyniki", "name": "{pesel}.json"}), Some("pesel")),
             ("llm", serde_json::json!({"input_mapping": {"model": "vars.("}}), None),
         ] {
             match save_refusal(node_type, config) {

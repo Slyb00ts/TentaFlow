@@ -11,6 +11,7 @@ import { ModelModalities } from '/js/modules/flows-builder/model-modalities.js';
 import { busConsumerText } from '/js/modules/flows-builder/bus-consumer.js';
 import { NODE_TYPE as COMBINE, combineUnread, givesDocument } from './combine-fields.js';
 import { HL7_UNREAD, NODE_TYPE as HL7_MESSAGE } from './hl7-message.js';
+import { FHIR_UNREAD, NODE_TYPE as FHIR_RESOURCE } from './fhir-resource.js';
 import { conditionOperatorKnown, conditionRequired, conditionUnused } from './condition.js';
 import { protectionMissing, protectionPort, protectionSources, protectionSummary } from './data-protection.js';
 import { pinSettings } from './prompt-pin.js';
@@ -156,7 +157,7 @@ const flagHtml = ({ text, cls = '', attrs = '' }) => `<span class="fb-flag ${cls
 const IDENTITY_KEYS = ['tool', 'query_var', 'expression', 'field'];
 // Settings a saved flow carries for a block that does not read them: whether an answer is streamed follows
 // from the port it is wired by.
-const UNREAD_SETTINGS = { llm: ['stream', 'prompt_id'], output: ['format'], [HL7_MESSAGE]: HL7_UNREAD };
+const UNREAD_SETTINGS = { llm: ['stream', 'prompt_id'], output: ['format'], [HL7_MESSAGE]: HL7_UNREAD, [FHIR_RESOURCE]: FHIR_UNREAD };
 // Settings of a loop are kept on the block that opens it, whatever that block is, so its own schema does not name them.
 const LOOP_SETTINGS = {
   loop_max_iterations: { type: 'integer', title_key: 'flows_config.harness.loop_max_iterations' },

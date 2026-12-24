@@ -614,6 +614,9 @@ pub(crate) const MODALITY_PASSTHROUGH_NODE_TYPES: &[&str] = &[
     "external_service",
     // Reads and writes a document of a hospital, which is text or fields.
     "hl7_message",
+    "fhir_resource",
+    // A file in a place an administrator chose: text or a file, never a modality.
+    "file",
 ];
 
 /// Best-effort capability inference from a stored flow graph. Walks

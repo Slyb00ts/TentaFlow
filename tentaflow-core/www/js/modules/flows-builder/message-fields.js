@@ -44,13 +44,20 @@ function readFromMessage({ action = 'read', pass, fields = [], lists = [] } = {}
   return [...fields, ...lists].filter(({ name }) => name).map(({ name }) => ({ path: [from, name], note: from === 'vars' ? 'variable' : '' }));
 }
 
+/** What a block read from a FHIR resource, under the author's names; variables when the resource itself goes on. */
+function readFromResource({ action = 'check', pass, fields = [] } = {}) {
+  if (action !== 'read') return [];
+  const from = pass === 'resource' ? 'vars' : 'payload';
+  return fields.filter(({ name }) => name).map(({ name }) => ({ path: [from, name], note: from === 'vars' ? 'variable' : '' }));
+}
+
 /**
  * The fields to suggest: `[{ path, note }]`, `note` being a
  * `flows_config.message_fields.note_*` suffix. `known` holds what the topic's
  * messages are known to carry (`knownFields`); `variables` the names of the
  * flow's declared variables. A service call that was picked from the description
  * of the service knows the fields of its answer, one document the names of its own,
- * a block that reads HL7 messages the names of what it reads.
+ * a block that reads HL7 messages or FHIR resources the names of what it reads.
  */
 export function messageFields({ shaper, entry }, known = null, variables = []) {
   if (!shaper) return [];
@@ -65,6 +72,7 @@ export function messageFields({ shaper, entry }, known = null, variables = []) {
           : (shaper.config?.operation?.answer ?? []).map(({ name }) => name.split('.'));
     fields.push(...inside.map((path) => ({ path: ['payload', ...path], note: '' })));
     if (shaper.type === 'hl7_message') fields.push(...readFromMessage(shaper.config));
+    if (shaper.type === 'fhir_resource') fields.push(...readFromResource(shaper.config));
   }
   if (entry?.type === 'bus_consume') {
     if (isBatch(entry)) {
