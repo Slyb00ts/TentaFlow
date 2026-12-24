@@ -78,7 +78,7 @@ test('the address is copied without the word before it, and a refusal of the bro
   for (const button of part.querySelectorAll('.fb-address tf-button')) button.click();
   await settle();
   const address = `${location.origin}/v1/flows/pr%C3%B3bka%20nowa`;
-  assert.deepEqual(copied, [address, `${address}/openapi.json`]);
+  assert.deepEqual(copied, [address, `${address}/jobs`, `${address}/openapi.json`]);
   clipboard.writeText = async () => { throw new Error('denied'); };
   part.querySelector('.fb-address tf-button').click();
   await settle();
