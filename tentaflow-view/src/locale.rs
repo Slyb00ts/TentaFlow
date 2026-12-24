@@ -479,10 +479,79 @@ impl Locale {
 
     /// The moment the day begins for the person.
     pub fn midnight(&self, day: i64) -> i64 {
-        let local = day * 86_400_000;
+        self.moment(day, 0)
+    }
+
+    /// The minute of the day on the clock of the person.
+    pub fn minute_of(&self, ms: i64) -> i64 {
+        (ms + i64::from((self.clock)(ms)) * 60_000).rem_euclid(86_400_000) / 60_000
+    }
+
+    /// The moment the clock of the person shows this minute of the day.
+    pub fn moment(&self, day: i64, minute: i64) -> i64 {
+        let local = day * 86_400_000 + minute * 60_000;
         let guess = local - i64::from((self.clock)(local)) * 60_000;
         // On the day the clocks change the first guess can be an hour off.
         local - i64::from((self.clock)(guess)) * 60_000
+    }
+
+    /// 0 is Monday.
+    pub fn weekday(&self, day: i64) -> usize {
+        // The first of January 1970 was a Thursday.
+        (day + 3).rem_euclid(7) as usize
+    }
+
+    /// `czw`.
+    pub fn weekday_name(&self, day: i64) -> &'static str {
+        self.t("weekdays").split('|').nth(self.weekday(day)).unwrap_or("")
+    }
+
+    /// The week of the year as it is counted in Europe: the one with the first
+    /// Thursday is the first.
+    pub fn week_of(&self, day: i64) -> i64 {
+        let thursday = day - self.weekday(day) as i64 + 3;
+        let (year, _, _) = civil(thursday);
+        (thursday - days_of(year, 1, 1)) / 7 + 1
+    }
+
+    /// `czwartek, 24 grudnia`.
+    pub fn long_day(&self, day: i64) -> String {
+        let name = self.t("weekdays.long").split('|').nth(self.weekday(day)).unwrap_or("");
+        format!("{name}, {}", self.day_and_month(day))
+    }
+
+    /// `24 grudnia`.
+    pub fn day_and_month(&self, day: i64) -> String {
+        let (_, month, date) = civil(day);
+        self.t("long.day").replace("{d}", &date.to_string()).replace("{m}", self.month_of(month))
+    }
+
+    fn month_of(&self, month: i64) -> &'static str {
+        self.t("months.of").split('|').nth(month as usize - 1).unwrap_or("")
+    }
+
+    /// `21–27 grudnia 2026`, or `28 gru – 3 sty 2027`.
+    pub fn days(&self, first: i64, last: i64) -> String {
+        let ((_, month, a), (year, until, b)) = (civil(first), civil(last));
+        if month == until {
+            self.t("days").replace("{a}", &a.to_string()).replace("{b}", &b.to_string()).replace("{m}", self.month_of(month)).replace("{y}", &year.to_string())
+        } else {
+            format!("{} {year}", self.days_short(first, last))
+        }
+    }
+
+    /// The same without the year.
+    pub fn days_short(&self, first: i64, last: i64) -> String {
+        let ((_, month, a), (_, until, b)) = (civil(first), civil(last));
+        if month == until {
+            self.t("days.short").replace("{a}", &a.to_string()).replace("{b}", &b.to_string()).replace("{m}", self.month_of(month))
+        } else {
+            format!("{} – {}", self.short_day(first), self.short_day(last))
+        }
+    }
+
+    pub fn year_of(&self, day: i64) -> i64 {
+        civil(day).0
     }
 
     /// `24 gru`.

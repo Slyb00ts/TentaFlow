@@ -571,8 +571,11 @@ impl<C: Control + 'static> Running<C> {
         }
         drop(held);
         if starts {
-            self.answer(node, On::Drag, Event { phase: Phase::Start, ..drag.clone() });
+            // Told as it was when the hand took it, however far it has gone since.
+            self.answer(node, On::Drag, Event { phase: Phase::Start, x: x - dx, y: y - dy, in_x: drag.in_x - dx, in_y: drag.in_y - dy, dx: 0.0, dy: 0.0, ..drag.clone() });
             if lifts {
+                // A quick hand is over the next place before the first word of it.
+                self.carried_over(x - dx, y - dy);
                 self.glides(web_time());
             }
         }
@@ -583,7 +586,8 @@ impl<C: Control + 'static> Running<C> {
                 self.put_down();
             }
         }
-        if !moved && name == "pointermove" {
+        // What is carried and was not even taken up has nothing to put down.
+        if !moved && (lifts || name == "pointermove") {
             return;
         }
         drag.phase = match name {
@@ -617,6 +621,7 @@ impl<C: Control + 'static> Running<C> {
             let rect = element.get_bounding_client_rect();
             let start = Event { x, y, in_x: x - rect.left(), in_y: y - rect.top(), width: rect.width(), height: rect.height(), touch: true, ..Event::default() };
             running.answer(node, On::Drag, start);
+            running.carried_over(x, y);
             running.glides(web_time());
         });
         if let Some(window) = web_sys::window() {
@@ -626,7 +631,11 @@ impl<C: Control + 'static> Running<C> {
 
     /// Tells the node under the pointer that something is carried over it.
     fn carried_over(self: &Rc<Self>, x: f64, y: f64) {
-        let over = carry::under(&self.root, x, y).and_then(|element| number_of(&element)).and_then(|node| self.inside.borrow().live.listener(node, On::Over));
+        // A thing may lie on the place it is not inside of: a bar over its days.
+        let over = {
+            let inside = self.inside.borrow();
+            carry::all_under(&self.root, x, y).iter().filter_map(number_of).find(|node| inside.live.listener(*node, On::Over) == Some(*node))
+        };
         let had = self.under.replace(over);
         match (over, had) {
             (Some(over), _) => {
@@ -898,6 +907,12 @@ impl<C: Control + 'static> Running<C> {
             Effect::Reveal(key) => {
                 if let Some(element) = element(&key) {
                     into_sight(&element);
+                }
+            }
+            Effect::Begin { list, with } => {
+                if let (Some(list), Some(with)) = (element(&list), element(&with)) {
+                    let by = with.get_bounding_client_rect().top() - list.get_bounding_client_rect().top() - f64::from(list.client_top());
+                    list.set_scroll_top(list.scroll_top() + by.round() as i32);
                 }
             }
             Effect::Scroll { key, y: Some(f64::INFINITY), .. } => {

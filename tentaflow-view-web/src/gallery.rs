@@ -5,6 +5,7 @@
 //          are played here, by the clock, in the place of the real owner.
 // =============================================================================
 
+use tentaflow_view::calendar::CalendarMsg;
 use tentaflow_view::data::{Field, FieldKind, Taken, Tone, Value, Wants};
 use tentaflow_view::files::{Files, FilesMsg, Stage, Went};
 use tentaflow_view::form::{Form, FormMsg};
@@ -16,6 +17,7 @@ use tentaflow_view::toasts::{Toasts, ToastsMsg};
 use tentaflow_view::voice::{Dictation, Hears, VoiceMsg};
 use tentaflow_view::{Control, Cx, Locale, Nested, Node, Say, Str, Told};
 
+use crate::agenda::Agenda;
 use crate::boards::{Boards, BoardsMsg};
 use crate::cards::{Cards, CardsMsg};
 use crate::charts::{Charts, ChartsMsg};
@@ -37,6 +39,7 @@ pub enum Page {
     Cards,
     States,
     Boards,
+    Agenda,
 }
 
 impl Page {
@@ -51,6 +54,7 @@ impl Page {
             "cards" => Page::Cards,
             "states" => Page::States,
             "boards" => Page::Boards,
+            "agenda" => Page::Agenda,
             _ => return None,
         })
     }
@@ -77,6 +81,7 @@ pub enum GalleryMsg {
     Charts(ChartsMsg),
     Cards(CardsMsg),
     Boards(BoardsMsg),
+    Agenda(CalendarMsg),
 }
 
 /// A file that is being sent in the picture of it.
@@ -113,6 +118,7 @@ pub struct Gallery {
     charts: Charts,
     cards: Cards,
     boards: Boards,
+    agenda: Agenda,
 }
 
 fn sample(name: &str, size: f64) -> Taken {
@@ -174,6 +180,7 @@ impl Gallery {
             charts: Charts::new(locale.clone(), locale.present().unwrap_or(0)),
             cards: Cards::new(locale.clone(), locale.present().unwrap_or(0)),
             boards: Boards::new(locale.clone(), locale.present().unwrap_or(0)),
+            agenda: Agenda::new(locale.clone(), locale.present().unwrap_or(0)),
             talks: Talks::new(locale.clone(), locale.present().unwrap_or(0)),
             locale,
         };
@@ -390,6 +397,7 @@ impl Control for Gallery {
                 Page::Cards => self.cards.cards().map(GalleryMsg::Cards),
                 Page::States => self.cards.states().map(GalleryMsg::Cards),
                 Page::Boards => self.boards.view().map(GalleryMsg::Boards),
+                Page::Agenda => self.agenda.view().map(GalleryMsg::Agenda),
             })
             .child(self.toasts.view(GalleryMsg::Toasts))
     }
@@ -439,7 +447,7 @@ impl Control for Gallery {
                     Page::Talks => cx.inside(GalleryMsg::Talks, |cx| self.talks.update(TalksMsg::Tick, cx)),
                     Page::Charts => cx.inside(GalleryMsg::Charts, |cx| self.charts.begin(cx)),
                     Page::Cards | Page::States => cx.inside(GalleryMsg::Cards, |cx| self.cards.begin(cx)),
-                    Page::Boards => {}
+                    Page::Boards | Page::Agenda => {}
                     _ => self.hear_on(cx),
                 }
             }
@@ -455,6 +463,7 @@ impl Control for Gallery {
             GalleryMsg::Fold(at) => self.folds[at] = !self.folds[at],
             GalleryMsg::Talks(message) => cx.inside(GalleryMsg::Talks, |cx| self.talks.update(message, cx)),
             GalleryMsg::Charts(message) => cx.inside(GalleryMsg::Charts, |cx| self.charts.update(message, cx)),
+            GalleryMsg::Agenda(message) => cx.inside(GalleryMsg::Agenda, |cx| self.agenda.update(message, cx)),
             GalleryMsg::Boards(message) => cx.inside(GalleryMsg::Boards, |cx| self.boards.update(message, cx)),
             GalleryMsg::Cards(message) => cx.inside(GalleryMsg::Cards, |cx| self.cards.update(message, cx)),
             GalleryMsg::Act(says) => cx.say(Say::new(Tone::Info, says)),

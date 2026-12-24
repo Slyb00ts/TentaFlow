@@ -743,6 +743,22 @@ impl Source for Memory {
                 }),
                 _ => Err("gone".into()),
             },
+            Change::Edit { id, values } => match store.at.get(id).copied() {
+                Some(row) if store.fixed.contains(&row) => Err("fixed".into()),
+                Some(row) => {
+                    let columns: Vec<(usize, &Value)> = values.iter().filter_map(|(field, value)| Some((self.at(field)?, value))).collect();
+                    match columns.iter().find_map(|(column, value)| self.check(&self.fields[*column], value).err()) {
+                        Some(refusal) => Err(refusal),
+                        None => {
+                            for (column, value) in columns {
+                                store.set(row, column, value);
+                            }
+                            Ok(vec![Rc::new(store.record(&self.fields, row))])
+                        }
+                    }
+                }
+                None => Err("gone".into()),
+            },
             Change::Put { id, field, value, before } => match (store.at.get(id).copied(), self.at(field)) {
                 (Some(row), _) if store.fixed.contains(&row) => Err("fixed".into()),
                 (Some(row), Some(column)) => self.check(&self.fields[column], value).map(|()| {
@@ -771,7 +787,8 @@ impl Source for Memory {
                     }
                 }
                 store.forget();
-                Ok(Vec::new())
+                let back: Vec<u32> = ids.iter().filter_map(|id| store.at.get(id).copied()).collect();
+                Ok(back.into_iter().map(|row| Rc::new(store.record(&self.fields, row))).collect())
             }
         })
     }
@@ -911,6 +928,22 @@ mod tests {
         assert_eq!(ask(&memory, &everything()), [1, 2, 3, 4, 5, 6]);
         let Reply::Now(Err(says)) = memory.apply(&Change::Set { id: Id::Number(1), field: "name".into(), value: Value::Missing }, Ticket(0)) else { panic!("refused") };
         assert_eq!(&*says, "required");
+    }
+
+    #[test]
+    fn fields_that_belong_together_are_changed_all_or_none() {
+        let mut memory = Memory::new(vec![Field::new("from", "Od", FieldKind::Time { clock: true }).required(), Field::new("to", "Do", FieldKind::Time { clock: true }).required()]);
+        memory.push(Id::Number(1), vec![Value::Time(10), Value::Time(20)]);
+        let edit = |from: Value, to: Value| Change::Edit { id: Id::Number(1), values: vec![("from".into(), from), ("to".into(), to)] };
+        let Reply::Now(Err(why)) = memory.apply(&edit(Value::Time(30), Value::Missing), Ticket(0)) else { panic!("refused") };
+        assert_eq!(&*why, "required");
+        let query = Query { sums: Rc::new(["from".into(), "to".into()]), ..everything() };
+        let Reply::Now(page) = memory.load(&query, Ticket(0)) else { panic!("at hand") };
+        assert_eq!(page.rows[0].values, [Value::Time(10), Value::Time(20)], "neither of them");
+        let Reply::Now(Ok(rows)) = memory.apply(&edit(Value::Time(30), Value::Time(40)), Ticket(0)) else { panic!("saved") };
+        assert_eq!(rows[0].values, [Value::Time(30), Value::Time(40)]);
+        let Reply::Now(Err(why)) = memory.apply(&Change::Edit { id: Id::Number(7), values: Vec::new() }, Ticket(0)) else { panic!("nobody has it") };
+        assert_eq!(&*why, "gone");
     }
 
     #[test]

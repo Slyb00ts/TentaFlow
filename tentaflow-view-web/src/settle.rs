@@ -168,13 +168,14 @@ fn fly(root: &Element, flights: &Flights, name: &str, old: Element, to: &Element
     if let Some(before) = flights.borrow_mut().insert(name.to_owned(), sheet.clone().into()) {
         before.remove();
     }
-    step(Flight { sheet, to: to.clone(), from: (was.x, was.y), began: now(), name: name.to_owned(), flights: flights.clone() });
+    step(Flight { sheet, to: to.clone(), from: (was.x, was.y), size: (was.wide, was.high), began: now(), name: name.to_owned(), flights: flights.clone() });
 }
 
 struct Flight {
     sheet: HtmlElement,
     to: Element,
     from: (f64, f64),
+    size: (f64, f64),
     began: f64,
     name: String,
     flights: Flights,
@@ -196,7 +197,11 @@ fn step(own: Flight) {
         let rect = own.to.get_bounding_client_rect();
         // Fast at first, then slower and slower, like everything that goes by `WAY`.
         let gone = 1.0 - (1.0 - share).powi(4);
-        let _ = own.sheet.style().set_property("transform", &format!("translate({}px, {}px)", (rect.left() - own.from.0) * gone, (rect.top() - own.from.1) * gone));
+        let style = own.sheet.style();
+        let _ = style.set_property("transform", &format!("translate({}px, {}px)", (rect.left() - own.from.0) * gone, (rect.top() - own.from.1) * gone));
+        for (name, from, to) in [("width", own.size.0, rect.width()), ("height", own.size.1, rect.height())] {
+            let _ = style.set_property(name, &format!("{}px", from + (to - from) * gone));
+        }
         step(own);
     });
 }

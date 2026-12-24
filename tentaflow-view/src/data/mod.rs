@@ -106,11 +106,13 @@ pub enum Facets {
 pub enum Change {
     Add { parent: Option<Id>, values: Vec<(Str, Value)> },
     Set { id: Id, field: Str, value: Value },
+    /// Fields that belong together, such as a beginning and an end: all or none.
+    Edit { id: Id, values: Vec<(Str, Value)> },
     /// A `Set` of a row a person put into a place: before another one, or after
     /// all that have the value now. A source that keeps no order takes the value.
     Put { id: Id, field: Str, value: Value, before: Option<Id> },
     Remove { ids: Vec<Id> },
-    /// Takes back a `Remove`.
+    /// Takes back a `Remove`; what is there again comes back with the answer.
     Restore { ids: Vec<Id> },
 }
 

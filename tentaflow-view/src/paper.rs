@@ -210,7 +210,7 @@ impl<C: Control> Desk<C> {
                 Effect::Focus { key, .. } => self.keyboard = Some(key),
                 Effect::Say(say) => self.news.push(say.title),
                 Effect::Forget(ticket) => self.forgotten.push(ticket),
-                Effect::Scroll { .. } | Effect::Reveal(_) => {}
+                Effect::Scroll { .. } | Effect::Reveal(_) | Effect::Begin { .. } => {}
             }
         }
     }

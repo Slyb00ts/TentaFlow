@@ -21,6 +21,8 @@ pub enum Effect<M> {
     Scroll { key: Key, x: Option<f64>, y: Option<f64> },
     /// Brings the node into sight, if some of it is not.
     Reveal(Key),
+    /// What scrolls begins with this one now.
+    Begin { list: Key, with: Key },
     /// Tells the owner of the control that something happened.
     Emit { name: &'static str, data: Vec<(Str, Value)> },
     /// The message comes back after this time.
@@ -65,6 +67,7 @@ impl<C: Control> Nested<C> {
                 Effect::Focus { key, select } => Effect::Focus { key: named(key), select },
                 Effect::Scroll { key, x, y } => Effect::Scroll { key: named(key), x, y },
                 Effect::Reveal(key) => Effect::Reveal(named(key)),
+                Effect::Begin { list, with } => Effect::Begin { list: named(list), with: named(with) },
                 Effect::Emit { name, data } => {
                     told.push((name, data));
                     continue;
@@ -109,6 +112,7 @@ impl<M> Cx<M> {
             Effect::Focus { key, select } => Effect::Focus { key, select },
             Effect::Scroll { key, x, y } => Effect::Scroll { key, x, y },
             Effect::Reveal(key) => Effect::Reveal(key),
+            Effect::Begin { list, with } => Effect::Begin { list, with },
             Effect::Emit { name, data } => Effect::Emit { name, data },
             Effect::After { ms, message } => Effect::After { ms, message: wrap(message) },
             Effect::Copy(text) => Effect::Copy(text),

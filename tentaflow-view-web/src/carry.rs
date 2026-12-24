@@ -5,7 +5,7 @@
 //          because the pointer is at its edge.
 // =============================================================================
 
-use js_sys::{Function, Reflect};
+use js_sys::{Array, Function, Reflect};
 use wasm_bindgen::JsCast;
 use web_sys::{Element, HtmlElement};
 
@@ -19,6 +19,23 @@ pub fn under(root: &Element, x: f64, y: f64) -> Option<Element> {
     let holder = root.get_root_node();
     let find = Reflect::get(&holder, &"elementFromPoint".into()).ok()?.dyn_into::<Function>().ok()?;
     find.call2(&holder, &x.into(), &y.into()).ok()?.dyn_into().ok()
+}
+
+/// Everything at the point, the topmost first. What is behind an open window is
+/// not at hand, so the list ends with that window.
+pub fn all_under(root: &Element, x: f64, y: f64) -> Vec<Element> {
+    let holder = root.get_root_node();
+    let find = Reflect::get(&holder, &"elementsFromPoint".into()).ok().and_then(|own| own.dyn_into::<Function>().ok());
+    let found = find.and_then(|find| find.call2(&holder, &x.into(), &y.into()).ok()).and_then(|own| own.dyn_into::<Array>().ok());
+    let mut all = Vec::new();
+    for element in found.iter().flat_map(Array::iter).filter_map(|own| own.dyn_into::<Element>().ok()) {
+        let window = element.has_attribute("popover");
+        all.push(element);
+        if window {
+            break;
+        }
+    }
+    all
 }
 
 /// How many children of the list the pointer has passed. Where they stand in the
@@ -61,7 +78,9 @@ pub fn glide(root: &Element, x: f64, y: f64, ms: f64) -> bool {
             let rect = own.get_bounding_client_rect();
             if high && scrolls(&own, "overflow-y") {
                 let had = own.scroll_top();
-                own.set_scroll_top(had + (speed(y, rect.top(), rect.bottom()) * ms).round() as i32);
+                // What stands still at the top is not the edge.
+                let top = rect.top() + looks_of(&own, "scroll-padding-top").and_then(|value| value.strip_suffix("px")?.parse::<f64>().ok()).unwrap_or(0.0);
+                own.set_scroll_top(had + (speed(y, top, rect.bottom()) * ms).round() as i32);
                 went |= own.scroll_top() != had;
             }
             if wide && scrolls(&own, "overflow-x") {
@@ -75,7 +94,10 @@ pub fn glide(root: &Element, x: f64, y: f64, ms: f64) -> bool {
     went
 }
 
+fn looks_of(element: &Element, name: &str) -> Option<String> {
+    web_sys::window()?.get_computed_style(element).ok()??.get_property_value(name).ok()
+}
+
 fn scrolls(element: &Element, side: &str) -> bool {
-    let looks = web_sys::window().and_then(|window| window.get_computed_style(element).ok().flatten());
-    looks.and_then(|looks| looks.get_property_value(side).ok()).is_some_and(|value| matches!(value.as_str(), "auto" | "scroll"))
+    looks_of(element, side).is_some_and(|value| matches!(value.as_str(), "auto" | "scroll"))
 }

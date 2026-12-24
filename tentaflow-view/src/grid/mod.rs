@@ -939,8 +939,8 @@ impl Grid {
         match done {
             Done::Saved(change, records) => {
                 match &change {
-                    // A grid does not put rows into places.
-                    Change::Put { .. } => {}
+                    // A grid does not put rows into places, and saves its fields one by one.
+                    Change::Put { .. } | Change::Edit { .. } => {}
                     Change::Add { .. } => {
                         self.form = None;
                         self.fresh = records.first().map(|record| record.id.clone());
@@ -1510,6 +1510,7 @@ fn change_name(change: &Change) -> &'static str {
     match change {
         Change::Add { .. } => "add",
         Change::Set { .. } => "set",
+        Change::Edit { .. } => "edit",
         Change::Put { .. } => "put",
         Change::Remove { .. } => "remove",
         Change::Restore { .. } => "restore",

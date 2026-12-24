@@ -4,6 +4,7 @@
 //          the page, draws its tree as HTML and brings the events back.
 // =============================================================================
 
+mod agenda;
 mod boards;
 mod cards;
 mod carry;

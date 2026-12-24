@@ -17,15 +17,26 @@ use tentaflow_view::{Cx, Locale, Nested, Say, Str, Told};
 
 const HOUR: i64 = 3_600_000;
 const DAY: i64 = 24 * HOUR;
-const ANSWER_MS: u32 = 450;
+pub const ANSWER_MS: u32 = 450;
 
 /// Answers on their way.
-type Line = Rc<RefCell<Vec<(Ticket, Answer)>>>;
+pub type Line = Rc<RefCell<Vec<(Ticket, Answer)>>>;
 
 /// Asks somebody far away about every change.
-struct Far {
-    inner: Memory,
-    line: Line,
+pub struct Far {
+    pub inner: Memory,
+    pub line: Line,
+    /// What it says to the one change it does not like.
+    pub refuses: &'static str,
+}
+
+/// One card may not be finished yet; nothing may happen at night on a Tuesday.
+fn is_refused(change: &Change) -> bool {
+    match change {
+        Change::Put { id: Id::Number(3), value, .. } => value.text() == Some("done"),
+        Change::Edit { id: Id::Number(3), values } => values.iter().any(|(field, value)| &**field == "from" && value.number().is_some_and(|ms| (ms as i64).rem_euclid(DAY) < 5 * HOUR + HOUR / 2)),
+        _ => false,
+    }
 }
 
 impl Source for Far {
@@ -46,9 +57,8 @@ impl Source for Far {
     }
 
     fn apply(&self, change: &Change, ticket: Ticket) -> Reply<Result<Vec<Rc<Record>>, Str>> {
-        let refused = matches!(change, Change::Put { id: Id::Number(3), value, .. } if value.text() == Some("done"));
-        let answer = if refused {
-            Answer::Refused("Najpierw ktoś musi sprawdzić to połączenie.".into())
+        let answer = if is_refused(change) {
+            Answer::Refused(self.refuses.into())
         } else {
             match self.inner.apply(change, ticket) {
                 Reply::Now(Ok(rows)) => Answer::Saved(rows),
@@ -140,7 +150,7 @@ impl Boards {
     pub fn new(locale: Locale, now: i64) -> Boards {
         let line = Line::default();
         let actions = vec![Action { id: "copy".into(), label: "Skopiuj odnośnik".into(), icon: "copy", danger: false }, Action { id: "drop".into(), label: "Usuń kartę".into(), icon: "trash", danger: true }];
-        let tasks = Board::new(Rc::new(Far { inner: tasks(now), line: line.clone() }), locale.clone(), "Zadania zespołu danych", "state", "title").marks(&["kind", "tags"]).facts(&["until"]).who("who").most("run", 3).actions(actions);
+        let tasks = Board::new(Rc::new(Far { inner: tasks(now), line: line.clone(), refuses: "Najpierw ktoś musi sprawdzić to połączenie." }), locale.clone(), "Zadania zespołu danych", "state", "title").marks(&["kind", "tags"]).facts(&["until"]).who("who").most("run", 3).actions(actions);
         let buys = Board::new(Rc::new(buys(now)), locale, "Zakupy", "step", "title").facts(&["cost", "until"]).who("who").sum("cost");
         Boards { tasks: Nested::new("tasks", tasks), buys: Nested::new("buys", buys), line }
     }
