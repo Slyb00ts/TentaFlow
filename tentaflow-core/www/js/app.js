@@ -87,6 +87,7 @@ import ProjectStudioScreen from '/js/modules/project-studio.js';
 import CodeStudioScreen from '/js/modules/code-studio.js';
 import TentaBusScreen from '/js/modules/tentabus.js';
 import S3Screen from '/js/modules/s3.js';
+import TablesScreen from '/js/modules/tables.js';
 
 // Adapter: profile-report eksponuje statyczne `render(container, params)`,
 // podczas gdy Router oczekuje `show(params)`. Owijamy je w minimalny screen
@@ -791,6 +792,7 @@ async function renderApp() {
   Router.register('clusters', ClustersScreen);
   Router.register('tentabus', TentaBusScreen);
   Router.register('s3', S3Screen);
+  Router.register('tables', TablesScreen);
   Router.register('users', UsersScreen);
   Router.register('access-keys', AccessKeysScreen);
   Router.register('organizations', OrganizationsScreen);
