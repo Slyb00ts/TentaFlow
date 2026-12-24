@@ -123,4 +123,19 @@ pub enum RequestLogPayload {
     StoreResponse {
         store: RequestLogStore,
     },
+    /// Whether what is done with data is written down: requests to the API, files
+    /// of S3 and the entries about data in the audit log.
+    DataActionsRequest {},
+    DataActionsSetRequest {
+        on: bool,
+        /// Why; asked for when this is turned off.
+        reason: String,
+    },
+    DataActionsResponse {
+        on: bool,
+        /// The login of who turned it last; empty while nobody has.
+        by: String,
+        at_ms: i64,
+        reason: String,
+    },
 }

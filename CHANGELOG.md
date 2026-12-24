@@ -174,6 +174,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
 - Migracja v271 (`mail_outbox`) dodaje kolejkę listów z bloku „Wyślij e-mail”.
   i potwierdzeń zgłoszeń. Dopóki administrator nie wpisze domen, na które wolno
   pisać, przepływy, procesy i projekty nie wysyłają wiadomości.
+- Migracja v272 (`audit_data_switch`) dodaje przełącznik zapisu działań na danych,
+  po aktualizacji włączony. Ustawienie `[middleware] audit_logging_enabled`
+  w pliku, które niczego nie robiło, zniknęło.
 
 ### Sieć i certyfikat
 
@@ -623,6 +626,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   wiedzieć i w jakim języku. Zamiast osoby można wpisać adres https programu,
   który dostanie to samo jako JSON. Wiadomość, która nie wyszła, jest ponawiana
   przez trzy dni, a karta pokazuje, dlaczego nie wyszła.
+- „Dziennik audytu” ma przełącznik zapisu działań na danych. Administrator
+  wyłącza nim, od razu na wszystkich węzłach, zapis operacji na plikach w S3,
+  żądań do API oraz wpisów o dokumentach, bazach modułów i topikach. Musi podać
+  powód, a pasek nad dziennikiem mówi, kto to zrobił, kiedy i dlaczego.
+  Logowania, odmowy, zmiany uprawnień i samo przełączenie zapisują się zawsze.
 - Serwer poczty ustawia się raz dla wszystkich węzłów. Hasło idzie tylko przez
   szyfrowane połączenie i tylko do serwera, do którego je wpisano.
 - Administrator zakłada konto i wybiera gotową rolę: administrator, analityk,

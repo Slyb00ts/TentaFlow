@@ -101,6 +101,8 @@ const WHAT = {
   'api.address.forbid': 'address_forbid',
   'api.address.remove': 'address_remove',
   'api.requests.keep': 'requests_kept',
+  'audit.data_actions.off': 'data_actions_off',
+  'audit.data_actions.on': 'data_actions_on',
   'audit.export': 'log_export',
   'audit.cleanup': 'log_cleanup',
   'ai.completion': 'model_answer',
@@ -181,6 +183,7 @@ export function subjectOf(entry, details) {
   if (kind === 'operation') return operationName(id);
   if (kind === 'takeout') return String(details.folder ?? '');
   if (kind === 'api_requests') return details.keep_days ? t('requests.days', { count: details.keep_days }) : t('tab_requests');
+  if (kind === 'data_actions') return '';
   if (['auth', 'login', 'many', 'user', 'apikey', 's3_key'].includes(kind) && !id) return '';
   return id || kind;
 }

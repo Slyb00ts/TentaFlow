@@ -796,7 +796,7 @@ pub struct QuicProtocolConfig {
 // Middleware i rate limiting
 // =============================================================================
 
-/// Konfiguracja middleware. Po Krok 6 zostaje tylko rate-limit + audit
+/// Konfiguracja middleware. Po Krok 6 zostaje tylko rate-limit
 /// - request/response filtering przeszło do flow_engine (`pii_filter`
 /// node), nie ma już osobnych knobów.
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -804,10 +804,6 @@ pub struct MiddlewareConfig {
     /// Czy rate limiting jest wlaczony
     #[serde(default = "default_true")]
     pub rate_limiting_enabled: bool,
-
-    /// Czy audit logging jest wlaczony
-    #[serde(default = "default_true")]
-    pub audit_logging_enabled: bool,
 }
 
 /// Konfiguracja rate limiting
@@ -1274,7 +1270,6 @@ impl Default for MiddlewareConfig {
     fn default() -> Self {
         Self {
             rate_limiting_enabled: true,
-            audit_logging_enabled: true,
         }
     }
 }

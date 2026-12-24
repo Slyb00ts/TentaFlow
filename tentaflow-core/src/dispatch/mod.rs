@@ -3662,6 +3662,9 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
                 R::StoreRequest { .. } => "RequestLogStoreRequest",
                 R::StoreSetRequest { .. } => "RequestLogStoreSetRequest",
                 R::StoreResponse { .. } => "RequestLogStoreResponse",
+                R::DataActionsRequest { .. } => "RequestLogDataActionsRequest",
+                R::DataActionsSetRequest { .. } => "RequestLogDataActionsSetRequest",
+                R::DataActionsResponse { .. } => "RequestLogDataActionsResponse",
             }
         }
         MessageBody::S3Body(p) => {

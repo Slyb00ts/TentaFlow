@@ -5930,6 +5930,8 @@
       "address_forbid": "Uso de la API prohibido desde una dirección",
       "address_remove": "Dirección quitada de la lista de la API",
       "requests_kept": "Cambio en la conservación de solicitudes a la API",
+      "data_actions_off": "Registro de acciones con datos desactivado",
+      "data_actions_on": "Registro de acciones con datos activado",
       "idle_end": "Cierre de sesión por inactividad",
       "alerts_who": "Cambio de quién recibe notificaciones",
       "alerts_who_less": "Eliminación de la lista de quién recibe notificaciones",
@@ -6084,6 +6086,21 @@
       "workspace": "espacio de trabajo"
     },
     "tab_requests": "Solicitudes a la API",
+    "recording": {
+      "on": "Registramos quién hace qué con los datos: archivos en S3, API, documentos y topics.",
+      "turn_off": "Dejar de registrar",
+      "turn_on": "Volver a registrar",
+      "off_title": "No registramos quién hace qué con los datos",
+      "off_by": "Desactivado el {when} ({by}). Motivo: {reason}.",
+      "off_still": "Los inicios de sesión, los rechazos y los cambios de permisos se siguen registrando.",
+      "window_title": "¿Dejar de registrar lo que se hace con los datos?",
+      "window_note": "No se verá quién lee, cambia y borra archivos en S3, documentos y mensajes en los topics, ni quién usa la API. Vale enseguida para todos los nodos. Los inicios de sesión, los rechazos y los cambios de permisos se siguen registrando.",
+      "reason": "Por qué",
+      "reason_example": "Por ejemplo: movemos el archivo y mañana lo activamos",
+      "reason_missing": "Escriba por qué.",
+      "is_off": "Ya no se registra lo que se hace con los datos",
+      "is_on": "Se registra lo que se hace con los datos"
+    },
     "requests": {
       "subtitle": "{shown} {count|solicitud|solicitudes} de los últimos {days} días",
       "search": "Buscar por solicitud, persona o clave…",

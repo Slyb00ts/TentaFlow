@@ -5930,6 +5930,8 @@
       "address_forbid": "Utilisation de l’API interdite depuis une adresse",
       "address_remove": "Adresse retirée de la liste de l’API",
       "requests_kept": "Changement de conservation des requêtes à l'API",
+      "data_actions_off": "Enregistrement des actions sur les données arrêté",
+      "data_actions_on": "Enregistrement des actions sur les données repris",
       "idle_end": "Déconnexion pour inactivité",
       "alerts_who": "Modification des destinataires des notifications",
       "alerts_who_less": "Retrait de la liste des destinataires des notifications",
@@ -6084,6 +6086,21 @@
       "workspace": "espace de travail"
     },
     "tab_requests": "Requêtes à l'API",
+    "recording": {
+      "on": "Nous enregistrons qui fait quoi avec les données : fichiers S3, API, documents et topics.",
+      "turn_off": "Arrêter l'enregistrement",
+      "turn_on": "Reprendre l'enregistrement",
+      "off_title": "Nous n'enregistrons pas qui fait quoi avec les données",
+      "off_by": "Arrêté le {when} ({by}). Raison : {reason}.",
+      "off_still": "Les connexions, les refus et les changements de droits sont toujours enregistrés.",
+      "window_title": "Arrêter l'enregistrement des actions sur les données ?",
+      "window_note": "On ne verra plus qui lit, modifie et supprime les fichiers S3, les documents et les messages des topics, ni qui utilise l'API. Cela vaut tout de suite pour tous les nœuds. Les connexions, les refus et les changements de droits sont toujours enregistrés.",
+      "reason": "Pourquoi",
+      "reason_example": "Par exemple : nous déplaçons l'archive et reprendrons demain",
+      "reason_missing": "Écrivez pourquoi.",
+      "is_off": "Les actions sur les données ne sont plus enregistrées",
+      "is_on": "Les actions sur les données sont enregistrées"
+    },
     "requests": {
       "subtitle": "{shown} {count|requête|requêtes} des {days} derniers jours",
       "search": "Chercher par requête, personne ou clé…",

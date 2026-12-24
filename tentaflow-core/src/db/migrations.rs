@@ -1597,6 +1597,11 @@ fn get_migrations() -> Vec<(i64, &'static str, MigrationStep)> {
             "mail_outbox",
             MigrationStep::Sql(crate::services::mail::outbox::TABLE),
         ),
+        (
+            272,
+            "audit_data_switch",
+            MigrationStep::Rust(crate::audit::data::create),
+        ),
     ]
 }
 

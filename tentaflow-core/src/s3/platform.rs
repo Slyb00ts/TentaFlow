@@ -187,6 +187,8 @@ pub struct CorePlatform {
     touched: Mutex<HashMap<String, i64>>,
     node_secret: [u8; 32],
     log: Option<Arc<AccessLog>>,
+    /// Whether `log` gets anything.
+    is_logged: crate::audit::data::Switch,
     pub metrics: Arc<InstanceMetrics>,
     quota_view: Mutex<Option<Arc<QuotaView>>>,
     keys_view: Mutex<Option<KeysView>>,
@@ -367,6 +369,7 @@ impl CorePlatform {
         log: Option<Arc<AccessLog>>,
     ) -> Self {
         Self {
+            is_logged: crate::audit::data::Switch::new(db.clone()),
             db,
             instance_id,
             node_id,
@@ -1668,7 +1671,7 @@ impl Platform for CorePlatform {
         m.bytes_out.fetch_add(rec.bytes_out, Ordering::Relaxed);
         m.duration_us.fetch_add(rec.duration_us, Ordering::Relaxed);
         crate::audit::access::s3_request(&self.db, &self.instance_id, &rec);
-        if let Some(log) = &self.log {
+        if let Some(log) = self.log.as_ref().filter(|_| self.is_logged.is_on()) {
             log.record(rec);
         }
     }

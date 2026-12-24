@@ -5777,6 +5777,8 @@
       "address_forbid": "Zakaz używania API z adresu",
       "address_remove": "Usunięcie adresu z listy API",
       "requests_kept": "Zmiana przechowywania żądań do API",
+      "data_actions_off": "Wyłączony zapis działań na danych",
+      "data_actions_on": "Włączony zapis działań na danych",
       "idle_end": "Wylogowanie po bezczynności",
       "alerts_who": "Zmiana listy osób, które dostają powiadomienia",
       "alerts_who_less": "Usunięcie z listy osób, które dostają powiadomienia",
@@ -5931,6 +5933,21 @@
       "workspace": "miejsce pracy"
     },
     "tab_requests": "Żądania do API",
+    "recording": {
+      "on": "Zapisujemy, kto i co robi z danymi: z plikami w S3, przez API, w dokumentach i topikach.",
+      "turn_off": "Wyłącz zapis",
+      "turn_on": "Włącz zapis",
+      "off_title": "Nie zapisujemy, kto i co robi z danymi",
+      "off_by": "Wyłączono {when} ({by}). Powód: {reason}.",
+      "off_still": "Logowania, odmowy i zmiany uprawnień nadal się zapisują.",
+      "window_title": "Wyłączyć zapis działań na danych?",
+      "window_note": "Nie będzie widać, kto czyta, zmienia i usuwa pliki w S3, dokumenty i wiadomości w topikach ani kto używa API. Dotyczy to wszystkich węzłów, od razu. Logowania, odmowy i zmiany uprawnień nadal się zapisują.",
+      "reason": "Dlaczego",
+      "reason_example": "Na przykład: przenosimy archiwum, zapis włączymy jutro",
+      "reason_missing": "Napisz, dlaczego.",
+      "is_off": "Zapis działań na danych jest wyłączony",
+      "is_on": "Zapis działań na danych jest włączony"
+    },
     "requests": {
       "subtitle": "{shown} {count|żądanie|żądania|żądań} z ostatnich {days} dni",
       "search": "Szukaj po żądaniu, osobie albo kluczu…",

@@ -7787,6 +7787,16 @@ export const encode = {
     const body = requests.encodeRequestLogExportRequest(p ?? {});
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
+  requestLogDataActionsRequest(correlationId, _payload, sequence = 1) {
+    assertReady();
+    const body = requests.encodeRequestLogDataActionsRequest();
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+  requestLogDataActionsSetRequest(correlationId, p, sequence = 1) {
+    assertReady();
+    const body = requests.encodeRequestLogDataActionsSetRequest(p);
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
   requestLogStoreRequest(correlationId, _payload, sequence = 1) {
     assertReady();
     const body = requests.encodeRequestLogStoreRequest();

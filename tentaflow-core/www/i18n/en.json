@@ -5715,6 +5715,8 @@
       "address_forbid": "The API was forbidden from an address",
       "address_remove": "An address was removed from the API list",
       "requests_kept": "Change to how API requests are kept",
+      "data_actions_off": "Recording of data actions turned off",
+      "data_actions_on": "Recording of data actions turned on",
       "idle_end": "Signed out after inactivity",
       "alerts_who": "Change of who gets notifications",
       "alerts_who_less": "Removal from the list of who gets notifications",
@@ -5869,6 +5871,21 @@
       "workspace": "workspace"
     },
     "tab_requests": "API requests",
+    "recording": {
+      "on": "We record who does what with the data: with files in S3, through the API, in documents and topics.",
+      "turn_off": "Stop recording",
+      "turn_on": "Start recording",
+      "off_title": "We do not record who does what with the data",
+      "off_by": "Turned off on {when} ({by}). Reason: {reason}.",
+      "off_still": "Sign-ins, refusals and changes of rights are still recorded.",
+      "window_title": "Stop recording what is done with the data?",
+      "window_note": "You will not see who reads, changes and deletes files in S3, documents and messages in topics, or who uses the API. This applies to all nodes at once. Sign-ins, refusals and changes of rights are still recorded.",
+      "reason": "Why",
+      "reason_example": "For example: we are moving the archive and will turn this on tomorrow",
+      "reason_missing": "Write why.",
+      "is_off": "What is done with the data is no longer recorded",
+      "is_on": "What is done with the data is recorded"
+    },
     "requests": {
       "subtitle": "{shown} {count|request|requests} from the last {days} days",
       "search": "Search by request, person or key…",

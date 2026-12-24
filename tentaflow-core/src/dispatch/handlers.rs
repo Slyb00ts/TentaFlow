@@ -4404,6 +4404,7 @@ pub fn settings_update(
             crate::services::mail::SERVER_KEY,
             crate::services::mail::PASSWORD_KEY,
             crate::services::alerts::recipients::KEY,
+            crate::audit::data::KEY,
         ]
         .contains(&entry.key.as_str())
             || crate::api::request_log::settings::KEYS.contains(&entry.key.as_str())

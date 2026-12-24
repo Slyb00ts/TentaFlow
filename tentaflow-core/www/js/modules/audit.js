@@ -18,6 +18,7 @@ import { TfWindow } from '/js/components/tf-window.js';
 import { downloadText } from '/js/lib/download.js';
 import { createRefresher } from '/js/lib/refresh.js';
 import { mountFiles } from '/js/modules/audit/files.js';
+import { mountRecording } from '/js/modules/audit/recording.js';
 import { mountRequests } from '/js/modules/audit/requests.js';
 import { entryRowHtml, showEntry } from '/js/modules/audit/entry.js';
 import '/js/components/tf-button.js';
@@ -70,6 +71,7 @@ const AuditScreen = {
         </div>
       </div>
 
+      <div id="audit-recording"></div>
       <tf-tabs variant="underline" value="events" id="audit-tabs">
         <tf-tab id="events" icon="audit">${escapeHtml(I18n.t('audit.tab_events'))}</tf-tab>
         <tf-tab id="files" icon="file">${escapeHtml(I18n.t('audit.tab_files'))}</tf-tab>
@@ -124,6 +126,7 @@ const AuditScreen = {
     byId('audit-cleanup')?.addEventListener('click', onCleanup);
     byId('audit-tabs')?.addEventListener('change', (e) => showTab(e.detail?.value));
     byId('audit-api-export')?.addEventListener('click', () => opened.api.exportCsv());
+    const recording = mountRecording(byId('audit-recording'));
     byId('audit-api-keeping')?.addEventListener('click', () => opened.api.keeping());
 
     renderBody();
@@ -131,7 +134,7 @@ const AuditScreen = {
     await loadEntries();
 
     refresher = createRefresher({
-      run: () => (shown === 'events' ? loadEntries() : opened[shown].refresh()),
+      run: () => Promise.all([recording.refresh(), shown === 'events' ? loadEntries() : opened[shown].refresh()]),
       intervalMs: REFRESH_MS,
       hiddenIntervalMs: REFRESH_MS * 4,
     });

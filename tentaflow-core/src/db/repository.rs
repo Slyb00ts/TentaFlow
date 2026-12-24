@@ -1281,6 +1281,8 @@ pub const SHARED_SETTING_KEYS: &[&str] = &[
     crate::api::request_log::settings::KEEP_DAYS_KEY,
     crate::api::request_log::settings::STORAGE_KEY,
     crate::api::request_log::settings::PG_BRIDGE_KEY,
+    // Whether what is done with data is written down at all.
+    crate::audit::data::KEY,
     // The mail server the letters go through, and who is told when something
     // goes wrong.
     crate::services::mail::SERVER_KEY,

@@ -16,6 +16,7 @@ use tracing::{debug, error, info, warn};
 pub mod access;
 pub mod chain;
 pub mod client;
+pub mod data;
 pub mod object_names;
 pub mod repeats;
 pub mod verify;

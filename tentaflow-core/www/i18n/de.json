@@ -5930,6 +5930,8 @@
       "address_forbid": "API-Nutzung von einer Adresse verboten",
       "address_remove": "Adresse aus der API-Liste entfernt",
       "requests_kept": "Aufbewahrung der API-Anfragen geändert",
+      "data_actions_off": "Aufzeichnung der Datenzugriffe ausgeschaltet",
+      "data_actions_on": "Aufzeichnung der Datenzugriffe eingeschaltet",
       "idle_end": "Abmeldung bei Untätigkeit",
       "alerts_who": "Änderung, wer Benachrichtigungen bekommt",
       "alerts_who_less": "Entfernt aus der Liste der Empfänger von Benachrichtigungen",
@@ -6084,6 +6086,21 @@
       "workspace": "Arbeitsbereich"
     },
     "tab_requests": "API-Anfragen",
+    "recording": {
+      "on": "Wir zeichnen auf, wer was mit den Daten macht: mit Dateien in S3, über die API, in Dokumenten und Topics.",
+      "turn_off": "Aufzeichnung ausschalten",
+      "turn_on": "Aufzeichnung einschalten",
+      "off_title": "Wir zeichnen nicht auf, wer was mit den Daten macht",
+      "off_by": "Ausgeschaltet am {when} ({by}). Grund: {reason}.",
+      "off_still": "Anmeldungen, Ablehnungen und Änderungen von Rechten werden weiter aufgezeichnet.",
+      "window_title": "Aufzeichnung der Datenzugriffe ausschalten?",
+      "window_note": "Man sieht dann nicht, wer Dateien in S3, Dokumente und Nachrichten in Topics liest, ändert und löscht oder wer die API benutzt. Das gilt sofort für alle Knoten. Anmeldungen, Ablehnungen und Änderungen von Rechten werden weiter aufgezeichnet.",
+      "reason": "Warum",
+      "reason_example": "Zum Beispiel: Wir verschieben das Archiv und schalten morgen wieder ein",
+      "reason_missing": "Schreiben Sie, warum.",
+      "is_off": "Datenzugriffe werden nicht mehr aufgezeichnet",
+      "is_on": "Datenzugriffe werden aufgezeichnet"
+    },
     "requests": {
       "subtitle": "{shown} {count|Anfrage|Anfragen} aus den letzten {days} Tagen",
       "search": "Nach Anfrage, Person oder Schlüssel suchen…",
