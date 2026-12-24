@@ -9,7 +9,7 @@ use std::collections::HashSet;
 
 use anyhow::{bail, ensure, Result};
 use rusqlite::{params, OptionalExtension};
-use tentaflow_protocol::processes::{ProcessModel, ProcessPayload};
+use tentaflow_protocol::processes::{ProcessFieldRule, ProcessModel, ProcessPayload};
 use uuid::Uuid;
 
 use super::human_tasks::people_options_on;
@@ -46,10 +46,13 @@ pub(crate) enum Present {
 }
 
 /// The model without what publishing adds: the calendar data of that day on that
-/// server.
+/// server and the rule for a missing field, which publishing there sets again.
+/// Publishing writes both into the draft too, so a draft that was only published
+/// is still the one that was seen.
 fn portable(text: &str) -> Result<ProcessModel> {
     let mut model: ProcessModel = serde_json::from_str(text)?;
     model.calendar_pin = None;
+    model.field_rule = ProcessFieldRule::default();
     for body in &mut model.additional_processes {
         body.calendar_pin = None;
     }

@@ -13036,6 +13036,9 @@ fn validate_action_sources_on(
                 Vec::new()
             }
             (ProcessNodeKind::SendTask { .. }, "send_admission_failed") => Vec::new(),
+            // A Send whose message cannot be made waits where it is;
+            // validate_script_actions_on recomputes the failure and its parked wait.
+            (ProcessNodeKind::SendTask { .. }, "incident") => Vec::new(),
             (ProcessNodeKind::MessageThrow { .. }, "message_queued")
             | (ProcessNodeKind::SendTask { .. }, "send_task_admitted") => {
                 let queued = plan.create_messages.iter().filter(|message|
@@ -36389,7 +36392,10 @@ mod tests {
         )
         .unwrap();
         assert_eq!(published.published_version, Some(1));
-        assert_eq!(version.model, model);
+        // The version holds the draft with the rule for a missing field it runs by.
+        let mut pinned = model.clone();
+        pinned.field_rule = tentaflow_protocol::processes::ProcessFieldRule::Strict;
+        assert_eq!(version.model, pinned);
         assert_eq!(
             replay_definition_publication(&db, &actor, &publication, &definition.definition_id)
                 .unwrap(),

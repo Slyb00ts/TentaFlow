@@ -1034,7 +1034,6 @@ mod tests {
             ("{'kto': vars.osoba.pesel, 'gdzie': vars.osoba.adres.miasto}", "vars.osoba.adres"),
             ("vars.wyniki[0]['kod-badania'] + vars.wyniki[1]['kod-badania']", "vars.wyniki[1]"),
             ("vars.wyniki[0].kod", "vars.wyniki[0].kod"),
-            ("has(vars.zgloszenie.pesel)", "vars.zgloszenie.pesel"),
             ("repeat.item.numer", "repeat.item.numer"),
         ] {
             let error = evaluate_naming_missing(expr, &scope, None).unwrap_err();
@@ -1042,12 +1041,22 @@ mod tests {
             assert_eq!(error.expression, expr);
         }
         // What evaluates keeps its value, and an error that is no missing field keeps its words.
-        for expr in ["vars.osoba.pesel", "has(vars.osoba.adres) ? vars.osoba.adres : 'brak'"] {
+        for expr in [
+            "vars.osoba.pesel",
+            "has(vars.osoba.adres) ? vars.osoba.adres : 'brak'",
+            "has(vars.zgloszenie.pesel)",
+        ] {
             assert_eq!(
                 evaluate_naming_missing(expr, &scope, None).unwrap(),
                 evaluate(expr, &scope, None).unwrap()
             );
         }
+        // `has()` asks whether a field is there: of `zgloszenie: null` it answers no, it names
+        // no missing field.
+        assert_eq!(
+            evaluate_naming_missing("has(vars.zgloszenie.pesel)", &scope, None).unwrap(),
+            json!(false)
+        );
         let typed = evaluate_naming_missing("vars.osoba.pesel + 1", &scope, None).unwrap_err();
         assert_eq!(typed.cause, evaluate("vars.osoba.pesel + 1", &scope, None).unwrap_err().cause);
         let inside = "vars.wyniki.map(w, w.kod.x)";
