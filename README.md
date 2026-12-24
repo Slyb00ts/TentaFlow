@@ -428,9 +428,29 @@ configure rules manually; other firewalls and network restrictions remain unchan
 ```bash
 tentaflow status          # service state, autostart, PID, config, /health
 tentaflow start | stop | restart
-tentaflow update          # newest GitHub release, checksum-verified, atomic swap
-tentaflow update --check  # only report whether one exists
+tentaflow update                   # newest GitHub release, checksum-verified, atomic swap
+tentaflow update --check           # only report whether one exists
+tentaflow update --file <archive>  # a downloaded release, its .sha256 file beside it
+tentaflow update --recover         # complete an update that was cut off
 ```
+
+Updating a system-wide installation needs `sudo`. The update copies every database first,
+starts the new version and compares what was set up before with what is there now: settings,
+flows, addons, services, API keys and buckets. When something is missing or the new version
+does not answer `/health`, the old version comes back with the databases from before the
+update. A power cut half way ends the same way at the next start. `tentaflow status` shows
+how the last update went.
+
+`tentaflow update` of v0.6.0-beta does none of this yet. Do the first update from it with the
+new program: unpack the new release and run `sudo ./tentaflow update --file <archive>` from
+it. An addon installed under v0.6.0-beta does not run in the new version, so an update with
+one enabled goes back: disable it first, and after the update install its new version and
+enable it.
+
+File storage (S3) on Linux needs a folder outside `/var/lib/tentaflow` that belongs to the
+service, for example `sudo install -d -o tentaflow -g tentaflow /srv/tentaflow-files`. The
+unit of v0.6.0-beta makes every such folder read-only and an update does not replace the unit:
+run the installer again, or set `ProtectSystem=full` with `sudo systemctl edit tentaflow`.
 
 Installer options (`TENTAFLOW_EDITION` is required without a terminal):
 `TENTAFLOW_EDITION=full|slim`, `TENTAFLOW_VERSION=v0.1.0`,
