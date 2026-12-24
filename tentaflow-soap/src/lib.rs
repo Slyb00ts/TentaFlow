@@ -13,6 +13,7 @@
 //!   message     the envelope and its fault, SOAP 1.1 and 1.2
 //!   addressing  WS-Addressing 1.0
 //!   security    WS-Security 1.1: user name and password
+//!   service     our own flow offered as a SOAP service: its WSDL and messages
 
 pub mod addressing;
 pub mod files;
@@ -21,6 +22,7 @@ pub mod policy;
 pub mod read;
 pub mod schema;
 pub mod security;
+pub mod service;
 pub mod value;
 mod work;
 pub mod wsdl;

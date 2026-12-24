@@ -319,6 +319,14 @@ pub struct FlowRestService {
     /// JSON Schema of the data a request has to carry; none = any JSON.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub input_schema: Option<serde_json::Value>,
+    /// JSON Schema of the result. A SOAP service needs it, and both
+    /// descriptions have to be objects with fields.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_schema: Option<serde_json::Value>,
+    /// Also a SOAP service at `/v1/flows/{name}/soap`, its WSDL made from the
+    /// two descriptions.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub soap: bool,
 }
 
 /// A flow as an application: people fill in the fields and read the result.

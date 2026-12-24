@@ -108,3 +108,53 @@ zapisie, a nie pomijana po cichu.
 
 Opis sprawdza tylko wywołania pod adresem usługi. Wywołanie tego samego przepływu przez
 `/v1/chat/completions` ma swój format i opisu nie używa.
+
+## Usługa SOAP
+
+Ten sam przepływ może być też usługą SOAP 1.1 i 1.2 dla systemów, które nie mówią
+JSON-em. W deklaracji usługi (`rest_service` w opisie przepływu) potrzebne są:
+
+- `"soap": true`,
+- `input_schema`: co usługa przyjmuje,
+- `output_schema`: co usługa zwraca.
+
+Oba opisy muszą być obiektami z polami. Z nich powstaje WSDL. Ekran ustawień
+przepływu jeszcze tych pól nie pokazuje.
+
+| Adres | Co robi |
+|---|---|
+| `GET /v1/flows/<nazwa>/soap?wsdl` | WSDL: jedna czynność `Run`, porty `FlowSoap11` i `FlowSoap12` pod tym samym adresem |
+| `POST /v1/flows/<nazwa>/soap` | pytanie SOAP; odpowiedź `RunResponse` z polami wyniku |
+
+- Klucz API idzie w nagłówku `Authorization: Bearer <klucz>`, także przy pobieraniu
+  WSDL. Prawa, limity, zapisy w „Zdarzeniach” i sprawdzanie danych są te same co przy
+  REST. Logowania nazwą i hasłem w samej wiadomości (WS-Security) jeszcze nie ma:
+  pytanie z nagłówkiem `wsse:Security` dostaje błąd `wsse:UnsupportedSecurityToken`.
+- Adres w WSDL bierze się z adresu, przez który ludzie logują się do programu
+  (ustawienie `oauth_redirect_base_url`). Bez niego z adresu, pod który przyszło
+  pytanie o WSDL.
+- Rodzaje pól: tekst `xs:string`, data `xs:date`, data z godziną `xs:dateTime`,
+  godzina `xs:time`, adres `xs:anyURI`, liczba całkowita `xs:long`, liczba
+  `xs:decimal`, tak lub nie `xs:boolean`, `contentEncoding: base64` jako
+  `xs:base64Binary`, `enum` jako lista wartości, tablica jako powtarzane pole, obiekt
+  jako pole z polami w środku, `["string", "null"]` jako `nillable`. Opis pola
+  (`description`) trafia do WSDL.
+- Zapis przepływu odmawia usługi SOAP, której opisu nie da się zapisać w XML: nazwa
+  pola ze spacją albo zaczynająca się od cyfry, `$ref`, `oneOf`, `anyOf`, `allOf`,
+  pole bez rodzaju, tablica tablic, więcej niż 400 pól albo 32 poziomy. Komunikat
+  podaje pole.
+- WS-Addressing: odpowiedź podaje `RelatesTo` z numerem pytania. Odpowiedź idzie tylko
+  tym samym połączeniem; pytanie z `ReplyTo` na inny adres dostaje błąd
+  `wsa:OnlyAnonymousAddressSupported`, a z inną czynnością `wsa:ActionNotSupported`.
+- Wiadomość bez DTD i encji, najwyżej 16 MB, 1 mln węzłów i 100 poziomów. Nagłówek z
+  `mustUnderstand`, którego usługa nie zna, daje błąd `MustUnderstand`. Załączniki
+  (MTOM) nie są czytane.
+- Błąd (Fault) mówi zdaniem po angielsku, czy winne jest pytanie (`Client` w SOAP 1.1,
+  `Sender` w 1.2), czy usługa (`Server`, `Receiver`). Gdy przepływ się nie powiódł,
+  w `detail` jest tylko numer zdarzenia (`Failure/event`), pod którym reszta jest w
+  dzienniku serwera. Wynik, który nie pasuje do `output_schema`, nie wychodzi; pytający
+  dostaje błąd usługi z numerem zdarzenia. Przepływ, który oddaje plik, nie nadaje się
+  na usługę SOAP.
+- Kody HTTP: odpowiedź `200`; błąd SOAP 1.1 zawsze `500`; błąd SOAP 1.2 z kodem
+  `Sender` `400`, pozostałe `500`. Nieznana usługa i brak prawa dają ten sam `404`
+  co przy REST.
