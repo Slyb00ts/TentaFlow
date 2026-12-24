@@ -7,7 +7,7 @@
 // =============================================================================
 
 import { I18n } from '/js/i18n.js';
-import { getNodeName } from '/js/modules/flows-builder/node-i18n.js';
+import { getNodeName, getPortName } from '/js/modules/flows-builder/node-i18n.js';
 
 const STATES = new Set(['running', 'waiting', 'refused', 'halted']);
 
@@ -62,7 +62,8 @@ export function explainServiceAccountError(message) {
     return english;
   }
   // A block nobody named is cited by its type.
-  if (params.node) params.node = getNodeName(params.node, params.node);
+  for (const key of ['node', 'input', 'to']) if (params[key]) params[key] = getNodeName(params[key], params[key]);
+  for (const key of ['from_type', 'to_type']) if (params[key]) params[key] = getPortName(params[key]);
   const key = kind === 'external_service' ? `service_call.error.${params.code}` : `flows_config.sa_error.${kind}`;
   const localised = I18n.t(key, params);
   return localised && localised !== key ? localised : english;

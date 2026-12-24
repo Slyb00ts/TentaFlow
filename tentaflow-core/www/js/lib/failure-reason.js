@@ -2,7 +2,8 @@
 //
 // The server keeps a reason as a code with a sentence for its log. The codes of
 // data protection are read in protection-stop.js, those of a call to an external
-// service here (`external_services::reason` in tentaflow-core).
+// service (`external_services::reason` in tentaflow-core) and of a block
+// (`node_adapters`) here.
 
 import { I18n } from '/js/i18n.js';
 import { protectionStop } from '/js/lib/protection-stop.js';
@@ -25,5 +26,13 @@ export function serviceStop(text) {
   return I18n.t(`service_stop.${key}`, { status });
 }
 
+const FILE_IN_DOCUMENT = /\bcombine\.file_input ("(?:[^"\\]|\\.)*")/;
+
+/** The sentence for a block that stopped with a code of its own or of a service; '' for any other text. */
+export function blockStop(text) {
+  const file = FILE_IN_DOCUMENT.exec(text);
+  return file ? I18n.t('flows_config.combine_file_input', { name: JSON.parse(file[1]) }) : serviceStop(text);
+}
+
 /** The sentence for a recorded failure whose reason has a code; '' for any other text. */
-export const failureReason = (text) => protectionStop(text) || serviceStop(text);
+export const failureReason = (text) => protectionStop(text) || blockStop(text);

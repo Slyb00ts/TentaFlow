@@ -304,7 +304,11 @@ fn rule_refusal(
     error: &crate::flow_engine::dispatcher::FlowSaveValidationError,
 ) -> Option<ProtocolError> {
     use crate::flow_engine::dispatcher::FlowSaveValidationError as Refusal;
+    use crate::flow_engine::node_adapters::combine::FieldsError;
     use crate::flow_engine::node_adapters::condition::RuleError;
+    use crate::flow_engine::validation::FlowValidationError;
+    let find = |id: &str| flow.nodes.iter().find(|node| node.id == id);
+    let label_of = |id: &str| find(id).map(node_label).unwrap_or_default();
     let (node_id, kind, mut params) = match error {
         Refusal::ConditionRule { node_id, error } => match error {
             RuleError::UnknownOperator(operator) => (
@@ -342,14 +346,40 @@ fn rule_refusal(
                 serde_json::json!({"expression": expression}),
             ),
         },
+        Refusal::CombineFields { node_id, error } => match error {
+            FieldsError::UnknownResult(_) => (node_id, "invalid_config", serde_json::json!({})),
+            FieldsError::NoName { input } => (
+                node_id,
+                "combine_no_name",
+                serde_json::json!({"input": label_of(input)}),
+            ),
+            FieldsError::SameName { name } => {
+                (node_id, "combine_same_name", serde_json::json!({"name": name}))
+            }
+            FieldsError::StartsLoop => (node_id, "combine_starts_loop", serde_json::json!({})),
+        },
+        Refusal::Validation(FlowValidationError::EdgePortTypesMismatch {
+            from_node,
+            from_type,
+            to_node,
+            to_type,
+            ..
+        }) => (
+            from_node,
+            "port_types",
+            serde_json::json!({
+                "from_type": from_type.as_wire_str(),
+                "to": label_of(to_node),
+                "to_type": to_type.as_wire_str(),
+            }),
+        ),
         Refusal::PromptGone { node_id, version } => {
             let kind = if *version { "prompt_version_gone" } else { "prompt_gone" };
             (node_id, kind, serde_json::json!({}))
         }
         _ => return None,
     };
-    let node = flow.nodes.iter().find(|n| &n.id == node_id)?;
-    params["node"] = node_label(node).into();
+    params["node"] = node_label(find(node_id)?).into();
     Some(sa_error(
         ProtocolErrorCode::BadRequest,
         kind,
