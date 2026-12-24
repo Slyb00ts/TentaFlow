@@ -70,7 +70,8 @@ async function search(box, query, pick) {
     if (found.length) box.replaceChildren(...found);
     else box.textContent = tk('hf_no_results');
   } catch (e) {
-    box.textContent = `HuggingFace: ${e.message || e}`;
+    console.warn('[services] HuggingFace search', e);
+    box.textContent = tk('hf_failed');
   }
 }
 

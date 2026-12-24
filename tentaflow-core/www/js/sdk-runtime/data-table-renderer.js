@@ -500,7 +500,7 @@ function renderTable(component, ctx) {
   if (pagination != null) {
     paginationEl = document.createElement('nav');
     paginationEl.classList.add('tf-table__pagination');
-    paginationEl.setAttribute('aria-label', 'Pagination');
+    paginationEl.setAttribute('aria-label', I18n.t('sdk_runtime.pagination'));
     pageSizeRef = pagination.page_size;
     wrapper.appendChild(paginationEl);
   }
@@ -846,7 +846,7 @@ function renderTable(component, ctx) {
     if (pagination.show_size_picker) {
       const sizeSel = document.createElement('select');
       sizeSel.classList.add('tf-table__page-size');
-      sizeSel.setAttribute('aria-label', 'Page size');
+      sizeSel.setAttribute('aria-label', I18n.t('sdk_runtime.page_size'));
       for (const sz of [10, 25, 50, 100]) {
         const opt = document.createElement('option');
         opt.value = String(sz);

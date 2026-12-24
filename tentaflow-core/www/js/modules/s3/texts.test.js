@@ -98,7 +98,7 @@ test('a refusal is worded from its code and values, and the raw text waits in th
   // where the node is looked at; a store administrator without Mesh is told whom to tell; anybody else what to do.
   viewerIsAdmin(true);
   viewerRunsPlatform(true);
-  assert.match(at('node_unreachable', { name: 'vm-s3-2', outcome: 'unknown' }).text, /vm-s3-2 nie odpowiada.*Sprawdź węzeł w Mesh.*Sprawdź to, zanim ją powtórzysz/);
+  assert.match(at('node_unreachable', { name: 'vm-s3-2', outcome: 'unknown' }).text, /vm-s3-2 nie odpowiada.*Sprawdź węzeł na ekranie „Węzły”.*Sprawdź to, zanim ją powtórzysz/);
   viewerRunsPlatform(false);
   const storeOnly = at('node_unreachable', { name: 'vm-s3-2', outcome: 'unknown' }).text;
   assert.match(storeOnly, /vm-s3-2 nie odpowiada.*Zgłoś to administratorowi platformy.*Sprawdź to, zanim ją powtórzysz/);

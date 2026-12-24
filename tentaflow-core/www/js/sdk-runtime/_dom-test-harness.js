@@ -25,6 +25,7 @@ globalThis.fetch = (url, init) => {
     const type = href.endsWith('.wasm') ? 'application/wasm' : 'application/octet-stream';
     return Promise.resolve(new Response(body, { headers: { 'Content-Type': type } }));
   }
+  if (href.startsWith('/i18n/')) return Promise.resolve(new Response(readFileSync(new URL(`../..${href}`, import.meta.url))));
   return hostFetch(url, init);
 };
 
@@ -85,6 +86,13 @@ if (typeof popoverProto.showPopover !== 'function') {
 export function resetHarnessDocument() {
   window.document.body.innerHTML = '';
   window.document.head.innerHTML = '';
+}
+
+// The texts of the console in Polish, for a test of what a component says.
+export async function speakPolish() {
+  globalThis.localStorage ??= window.localStorage;
+  const { I18n } = await import('../i18n.js');
+  await I18n.setLanguage('pl');
 }
 
 export { window };

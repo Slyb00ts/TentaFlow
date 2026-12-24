@@ -223,13 +223,13 @@ const AddonAppScreen = {
     if (!main) return;
 
     if (!addonId || !panelId) {
-      main.innerHTML = `<div class="addon-app-shell"><p class="error">Missing addonId / panelId.</p></div>`;
+      main.innerHTML = `<div class="addon-app-shell"><p class="error">${escapeHtml(I18n.t('addon.panel_missing'))}</p></div>`;
       return;
     }
 
     main.innerHTML = `
       <div class="addon-app-shell" data-addon="${escapeHtml(addonId)}" data-panel="${escapeHtml(panelId)}">
-        <div class="addon-app-loading">Loading panel...</div>
+        <div class="addon-app-loading">${escapeHtml(I18n.t('common.loading'))}</div>
       </div>`;
 
     // The layout is known before the panel renders, so a workspace app never

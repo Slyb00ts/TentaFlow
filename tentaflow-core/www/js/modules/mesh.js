@@ -42,7 +42,6 @@ let activeTab = 'list';
 let isAdmin = false;
 
 const MeshScreen = {
-  title: 'Mesh',
   render() {
     // Naglowek + tabs w stylu Users (tf-screen + tf-detail-header). Liczba
     // nodow renderowana jest dynamicznie w updateSubheader/renderHeaderBadges,
@@ -517,7 +516,7 @@ function renderNodeCard(node, kind) {
   const route = node.route;
   const nextHop = route && (route.nextHop);
   if (route && route.direct === false && route.hops != null && nextHop) {
-    const hopsLabel = route.hops === 1 ? I18n.t('mesh.hop_one') : I18n.t('mesh.hop_many', { count: route.hops });
+    const hopsLabel = I18n.t('mesh.hops', { count: route.hops });
     const nextHopNode = nodes.find(n => (n.nodeId || '') === nextHop);
     const nextHopName = (nextHopNode && nextHopNode.hostname) || nextHop.slice(0, 8);
     const viaLabel = I18n.t('mesh.via_peer', { peer: nextHopName });
@@ -856,7 +855,7 @@ function buildMeta(node) {
 }
 
 function buildOfflineMeta(node) {
-  const lastSeen = node.lastSeenEpoch ? new Date(node.lastSeenEpoch * 1000).toLocaleString() : '';
+  const lastSeen = node.lastSeenEpoch ? new Date(node.lastSeenEpoch * 1000).toLocaleString(I18n.getLanguage()) : '';
   return `
     <div class="mesh-card-meta">
       <div class="meta-item warning-meta">

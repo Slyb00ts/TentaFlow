@@ -10,7 +10,7 @@
 //              Attributes: rows, cols (the grid the server currently keeps -
 //                drives the minimum screen box), readonly, aria-label.
 //              Properties: revision (read-only), applicationCursor,
-//                bracketedPaste, labels (i18n dict, English fallbacks only).
+//                bracketedPaste.
 //              Methods : applySnapshot(snapshot), applyChanges(patch),
 //                scrollToBottom(), focus().
 //              Events  : "key" (detail {bytes:Uint8Array}), "resize"
@@ -23,6 +23,8 @@
 //                            rows: [[{ ch: '$', fg: 2, bg: null, attrs: 1 }]] });
 //          t.addEventListener('key', (e) => pty.write(e.detail.bytes));
 // =============================================================================
+
+import { I18n } from '/js/i18n.js';
 
 // Cell attribute bitmask. The server sends one integer per cell; the names
 // mirror the SGR parameters they come from.
@@ -48,11 +50,6 @@ const ATTR_CLASS = [
 ];
 
 const RULER_CHARS = 100;
-
-const DEFAULT_LABELS = {
-  terminal: 'Terminal',
-  input: 'Terminal input',
-};
 
 // Sentinels for the two default colours. Reverse video swaps fg/bg literally,
 // so a defaulted colour has to survive the swap as a value.
@@ -234,7 +231,6 @@ class TfTerminal extends HTMLElement {
     this._revision = null;
     this._cursor = { row: 0, col: 0, visible: true };
     this._modes = { applicationCursor: false, bracketedPaste: false };
-    this._labels = { ...DEFAULT_LABELS };
 
     this._charW = 0;
     this._rowH = 0;
@@ -334,9 +330,9 @@ class TfTerminal extends HTMLElement {
   }
 
   _syncLabels() {
-    const label = this.getAttribute('aria-label') || this._labels.terminal;
+    const label = this.getAttribute('aria-label') || I18n.t('components.terminal');
     this._view?.setAttribute('aria-label', label);
-    this._input?.setAttribute('aria-label', this._labels.input);
+    this._input?.setAttribute('aria-label', I18n.t('components.terminal_input'));
   }
 
   _syncGridVars() {
@@ -360,12 +356,6 @@ class TfTerminal extends HTMLElement {
 
   get bracketedPaste() { return this._modes.bracketedPaste; }
   set bracketedPaste(v) { this._modes.bracketedPaste = !!v; }
-
-  get labels() { return this._labels; }
-  set labels(dict) {
-    this._labels = { ...DEFAULT_LABELS, ...(dict || {}) };
-    this._syncLabels();
-  }
 
   focus() {
     if (!this._root) this._build();

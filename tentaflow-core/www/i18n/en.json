@@ -1693,18 +1693,9 @@
     "ml_detached_ok": "ML project detached - access revoked for {count} {count|person|people}",
     "tasks_view_list": "List",
     "tasks_view_board": "Board",
-    "board_column_empty": "No cards",
-    "board_cards_label": "{n} cards",
-    "board_limit_exceeded": "Column limit exceeded: {n} of {limit}",
-    "board_add_card": "Add a task in this column",
-    "board_drag_hint": "Space picks the card up, arrows move it, Space drops it, Escape cancels.",
     "board_links": "{count} {count|link|links}",
     "board_unassigned": "unassigned",
     "board_move_failed": "Changing the task status failed",
-    "board_a11y_grabbed": "{title} picked up. {column}, position {index} of {count}.",
-    "board_a11y_moved": "{column}, position {index} of {count}.",
-    "board_a11y_dropped": "{title} dropped in {column}, position {index}.",
-    "board_a11y_cancelled": "Move cancelled.",
     "report_perf_trend_title": "Performance",
     "report_tester_activity_title": "Tester activity",
     "report_perf_endpoint": "Endpoint",
@@ -2915,7 +2906,9 @@
     "section_recent_events": "Recent events",
     "section_active_flows": "Active flows",
     "events_empty": "Waiting for events (server push)…",
-    "active_flows_empty": "No active flows"
+    "active_flows_empty": "No active flows",
+    "updated_at": "updated {date}",
+    "rtt": "response in {ms} ms"
   },
   "topbar": {
     "connected": "Connected",
@@ -3007,7 +3000,12 @@
     "copy": "Copy",
     "copied": "Copied",
     "create": "Create",
-    "account_removed": "Removed account ({id})"
+    "account_removed": "Removed account ({id})",
+    "wait_elapsed": "elapsed",
+    "menu": "Menu",
+    "start_failed": "The app did not start. Reload the page.",
+    "invalid_input": "This value is not valid. Correct it and try again.",
+    "frames_per_second": "FPS"
   },
   "dashboard": {
     "metrics": {
@@ -3969,7 +3967,9 @@
         "spec_model_hint": "Repository with the drafter (suffix .dflash / .pflash etc.).",
         "spec_method_label": "Method",
         "spec_method_hint": "The value is passed to vLLM verbatim.",
-        "spec_tokens_hint": "How many tokens the drafter predicts per step. Typically 4–8. A larger value means more guessing but also more rejections on hard prompts."
+        "spec_tokens_hint": "How many tokens the drafter predicts per step. Typically 4–8. A larger value means more guessing but also more rejections on hard prompts.",
+        "model_size": "{billions}B parameters · {format} · context up to {context} tokens",
+        "spec_title": "Speculative decoding"
       }
     },
     "err_no_local_node": "The backend returned no local node - check the daemon log"
@@ -5507,7 +5507,7 @@
     "clear_filters": "Clear",
     "export_csv": "Export CSV",
     "cleanup": "Clean old",
-    "cleanup_prompt": "Delete entries older than how many days?",
+    "cleanup_prompt": "Delete entries older than (days)",
     "cleanup_confirm_title": "Clean old entries",
     "cleanup_confirm_msg": "Delete audit entries older than {days} days? This cannot be undone.",
     "cleanup_done": "Deleted {count} entries",
@@ -6010,10 +6010,7 @@
     "pair_pin_display_steps": "1. Open the Mesh tab on the remote node\n2. On the pending pairing card click \"Confirm\"\n3. Enter this PIN and submit\n4. Once verified both nodes trust each other",
     "pair_failed": "Pairing failed",
     "fingerprint": "Fingerprint",
-    "hop_one": "1 hop",
-    "hop_many": "{count} hops",
     "via_peer": "via {peer}",
-    "hops_label": "{count} hops",
     "gpu_util": "GPU",
     "gpu_avg_of": "avg of {count}",
     "models": "Models",
@@ -6147,7 +6144,19 @@
       "fetch": "Fetch bundle",
       "fetching": "Fetching configuration bundle over the mesh…",
       "fetch_failed": "Failed to fetch the configuration bundle from the selected node."
-    }
+    },
+    "speed": "Speed",
+    "traffic": "Traffic",
+    "features": "Features",
+    "link_up": "connected",
+    "link_down": "disconnected",
+    "cpu_idle": "{pct}% idle",
+    "cpu_load": "Load",
+    "live": "live",
+    "gpu_fan": "Fan",
+    "container_running": "running",
+    "container_exited": "stopped",
+    "hops": "{count} {count|hop|hops}"
   },
   "nsight": {
     "profile_btn": "Profile",
@@ -6643,7 +6652,14 @@
       "finding_ram_bw_title": "RAM bandwidth saturated {pct}% of time",
       "finding_ram_bw_detail": "Read+write peaked above 85% of the DDR5-6000 ceiling. Memory-bound kernels likely.",
       "finding_cross_vendor_title": "Cross-vendor dispatch is sequential, not concurrent",
-      "finding_cross_vendor_detail": "GPU 0 ({va}) and GPU 1 ({vb}) appear to alternate rather than overlap. Parallelize via separate streams for potential speedup."
+      "finding_cross_vendor_detail": "GPU 0 ({va}) and GPU 1 ({vb}) appear to alternate rather than overlap. Parallelize via separate streams for potential speedup.",
+      "core_filter": "Filter timeline by CPU {core}",
+      "bw_peak_line": "{value} GB/s peak",
+      "rerun_elevated": "Re-run with elevation",
+      "chart_area_aria": "Stacked area chart",
+      "chart_power_aria": "Power over time",
+      "chart_preview_aria": "Timeline preview",
+      "chart_line_aria": "Line chart"
     },
     "flame": {
       "ph_search": "Search frame…",
@@ -6682,7 +6698,8 @@
       "all_label": "[all] {pct}% - {samples} samples",
       "no_samples_in_range": "No CPU samples in this range.",
       "foot": "Source: {source} · {hz}{samples} samples · {stacks} unique stacks",
-      "foot_hz": "{hz} Hz · "
+      "foot_hz": "{hz} Hz · ",
+      "tip": "{samples} samples · {pct}% of the whole"
     },
     "timeline": {
       "btn_zoom_in": "Zoom in",
@@ -6725,7 +6742,19 @@
       "tt_util": "util%",
       "tt_core": "core",
       "tt_iface_rx_tx": "rx {rx}/s · tx {tx}/s",
-      "tt_disk_rw": "r {r}/s · w {w}/s"
+      "tt_disk_rw": "r {r}/s · w {w}/s",
+      "lane_cpu_samples": "CPU samples",
+      "lane_cpu_power": "CPU power (W)",
+      "lane_ram_used": "RAM used",
+      "lane_ram_bw": "RAM bandwidth (GB/s)",
+      "lane_disk_read": "Disk {dev}: read",
+      "lane_disk_write": "Disk {dev}: write",
+      "lane_gpu_compute": "{gpu}: compute (%)",
+      "lane_gpu_memory": "{gpu}: memory (%)",
+      "lane_gpu_power": "{gpu}: power (W)",
+      "lane_gpu_kernels": "{gpu}: kernels",
+      "lane_net_in": "Network {iface}: received",
+      "lane_net_out": "Network {iface}: sent"
     },
     "compare": {
       "title": "Compare sessions",
@@ -6918,7 +6947,8 @@
     "test_connections": "Test connections",
     "delete_title": "Delete cluster?",
     "model_one": "model",
-    "model_many": "models"
+    "model_many": "models",
+    "name_placeholder": "e.g. GPU cluster"
   },
   "cluster_detail": {
     "back": "Back to clusters",
@@ -7052,7 +7082,7 @@
     "group_saved": "Group updated",
     "group_deleted": "Group deleted",
     "reset_password": "Reset password",
-    "reset_prompt": "New password:",
+    "reset_prompt": "New password",
     "password_reset": "Password set. The person will choose their own at the next sign-in.",
     "edit": "Edit",
     "delete": "Delete",
@@ -7198,7 +7228,10 @@
       "code_everyone": "Everyone",
       "code_hint": "Whoever has not added a phone yet does it at the next sign-in. People who sign in through a provider, for example Microsoft, give the code there.",
       "code_saved": "Saved. It holds from the next sign-in, on all nodes."
-    }
+    },
+    "reset_title": "New password for {name}",
+    "reset_hint": "At least 8 characters. This person will set their own at the next sign-in.",
+    "reset_confirm": "Set password"
   },
   "member_access": {
     "tab": "Data access",
@@ -7493,7 +7526,9 @@
     "transcript_speaking": "You are speaking…",
     "doc_download": "Download",
     "doc_open": "Open",
-    "doc_failed": "Could not fetch the file: {message}"
+    "doc_failed": "Could not fetch the file: {message}",
+    "thinking": "Thinking",
+    "thinking_chars": "{count} {count|character|characters}"
   },
   "nim": {
     "title": "NVIDIA NIM",
@@ -7525,7 +7560,14 @@
     "eula_title": "License acceptance required",
     "eula_desc": "NVIDIA requires you to accept the model license before downloading the container.",
     "accept_license": "Accept License on NVIDIA",
-    "retry": "Retry Deploy"
+    "retry": "Retry Deploy",
+    "image": "Image",
+    "port": "Port",
+    "all_gpus": "All GPUs",
+    "env_key": "Name",
+    "env_value": "Value",
+    "deployed": "{name} deployed",
+    "deploy_failed": "Deployment failed: {reason}"
   },
   "meeting": {
     "title": "Meeting Bot",
@@ -7715,7 +7757,8 @@
       "vnc_disconnected": "VNC connection lost",
       "missing_key": "Missing meeting key",
       "load_failed": "Failed to load session",
-      "open_button": "Live view"
+      "open_button": "Live view",
+      "screenshot_alt": "Screenshot of the meeting"
     }
   },
   "wizard": {
@@ -7933,7 +7976,9 @@
     "col_status": "Status",
     "col_actions": "Actions",
     "quick_add_allowed": "Add to allowed",
-    "quick_added_toast": "Added \"{host}\" to the allowed list"
+    "quick_added_toast": "Added \"{host}\" to the allowed list",
+    "mode_block": "block",
+    "mode_allow": "allow"
   },
   "addon": {
     "disabled": "Disabled",
@@ -7950,7 +7995,8 @@
     "action_failed_code": "The action failed (error {code}). Try again.",
     "open_timeout": "The panel did not open in time. Try again.",
     "render_failed": "This panel could not be displayed.",
-    "component_failed": "This element cannot be displayed."
+    "component_failed": "This element cannot be displayed.",
+    "panel_missing": "This address names no add-on screen. Open the add-on from the menu."
   },
   "addon_toggle": {
     "enabling": "Enabling…",
@@ -8247,7 +8293,7 @@
     "scopes_desc": "Declared by the addon, admin cannot change.",
     "redirect_uri_desc": "Callback URL registered with the provider - read-only.",
     "clear_secret_confirm_title": "Clear the secret?",
-    "clear_secret_confirm_body": "Delete the stored client_secret? Users will not be able to authorize until you enter a new secret.",
+    "clear_secret_confirm_body": "Nobody can connect their account until you enter a new secret.",
     "test_success": "Test OK: connected as {email}",
     "test_not_configured": "Configure the provider first (missing client_id / secret).",
     "test_failed": "Test failed: {error}",
@@ -8283,7 +8329,8 @@
     "linked_relative_just_now": "(just now)",
     "linked_relative_min_ago": "({n} min ago)",
     "linked_relative_hours_ago": "({n} h ago)",
-    "linked_relative_days_ago": "({n} d ago)"
+    "linked_relative_days_ago": "({n} d ago)",
+    "clear_secret_title": "Delete the saved secret?"
   },
   "my_accounts": {
     "title": "My connected accounts",
@@ -8623,7 +8670,8 @@
     "vram_recommended": "Recommended:",
     "vram_external_used": "What already uses GPU 0 ({gpu}, {size} GB)",
     "vram_refresh_note": "Refreshed every 2 s · nvidia-smi",
-    "vram_free": "Free:"
+    "vram_free": "Free:",
+    "hf_failed": "HuggingFace could not be searched."
   },
   "config_import": {
     "title": "Preview before the import",
@@ -9219,7 +9267,7 @@
       "add_class": "Add a class in the schema",
       "select_box_first": "Select a box first.",
       "class_not_in_dataset": "The class has no counterpart among the dataset categories.",
-      "discard_confirm": "You have unsaved changes. Discard them?",
+      "discard_confirm": "The changes on this image are not saved.",
       "box_accepted": "Box accepted.",
       "select_box_hint": "Select a box to set its class and attributes.",
       "class_no_attrs": "This class has no attributes in the schema.",
@@ -9229,7 +9277,9 @@
       "confirm_box": "Confirm box",
       "box_confirmed": "Box confirmed.",
       "lookup_miss": "not in the dictionary “{name}”",
-      "save_failed": "save failed"
+      "save_failed": "save failed",
+      "discard_title": "Discard unsaved changes?",
+      "discard": "Discard changes"
     },
     "role": {
       "owner": "Owner",
@@ -9531,7 +9581,7 @@
       "epoch_n": "epoch {epoch}",
       "epoch_of": "epoch {epoch} / {total} · {pct}%",
       "running_epoch": "running - epoch {epoch}",
-      "curve_title": "Curve: train loss + {metric}",
+      "curve_title": "Training loss and {metric}",
       "sync_note": "Moving the data to the chosen node. Training starts once all of it is there.",
       "info_stage": "stage",
       "kpi_epoch": "epoch",
@@ -9558,7 +9608,13 @@
       "model_majority": "Majority class",
       "model_mean": "Mean value",
       "model_tree": "Decision tree",
-      "model_forest": "Random forest"
+      "model_forest": "Random forest",
+      "loss_train": "Training loss",
+      "loss_eval": "Validation loss",
+      "line_train": "training",
+      "line_eval": "validation",
+      "leaderboard": "Leaderboard",
+      "on_device": "on this node"
     },
     "ft": {
       "model_qwen05_sub": "Small, fast, ungated - the recommended start (works out of the box)",
@@ -9600,7 +9656,7 @@
       "configure_first_message": "Configure the model and method in the “Base model” tab before you start training.",
       "config_summary_hint": "summary from the “Base model” tab",
       "method": "Method",
-      "hp_summary": "lr {lr} · batch {batch} · {epochs} {epochs|epoch|epochs}",
+      "hp_summary": "learning rate {lr} · batch {batch} · {epochs} {epochs|epoch|epochs}",
       "base_model_missing": "No base model - set it in the “Base model” tab.",
       "kd_teacher_required": "KD requires a teacher model (HF repo).",
       "finished": "Fine-tuning finished."
@@ -9612,7 +9668,14 @@
       "resolution": "resolution",
       "image_size": "image size",
       "synthetic_per_epoch": "synthetic samples / epoch",
-      "real_repeat": "real-sample repeats"
+      "real_repeat": "real-sample repeats",
+      "learning_rate": "learning rate",
+      "batch_size": "batch size",
+      "grad_accum": "batches per step",
+      "lora_rank": "LoRA rank (r)",
+      "lora_alpha": "LoRA scale (alpha)",
+      "lora_dropout": "LoRA dropout",
+      "max_seq_len": "longest text (tokens)"
     },
     "distill": {
       "view_truncated": "You see {loaded} of {total} rows - only the beginning of a large dataset is shown.",
@@ -10393,7 +10456,10 @@
       "fact_seed": "Random seed",
       "fact_device": "Device",
       "fact_libraries": "Libraries"
-    }
+    },
+    "col_dataset": "Dataset",
+    "col_node": "Node",
+    "col_model": "Model"
   },
   "benchmark": {
     "title": "Benchmark Studio",
@@ -14336,7 +14402,12 @@
         "state_accepted": "accepted",
         "state_rejected": "rejected",
         "state_conflicted": "conflict",
-        "empty": "No changes"
+        "empty": "No changes",
+        "resolved": "{done} of {total} decided",
+        "side_base": "Base",
+        "side_result": "Accepted result",
+        "conflict_title": "The file changed after these edits were prepared",
+        "conflict_body": "This patch set was built on content {base}; the file now holds {current}. Nothing is overwritten silently: decide what happens with the agent's changes."
       },
       "commit": {
         "empty_title": "No commit selected",
@@ -19987,7 +20058,7 @@
     "revoked": "revoked",
     "active": "active",
     "scope": "Scope",
-    "rotate": "Rotate",
+    "rotate": "Replace",
     "revoke_label": "Revoke key {name}",
     "deny_hint": "Default-DENY: a key sees and calls only the resources granted to it. Synced to every node.",
     "refresh": "Refresh",
@@ -19998,11 +20069,11 @@
     "col_subject": "Subject / scope",
     "col_status": "Status",
     "col_last_used": "Last used",
-    "revoke_confirm": "Revoke this key? It stops working immediately.",
+    "revoke_confirm": "It stops working at once and cannot be switched on again.",
     "revoke_service_account_warning": "This key is the service account for {count} {count|flow|flows}: {names}; once it is revoked, {count|it will|they will} stop reading.",
     "revoke_usage_unknown": "Could not check whether this key is the service account of any flow.",
-    "revoked_ok": "Key revoked",
-    "rotate_confirm": "Generate a new token? The old one will stop working.",
+    "revoked_ok": "Key removed",
+    "rotate_confirm": "The old one stops working at once. The programs that use it will need the new one.",
     "chip_user": "User",
     "chip_group": "Group",
     "chip_general": "General",
@@ -20132,7 +20203,10 @@
       "added": "The website {site} may now use the API.",
       "remove": "Remove website",
       "remove_lead": "The website {site} will stop working where it uses the API from a browser."
-    }
+    },
+    "rotate_title": "Generate a new token?",
+    "revoke_title": "Revoke this key?",
+    "revoke": "Revoke key"
   },
   "addon_disable": {
     "title": "Disable {name}",
@@ -23954,7 +24028,12 @@
     "pad_dir_forward": "+1 forward",
     "pad_dir_back": "-1 back",
     "pad_dir_left": "+1 left",
-    "pad_dir_right": "-1 right"
+    "pad_dir_right": "-1 right",
+    "map_decode": "Decoding",
+    "map_upload": "Upload to GPU",
+    "map_georef": "Position",
+    "hello": "Wave",
+    "latency": "Latency"
   },
   "video_stream": {
     "connecting": "Connecting to the stream…",
@@ -24066,7 +24145,21 @@
     "stage_commit": "Commit",
     "stage_execute": "Execute",
     "stage_won": "Won",
-    "stage_lost": "Lost"
+    "stage_lost": "Lost",
+    "heatmap_low": "less",
+    "heatmap_high": "more",
+    "kanban_drag_hint": "Space picks the card up, arrows move it, Space drops it, Escape cancels.",
+    "kanban_limit_exceeded": "Column limit exceeded: {n} of {limit}",
+    "kanban_grabbed": "{title} picked up. {column}, position {index} of {count}.",
+    "kanban_moved": "{column}, position {index} of {count}.",
+    "kanban_dropped": "{title} dropped in {column}, position {index}.",
+    "kanban_cancelled": "Move cancelled.",
+    "kanban_empty": "No cards",
+    "kanban_menu": "More",
+    "kanban_add": "Add in this column",
+    "kanban_cards": "{n} {n|card|cards}",
+    "terminal": "Terminal",
+    "terminal_input": "Terminal input"
   },
   "sdk_runtime": {
     "markdown_external_image": "External image ({host}) not loaded",
@@ -24346,7 +24439,31 @@
     "upload_no_files": "The selection contained no files - nothing was uploaded.",
     "copy_aria": "Copy to clipboard",
     "copy_code_aria": "Copy code to clipboard",
-    "row_actions": "Row actions"
+    "row_actions": "Row actions",
+    "blocked_url": "Blocked: only http and https addresses are allowed.",
+    "blocked_pdf": "Blocked: the address of the PDF file is not valid.",
+    "diff_too_large": "Too many changes to show here (over {count} lines). Download the file and compare it in another program.",
+    "filter": "Filter…",
+    "recording": "Recording…",
+    "page_of": "Page {page} of {total}",
+    "fullscreen": "Full screen",
+    "map": "Map",
+    "more_count": "{count} more",
+    "not_available": "not available",
+    "toggle_inspector": "Show or hide the details panel",
+    "toggle_sidebar": "Show or hide the side panel",
+    "wizard_steps": "Steps",
+    "slide_of": "Slide {n} of {total}",
+    "slide_go": "Go to slide {n}",
+    "pagination": "Pages",
+    "page_size": "Rows per page",
+    "page_go": "Go to page",
+    "text_diff": "Text comparison",
+    "json_viewer": "JSON data",
+    "range_from": "{label}: from",
+    "range_to": "{label}: to",
+    "range_min": "{label}: minimum",
+    "range_max": "{label}: maximum"
   },
   "validation": {
     "required": "This field is required.",

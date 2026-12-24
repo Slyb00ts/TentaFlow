@@ -70,7 +70,7 @@ async function loadStorageStats() {
 function fmtCount(n, capped = false) {
   const v = Number(n);
   if (!Number.isFinite(v) || v < 0) return '-';
-  return v.toLocaleString() + (capped ? '+' : '');
+  return v.toLocaleString(I18n.getLanguage()) + (capped ? '+' : '');
 }
 
 // NOTE: prefix heuristic is a STAND-IN until ModelAliasEntry exposes

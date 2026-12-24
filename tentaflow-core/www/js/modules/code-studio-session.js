@@ -237,7 +237,7 @@ function parseAt(value) {
 function clockOf(iso) {
   const ms = parseAt(iso);
   if (Number.isNaN(ms)) return '';
-  return new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  return new Date(ms).toLocaleTimeString(I18n.getLanguage(), { hour: '2-digit', minute: '2-digit' });
 }
 
 function durationOf(fromIso, toIso) {

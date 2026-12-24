@@ -4,7 +4,7 @@
 // (0x0222) - chunk 3.3d-14.
 // =============================================================================
 
-import './_dom-test-harness.js';
+import { speakPolish } from './_dom-test-harness.js';
 import { StateStore } from './state-store.js';
 import {
   ComponentRenderer,
@@ -12,6 +12,8 @@ import {
 } from './component-renderer.js';
 import { bootstrapSdkRuntime } from './bootstrap.js';
 import { DIFF_TAG, DATA_DEFINITION_LIST_TAG, JSON_VIEWER_TAG } from './data-diff-dl-json-renderer.js';
+
+await speakPolish();
 
 const results = [];
 function test(name, fn) {
@@ -397,13 +399,13 @@ test('JsonViewer string scalar - addon-controlled, no XSS', () => {
   assert(el.querySelector('img') == null, 'XSS img injection rejected');
 });
 
-test('JsonViewer empty value renders (no data)', () => {
+test('JsonViewer empty value says that there is no data', () => {
   setup();
   const store = makeStore();
   const engine = makeEngine(store);
   const el = engine.render(comp(JSON_VIEWER_TAG, jvFields()));
   document.body.appendChild(el);
-  assertEq(el.querySelector('.tf-json-viewer__empty').textContent, '(no data)');
+  assertEq(el.querySelector('.tf-json-viewer__empty').textContent, 'Brak danych');
 });
 
 // ============================================================================

@@ -25,6 +25,7 @@ import {
   registerComponentRenderer,
   lookupComponentRenderer,
 } from './component-renderer.js';
+import { I18n } from '../i18n.js';
 import { resolveBindRef, subscribeBindRef, assertBindRef } from './bind-resolver.js';
 import {
   requireEnum, requireBool, requireU8, requireU16,
@@ -96,7 +97,7 @@ function renderDiff(component, ctx) {
   if (showLineNumbers) wrapper.classList.add('tf-diff--line-numbers');
   if (language != null) wrapper.setAttribute('data-language', language);
   wrapper.setAttribute('role', 'group');
-  wrapper.setAttribute('aria-label', 'Text diff');
+  wrapper.setAttribute('aria-label', I18n.t('sdk_runtime.text_diff'));
 
   let rebuildCleanups = [];
   const runRebuildCleanups = () => {
@@ -116,7 +117,7 @@ function renderDiff(component, ctx) {
     if (ops == null) {
       const msg = document.createElement('div');
       msg.classList.add('tf-diff__overflow');
-      msg.textContent = `Diff too large (>${DIFF_MAX_LINES} lines). Use a dedicated diff tool.`;
+      msg.textContent = I18n.t('sdk_runtime.diff_too_large', { count: DIFF_MAX_LINES });
       wrapper.appendChild(msg);
       return;
     }
@@ -280,7 +281,7 @@ function renderJsonViewer(component, ctx) {
   wrapper.classList.add('tf-json-viewer');
   wrapper.style.maxHeight = `${maxHeightPx}px`;
   wrapper.setAttribute('role', 'tree');
-  wrapper.setAttribute('aria-label', 'JSON viewer');
+  wrapper.setAttribute('aria-label', I18n.t('sdk_runtime.json_viewer'));
 
   let searchInput = null;
   let searchQuery = '';
@@ -290,8 +291,8 @@ function renderJsonViewer(component, ctx) {
     searchInput = document.createElement('input');
     searchInput.type = 'search';
     searchInput.classList.add('tf-json-viewer__search-input');
-    searchInput.placeholder = 'Filter…';
-    searchInput.setAttribute('aria-label', 'Filter JSON');
+    searchInput.placeholder = I18n.t('sdk_runtime.filter');
+    searchInput.setAttribute('aria-label', I18n.t('sdk_runtime.filter'));
     bar.appendChild(searchInput);
     wrapper.appendChild(bar);
     const onInput = () => { searchQuery = searchInput.value.toLowerCase(); rebuild(); };
@@ -314,7 +315,7 @@ function renderJsonViewer(component, ctx) {
     if (value === undefined) {
       const empty = document.createElement('div');
       empty.classList.add('tf-json-viewer__empty');
-      empty.textContent = '(no data)';
+      empty.textContent = I18n.t('common.no_data');
       treeRoot.appendChild(empty);
       return;
     }

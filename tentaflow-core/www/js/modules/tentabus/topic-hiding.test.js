@@ -44,5 +44,5 @@ test('removing the rule for everyone warns about keys only when a rule for peopl
   const withGroup = rows(rule('any', '*', 'read'), rule('group', 'G1', 'read'));
   const lines = removeImpact(withGroup[0], { mode: 'fields', fields: [] }, 'wyniki', withGroup);
   assert.equal(lines.length, 2);
-  assert.equal(lines[1], 'Zostaną tylko zasady dla wybranych osób, grup lub addonów, więc systemy zewnętrzne z kluczem API bez własnej zasady nie będą mogły czytać tego topiku.');
+  assert.equal(lines[1], 'Zostaną tylko zasady dla wybranych osób, grup lub dodatków, więc systemy zewnętrzne z kluczem API bez własnej zasady nie będą mogły czytać tego topiku.');
 });

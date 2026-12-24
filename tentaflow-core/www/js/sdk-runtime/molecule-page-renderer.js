@@ -13,6 +13,7 @@
 //           tentaflow-sdk-spec/src/protocol/ui/molecules/sections.rs.
 // =============================================================================
 
+import { I18n } from '../i18n.js';
 import {
   registerComponentRenderer,
   lookupComponentRenderer,
@@ -152,7 +153,7 @@ function renderNavTabs(tabs, ctx, parent) {
 function renderBreadcrumbs(crumbs, ctx) {
   if (!Array.isArray(crumbs) || crumbs.length === 0) return null;
   const nav = document.createElement('nav');
-  nav.setAttribute('aria-label', 'Breadcrumb');
+  nav.setAttribute('aria-label', I18n.t('components.breadcrumb_aria'));
   const ol = document.createElement('ol');
   ol.classList.add('tf-molecule-breadcrumbs__list');
   for (let i = 0; i < crumbs.length; i++) {
@@ -568,7 +569,7 @@ function renderInspector(component, ctx) {
     toggle.setAttribute('variant', 'ghost');
     toggle.setAttribute('size', 'sm');
     toggle.setAttribute('label', '▸');
-    toggle.setAttribute('aria-label', 'Toggle inspector');
+    toggle.setAttribute('aria-label', I18n.t('sdk_runtime.toggle_inspector'));
     toggle.addEventListener('click', () => {
       const collapsed = wrapper.classList.toggle('tf-inspector--collapsed');
       toggle.setAttribute('aria-expanded', String(!collapsed));

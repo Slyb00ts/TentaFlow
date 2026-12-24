@@ -76,7 +76,7 @@ function relativeLastUsed(epoch, nowEpoch) {
 function fmtShortDate(epoch) {
   if (!epoch || epoch <= 0) return '';
   try {
-    return new Date(Number(epoch) * 1000).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+    return new Date(Number(epoch) * 1000).toLocaleDateString(I18n.getLanguage(), { day: 'numeric', month: 'short' });
   } catch {
     return '';
   }

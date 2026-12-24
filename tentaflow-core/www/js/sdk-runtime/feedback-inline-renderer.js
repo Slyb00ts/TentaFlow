@@ -14,6 +14,7 @@
 // Spec ref: tentaflow-sdk-spec/src/protocol/ui/feedback/inline.rs.
 // =============================================================================
 
+import { I18n } from '../i18n.js';
 import {
   registerComponentRenderer,
   lookupComponentRenderer,
@@ -161,7 +162,7 @@ function renderBanner(component, ctx) {
     const closeBtn = document.createElement('button');
     closeBtn.type = 'button';
     closeBtn.classList.add('tf-banner__close');
-    closeBtn.setAttribute('aria-label', 'Dismiss');
+    closeBtn.setAttribute('aria-label', I18n.t('common.close'));
     closeBtn.textContent = '×';
     const onDismiss = () => {
       wrapper.dispatchEvent(new (globalThis.CustomEvent || globalThis.Event)('dismiss', {
