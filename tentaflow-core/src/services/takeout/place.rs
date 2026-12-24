@@ -173,7 +173,8 @@ pub fn room(path: &Path) -> Option<u64> {
     } else {
         KEPT_ELSEWHERE
     };
-    Some(free(path)?.saturating_sub(kept))
+    let (_, free) = crate::services::storage_admin::disk_space(path)?;
+    Some(free.saturating_sub(kept))
 }
 
 #[cfg(unix)]
@@ -190,28 +191,6 @@ fn on_disk_of_server(path: &Path) -> bool {
 #[cfg(not(unix))]
 fn on_disk_of_server(_path: &Path) -> bool {
     true
-}
-
-#[cfg(unix)]
-fn free(path: &Path) -> Option<u64> {
-    use std::os::unix::ffi::OsStrExt;
-    let path = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
-    let mut found = std::mem::MaybeUninit::<libc::statvfs>::uninit();
-    // SAFETY: `path` ends with a zero and `found` has room for the answer,
-    // which is read only after the call says it was written.
-    let found = unsafe {
-        if libc::statvfs(path.as_ptr(), found.as_mut_ptr()) != 0 {
-            return None;
-        }
-        found.assume_init()
-    };
-    #[allow(clippy::unnecessary_cast)] // u32 on macOS
-    Some(found.f_bavail as u64 * found.f_frsize as u64)
-}
-
-#[cfg(not(unix))]
-fn free(path: &Path) -> Option<u64> {
-    crate::services::storage_admin::disk_space(path).map(|(_, free)| free)
 }
 
 #[cfg(test)]
