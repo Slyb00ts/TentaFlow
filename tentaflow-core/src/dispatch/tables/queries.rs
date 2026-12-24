@@ -381,6 +381,7 @@ pub(super) fn journal(
                     schema: t.schema,
                     table: t.table,
                     changed: t.changed,
+                    refused: t.refused,
                 })
                 .collect(),
             rows: e.rows,

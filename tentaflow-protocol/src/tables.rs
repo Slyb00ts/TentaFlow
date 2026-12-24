@@ -440,8 +440,12 @@ pub struct TablesJournalEntry {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TablesUsed {
     pub schema: String,
+    /// Empty when the query was refused a whole schema.
     pub table: String,
     pub changed: bool,
+    /// The query was not let into it.
+    #[serde(default)]
+    pub refused: bool,
 }
 
 /// What a query may take, and how long the journal is kept.

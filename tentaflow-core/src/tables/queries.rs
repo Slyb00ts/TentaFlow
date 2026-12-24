@@ -75,6 +75,8 @@ pub struct Run {
     pieces: tokio::sync::Mutex<mpsc::Receiver<Piece>>,
     /// Tables the query was let into, and what for.
     touched: Mutex<BTreeMap<(String, String), Level>>,
+    /// Tables, or a schema with no table, the query was not let into.
+    refused: Mutex<BTreeMap<(String, String), Level>>,
     asked: Mutex<Instant>,
     cause: OnceLock<Cause>,
     ended: watch::Receiver<Option<Ended>>,
@@ -129,6 +131,12 @@ impl Run {
                 Need::Change { schema, table } => (schema, Some(table), Level::Edit),
             };
             if self.level_in(db, schema, pass)? < Some(level) {
+                if !input.action.filters() {
+                    let place = (schema.to_string(), table.unwrap_or_default().to_string());
+                    let mut refused = self.refused.lock();
+                    let most = refused.entry(place).or_insert(level);
+                    *most = level.max(*most);
+                }
                 return Ok(false);
             }
             let_into.extend(table.map(|t| ((schema.to_string(), t.to_string()), level)));
@@ -143,16 +151,20 @@ impl Run {
         Ok(true)
     }
 
-    /// The tables the query was let into.
+    /// The tables the query was let into, then those it was refused.
     fn used(&self) -> Vec<Used> {
+        let one = |refused: bool| {
+            move |((schema, table), level): (&(String, String), &Level)| Used {
+                schema: schema.clone(),
+                table: table.clone(),
+                changed: *level > Level::View,
+                refused,
+            }
+        };
         let touched = self.touched.lock();
-        let used = touched.iter().map(|((schema, table), level)| Used {
-            schema: schema.clone(),
-            table: table.clone(),
-            changed: *level > Level::View,
-            refused: false,
-        });
-        used.collect()
+        let refused = self.refused.lock();
+        let let_in = touched.iter().map(one(false));
+        let_in.chain(refused.iter().map(one(true))).collect()
     }
 
     /// Everything the query was let into is still allowed.
@@ -271,6 +283,7 @@ pub fn start(
         passes: person.passes,
         pieces: tokio::sync::Mutex::new(pieces),
         touched: Mutex::default(),
+        refused: Mutex::default(),
         asked: Mutex::new(Instant::now()),
         cause: OnceLock::new(),
         ended,

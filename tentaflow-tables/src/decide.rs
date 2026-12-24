@@ -182,6 +182,12 @@ impl Action {
         }
     }
 
+    /// It only keeps out of a list what the person may not see; a "no"
+    /// refuses nothing.
+    pub fn filters(&self) -> bool {
+        self.operation.starts_with("Filter")
+    }
+
     /// It reads or changes rows, and does not only look what there is.
     pub fn touches(&self) -> bool {
         let looks = ["Filter", "Show"];
