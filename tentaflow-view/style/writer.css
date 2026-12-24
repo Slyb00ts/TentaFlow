@@ -1,0 +1,147 @@
+/* =============================================================================
+   File: tentaflow-view/style/writer.css
+   Purpose: Looks of a note while it is written: the bar, the text and its blocks,
+            what comes next to the cursor.
+   ============================================================================= */
+
+.tv-writer { container: note / inline-size; position: relative; display: flex; flex-direction: column; min-width: 0; height: 100%; min-height: 0; padding-bottom: var(--tv-covered, 0px); }
+.tv-writer::after { content: ''; position: absolute; inset: 0; border: 2px solid var(--tf-accent-1); border-radius: 10px; opacity: 0; pointer-events: none; transition: opacity var(--tf-quick); }
+.tv-writer.is-over::after { opacity: 1; }
+.tv-writer__pick { display: none; }
+
+/* ---- the bar ---- */
+
+.tv-writer__top { display: grid; flex: none; grid-template-rows: 1fr; transition: grid-template-rows var(--tf-calm) var(--tf-ease-out), opacity var(--tf-quick); }
+.tv-writer__top.is-shut { grid-template-rows: 0fr; opacity: 0; }
+.tv-writer__clip { min-height: 0; overflow: hidden; }
+.tv-writer__bar { display: flex; align-items: center; gap: 1px; padding: 5px 10px; border-bottom: 1px solid var(--tf-border); }
+.tv-writer__bar > .tv-btn, .tv-writer__near > .tv-btn { flex: none; transition: background var(--tf-quick), color var(--tf-quick), opacity var(--tf-quick), transform var(--tf-quick); }
+.tv-writer__bar > .tv-btn:active, .tv-writer__near > .tv-btn:active { transform: scale(0.92); }
+.tv-writer__line { flex: none; width: 1px; height: 16px; margin: 0 5px; background: var(--tf-border-control); }
+.tv-writer__voice { flex: none; padding: 8px 12px 0; animation: tv-rise var(--tf-calm) var(--tf-ease-out); }
+.tv-writer__voice.is-leaving { opacity: 0; transition: opacity var(--tf-quick); }
+
+/* ---- the sheet ---- */
+
+.tv-writer__page { flex: 1 1 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--tf-border-hover) transparent; }
+.tv-writer__sheet { display: flex; flex-direction: column; min-height: 100%; width: 100%; max-width: 820px; margin: 0 auto; padding: 18px 44px 28px; }
+.tv-writer__title { flex: none; width: 100%; margin-bottom: 10px; outline: none; font: 700 24px/32px Manrope, system-ui, sans-serif; letter-spacing: -0.015em; text-overflow: ellipsis; }
+.tv-writer__title::placeholder { color: var(--tf-text-3); opacity: 0.8; }
+.tv-writer__body { flex: 1 1 auto; outline: none; caret-color: var(--tf-accent-2); font: 500 14px/23px Manrope, system-ui, sans-serif; overflow-wrap: anywhere; animation: tv-fade var(--tf-calm) var(--tf-ease-out); }
+.tv-writer__body ::selection { background: color-mix(in srgb, var(--tf-accent-1) 42%, transparent); }
+.tv-writer__grows { display: grid; flex: 1 1 auto; animation: tv-fade var(--tf-calm) var(--tf-ease-out); }
+.tv-writer__grows::after { content: attr(data-grows) ' '; visibility: hidden; }
+.tv-writer__grows::after, .tv-writer__source { grid-area: 1 / 1; font: 500 13px/22px 'JetBrains Mono', ui-monospace, monospace; font-variant-ligatures: none; overflow-wrap: anywhere; white-space: pre-wrap; tab-size: 4; }
+.tv-writer__source { width: 100%; height: 100%; overflow: hidden; outline: none; resize: none; caret-color: var(--tf-accent-2); color: #d5daf0; }
+
+/* ---- blocks ---- */
+
+.tv-bl { --mark: 24px; position: relative; padding: 3px 0; padding-left: calc(var(--deep, 0) * 24px); }
+.tv-bl__text { min-width: 0; min-height: 23px; outline: none; white-space: pre-wrap; }
+.tv-bl.is-head-1 { padding-top: 16px; }
+.tv-bl.is-head-2 { padding-top: 12px; }
+.tv-bl.is-head-3 { padding-top: 8px; }
+.tv-bl:first-child { padding-top: 3px; }
+.is-head-1 > .tv-bl__text { min-height: 28px; font: 700 19px/28px Manrope, system-ui, sans-serif; letter-spacing: -0.012em; }
+.is-head-2 > .tv-bl__text { min-height: 25px; font: 700 16px/25px Manrope, system-ui, sans-serif; letter-spacing: -0.006em; }
+.is-head-3 > .tv-bl__text { font: 700 14px/23px Manrope, system-ui, sans-serif; }
+.is-dot > .tv-bl__text, .is-count > .tv-bl__text, .is-task > .tv-bl__text { margin-left: var(--mark); }
+.is-dot::before, .is-count::before { position: absolute; top: 3px; left: calc(var(--deep, 0) * 24px); width: var(--mark); color: var(--tf-text-3); }
+.is-dot::before { content: ''; top: 12px; left: calc(var(--deep, 0) * 24px + 7px); width: 5px; height: 5px; border-radius: 50%; background: var(--tf-accent-2); }
+.is-count::before { content: attr(data-number); padding-right: 7px; font-variant-numeric: tabular-nums; font-weight: 600; text-align: right; }
+.is-task > .tv-check { position: absolute; top: 6px; left: calc(var(--deep, 0) * 24px); width: 17px; height: 17px; }
+.is-task > .tv-bl__text { transition: color var(--tf-calm); }
+.is-task.is-done > .tv-bl__text { color: var(--tf-text-3); text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--tf-text-3) 60%, transparent); }
+.is-quote > .tv-bl__text { padding-left: 14px; border-left: 2px solid var(--tf-border-hover); color: var(--tf-text-2); }
+.tv-bl.is-quote + .tv-bl.is-quote { padding-top: 0; margin-top: -3px; }
+.is-quote + .is-quote > .tv-bl__text { padding-top: 6px; }
+.tv-bl.is-rule { padding-top: 10px; padding-bottom: 10px; animation: tv-fade var(--tf-calm); }
+.tv-bl.is-rule > .tv-rule { margin: 0; user-select: none; }
+.is-under { text-decoration: underline; text-underline-offset: 3px; }
+.is-under.is-crossed { text-decoration: underline line-through; }
+.is-lit { border-radius: 3px; background: color-mix(in srgb, var(--tf-warning) 26%, transparent); }
+.is-held { background: color-mix(in srgb, var(--tf-accent-1) 42%, transparent); }
+.tv-writer__body .tv-link { cursor: text; }
+.is-read .tv-link { cursor: pointer; }
+
+/* What an empty line may become. */
+.tv-bl[data-hint]::after { content: attr(data-hint); position: absolute; right: 0; bottom: 3px; left: calc(var(--deep, 0) * 24px); overflow: hidden; color: var(--tf-text-3); pointer-events: none; text-overflow: ellipsis; white-space: nowrap; animation: tv-fade var(--tf-calm); }
+.tv-bl.is-task[data-hint]::after { left: calc(var(--deep, 0) * 24px + var(--mark)); }
+.tv-bl.is-head-1[data-hint]::after { font: 700 19px/28px Manrope, system-ui, sans-serif; opacity: 0.6; }
+.tv-bl.is-head-2[data-hint]::after { font: 700 16px/25px Manrope, system-ui, sans-serif; opacity: 0.6; }
+.tv-bl.is-head-3[data-hint]::after { font: 700 14px/23px Manrope, system-ui, sans-serif; opacity: 0.6; }
+
+.tv-bl.is-code-box, .tv-bl.is-table, .tv-bl.is-picture { padding-top: 7px; padding-bottom: 7px; }
+.is-code-box > .tv-code-box, .is-table > .tv-bl__table, .is-picture > .tv-bl__picture { animation: tv-fade var(--tf-calm) var(--tf-ease-out); }
+.is-code-box .tv-code { min-height: 38px; outline: none; }
+.is-code-box .tv-code-box__head { user-select: none; }
+.is-code-box .tv-code-box__head > .tv-btn:first-child:not(:only-child) { margin-left: -9px; padding: 0 7px; color: var(--tf-text-3); font: var(--tf-font-tiny); }
+.tv-bl__table { position: relative; }
+.tv-bl__table .tv-sums__in { table-layout: fixed; min-width: 100%; }
+.tv-bl__table .tv-sums__cell { min-width: 92px; outline: none; white-space: pre-wrap; }
+.tv-bl__table .tv-sums__cell + .tv-sums__cell { border-left: 1px solid var(--tv-line); }
+.tv-bl__cells { position: absolute; top: -15px; right: 8px; display: flex; gap: 1px; padding: 1px; border: 1px solid var(--tf-border-control); border-radius: 9px; background: var(--tf-bg-window); box-shadow: var(--tf-shadow); animation: tv-open var(--tf-quick) var(--tf-ease-out); user-select: none; }
+.tv-bl__cells.is-leaving { opacity: 0; transition: opacity var(--tf-quick); }
+.tv-bl__cells > .tv-btn { --tf-control-sm: 24px; }
+.tv-bl__picture { overflow: hidden; width: fit-content; max-width: 100%; border: 1px solid var(--tf-border); border-radius: 10px; background: #000; user-select: none; }
+.tv-bl__picture > img { display: block; max-width: 100%; max-height: 420px; object-fit: contain; }
+.tv-bl__under { position: relative; min-height: 20px; padding-top: 5px; outline: none; color: var(--tf-text-2); font: var(--tf-font-small); white-space: pre-wrap; }
+.tv-bl__under[data-hint]::after { content: attr(data-hint); position: absolute; top: 5px; left: 0; color: var(--tf-text-3); pointer-events: none; }
+
+/* ---- taking a block ---- */
+
+.tv-bl__grip { position: absolute; top: 3px; left: -26px; display: grid; place-items: center; width: 20px; height: 23px; border-radius: 6px; color: var(--tf-text-3); cursor: grab; opacity: 0; transition: opacity var(--tf-quick), background var(--tf-quick); user-select: none; }
+.tv-bl__grip > .tv-icon { width: 14px; height: 14px; }
+.is-head-1 > .tv-bl__grip { top: 18px; }
+.is-head-2 > .tv-bl__grip { top: 13px; }
+.is-head-3 > .tv-bl__grip { top: 8px; }
+.tv-bl:first-child > .tv-bl__grip { top: 3px; }
+.is-code-box > .tv-bl__grip, .is-table > .tv-bl__grip, .is-picture > .tv-bl__grip { top: 10px; }
+.is-rule > .tv-bl__grip { top: 0; }
+.tv-bl:hover > .tv-bl__grip, .tv-bl__grip.is-on { opacity: 1; }
+.tv-bl__grip:hover, .tv-bl__grip.is-on { background: var(--tf-fill-hover); color: var(--tf-text); }
+.is-carrying .tv-bl__grip { opacity: 0; }
+.tv-bl { transition: opacity var(--tf-quick); }
+.tv-bl.is-carried-off { opacity: 0.32; }
+.tv-bl.is-under-line::after, .tv-bl.is-over-line::after { content: ''; position: absolute; top: -1px; right: 0; bottom: auto; left: 0; width: auto; height: 2px; margin: 0; padding: 0; border-radius: 2px; background: var(--tf-accent-1); animation: tv-fade var(--tf-quick); }
+.tv-bl.is-over-line::after { top: auto; bottom: -1px; }
+.tv-writer__ghost { display: flex; align-items: center; gap: 8px; max-width: 320px; margin: 10px 0 0 12px; padding: 6px 12px 6px 9px; border: 1px solid var(--tf-border-hover); border-radius: 9px; background: var(--tf-bg-window); box-shadow: var(--tf-shadow-lg); font: var(--tf-font-small); }
+.tv-writer__ghost > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tv-writer__ghost > .tv-icon { width: 14px; height: 14px; color: var(--tf-accent-2); }
+
+/* ---- next to the cursor ---- */
+
+.tv-writer__near { display: flex; align-items: center; gap: 1px; width: max-content; max-width: calc(100vw - 16px); padding: 3px; border-radius: 10px; }
+.tv-writer__near:not(:popover-open), .tv-writer__slash:not(:popover-open) { display: none; }
+.tv-writer__near.is-link { gap: 4px; padding-left: 9px; }
+.tv-writer__near.is-link > .tv-icon { width: 14px; height: 14px; color: var(--tf-text-3); }
+.tv-writer__near.is-link > .tv-link { overflow: hidden; max-width: 260px; margin-right: 4px; font: var(--tf-font-small); text-overflow: ellipsis; white-space: nowrap; }
+.tv-writer__near.is-leaving, .tv-writer__slash.is-leaving { opacity: 0; transition: opacity var(--tf-quick); }
+.tv-writer__slash { width: 240px; max-height: 316px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--tf-border-hover) transparent; }
+.tv-item.is-near { background: var(--tf-fill-hover); }
+.tv-writer__does { display: flex; align-items: center; gap: 6px; }
+
+/* ---- the foot ---- */
+
+.tv-writer__foot { display: flex; flex: none; align-items: center; gap: 14px; min-height: 40px; padding: 5px 8px 5px 14px; border-top: 1px solid var(--tf-border); color: var(--tf-text-3); font: var(--tf-font-small); }
+.tv-writer__count { overflow: hidden; font-variant-numeric: tabular-nums; text-overflow: ellipsis; white-space: nowrap; }
+.tv-writer__kept { display: flex; flex: 1 1 0; align-items: center; gap: 8px; min-width: 0; }
+.tv-writer__kept > .tv-state { animation: tv-fade var(--tf-calm); }
+
+/* On a phone the bar is under the text, next to the keyboard. */
+@container note (max-width: 559px) {
+  .tv-writer__top { order: 3; }
+  .tv-writer__foot { order: 2; min-height: 44px; border-top: 0; }
+  .tv-writer__bar { justify-content: space-between; gap: 0; padding: 4px 6px; border-top: 1px solid var(--tf-border); border-bottom: 0; }
+  .tv-writer__bar > .tv-writer__line, .tv-writer__bar > .tv-space { display: none; }
+  .tv-writer__sheet { padding: 12px 14px 20px; }
+  .tv-writer__title { font-size: 21px; line-height: 28px; }
+  .tv-bl__grip { display: none; }
+  .tv-bl { --mark: 26px; }
+}
+@media (pointer: coarse), (max-width: 640px) {
+  .tv-writer__body { font-size: 16px; line-height: 25px; }
+  .tv-bl__text { min-height: 25px; }
+  .is-task > .tv-check { width: 19px; height: 19px; }
+  .tv-writer__grows::after, .tv-writer__source { font-size: 16px; line-height: 25px; }
+}

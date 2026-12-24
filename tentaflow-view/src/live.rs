@@ -24,6 +24,9 @@ pub trait Surface {
     fn remove(&mut self, id: u32, leave_ms: u16);
     /// The number is free; called for every node of a removed branch.
     fn free(&mut self, id: u32);
+    /// This is all there is in the node; for a screen that lets somebody else
+    /// write on it.
+    fn whole(&mut self, _id: u32, _text: Option<&str>, _children: &[u32]) {}
 }
 
 struct Spot<M> {
@@ -112,6 +115,17 @@ impl<M: 'static> Live<M> {
             at = spot.parent;
         }
         None
+    }
+
+    /// Tells the surface what the branch is made of, after somebody else wrote in it.
+    pub fn mend(&self, id: u32, surface: &mut impl Surface) {
+        let mut branch = vec![id];
+        while let Some(id) = branch.pop() {
+            if let Some(spot) = self.spots.get(id as usize).and_then(Option::as_ref) {
+                surface.whole(id, spot.text.as_deref(), &spot.children);
+                branch.extend(&spot.children);
+            }
+        }
     }
 
     pub fn kind(&self, id: u32) -> Option<Kind> {

@@ -12,6 +12,7 @@ mod charts;
 mod demo;
 mod gallery;
 mod host;
+mod notes;
 mod program;
 mod screen;
 mod settle;
@@ -21,6 +22,7 @@ mod stage;
 mod taken;
 mod talks;
 mod tip;
+mod writing;
 
 pub use host::{mount, Mounted};
 pub use stage::stage;

@@ -19,6 +19,9 @@ pub struct Run {
     pub strong: bool,
     pub soft: bool,
     pub gone: bool,
+    /// Marked with a pen.
+    pub lit: bool,
+    pub under: bool,
     pub code: bool,
     pub link: Option<Str>,
 }
@@ -68,7 +71,11 @@ fn fence(line: &str) -> Option<&str> {
 fn heading(line: &str) -> Option<(u8, &str)> {
     let deep = line.len() - line.trim_start_matches('#').len();
     let rest = &line[deep..];
-    ((1..=6).contains(&deep) && rest.starts_with(' ')).then(|| (deep as u8, rest.trim().trim_end_matches('#').trim_end()))
+    // "## C#" is about a language; hashes on their own are an ornament.
+    let says = rest.trim();
+    let bare = says.trim_end_matches('#');
+    let says = if bare.is_empty() || bare.ends_with(' ') { bare.trim_end() } else { says };
+    ((1..=6).contains(&deep) && rest.starts_with(' ')).then_some((deep as u8, says))
 }
 
 fn is_rule(line: &str) -> bool {
@@ -115,7 +122,7 @@ fn under_head(line: &str) -> Option<Vec<bool>> {
     cells(line).into_iter().map(|cell| (!cell.is_empty() && cell.contains('-') && cell.chars().all(|letter| matches!(letter, '-' | ':'))).then(|| cell.ends_with(':') && !cell.starts_with(':'))).collect()
 }
 
-fn begins_block(line: &str) -> bool {
+pub(crate) fn begins_block(line: &str) -> bool {
     let bare = line.trim_start();
     fence(line).is_some() || heading(bare).is_some() || is_rule(line) || bare.starts_with('>') || marker(line).is_some()
 }
@@ -224,7 +231,7 @@ pub fn runs(source: &str, writes: bool) -> Vec<Run> {
 }
 
 /// Only these addresses open; a page must not be able to run something.
-fn is_safe(address: &str) -> bool {
+pub(crate) fn is_safe(address: &str) -> bool {
     ["https://", "http://", "mailto:"].into_iter().any(|begin| address.get(..begin.len()).is_some_and(|own| own.eq_ignore_ascii_case(begin)))
 }
 
@@ -257,16 +264,18 @@ fn walk(source: &str, look: &Run, writes: bool, all: &mut Vec<Run>) {
                 continue;
             }
         }
-        if let Some((mark, end)) = pair(rest, after_word, writes) {
+        if let Some((mark, end, whole)) = pair(rest, after_word, writes) {
             put(&mut plain, all);
             let mut inner = look.clone();
             match mark {
                 "**" | "__" => inner.strong = true,
                 "~~" => inner.gone = true,
+                "==" | "<mark>" => inner.lit = true,
+                "<u>" => inner.under = true,
                 _ => inner.soft = true,
             }
             walk(&rest[mark.len()..end], &inner, writes, all);
-            at += (end + mark.len()).min(rest.len());
+            at += whole;
             continue;
         }
         if let Some((label, address, end)) = link(rest, writes) {
@@ -297,37 +306,71 @@ fn walk(source: &str, look: &Run, writes: bool, all: &mut Vec<Run>) {
     put(&mut plain, all);
 }
 
-/// A mark that changes the look, and where the text in it ends.
-fn pair(rest: &str, after_word: bool, writes: bool) -> Option<(&'static str, usize)> {
-    let mark = ["**", "__", "~~", "*", "_"].into_iter().find(|mark| rest.starts_with(mark))?;
+/// Letters that hold no marks, from this place on: one behind a slash, or a code.
+fn bare_from(source: &str, at: usize) -> Option<usize> {
+    let rest = &source[at..];
+    if let Some(after) = rest.strip_prefix('\\') {
+        return after.starts_with(|letter: char| letter.is_ascii_punctuation()).then_some(at + 2);
+    }
+    let ticks = rest.len() - rest.trim_start_matches('`').len();
+    (ticks > 0).then(|| at + ticks + rest[ticks..].find(&rest[..ticks]).map_or(0, |end| end + ticks))
+}
+
+/// The first place from `at` on where a mark stands that `closes`.
+fn find_mark<T>(source: &str, mut at: usize, mut closes: impl FnMut(usize, &str) -> Option<T>) -> Option<T> {
+    while let Some(letter) = source[at..].chars().next() {
+        if let Some(after) = bare_from(source, at) {
+            at = after;
+            continue;
+        }
+        if let Some(found) = closes(at, &source[at..]) {
+            return Some(found);
+        }
+        at += letter.len_utf8();
+    }
+    None
+}
+
+/// A mark that changes the look, where the text in it ends, and where the mark
+/// that closes it does.
+fn pair(rest: &str, after_word: bool, writes: bool) -> Option<(&'static str, usize, usize)> {
+    if let Some((mark, close)) = [("<u>", "</u>"), ("<mark>", "</mark>")].into_iter().find(|(mark, _)| rest.starts_with(mark)) {
+        return find_mark(rest, mark.len(), |at, here| here.starts_with(close).then(|| (mark, at, at + close.len())));
+    }
+    let mark = ["**", "__", "~~", "==", "*", "_"].into_iter().find(|mark| rest.starts_with(mark))?;
     let inside = &rest[mark.len()..];
-    // `a * b`, `snake_case` and a row of stars are what they look like.
-    if inside.starts_with(char::is_whitespace) || inside.is_empty() || (mark.starts_with('_') && after_word) || (mark.len() == 1 && inside.starts_with(mark)) {
+    // `a * b`, `a==b`, `snake_case` and a row of stars are what they look like.
+    let alone = mark.starts_with(['_', '=']);
+    if inside.starts_with(char::is_whitespace) || inside.is_empty() || (alone && after_word) || (mark.len() == 1 && inside.starts_with(mark)) {
         return None;
     }
     let mut from = 0;
-    while let Some(found) = inside[from..].find(mark).map(|found| found + from) {
-        let next = &inside[found + mark.len()..];
-        let part_of_word = mark.starts_with('_') && next.starts_with(char::is_alphanumeric);
+    let end = find_mark(inside, 0, |at, here| {
+        if at < from || !here.starts_with(mark) {
+            return None;
+        }
+        let next = &here[mark.len()..];
+        let part_of_word = alone && next.starts_with(char::is_alphanumeric);
         // The end of `*a **b***` belongs to the inner pair first.
         let longer = mark.len() == 1 && next.starts_with(mark);
-        if found > 0 && !inside[..found].ends_with(char::is_whitespace) && !part_of_word && !longer {
-            return Some((mark, found + mark.len()));
-        }
-        from = found + mark.len() * if longer { 2 } else { 1 };
+        from = at + mark.len() * if longer { 2 } else { 1 };
+        (at > 0 && !inside[..at].ends_with(char::is_whitespace) && !part_of_word && !longer).then_some(at + mark.len())
+    });
+    match end {
+        Some(end) => Some((mark, end, end + mark.len())),
+        None => (writes && mark == "**").then_some((mark, rest.len(), rest.len())),
     }
-    (writes && mark == "**").then_some((mark, rest.len()))
 }
 
 /// `[label](address)`; a picture is only named, nothing is fetched for it.
 fn link(rest: &str, writes: bool) -> Option<(&str, &str, usize)> {
     let begin = if rest.starts_with("![") { 2 } else if rest.starts_with('[') { 1 } else { return None };
     let mut deep = 0;
-    let close = rest[begin..].char_indices().find_map(|(at, letter)| {
-        deep += match letter {
-            '[' => 1,
-            ']' if deep == 0 => return Some(at + begin),
-            ']' => -1,
+    let close = find_mark(rest, begin, |at, here| {
+        deep += match here.as_bytes()[0] {
+            b'[' => 1,
+            b']' if deep == 0 => return Some(at),
+            b']' => -1,
             _ => 0,
         };
         None
@@ -385,7 +428,7 @@ impl<'a, M: 'static> Prose<'a, M> {
     fn words(node: Node<M>, runs: &[Run], writes: bool) -> Node<M> {
         node.all(runs.iter().map(|run| {
             let mut class = String::new();
-            for (yes, name) in [(run.strong, "is-strong"), (run.soft, "is-soft"), (run.gone, "is-crossed"), (run.code, "is-code")] {
+            for (yes, name) in [(run.strong, "is-strong"), (run.soft, "is-soft"), (run.gone, "is-crossed"), (run.lit, "is-lit"), (run.under, "is-under"), (run.code, "is-code")] {
                 if yes {
                     class.push_str(if class.is_empty() { "" } else { " " });
                     class.push_str(name);

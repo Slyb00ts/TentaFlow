@@ -20,7 +20,7 @@ pub enum Look {
 }
 
 impl Look {
-    fn class(self) -> &'static str {
+    pub(crate) fn class(self) -> &'static str {
         match self {
             Look::Plain => "",
             Look::Word => "is-word",

@@ -385,6 +385,8 @@
 .tv-progress__fill { width: var(--share); height: 100%; border-radius: inherit; background: var(--tone); transition: width var(--tf-slow) var(--tf-spring-smooth); }
 
 .tv-card-frame { display: flex; flex-direction: column; gap: 14px; min-width: 0; padding: 14px 18px 16px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius-lg); background: var(--tf-surface); box-shadow: var(--tf-surface-edge); }
+/* What is in it goes from edge to edge. */
+.tv-card-frame.is-full { gap: 0; padding: 0; overflow: hidden; max-height: calc(100dvh - 20px); }
 .tv-card-frame__head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; min-height: 20px; }
 .tv-card-frame__title { flex: 1 1 auto; min-width: 0; font: var(--tf-font-head); }
 .tv-card-frame__head > .tv-icon { width: 16px; height: 16px; color: var(--tf-accent-2); }
@@ -439,7 +441,7 @@
   .tv-window__foot > .tv-space { flex: 1 1 0; }
   .tv-window__foot > .tv-space > .tv-btn { width: 100%; }
   .tv-form { grid-template-columns: 1fr; }
-  .tv-card-frame { gap: 12px; padding: 12px 14px 14px; }
+  .tv-card-frame:not(.is-full) { gap: 12px; padding: 12px 14px 14px; }
   .tv-wizard.is-page > .tv-window__foot { margin: 0 -14px -14px; }
   .tv-pop--days { padding: 12px 16px calc(14px + env(safe-area-inset-bottom)); }
   .tv-pop--days .tv-day { height: 44px; font-size: 15px; }

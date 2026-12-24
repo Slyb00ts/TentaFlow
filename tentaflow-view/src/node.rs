@@ -9,6 +9,7 @@ use std::borrow::Cow;
 use std::rc::Rc;
 
 use crate::data::Taken;
+use crate::writer::Block;
 
 /// Text shared by the data, the control and the tree without being copied.
 pub type Str = Rc<str>;
@@ -75,6 +76,13 @@ pub enum Kind {
     Float,
     /// Filled by the owner of the control (attribute `slot` says with what).
     Host,
+    /// A text a person writes in, made of any nodes. The nodes with the attribute
+    /// `line` are its lines, counted from the top; nothing in them changes by
+    /// itself, everything a hand does is told (`On::Write`). The attribute `marks`
+    /// says where the cursor is: `line:letter,line:letter`, the second one moves.
+    Writing,
+    /// The end of a line inside of a written one.
+    Break,
 }
 
 /// Geometry worked out by the control; the look stays in the stylesheet.
@@ -152,6 +160,52 @@ pub enum On {
     /// held over it are told too (`Start`, `Cancel`). What may be chosen stands
     /// in the attributes `accept`, `many` and `folder`.
     Files,
+    /// Something is written, or the cursor went somewhere else (`write`).
+    Write,
+}
+
+/// A place between two letters of a `Writing`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Caret {
+    pub line: usize,
+    /// Letters before it.
+    pub at: usize,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Does {
+    /// The cursor is at `to`; what is between it and `from` is marked. `Move`
+    /// while the pointer still marks.
+    #[default]
+    Go,
+    /// `text` comes in the place of what is between.
+    Type,
+    /// The line says `text` now, and the cursor is at `to`.
+    Line,
+    /// A new line, or one inside of the same.
+    Break,
+    Newline,
+    Erase,
+    /// Nothing is marked, and there is no letter on that side.
+    Back,
+    Ahead,
+    /// `text` is the look: `bold`, `italic`, `underline`, `strike`.
+    Look,
+    /// `text` as it is, `blocks` when it came with a structure.
+    Paste,
+    Copy,
+    Cut,
+    Undo,
+    Redo,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Written {
+    pub does: Does,
+    pub from: Caret,
+    pub to: Caret,
+    pub text: String,
+    pub blocks: Vec<Block>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -195,6 +249,7 @@ pub struct Event {
     /// ones hidden from a reader (`aria-hidden`).
     pub nth: usize,
     pub files: Vec<Taken>,
+    pub write: Option<Written>,
 }
 
 /// Attributes that name another node, or this one for another.
@@ -237,6 +292,11 @@ impl<M: 'static> Node<M> {
 
     pub fn says(mut self, text: impl Into<Str>) -> Self {
         self.text = Some(text.into());
+        self
+    }
+
+    pub fn with_class(mut self, class: impl Into<Cow<'static, str>>) -> Self {
+        self.class = class.into();
         self
     }
 

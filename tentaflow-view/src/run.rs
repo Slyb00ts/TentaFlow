@@ -28,10 +28,15 @@ pub enum Effect<M> {
     /// The message comes back after this time.
     After { ms: u32, message: M },
     Copy(String),
+    /// What was marked, for the clipboard: as it is, for other programs, and with
+    /// all of its structure for this one.
+    Clip { text: String, html: String, marks: String },
     /// Short news for the person, wherever the place around shows it.
     Say(Say<M>),
     /// Nobody will ask for the file with this ticket again.
     Forget(u32),
+    /// Opens the window for files of the node with this key (`On::Files`).
+    Choose(Key),
 }
 
 /// A control that lives inside another one, under a name of its own.
@@ -67,6 +72,7 @@ impl<C: Control> Nested<C> {
                 Effect::Focus { key, select } => Effect::Focus { key: named(key), select },
                 Effect::Scroll { key, x, y } => Effect::Scroll { key: named(key), x, y },
                 Effect::Reveal(key) => Effect::Reveal(named(key)),
+                Effect::Choose(key) => Effect::Choose(named(key)),
                 Effect::Begin { list, with } => Effect::Begin { list: named(list), with: named(with) },
                 Effect::Emit { name, data } => {
                     told.push((name, data));
@@ -112,10 +118,12 @@ impl<M> Cx<M> {
             Effect::Focus { key, select } => Effect::Focus { key, select },
             Effect::Scroll { key, x, y } => Effect::Scroll { key, x, y },
             Effect::Reveal(key) => Effect::Reveal(key),
+            Effect::Choose(key) => Effect::Choose(key),
             Effect::Begin { list, with } => Effect::Begin { list, with },
             Effect::Emit { name, data } => Effect::Emit { name, data },
             Effect::After { ms, message } => Effect::After { ms, message: wrap(message) },
             Effect::Copy(text) => Effect::Copy(text),
+            Effect::Clip { text, html, marks } => Effect::Clip { text, html, marks },
             Effect::Say(say) => Effect::Say(say.map(&wrap)),
             Effect::Forget(ticket) => Effect::Forget(ticket),
         }));

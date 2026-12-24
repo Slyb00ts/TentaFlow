@@ -9,14 +9,14 @@ use std::rc::Rc;
 
 use js_sys::{Array, Function, Object, Reflect};
 use tentaflow_view::data::Value;
-use tentaflow_view::{Control, Cx, Effect, Event, Key, Kind, Live, On, Phase};
+use tentaflow_view::{Control, Cx, Does, Effect, Event, Key, Kind, Live, On, Phase, Written};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
-use web_sys::{AddEventListenerOptions, DragEvent, Element, HtmlElement, HtmlInputElement, HtmlTextAreaElement, KeyboardEvent, MouseEvent, PointerEvent, ResizeObserver, ResizeObserverEntry};
+use web_sys::{AddEventListenerOptions, DataTransfer, DragEvent, Element, HtmlElement, HtmlInputElement, HtmlTextAreaElement, InputEvent, KeyboardEvent, MouseEvent, PointerEvent, ResizeObserver, ResizeObserverEntry};
 
 use crate::screen::{number_of, Screen};
 use crate::settle::{self, now as web_time};
-use crate::{carry, taken};
+use crate::{carry, taken, writing};
 use crate::tip::Tip;
 
 /// Movement after which a press is a drag, not a click.
@@ -67,6 +67,13 @@ struct Running<C: Control> {
     /// The window of the system for choosing files lives as long as its field.
     picker: RefCell<Option<HtmlInputElement>>,
     tip: Option<Rc<Tip>>,
+    /// The browser puts a letter together, or a word is typed on a screen: it
+    /// writes in the page itself and nothing may be drawn over it.
+    composes: Cell<bool>,
+    /// The pointer marks a text; the control waits for the end of it.
+    marks: Cell<bool>,
+    /// The clipboard of a copy that goes on right now.
+    clip: RefCell<Option<DataTransfer>>,
     listeners: RefCell<Vec<Listener>>,
     ended: Cell<bool>,
 }
@@ -118,6 +125,9 @@ pub fn mount<C: Control + 'static>(control: C, root: Element) -> Mounted<C> {
         under: Cell::new(None),
         picker: RefCell::new(None),
         tip,
+        composes: Cell::new(false),
+        marks: Cell::new(false),
+        clip: RefCell::new(None),
         listeners: RefCell::new(Vec::new()),
         ended: Cell::new(false),
     });
@@ -177,6 +187,12 @@ impl<C: Control + 'static> Running<C> {
             ("pointerleave", false),
             ("mousedown", false),
             ("paste", false),
+            ("copy", false),
+            ("cut", false),
+            ("beforeinput", false),
+            ("compositionstart", false),
+            ("compositionend", false),
+            ("dragstart", false),
             ("dragenter", false),
             ("dragover", false),
             ("dragleave", false),
@@ -190,8 +206,14 @@ impl<C: Control + 'static> Running<C> {
         self.catch(document.clone(), "click", true);
         self.catch(document.clone(), "dragover", false);
         self.catch(document.clone(), "drop", false);
+        self.catch(document.clone(), "selectionchange", false);
+        self.catch(document.clone(), "pointerup", true);
         self.catch(document, "keydown", false);
         if let Some(window) = web_sys::window() {
+            if let Some(view) = Reflect::get(&window, &"visualViewport".into()).ok().and_then(|own| own.dyn_into::<web_sys::EventTarget>().ok()) {
+                self.catch(view.clone(), "resize", false);
+                self.catch(view, "scroll", false);
+            }
             self.catch(window.into(), "resize", false);
         }
     }
@@ -212,9 +234,13 @@ impl<C: Control + 'static> Running<C> {
                         }
                     }
                     ("resize", _) => {
+                        running.uncover();
                         running.stand(false);
                         running.lie();
                     }
+                    ("scroll", true) => running.uncover(),
+                    ("selectionchange", _) => running.selected(),
+                    ("pointerup", true) => running.marked(),
                     ("dragover" | "drop", true) => running.missed(name, &event),
                     _ => running.caught(name, &event),
                 }
@@ -272,6 +298,13 @@ impl<C: Control + 'static> Running<C> {
                 }
             }
             "paste" => self.pasted(node, event),
+            "copy" | "cut" => self.copied(name == "cut", event),
+            "beforeinput" => self.writes(node, event),
+            "compositionstart" => self.composed(node, true),
+            "compositionend" => self.composed(node, false),
+            // What is marked in a written text is not carried around by the browser.
+            "dragstart" if self.writing_of(node).is_some() => event.prevent_default(),
+            "dragstart" => {}
             "dragenter" | "dragover" | "dragleave" | "drop" => self.carried(name, node, event),
             "click" => {
                 if self.swallow.replace(false) {
@@ -302,6 +335,11 @@ impl<C: Control + 'static> Running<C> {
                     event.prevent_default();
                 }
             }
+            "input" if self.writing_of(node).is_some() => {
+                if !self.composes.get() {
+                    self.reread(node, false);
+                }
+            }
             "input" => {
                 let text = text_of(&element);
                 self.answer(node, On::Input, Event { text, ..Event::default() });
@@ -316,6 +354,9 @@ impl<C: Control + 'static> Running<C> {
                 let left = self.inside.borrow_mut().screen.scrolled(node, &element);
                 let at = Event { x: f64::from(element.scroll_left()), y: f64::from(element.scroll_top()), dy: left, ..Event::default() };
                 self.answer(node, On::Scroll, at);
+                if self.inside.borrow().screen.hangs_by_caret() {
+                    self.stand(true);
+                }
             }
             "keydown" => self.key(node, event),
             _ => self.pointed(name, node, event),
@@ -451,9 +492,18 @@ impl<C: Control + 'static> Running<C> {
     /// A picture from the clipboard is a file like any other. When there is text
     /// too, the text is what was meant.
     fn pasted(self: &Rc<Self>, node: u32, event: &web_sys::Event) {
-        let Some(over) = self.inside.borrow().live.listener(node, On::Files) else { return };
-        let transfer = Reflect::get(event, &"clipboardData".into()).ok().and_then(|own| own.dyn_into::<web_sys::DataTransfer>().ok());
-        let Some(transfer) = transfer.filter(|own| taken::has_files(own) && own.get_data("text/plain").unwrap_or_default().is_empty()) else { return };
+        let Some(transfer) = clipboard(event) else { return };
+        let files = taken::has_files(&transfer) && transfer.get_data("text/plain").unwrap_or_default().is_empty();
+        let over = self.inside.borrow().live.listener(node, On::Files).filter(|_| files);
+        let Some(over) = over else {
+            if let Some((writing, _)) = self.writing_of(node) {
+                event.prevent_default();
+                self.selected();
+                let (from, to) = self.cursor(writing);
+                self.tells(writing, Written { from: from.min(to), to: from.max(to), ..writing::pasted(&transfer) }, Phase::End);
+            }
+            return;
+        };
         event.prevent_default();
         let running = Rc::downgrade(self);
         taken::dropped(&transfer, false, move |files| {
@@ -461,6 +511,124 @@ impl<C: Control + 'static> Running<C> {
                 running.answer(over, On::Files, Event { files, phase: Phase::End, ..Event::default() });
             }
         });
+    }
+
+    // ---- writing ------------------------------------------------------------------
+
+    /// The text the node belongs to, when somebody may write in it.
+    fn writing_of(&self, node: u32) -> Option<(u32, Element)> {
+        let inside = self.inside.borrow();
+        let own = inside.live.listener(node, On::Write)?;
+        inside.screen.element(own).filter(|own| own.get_attribute("contenteditable").as_deref() == Some("true")).map(|element| (own, element.clone()))
+    }
+
+    /// Where the control thinks the cursor is.
+    fn cursor(&self, writing: u32) -> crate::screen::Marks {
+        self.inside.borrow().screen.writings.iter().find(|(own, _)| *own == writing).map(|(_, marks)| *marks).unwrap_or_default()
+    }
+
+    fn tells(self: &Rc<Self>, writing: u32, own: Written, phase: Phase) -> bool {
+        self.answer(writing, On::Write, Event { write: Some(own), phase, touch: is_coarse(), ..Event::default() })
+    }
+
+    /// The cursor went somewhere by itself: an arrow, a press, a menu of the system.
+    fn selected(self: &Rc<Self>) {
+        if self.busy() || self.ended.get() || self.composes.get() {
+            return;
+        }
+        let moved = {
+            let inside = self.inside.borrow();
+            let Some((element, had)) = inside.screen.writes() else { return };
+            number_of(element).zip(writing::marked(element).filter(|now| *now != had))
+        };
+        if let Some((node, (from, to))) = moved {
+            self.tells(node, Written { does: Does::Go, from, to, ..Written::default() }, if self.marks.get() { Phase::Move } else { Phase::End });
+        }
+    }
+
+    /// The hand let go of the pointer it marked with.
+    fn marked(self: &Rc<Self>) {
+        if !self.marks.replace(false) || self.busy() || self.ended.get() {
+            return;
+        }
+        self.selected();
+        let own = self.inside.borrow().screen.writes().and_then(|(element, marks)| Some((number_of(element)?, marks)));
+        if let Some((node, (from, to))) = own {
+            self.tells(node, Written { does: Does::Go, from, to, ..Written::default() }, Phase::End);
+        }
+    }
+
+    /// The browser is about to change the text; the control does it in its place.
+    fn writes(self: &Rc<Self>, node: u32, event: &web_sys::Event) {
+        let (Some((writing, element)), Some(input)) = (self.writing_of(node), event.dyn_ref::<InputEvent>()) else { return };
+        if self.composes.get() || input.is_composing() {
+            return;
+        }
+        self.selected();
+        let (from, to) = self.cursor(writing);
+        let own = writing::intends(&element, input, (from, to));
+        // A keyboard on the screen knows words only when it writes them itself;
+        // what it wrote is read after it.
+        let whole_line = |own: &Written| own.from.line == own.to.line && writing::line(&element, own.to.line).is_some_and(|(_, says)| !says.is_empty());
+        if is_coarse() && own.as_ref().is_some_and(|own| matches!(own.does, Does::Type | Does::Erase) && whole_line(own)) {
+            return;
+        }
+        event.prevent_default();
+        if let Some(own) = own {
+            self.tells(writing, own, Phase::End);
+        }
+    }
+
+    fn composed(self: &Rc<Self>, node: u32, begins: bool) {
+        let Some((writing, _)) = self.writing_of(node) else { return };
+        if begins {
+            self.selected();
+            let (from, to) = self.cursor(writing);
+            // The browser would join the lines its own way.
+            if from.line != to.line {
+                self.tells(writing, Written { does: Does::Erase, from: from.min(to), to: from.max(to), ..Written::default() }, Phase::End);
+            }
+            self.composes.set(true);
+        } else {
+            self.composes.set(false);
+            self.reread(writing, true);
+        }
+    }
+
+    /// The browser wrote in the page: the control is told what the line says now,
+    /// and the page is made again of what the control has.
+    fn reread(self: &Rc<Self>, node: u32, all: bool) {
+        let Some((writing, element)) = self.writing_of(node) else { return };
+        let Some((_, to)) = writing::marked(&element) else { return };
+        let Some((line, says)) = writing::line(&element, to.line) else { return };
+        let own = number_of(&line);
+        self.tells(writing, Written { does: Does::Line, from: to, to, text: says, ..Written::default() }, Phase::End);
+        let mut inside = self.inside.borrow_mut();
+        let Inside { live, screen, .. } = &mut *inside;
+        if let Some(from) = if all { Some(writing) } else { own } {
+            live.mend(from, screen);
+        }
+        screen.mark(&element);
+    }
+
+    fn copied(self: &Rc<Self>, cuts: bool, event: &web_sys::Event) {
+        self.selected();
+        let own = self.inside.borrow().screen.writes().and_then(|(element, marks)| Some((number_of(element)?, marks)));
+        let Some((node, (from, to))) = own.filter(|(_, (from, to))| from != to) else { return };
+        *self.clip.borrow_mut() = clipboard(event);
+        event.prevent_default();
+        self.tells(node, Written { does: if cuts { Does::Cut } else { Does::Copy }, from: from.min(to), to: from.max(to), ..Written::default() }, Phase::End);
+        self.clip.borrow_mut().take();
+    }
+
+    /// A keyboard came up on the screen, or went away.
+    fn uncover(&self) {
+        if let Ok(inside) = self.inside.try_borrow() {
+            inside.screen.uncover();
+            if let Some((element, (_, to))) = inside.screen.writes() {
+                writing::show(element, to);
+            }
+        }
     }
 
     fn holds(self: &Rc<Self>, over: Option<u32>) {
@@ -527,6 +695,9 @@ impl<C: Control + 'static> Running<C> {
         if name == "pointerdown" {
             self.swallow.set(false);
             self.began.set(Some(node));
+            if pointer.button() == 0 && self.writing_of(node).is_some() {
+                self.marks.set(true);
+            }
             if pointer.button() != 0 {
                 return;
             }
@@ -795,15 +966,30 @@ impl<C: Control + 'static> Running<C> {
     }
 
     fn draw(self: &Rc<Self>) {
+        // The browser puts its cursor away when the letters around it change.
+        let was = if self.composes.get() { None } else { self.inside.borrow().screen.writes().and_then(|(element, _)| writing::marked(element)) };
         let opened = {
             let mut inside = self.inside.borrow_mut();
             let Inside { control, live, screen } = &mut *inside;
+            screen.marked = false;
             screen.hold();
             live.show(control.view(), screen);
             screen.float();
             screen.settle();
             std::mem::take(&mut screen.opened)
         };
+        if !self.composes.get() {
+            // Moving it tells the page at once; nobody is to answer that yet.
+            let inside = self.inside.borrow_mut();
+            if let Some((element, _)) = inside.screen.writes() {
+                match was {
+                    Some((from, to)) if !inside.screen.marked => {
+                        writing::mark(element, from, to);
+                    }
+                    _ => inside.screen.mark(element),
+                }
+            }
+        }
         if opened.is_empty() {
             self.stand(true);
         }
@@ -857,15 +1043,16 @@ impl<C: Control + 'static> Running<C> {
         for had in gone.into_iter().flatten() {
             let lost = self.focused().is_none_or(|now| now.tag_name() == "BODY" || now.closest("[popover]").ok().flatten().is_some());
             if lost && had.is_connected() {
-                let _guard = self.inside.borrow_mut();
+                let guard = self.inside.borrow_mut();
                 let _ = had.focus();
+                guard.screen.mark(&had);
             }
         }
     }
 
     fn stand(&self, stay: bool) {
         let Ok(inside) = self.inside.try_borrow() else { return };
-        for id in inside.screen.overlays() {
+        for id in inside.screen.hanging() {
             let anchor = inside.screen.anchor(id).and_then(|key| inside.live.find(&Key::from(key)));
             inside.screen.stand(id, anchor.and_then(|anchor| inside.screen.element(anchor)), stay);
         }
@@ -902,6 +1089,7 @@ impl<C: Control + 'static> Running<C> {
                     if let (true, Some(field)) = (select, element.dyn_ref::<HtmlInputElement>()) {
                         field.select();
                     }
+                    self.inside.borrow_mut().screen.mark(&element);
                 }
             }
             Effect::Reveal(key) => {
@@ -974,6 +1162,19 @@ impl<C: Control + 'static> Running<C> {
                 }
                 let _ = tell.call2(&JsValue::NULL, &"say".into(), &object);
             }
+            Effect::Choose(key) => {
+                if let Some(element) = element(&key) {
+                    self.pick(&element);
+                }
+            }
+            Effect::Clip { text, html, marks } => match &*self.clip.borrow() {
+                Some(transfer) => writing::clip(transfer, &text, &html, &marks),
+                None => {
+                    if let Some(window) = web_sys::window() {
+                        let _ = window.navigator().clipboard().write_text(&text);
+                    }
+                }
+            },
             Effect::Copy(text) => {
                 if let Some(window) = web_sys::window() {
                     let _ = window.navigator().clipboard().write_text(&text);
@@ -981,6 +1182,10 @@ impl<C: Control + 'static> Running<C> {
             }
         }
     }
+}
+
+fn clipboard(event: &web_sys::Event) -> Option<DataTransfer> {
+    Reflect::get(event, &"clipboardData".into()).ok()?.dyn_into().ok()
 }
 
 /// Scrolls what is around so that all of the element can be seen.

@@ -8,13 +8,13 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use js_sys::{Array, Function, Reflect};
-use tentaflow_view::{icons, Key, Kind, On, Place, Surface};
+use tentaflow_view::{icons, Caret, Key, Kind, On, Place, Surface};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 use web_sys::{AddEventListenerOptions, Document, Element, HtmlElement, HtmlInputElement, HtmlTextAreaElement, ResizeObserver};
 
 use crate::settle::{self, Settles};
-use crate::{shape, tip};
+use crate::{shape, tip, writing};
 
 const SVG: &str = "http://www.w3.org/2000/svg";
 /// Property of an element with the number of its node.
@@ -42,6 +42,21 @@ struct Spot {
     takes: bool,
     /// It can be carried away.
     lifts: bool,
+    /// Stands next to the place where somebody writes, over it when it can.
+    by_caret: bool,
+    above: bool,
+}
+
+/// Where marking began, and where the cursor is.
+pub type Marks = (Caret, Caret);
+
+fn marks_of(written: &str) -> Option<Marks> {
+    let place = |own: &str| {
+        let (line, at) = own.split_once(':')?;
+        Some(Caret { line: line.parse().ok()?, at: at.parse().ok()? })
+    };
+    let (from, to) = written.split_once(',')?;
+    Some((place(from)?, place(to)?))
 }
 
 /// A node whose end stays in sight while it grows, unless the person went up;
@@ -74,6 +89,10 @@ pub struct Screen {
     /// Nodes that lie on another child of their parent, and on which.
     pub over: Vec<(u32, Key)>,
     follows: Vec<Follow>,
+    /// Texts somebody writes in, and where their cursors are.
+    pub writings: Vec<(u32, Marks)>,
+    /// The cursor of one of them was put somewhere else.
+    pub marked: bool,
     settles: Settles,
     /// Something is carried by a finger, so the page under it stands still.
     pub lifted: Rc<Cell<bool>>,
@@ -129,7 +148,7 @@ impl Screen {
                 event.prevent_default();
             }
         });
-        Screen { document, root, spots: Vec::new(), sizes, opened: Vec::new(), back: Vec::new(), filler: None, hosts: Vec::new(), floats: Vec::new(), over: Vec::new(), follows: Vec::new(), settles: Settles::default(), lifted, stills, calm: asks_for_calm().unwrap_or(false) }
+        Screen { document, root, spots: Vec::new(), sizes, opened: Vec::new(), back: Vec::new(), filler: None, hosts: Vec::new(), floats: Vec::new(), over: Vec::new(), follows: Vec::new(), writings: Vec::new(), marked: false, settles: Settles::default(), lifted, stills, calm: asks_for_calm().unwrap_or(false) }
     }
 
     pub fn element(&self, id: u32) -> Option<&Element> {
@@ -181,10 +200,10 @@ impl Screen {
         let size = |value: Result<JsValue, JsValue>| value.ok().and_then(|value| value.as_f64()).unwrap_or(0.0);
         let (wide, high) = (size(window.inner_width()), size(window.inner_height()));
         let Some(spot) = self.spots.get(id as usize).and_then(Option::as_ref) else { return };
-        if wide <= PHONE || (spot.anchor.is_none() && spot.at.is_none()) {
+        if (wide <= PHONE && spot.kind == Kind::Overlay) || (spot.anchor.is_none() && spot.at.is_none() && !spot.by_caret) {
             return;
         }
-        let anchor = anchor.map(Element::get_bounding_client_rect);
+        let (high, anchor) = if spot.by_caret { (visible_bottom().unwrap_or(high), self.caret_rect()) } else { (high, anchor.map(Element::get_bounding_client_rect)) };
         if let (true, Some(rect)) = (spot.fits, &anchor) {
             self.style(id, "min-width", &format!("{}px", rect.width()));
         }
@@ -192,11 +211,12 @@ impl Screen {
         let Some((own_wide, own_high)) = spot.element.dyn_ref::<HtmlElement>().map(|own| (f64::from(own.offset_width()), f64::from(own.offset_height()))) else { return };
         let (left, top, bottom) = match (spot.at, anchor) {
             (Some((x, y)), _) => (x, y, y),
-            (None, Some(rect)) => (if spot.side_end { rect.right() - own_wide } else { rect.left() }, rect.top() - 6.0, rect.bottom() + 6.0),
+            (None, Some(rect)) => (if spot.side_end { rect.right() - own_wide } else if spot.above { rect.left() + (rect.width() - own_wide) / 2.0 } else { rect.left() }, rect.top() - 6.0, rect.bottom() + 6.0),
             _ => return,
         };
         let below = match spot.element.get_attribute("data-stands").filter(|_| stay) {
             Some(side) => side == "below",
+            None if spot.above => top - own_high < EDGE,
             None => bottom + own_high + EDGE <= high || top < high - bottom,
         };
         let y = if below { bottom } else { top - own_high };
@@ -208,6 +228,13 @@ impl Screen {
     }
 }
 
+/// Where the part of the page that is not under a keyboard ends.
+fn visible_bottom() -> Option<f64> {
+    let view = Reflect::get(web_sys::window()?.as_ref(), &"visualViewport".into()).ok()?;
+    let part = |name: &str| Reflect::get(&view, &name.into()).ok()?.as_f64();
+    Some(part("offsetTop")? + part("height")?)
+}
+
 pub fn call(element: &Element, name: &str) {
     if let Some(function) = Reflect::get(element, &name.into()).ok().and_then(|own| own.dyn_into::<Function>().ok()) {
         let _ = function.apply(element, &Array::new());
@@ -217,7 +244,8 @@ pub fn call(element: &Element, name: &str) {
 impl Surface for Screen {
     fn create(&mut self, id: u32, kind: Kind) {
         let tag = match kind {
-            Kind::Box | Kind::Overlay | Kind::Float | Kind::Host => "div",
+            Kind::Box | Kind::Overlay | Kind::Float | Kind::Host | Kind::Writing => "div",
+            Kind::Break => "br",
             Kind::Text => "span",
             Kind::Button => "button",
             Kind::Field => "input",
@@ -259,6 +287,12 @@ impl Surface for Screen {
                 }
             }
             Kind::Host => self.hosts.push(id),
+            Kind::Writing => {
+                for (name, value) in [("contenteditable", "true"), ("spellcheck", "true"), ("autocapitalize", "sentences")] {
+                    let _ = element.set_attribute(name, value);
+                }
+                self.writings.push((id, Marks::default()));
+            }
             Kind::Drawing => {
                 let _ = element.set_attribute("aria-hidden", "true");
             }
@@ -271,11 +305,15 @@ impl Surface for Screen {
         if self.spots.len() <= id as usize {
             self.spots.resize_with(id as usize + 1, || None);
         }
-        self.spots[id as usize] = Some(Spot { element, kind, x: 0.0, y: 0.0, anchor: None, at: None, side_end: false, fits: false, takes: false, lifts: false });
+        self.spots[id as usize] = Some(Spot { element, kind, x: 0.0, y: 0.0, anchor: None, at: None, side_end: false, fits: false, takes: false, lifts: false, by_caret: false, above: false });
     }
 
     fn text(&mut self, id: u32, text: &str) {
-        self.spot(id).element.set_text_content(Some(text));
+        // Somebody may have written it there themselves; their cursor stays then.
+        let element = &self.spot(id).element;
+        if element.text_content().as_deref() != Some(text) {
+            element.set_text_content(Some(text));
+        }
     }
 
     fn class(&mut self, id: u32, class: &str) {
@@ -308,8 +346,19 @@ impl Surface for Screen {
                 }
             }
             "anchor" => spot.anchor = value.filter(|value| !value.is_empty()).map(str::to_owned),
+            "marks" => {
+                let marks = value.and_then(marks_of).unwrap_or_default();
+                if let Some(own) = self.writings.iter_mut().find(|(own, _)| *own == id) {
+                    own.1 = marks;
+                    self.marked = true;
+                }
+            }
+            "at" if value == Some("caret") => spot.by_caret = true,
             "at" => spot.at = value.and_then(|value| value.split_once(',')).and_then(|(x, y)| Some((x.parse().ok()?, y.parse().ok()?))),
-            "side" => spot.side_end = value == Some("end"),
+            "side" => {
+                spot.side_end = value == Some("end");
+                spot.above = value == Some("above");
+            }
             "follows" => {
                 self.follows.retain(|own| own.id != id);
                 if value == Some("end") {
@@ -429,7 +478,31 @@ impl Surface for Screen {
         }
     }
 
+    fn whole(&mut self, id: u32, text: Option<&str>, children: &[u32]) {
+        let Some(element) = self.element(id).cloned() else { return };
+        if children.is_empty() {
+            let text = text.unwrap_or("");
+            if element.text_content().as_deref() != Some(text) {
+                element.set_text_content(Some(text));
+            }
+            return;
+        }
+        if text.is_some() {
+            return;
+        }
+        let own: Vec<&Element> = children.iter().filter_map(|child| self.element(*child)).collect();
+        let there = element.child_nodes();
+        let same = there.length() as usize == own.len() && own.iter().zip(0..).all(|(own, at)| there.get(at).is_some_and(|there| own.is_same_node(Some(&there))));
+        if !same {
+            element.set_text_content(None);
+            for own in own {
+                let _ = element.append_child(own);
+            }
+        }
+    }
+
     fn free(&mut self, id: u32) {
+        self.writings.retain(|(own, _)| *own != id);
         if let Some(spot) = self.spots[id as usize].take() {
             let _ = Reflect::delete_property(&spot.element, &NUMBER.into());
         }
@@ -461,6 +534,59 @@ impl Screen {
     fn animate(&self, element: &Element, what: &str, from: &str, to: &str, composite: &str) {
         if !self.calm {
             settle::animate(element, &[(what, from, to)], composite);
+        }
+    }
+
+    // ---- writing ---------------------------------------------------------------
+
+    /// Asked of the root: `:focus` says no while another window is in front.
+    fn has_keyboard(&self, element: &Element) -> bool {
+        let root = element.get_root_node();
+        let active = match root.dyn_ref::<web_sys::ShadowRoot>() {
+            Some(root) => root.active_element(),
+            None => self.document.active_element(),
+        };
+        active.as_ref() == Some(element)
+    }
+
+    /// The text that has the keyboard, and its cursor.
+    pub fn writes(&self) -> Option<(&Element, Marks)> {
+        self.writings.iter().find_map(|(id, marks)| self.element(*id).filter(|own| self.has_keyboard(own)).map(|own| (own, *marks)))
+    }
+
+    /// Puts the cursor where the control says it is, and shows it.
+    pub fn mark(&self, writing: &Element) {
+        if let Some((_, (from, to))) = self.writings.iter().find(|(id, _)| self.element(*id) == Some(writing)) {
+            if writing::mark(writing, *from, *to) {
+                writing::show(writing, *to);
+            }
+        }
+    }
+
+    fn caret_rect(&self) -> Option<web_sys::DomRect> {
+        let (id, (from, to)) = self.writings.first()?;
+        writing::rect(self.element(*id)?, *from, *to)
+    }
+
+    pub fn hangs_by_caret(&self) -> bool {
+        self.spots.iter().flatten().any(|spot| spot.by_caret)
+    }
+
+    /// Everything that stands next to something else.
+    pub fn hanging(&self) -> Vec<u32> {
+        (0..self.spots.len() as u32).filter(|id| self.spots[*id as usize].as_ref().is_some_and(|spot| spot.kind == Kind::Overlay || spot.by_caret)).collect()
+    }
+
+    /// Tells everything that keeps off the keyboard of a phone how much of it is
+    /// covered now.
+    pub fn uncover(&self) {
+        let Some(bottom) = visible_bottom() else { return };
+        for own in self.spots.iter().flatten().filter(|own| own.element.has_attribute("avoids")) {
+            let under = (own.element.get_bounding_client_rect().bottom() - bottom).max(0.0).round();
+            if let Some(element) = own.element.dyn_ref::<HtmlElement>() {
+                // Only a keyboard covers so much; an edge of the page is no reason to move.
+                let _ = element.style().set_property("--tv-covered", &format!("{}px", if under > 90.0 { under } else { 0.0 }));
+            }
         }
     }
 

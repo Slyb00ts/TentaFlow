@@ -207,10 +207,11 @@ impl<C: Control> Desk<C> {
                 Effect::After { message, .. } => self.later.push(message),
                 Effect::Emit { name, .. } => self.told.push(name),
                 Effect::Copy(text) => self.copied.push(text),
+                Effect::Clip { marks, .. } => self.copied.push(marks),
                 Effect::Focus { key, .. } => self.keyboard = Some(key),
                 Effect::Say(say) => self.news.push(say.title),
                 Effect::Forget(ticket) => self.forgotten.push(ticket),
-                Effect::Scroll { .. } | Effect::Reveal(_) | Effect::Begin { .. } => {}
+                Effect::Scroll { .. } | Effect::Reveal(_) | Effect::Begin { .. } | Effect::Choose(_) => {}
             }
         }
     }
