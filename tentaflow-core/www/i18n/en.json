@@ -24868,6 +24868,8 @@
     "access": "Only an API key with the right to this flow can call the service. You grant it on the “Access & API keys” screen.",
     "needs_name": "First offer the flow in the API and give it a name. The name is part of the address.",
     "address": "Service address",
+    "job": "Job in the background",
+    "job_hint": "For data the flow needs more time for. The answer comes at once with the number of the job; its state and result are collected later.",
     "description": "OpenAPI description",
     "description_hint": "For developers and systems that call the service. It is read with the same key.",
     "schema": "What data the service requires (JSON Schema)",

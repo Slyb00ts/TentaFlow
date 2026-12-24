@@ -24868,6 +24868,8 @@
     "access": "Den Dienst kann nur ein API-Schlüssel mit dem Recht auf diesen Flow aufrufen. Das Recht vergeben Sie auf der Seite „Zugriff und API-Schlüssel“.",
     "needs_name": "Bieten Sie den Flow zuerst in der API an und geben Sie ihm einen Namen. Der Name ist Teil der Adresse.",
     "address": "Adresse des Dienstes",
+    "job": "Auftrag im Hintergrund",
+    "job_hint": "Für Daten, für die der Flow mehr Zeit braucht. Die Antwort kommt sofort mit der Nummer des Auftrags; Stand und Ergebnis werden später abgeholt.",
     "description": "OpenAPI-Beschreibung",
     "description_hint": "Für Entwickler und Systeme, die den Dienst aufrufen. Sie wird mit demselben Schlüssel gelesen.",
     "schema": "Welche Daten der Dienst verlangt (JSON Schema)",

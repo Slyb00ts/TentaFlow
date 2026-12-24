@@ -550,6 +550,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   Klucz API potrzebuje prawa do przepływu; bez niego dostaje to samo co dla adresu,
   którego nie ma. Usługa podaje własny opis OpenAPI.
   Opis: `docs/PRZEPLYW_JAKO_USLUGA_REST.md`.
+- Pracę, która trwa dłużej, można zlecić przepływowi w tle: `/v1/flows/<nazwa>/jobs`
+  odpowiada od razu numerem zadania, a system pyta o stan i odbiera wynik później.
+  Zadanie można zatrzymać, a wynik czeka 7 dni. Zadanie widzi tylko klucz, którym je
+  wysłano.
 - Przepływ można uruchomić krok po kroku. W oknie „Uruchom” zaznacza się „Krok po
   kroku”, a przepływ staje przed każdym blokiem i pokazuje, co blok dostanie i co
   naprawdę zrobi: wyśle wiadomość, utworzy plik, wywoła usługę. Po wykonaniu widać

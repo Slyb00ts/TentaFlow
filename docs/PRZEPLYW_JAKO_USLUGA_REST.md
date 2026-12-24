@@ -44,6 +44,55 @@ curl -X POST https://<serwer>/v1/flows/<nazwa> \
 
 Przy `400` i `404` przepływ się nie uruchamia.
 
+## Zlecenie w tle
+
+Gdy przepływ pracuje dłużej, niż system chce czekać na odpowiedź, np. model czyta
+duży plik, te same dane wysyła się pod adres z `/jobs` na końcu:
+
+```
+curl -i -X POST https://<serwer>/v1/flows/<nazwa>/jobs \
+  -H "Authorization: Bearer <klucz>" \
+  -H "Content-Type: application/json" \
+  -d '{"bucket": "badania", "plik": "2026/12/rtg-0001.dcm"}'
+```
+
+Odpowiedź `202` przychodzi od razu i podaje numer zadania:
+
+```json
+{
+  "id": "5f0c…",
+  "state": "waiting",
+  "created_at": "2026-12-24T02:15:07.120Z",
+  "started_at": null,
+  "ended_at": null,
+  "error": null,
+  "status_url": "/v1/flows/<nazwa>/jobs/5f0c…",
+  "result_url": "/v1/flows/<nazwa>/jobs/5f0c…/result"
+}
+```
+
+| Wywołanie | Co robi |
+|---|---|
+| `GET <status_url>` | podaje stan: `waiting`, `running`, `done`, `failed` albo `cancelled` |
+| `GET <result_url>` | oddaje wynik, w tej samej postaci co usługa |
+| `DELETE <status_url>` | zatrzymuje zadanie, a zakończone usuwa razem z wynikiem |
+
+- Zadanie widzi tylko klucz, którym je wysłano. Inny klucz dostaje `404`.
+- Wynik przed końcem zadania to `409 not_ready`. Nagłówek `Retry-After` mówi, za ile
+  sekund zapytać ponownie. `409` dostaje się też po wynik zadania, które się nie
+  powiodło; odpowiedź podaje powód.
+- Naraz pracują 4 zadania, następne czekają w kolejności. Gdy czeka ich 500 albo ich
+  dane zajmują razem 256 MB, serwer odpowiada `503 too_many_jobs`. Dlatego dużego
+  pliku nie wysyła się w treści, tylko podaje jego miejsce, a przepływ albo model
+  sam go pobiera.
+- Gdy model jest zajęty, zadanie próbuje ponownie przez godzinę.
+- Wynik czeka 7 dni od końca zadania, potem serwer go usuwa.
+- Zadanie jest na węźle, który je przyjął, więc o stan i wynik pyta się ten sam
+  adres serwera.
+- Zadania przerwanego przez zatrzymanie serwera program sam nie zaczyna od nowa, bo
+  przepływ mógł już coś zapisać albo wysłać. Ma ono stan `failed` z kodem
+  `interrupted` i trzeba je wysłać ponownie.
+
 ## Opis OpenAPI
 
 `GET /v1/flows/<nazwa>/openapi.json` z tym samym kluczem zwraca opis OpenAPI 3.1 tej

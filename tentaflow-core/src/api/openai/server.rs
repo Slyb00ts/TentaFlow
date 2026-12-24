@@ -168,23 +168,37 @@ fn stream_error_line(e: &anyhow::Error) -> String {
 /// Mapuje dowolny anyhow::Error (potencjalnie CoreError) na error response z odpowiednim HTTP status.
 /// The full error goes to the log here; the client receives `client_message`.
 pub(crate) fn core_error_to_response(e: &anyhow::Error) -> Response<OpenAIBody> {
+    let told = core_error_told(e);
+    let response = error_response(told.status, told.code, told.message);
+    match told.retry_after_secs {
+        Some(secs) => with_retry_after(response, secs),
+        None => response,
+    }
+}
+
+/// What a caller is told of an error.
+pub(crate) struct Told {
+    pub status: StatusCode,
+    pub code: &'static str,
+    pub message: String,
+    pub retry_after_secs: Option<u64>,
+}
+
+pub(crate) fn core_error_told(e: &anyhow::Error) -> Told {
     tracing::warn!(error = %format!("{e:#}"), "OpenAI API request failed");
-    let core_error = e.downcast_ref::<CoreError>();
-    if let Some(err) = core_error {
-        let status = StatusCode::from_u16(err.status_code()).unwrap();
-        let error_type = error_type_of(err);
-        let client_msg = err.client_message();
-        let response = error_response(status, error_type, client_msg);
-        match err.retry_after_secs() {
-            Some(secs) => with_retry_after(response, secs),
-            None => response,
-        }
-    } else {
-        error_response(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "internal_error",
-            "Internal server error".to_string(),
-        )
+    match e.downcast_ref::<CoreError>() {
+        Some(err) => Told {
+            status: StatusCode::from_u16(err.status_code()).unwrap(),
+            code: error_type_of(err),
+            message: err.client_message(),
+            retry_after_secs: err.retry_after_secs(),
+        },
+        None => Told {
+            status: StatusCode::INTERNAL_SERVER_ERROR,
+            code: "internal_error",
+            message: "Internal server error".to_string(),
+            retry_after_secs: None,
+        },
     }
 }
 

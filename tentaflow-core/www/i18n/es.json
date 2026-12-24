@@ -24868,6 +24868,8 @@
     "access": "Solo puede llamar al servicio una clave API con derecho a este flujo. El derecho se concede en la pantalla «Acceso y claves API».",
     "needs_name": "Primero ofrece el flujo en la API y ponle un nombre. El nombre forma parte de la dirección.",
     "address": "Dirección del servicio",
+    "job": "Tarea en segundo plano",
+    "job_hint": "Para datos que el flujo tarda más en procesar. La respuesta llega enseguida con el número de la tarea; su estado y su resultado se recogen después.",
     "description": "Descripción OpenAPI",
     "description_hint": "Para desarrolladores y sistemas que llaman al servicio. Se lee con la misma clave.",
     "schema": "Qué datos exige el servicio (JSON Schema)",

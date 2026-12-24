@@ -1028,6 +1028,7 @@ impl CoreNode {
             Some(self.settings_cipher.clone()),
             self.router.service_manager().shutdown_rx.clone(),
         );
+        crate::api::flow_jobs::start(self.router.service_manager().shutdown_rx.clone());
 
         // Removes the data of deleted topics and organizations, starting with what
         // was deleted while this node was off.

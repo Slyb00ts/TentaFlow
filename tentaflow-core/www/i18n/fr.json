@@ -24868,6 +24868,8 @@
     "access": "Seule une clé API ayant droit à ce flux peut appeler le service. Le droit s'accorde sur l'écran « Accès et clés API ».",
     "needs_name": "Publiez d'abord le flux dans l'API et donnez-lui un nom. Le nom fait partie de l'adresse.",
     "address": "Adresse du service",
+    "job": "Tâche en arrière-plan",
+    "job_hint": "Pour les données qui demandent plus de temps au flux. La réponse arrive tout de suite avec le numéro de la tâche ; son état et son résultat se récupèrent plus tard.",
     "description": "Description OpenAPI",
     "description_hint": "Pour les développeurs et les systèmes qui appellent le service. Elle se lit avec la même clé.",
     "schema": "Quelles données le service exige (JSON Schema)",

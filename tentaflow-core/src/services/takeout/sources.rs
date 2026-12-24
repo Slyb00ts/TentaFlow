@@ -94,6 +94,8 @@ const DATA: &[(&str, Rule)] = &[
         "api-requests.db",
         Database("api-requests.db", "api-requests"),
     ),
+    // Results of jobs sent to flows, kept for a week for whoever sent them.
+    ("flow-jobs", Left(Why::Working)),
     ("bus-log", EachDatabase("bus-log")),
     (
         "process-files",

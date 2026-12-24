@@ -24868,6 +24868,8 @@
     "access": "Usługę wywoła tylko klucz API z prawem do tego przepływu. Prawo nadajesz na ekranie „Dostęp i klucze API”.",
     "needs_name": "Najpierw udostępnij przepływ w API i podaj jego nazwę. Nazwa jest częścią adresu.",
     "address": "Adres usługi",
+    "job": "Zlecenie w tle",
+    "job_hint": "Dla danych, na które przepływ potrzebuje więcej czasu. Odpowiedź przychodzi od razu z numerem zadania, a stan i wynik pobiera się później.",
     "description": "Opis OpenAPI",
     "description_hint": "Dla programistów i systemów, które wywołują usługę. Pobiera się go z tym samym kluczem.",
     "schema": "Jakich danych wymaga usługa (JSON Schema)",
