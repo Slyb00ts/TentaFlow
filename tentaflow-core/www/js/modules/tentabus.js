@@ -26,7 +26,7 @@ import { I18n } from '/js/i18n.js';
 import { Router } from '/js/router.js';
 import { setAttr, setText, patchHtml, setClass } from '/js/lib/dom-patch.js';
 import { orgDisplayName } from '/js/lib/org-name.js';
-import { fmtCount, fmtElapsed, fmtDuration, loadErrorKind, consumerLabel, contentTypeLabel } from '/js/modules/tentabus/format.js';
+import { fmtCount, fmtElapsed, fmtDuration, loadErrorKind, consumerLabel, contentKind, contentTypeLabel } from '/js/modules/tentabus/format.js';
 import { MAIN_TABS, DEFAULT_TAB, DEFAULT_SECTION, TOPIC_SECTIONS, CONSUMER_SECTIONS, BRIDGE_SECTIONS, parseRoute, routeParams, carriedParams } from '/js/modules/tentabus/routes.js';
 import { intoView } from '/js/modules/tentabus/navigation.js';
 import { shellCounts, instanceNodes, userTopics, userRate, busHealth, busStatus } from '/js/modules/tentabus/model.js';
@@ -3431,7 +3431,8 @@ async function openBridgeCreator(initialKind = null) {
     initialKind,
     call: busCall,
     instanceId: () => requireInstanceId(state.instanceId),
-    topics: userTopics(state.topics).map((t) => t.name).sort(),
+    topics: bridgeTopicNames(),
+    hl7Topics: bridgeTopicNames('mllp'),
     topicEnvironment: bridgeTopicEnvironment,
     nodeEnvironment: environment,
     existingNames: (state.bridges.list || []).map((b) => b.name),
@@ -3626,10 +3627,10 @@ const bridgeContext = {
     else if (kind === 'password') openPasswordWindow({ ...common, onDone: done('password') });
     else if (kind === 'certificate') openCertificateWindow({ ...common, onDone: done('certificate') });
     // The engine compares a topic's environment with the node's own, so the route window is told that one.
-    else if (kind === 'route-add') nodeEnvironment().then((environment) => openRouteWindow({ ...common, topics: bridgeTopicNames(), topicEnvironment: bridgeTopicEnvironment, nodeEnvironment: environment, onDone: done('route_added') }));
+    else if (kind === 'route-add') nodeEnvironment().then((environment) => openRouteWindow({ ...common, topics: bridgeTopicNames(detail.config.kind), topicEnvironment: bridgeTopicEnvironment, nodeEnvironment: environment, onDone: done('route_added') }));
     else if (kind === 'route-edit') {
       const route = detail.config.routes.find((r) => r.routeId === action.routeId);
-      if (route) nodeEnvironment().then((environment) => openRouteWindow({ ...common, route, topics: bridgeTopicNames(), topicEnvironment: bridgeTopicEnvironment, nodeEnvironment: environment, onDone: done('route_changed') }));
+      if (route) nodeEnvironment().then((environment) => openRouteWindow({ ...common, route, topics: bridgeTopicNames(detail.config.kind), topicEnvironment: bridgeTopicEnvironment, nodeEnvironment: environment, onDone: done('route_changed') }));
     } else if (kind === 'cursor-move') {
       const route = detail.config.routes.find((r) => r.routeId === action.routeId);
       if (route) {
@@ -3663,7 +3664,8 @@ const bridgeContext = {
 };
 
 let keyEnableBusy = false;
-const bridgeTopicNames = () => userTopics(state.topics).map((t) => t.name).sort();
+// The topics a route of a bridge can name: a hospital system sends and takes HL7 v2 messages only.
+const bridgeTopicNames = (kind = '') => userTopics(state.topics).filter((t) => kind !== 'mllp' || contentKind(t.contentType) === 'hl7v2').map((t) => t.name).sort();
 
 // After a change: the note over the page, the list and the page asked again.
 async function afterBridgeChange(result, key) {

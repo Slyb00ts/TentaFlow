@@ -24873,6 +24873,9 @@
       "updated": "Last change"
     },
     "attention": {
+      "port_text_now": "The bridge is trying to open it. Check that the port is free and that the address belongs to this computer.",
+      "port_text": "The bridge has been trying to open it since {since}. Check that the port is free and that the address belongs to this computer.",
+      "port_title": "The port is not open",
       "act_connection": "Change connection",
       "act_consumers": "Open Consumers",
       "act_dlq": "Show",
@@ -24923,6 +24926,7 @@
       "secret_awaited_text": "{detail} The bridge connects by itself once it arrives."
     },
     "blocker": {
+      "lacks_mllp_support": "{node} runs an older version without support for HL7 messages of a hospital.",
       "lacks_bridge_support": "{node} runs an older version without bridge support.",
       "lacks_message_log_support": "{node} runs an older version without support for the message journal.",
       "membership_unknown": "It is not yet known which nodes belong to this instance.",
@@ -25177,6 +25181,7 @@
       "impact_new_out": "An outbound route that has not run yet sends the messages written since it was added, not from the start of the topic."
     },
     "errors": {
+      "bridge_topic_not_hl7": "The topic “{topic}” is not for HL7 v2 messages. Choose another one.",
       "bridge_changed": "Someone changed this bridge in the meantime. The page was refreshed: check and try again.",
       "bridge_confirm_name_mismatch": "The name you typed does not match the bridge name.",
       "bridge_corrupt": "The stored bridge is damaged. Delete it and create it again.",
@@ -25219,6 +25224,10 @@
     },
     "form": {
       "adv": {
+        "answerTimeoutMs_hint": "From 1000 to 300000. Empty: 30000.",
+        "answerTimeoutMs": "Time for an answer (ms)",
+        "maxConnections_hint": "From 1 to 256. Empty: 16.",
+        "maxConnections": "Connections at a time",
         "connectTimeoutMs": "Time to connect (ms)",
         "connectTimeoutMs_hint": "From 1000 to 120000. Empty: 10000.",
         "keepaliveS": "Connection check (s)",
@@ -25250,6 +25259,13 @@
       "cert": "Client certificate",
       "cert_hint": "A PEM file with the bridge certificate.",
       "err": {
+        "extra_host_invalid_mllp": "Enter only the address, without mllp:// or a path.",
+        "host_invalid_mllp": "Enter only the address, without mllp:// or a path.",
+        "allow_too_many": "At most 64 addresses.",
+        "allow_invalid": "Enter IP addresses or networks, e.g. 10.1.0.0/16.",
+        "allow_empty": "Enter at least one address.",
+        "own_host_not_ip": "This is not an IP address.",
+        "own_host_empty": "Enter an IP address.",
         "extra_host_empty": "Enter the address or remove this server.",
         "extra_host_invalid": "Enter the address only, without mqtt://, login or path.",
         "extra_host_invalid_amqp": "Enter only the address, without amqp://, a login or a path.",
@@ -25571,6 +25587,7 @@
       "done": "Key of bridge {name} enabled"
     },
     "kind": {
+      "mllp_blurb": "A hospital system that sends or takes HL7 v2 messages.",
       "amqp_blurb": "RabbitMQ queues and other AMQP brokers.",
       "kafka_blurb": "Data streams in another Kafka cluster.",
       "label": "Kind of system",
@@ -25580,6 +25597,16 @@
       "message_log_blurb": "Records who sent what to which topic and when. Metadata only by default. Writes to your PostgreSQL database or to a SQLite file on each node."
     },
     "last_error": {
+      "hung_up": "The other side hung up at once",
+      "port_closed": "The port was closed",
+      "port_not_opened": "The port could not be opened",
+      "port_not_allowed": "The operating system does not allow this port to be opened",
+      "address_not_here": "This computer has no such address",
+      "port_in_use": "Another program uses this port",
+      "peer_tls": "The connection of the system that connected could not be encrypted",
+      "too_many_connections": "Too many connections at a time",
+      "peer_not_allowed": "Someone who is not on the allowed list tried to connect",
+      "message_refused": "The message was refused",
       "access_denied": "The bridge key has no right to the topic",
       "ack": "No confirmation from the server",
       "address_not_allowed": "This address is not allowed",
@@ -25695,6 +25722,82 @@
       "col_when": "When",
       "col_who": "Who",
       "none": "The log is empty."
+    },
+    "mllp": {
+      "place": "hospital system",
+      "role": "Who connects to whom?",
+      "role_listen": "The hospital connects to us",
+      "role_listen_desc": "The hospital system sends messages and we save them in a topic.",
+      "role_connect": "We connect to the hospital",
+      "role_connect_desc": "We send the messages of a topic to the hospital system.",
+      "listen_title": "Where do we wait for messages?",
+      "listen_sub": "Enter the address and port the hospital system will connect to, and say who may connect.",
+      "connect_title": "Where do we send messages?",
+      "connect_sub": "Enter the address of the hospital system and choose how the connection is protected.",
+      "own_address": "Our address",
+      "own_address_hint": "The IP address of this computer in the hospital network. Enter 0.0.0.0 to wait at every address it has.",
+      "their_address": "Address of the hospital system",
+      "their_address_hint": "Only the name or the IP address.",
+      "allow": "Who may connect",
+      "allow_hint": "The IP addresses of the hospital systems, one in a line. A whole network works too, e.g. 10.1.0.0/16.",
+      "allow_hint_mutual": "Optional. Empty: everyone who shows a known certificate.",
+      "allow_certificates": "everyone who shows a known certificate",
+      "security_mutual": "Encrypted, with certificates of both sides",
+      "listen_server_desc": "The hospital checks our certificate.",
+      "listen_mutual_desc": "We also check who connects.",
+      "connect_server_desc": "We check the certificate of the hospital.",
+      "connect_mutual_desc": "The hospital also checks ours.",
+      "plain_text": "Patient data will be visible to anyone with access to the network between us and the hospital.",
+      "own_cert": "Our certificate",
+      "own_cert_hint": "A PEM file. It says who we are.",
+      "own_key": "Our private key",
+      "their_ca": "Certificate authority (CA) of the hospital",
+      "their_ca_hint": "A PEM file. We check the certificates of those who connect with it.",
+      "max_msg_hint": "From 1 to 33554432 (32 MB). A larger message is refused. Empty: 8388608 (8 MB).",
+      "messages_listen_title": "Where should messages be saved?",
+      "messages_listen_sub": "The hospital gets a confirmation only once the message is saved.",
+      "messages_connect_title": "Which messages should be sent?",
+      "messages_connect_sub": "We send them in order. The next one leaves once the hospital has confirmed the last.",
+      "topic_hint": "The list has only topics for HL7 v2 messages.",
+      "no_topics_title": "There is no topic for HL7 v2 messages yet",
+      "no_topics_text": "Create one in the “Topics” tab, then come back here.",
+      "check": "Refuse messages that break the HL7 standard",
+      "check_desc": "When it is off, we take every message that can be read.",
+      "check_row": "Checking",
+      "check_standard": "Messages that break the HL7 standard are refused",
+      "check_readable": "Every message that can be read is taken",
+      "more": "More settings",
+      "letters": "How letters are written",
+      "letters_hint": "Used when the message does not say it itself.",
+      "letters_auto": "Default (UTF-8)",
+      "letters_line": "Letters: {name}",
+      "letters_opt": {
+        "unicode_utf_8": "UTF-8",
+        "8859_2": "Central European (ISO 8859-2)",
+        "windows_1250": "Central European (Windows-1250)",
+        "8859_1": "Western European (ISO 8859-1)",
+        "8859_15": "Western European with the euro (ISO 8859-15)",
+        "8859_5": "Cyrillic (ISO 8859-5)",
+        "windows_1251": "Cyrillic (Windows-1251)"
+      },
+      "topic_in": "Saved in the topic",
+      "topic_out": "Sent from the topic",
+      "will_listen": "A paused bridge with its own key is created. The port opens only when you enable it.",
+      "will_connect": "A paused bridge with its own key is created. Nothing is sent until you enable it.",
+      "created_listen": "Once you enable it, the hospital system can connect to {address}.",
+      "created_connect": "Once you enable it, it starts sending messages to {address}.",
+      "test_incomplete": "Fill in the required fields and certificates first.",
+      "change_lead": "The change closes the port for a moment. The hospital systems connect again by themselves.",
+      "will_route_in": "New messages from the hospital go to the topic {topic}.",
+      "will_route_out": "The messages of the topic {topic} are sent to the hospital system.",
+      "key_info_b": "\". Nobody can use it from outside, and its rights cover only the topic of this bridge. It disappears with the bridge.",
+      "lacks": {
+        "host": "Enter a valid address.",
+        "allow": "Say who may connect.",
+        "ca": "Add the certificate authority (CA) of the hospital.",
+        "cert": "Add our certificate.",
+        "clientKey": "Add our private key."
+      }
     },
     "notice": {
       "certificate": "Certificate saved",
@@ -26089,6 +26192,7 @@
       "will_text": "A bridge is created with its own key and rights to the topics of its routes. Nothing is sent until you enable it."
     },
     "test": {
+      "ok_address_listen": "We will wait at this address.",
       "again": "Test again",
       "close": "Close",
       "col_detail": "Details",
@@ -26104,6 +26208,8 @@
       "failed_text": "It stopped at the step: {step}.",
       "failed_title": "The connection does not work",
       "hint": {
+        "check_peer": "Check that the hospital system takes connections from our address and that both sides use the same encryption.",
+        "check_port": "Choose another port, or an address that belongs to this computer.",
         "address_not_allowed": "This address is blocked by the security rules (for example a metadata service or link-local address).",
         "check_address": "Check the address and whether the node can see it.",
         "check_certificates": "Check the certificates and the key.",
@@ -26126,6 +26232,7 @@
       "loopback_dev_only": "Loopback and localhost addresses are allowed only in the Dev environment.",
       "ms": "{ms} ms",
       "msg": {
+        "port_not_opened": "The port could not be opened.",
         "address_not_allowed": "This address is not allowed.",
         "address_unresolved": "The server address was not found.",
         "auth_refused": "The server refused the login.",
@@ -26143,6 +26250,8 @@
       },
       "none_title": "The test gave no result",
       "ok": {
+        "connected": "Connected.",
+        "port": "The port can be opened.",
         "address": "Address found.",
         "config": "The settings are valid.",
         "connect": "Connected and logged in.",
@@ -26212,6 +26321,7 @@
       "title": "This topic cannot be deleted."
     },
     "wizard": {
+      "step_messages": "Messages",
       "access_sub": "The bridge gets its own key with rights only to the topics of its routes.",
       "access_title": "What the bridge will see",
       "connection_sub": "Address, security and login. Passwords and keys are stored write-only for the bridge.",

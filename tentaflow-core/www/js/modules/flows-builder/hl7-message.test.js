@@ -153,6 +153,8 @@ test('every refusal of a save and of a run has a sentence of its own', () => {
   const saves = found(block, /SettingsError::about\(\s*[^,]+,\s*"([a-z_]+)"/g, /SettingsError::new\(\s*"([a-z_]+)"/g, /require\([^;]*?"([a-z_]+)",\s*"[^"]*",?\s*\)/g);
   const runs = found(block, /(?:Refusal|Self)::new\(\s*"([a-z_]+)"/g, /code: "([a-z_]+)"/g, /\{NODE_TYPE\}\.([a-z_]+) /g);
   const rules = found(rust('tentaflow-health/src/hl7v2/problem.rs').split('impl Rule')[0], /^ {4}([A-Z]\w+),$/gm);
+  // Only the answer of an MLLP bridge to a hospital system carries these two; a block of a flow never does.
+  for (const answered of ['OwnRules', 'NotNow']) assert.ok(rules.delete(answered), answered);
   assert.deepEqual([saves.size, runs.size, rules.size], [13, 8, 18], `${[...saves]} | ${[...runs]} | ${[...rules]}`);
   const seeded = [...paramsSchema.matchAll(/"hl7_message\.([a-z_]+)"/g)].map((match) => match[1]);
   assert.equal(seeded.length, 16);

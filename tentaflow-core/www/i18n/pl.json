@@ -24873,6 +24873,9 @@
       "updated": "Ostatnia zmiana"
     },
     "attention": {
+      "port_text_now": "Mostek próbuje go otworzyć. Sprawdź, czy port jest wolny i czy adres należy do tego komputera.",
+      "port_text": "Mostek próbuje go otworzyć od {since}. Sprawdź, czy port jest wolny i czy adres należy do tego komputera.",
+      "port_title": "Port nie jest otwarty",
       "act_connection": "Zmień połączenie",
       "act_consumers": "Otwórz Odbiorców",
       "act_dlq": "Pokaż",
@@ -24923,6 +24926,7 @@
       "secret_awaited_text": "{detail} Mostek połączy się sam, gdy sekret dotrze."
     },
     "blocker": {
+      "lacks_mllp_support": "{node} ma starszą wersję aplikacji bez obsługi wiadomości HL7 ze szpitala.",
       "lacks_bridge_support": "{node} ma starszą wersję aplikacji bez obsługi mostków.",
       "lacks_message_log_support": "{node} ma starszą wersję aplikacji bez obsługi dziennika komunikatów.",
       "membership_unknown": "Nie wiadomo jeszcze, które nody należą do tej instancji.",
@@ -25177,6 +25181,7 @@
       "impact_new_out": "Trasa na zewnątrz, która jeszcze nie działała, wyśle wiadomości zapisane od chwili jej dodania, a nie od początku topiku."
     },
     "errors": {
+      "bridge_topic_not_hl7": "Topik „{topic}” nie jest na wiadomości HL7 v2. Wybierz inny.",
       "bridge_changed": "Ktoś zmienił ten mostek w międzyczasie. Strona została odświeżona: sprawdź i spróbuj ponownie.",
       "bridge_confirm_name_mismatch": "Wpisana nazwa nie zgadza się z nazwą mostka.",
       "bridge_corrupt": "Zapis mostka jest uszkodzony. Usuń go i utwórz od nowa.",
@@ -25219,6 +25224,10 @@
     },
     "form": {
       "adv": {
+        "answerTimeoutMs_hint": "Od 1000 do 300000. Puste: 30000.",
+        "answerTimeoutMs": "Czas na odpowiedź (ms)",
+        "maxConnections_hint": "Od 1 do 256. Puste: 16.",
+        "maxConnections": "Połączenia naraz",
         "connectTimeoutMs": "Czas na połączenie (ms)",
         "connectTimeoutMs_hint": "Od 1000 do 120000. Puste: 10000.",
         "keepaliveS": "Sprawdzanie połączenia (s)",
@@ -25250,6 +25259,13 @@
       "cert": "Certyfikat klienta",
       "cert_hint": "Plik PEM z certyfikatem mostka.",
       "err": {
+        "extra_host_invalid_mllp": "Wpisz sam adres, bez mllp:// i ścieżki.",
+        "host_invalid_mllp": "Wpisz sam adres, bez mllp:// i ścieżki.",
+        "allow_too_many": "Najwyżej 64 adresy.",
+        "allow_invalid": "Wpisz adresy IP albo sieci, np. 10.1.0.0/16.",
+        "allow_empty": "Podaj przynajmniej jeden adres.",
+        "own_host_not_ip": "To nie jest adres IP.",
+        "own_host_empty": "Podaj adres IP.",
         "extra_host_empty": "Wpisz adres albo usuń ten serwer.",
         "extra_host_invalid": "Wpisz sam adres, bez mqtt://, loginu i ścieżki.",
         "extra_host_invalid_amqp": "Wpisz sam adres, bez amqp://, loginu i ścieżki.",
@@ -25571,6 +25587,7 @@
       "done": "Włączono klucz mostka {name}"
     },
     "kind": {
+      "mllp_blurb": "System szpitala, który wysyła lub odbiera wiadomości HL7 v2.",
       "amqp_blurb": "Kolejki RabbitMQ i inne brokery AMQP.",
       "kafka_blurb": "Strumienie danych w innym klastrze Kafka.",
       "label": "Rodzaj systemu",
@@ -25580,6 +25597,16 @@
       "message_log_blurb": "Zapisuje, kto, kiedy i do jakiego topiku wysłał wiadomość. Domyślnie tylko metadane, bez treści. Zapis do Twojej bazy PostgreSQL albo do pliku SQLite na każdym nodzie."
     },
     "last_error": {
+      "hung_up": "Druga strona od razu zamknęła połączenie",
+      "port_closed": "Port został zamknięty",
+      "port_not_opened": "Nie udało się otworzyć portu",
+      "port_not_allowed": "System nie pozwala otworzyć tego portu",
+      "address_not_here": "Ten komputer nie ma takiego adresu",
+      "port_in_use": "Ten port zajmuje inny program",
+      "peer_tls": "Nie udało się zaszyfrować połączenia z systemem, który się łączył",
+      "too_many_connections": "Za dużo połączeń naraz",
+      "peer_not_allowed": "Łączył się ktoś spoza listy dozwolonych",
+      "message_refused": "Wiadomość została odrzucona",
       "access_denied": "Klucz mostka nie ma prawa do topiku",
       "ack": "Brak potwierdzenia od serwera",
       "address_not_allowed": "Ten adres jest niedozwolony",
@@ -25695,6 +25722,82 @@
       "col_when": "Kiedy",
       "col_who": "Kto",
       "none": "Dziennik jest pusty."
+    },
+    "mllp": {
+      "place": "system szpitala",
+      "role": "Kto się z kim łączy?",
+      "role_listen": "Szpital łączy się z nami",
+      "role_listen_desc": "System szpitala wysyła wiadomości, a my zapisujemy je w topiku.",
+      "role_connect": "My łączymy się ze szpitalem",
+      "role_connect_desc": "Wysyłamy wiadomości z topiku do systemu szpitala.",
+      "listen_title": "Gdzie czekamy na wiadomości?",
+      "listen_sub": "Podaj adres i port, z którymi połączy się system szpitala, i wskaż, kto może się łączyć.",
+      "connect_title": "Dokąd wysyłamy wiadomości?",
+      "connect_sub": "Podaj adres systemu szpitala i wybierz zabezpieczenie połączenia.",
+      "own_address": "Nasz adres",
+      "own_address_hint": "Adres IP tego komputera w sieci szpitala. Wpisz 0.0.0.0, aby czekać pod każdym jego adresem.",
+      "their_address": "Adres systemu szpitala",
+      "their_address_hint": "Sama nazwa lub adres IP.",
+      "allow": "Kto może się łączyć",
+      "allow_hint": "Adresy IP systemów szpitala, każdy w osobnym wierszu. Może to być też cała sieć, np. 10.1.0.0/16.",
+      "allow_hint_mutual": "Opcjonalnie. Puste: każdy, kto pokaże znany certyfikat.",
+      "allow_certificates": "każdy, kto pokaże znany certyfikat",
+      "security_mutual": "Szyfrowane, z certyfikatami obu stron",
+      "listen_server_desc": "Szpital sprawdza nasz certyfikat.",
+      "listen_mutual_desc": "My też sprawdzamy, kto się łączy.",
+      "connect_server_desc": "Sprawdzamy certyfikat szpitala.",
+      "connect_mutual_desc": "Szpital sprawdza też nasz.",
+      "plain_text": "Dane pacjentów będą widoczne dla każdego, kto ma dostęp do sieci między nami a szpitalem.",
+      "own_cert": "Nasz certyfikat",
+      "own_cert_hint": "Plik PEM. Tym certyfikatem się przedstawiamy.",
+      "own_key": "Nasz klucz prywatny",
+      "their_ca": "Certyfikat urzędu (CA) szpitala",
+      "their_ca_hint": "Plik PEM. Nim sprawdzamy certyfikaty tych, którzy się łączą.",
+      "max_msg_hint": "Od 1 do 33554432 (32 MB). Większa wiadomość zostanie odrzucona. Puste: 8388608 (8 MB).",
+      "messages_listen_title": "Gdzie zapisać wiadomości?",
+      "messages_listen_sub": "Szpital dostaje potwierdzenie dopiero wtedy, gdy wiadomość jest zapisana.",
+      "messages_connect_title": "Które wiadomości wysyłać?",
+      "messages_connect_sub": "Wysyłamy je po kolei. Następna wychodzi, gdy szpital potwierdzi poprzednią.",
+      "topic_hint": "Na liście są tylko topiki na wiadomości HL7 v2.",
+      "no_topics_title": "Nie ma jeszcze topiku na wiadomości HL7 v2",
+      "no_topics_text": "Utwórz go w zakładce „Topiki”, a potem wróć tutaj.",
+      "check": "Odrzucaj wiadomości niezgodne ze standardem HL7",
+      "check_desc": "Bez zaznaczenia przyjmujemy każdą wiadomość, którą da się odczytać.",
+      "check_row": "Sprawdzanie",
+      "check_standard": "Odrzucamy wiadomości niezgodne ze standardem HL7",
+      "check_readable": "Przyjmujemy każdą wiadomość, którą da się odczytać",
+      "more": "Więcej ustawień",
+      "letters": "Zapis liter",
+      "letters_hint": "Używany, gdy wiadomość sama go nie podaje.",
+      "letters_auto": "Domyślnie (UTF-8)",
+      "letters_line": "Zapis liter: {name}",
+      "letters_opt": {
+        "unicode_utf_8": "UTF-8",
+        "8859_2": "Środkowoeuropejskie (ISO 8859-2)",
+        "windows_1250": "Środkowoeuropejskie (Windows-1250)",
+        "8859_1": "Zachodnioeuropejskie (ISO 8859-1)",
+        "8859_15": "Zachodnioeuropejskie z euro (ISO 8859-15)",
+        "8859_5": "Cyrylica (ISO 8859-5)",
+        "windows_1251": "Cyrylica (Windows-1251)"
+      },
+      "topic_in": "Zapisujemy w topiku",
+      "topic_out": "Wysyłamy z topiku",
+      "will_listen": "Powstanie wstrzymany mostek z własnym kluczem. Port otworzy się dopiero, gdy go włączysz.",
+      "will_connect": "Powstanie wstrzymany mostek z własnym kluczem. Nic nie zostanie wysłane, dopóki go nie włączysz.",
+      "created_listen": "Gdy go włączysz, system szpitala połączy się z adresem {address}.",
+      "created_connect": "Gdy go włączysz, zacznie wysyłać wiadomości na adres {address}.",
+      "test_incomplete": "Uzupełnij najpierw wymagane pola i certyfikaty.",
+      "change_lead": "Zmiana zamknie port na chwilę. Systemy szpitala połączą się ponownie same.",
+      "will_route_in": "Nowe wiadomości ze szpitala trafią do topiku {topic}.",
+      "will_route_out": "Wiadomości z topiku {topic} będą wysyłane do systemu szpitala.",
+      "key_info_b": "”. Nikt nie użyje go z zewnątrz, a jego prawa obejmują tylko topik tego mostka. Zniknie razem z mostkiem.",
+      "lacks": {
+        "host": "Podaj poprawny adres.",
+        "allow": "Podaj, kto może się łączyć.",
+        "ca": "Dodaj certyfikat urzędu (CA) szpitala.",
+        "cert": "Dodaj nasz certyfikat.",
+        "clientKey": "Dodaj nasz klucz prywatny."
+      }
     },
     "notice": {
       "certificate": "Zapisano certyfikat",
@@ -26089,6 +26192,7 @@
       "will_text": "Powstanie mostek z własnym kluczem i prawami do topików z tras. Nic nie zostanie przesłane, dopóki go nie włączysz."
     },
     "test": {
+      "ok_address_listen": "Będziemy czekać pod tym adresem.",
       "again": "Sprawdź jeszcze raz",
       "close": "Zamknij",
       "col_detail": "Szczegóły",
@@ -26104,6 +26208,8 @@
       "failed_text": "Zatrzymało się na kroku: {step}.",
       "failed_title": "Połączenie nie działa",
       "hint": {
+        "check_peer": "Sprawdź, czy system szpitala przyjmuje połączenia z naszego adresu i czy szyfrowanie jest takie samo po obu stronach.",
+        "check_port": "Wybierz inny port albo adres, który należy do tego komputera.",
         "address_not_allowed": "Ten adres jest zablokowany przez zasady bezpieczeństwa (na przykład adres usługi metadanych albo adres lokalny łącza).",
         "check_address": "Sprawdź adres i czy node go widzi.",
         "check_certificates": "Sprawdź certyfikaty i klucz.",
@@ -26126,6 +26232,7 @@
       "loopback_dev_only": "Adresy loopback i localhost są dozwolone tylko w środowisku Dev.",
       "ms": "{ms} ms",
       "msg": {
+        "port_not_opened": "Nie udało się otworzyć portu.",
         "address_not_allowed": "Ten adres jest niedozwolony.",
         "address_unresolved": "Nie znaleziono adresu serwera.",
         "auth_refused": "Serwer odmówił logowania.",
@@ -26143,6 +26250,8 @@
       },
       "none_title": "Test nie dał wyniku",
       "ok": {
+        "connected": "Połączono.",
+        "port": "Port da się otworzyć.",
         "address": "Adres znaleziony.",
         "config": "Ustawienia są poprawne.",
         "connect": "Połączono i zalogowano.",
@@ -26212,6 +26321,7 @@
       "title": "Tego topiku nie można usunąć."
     },
     "wizard": {
+      "step_messages": "Wiadomości",
       "access_sub": "Mostek dostaje własny klucz z prawami tylko do topików z tras.",
       "access_title": "Co zobaczy mostek",
       "connection_sub": "Adres, zabezpieczenie i login. Hasła i klucze zapisujemy tylko do odczytu przez mostek.",
