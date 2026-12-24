@@ -66,16 +66,21 @@
   display: inline-flex;
   flex: none;
   gap: 2px;
+  max-width: 100%;
   height: var(--tf-control);
   padding: 2px;
+  overflow: auto hidden;
+  overscroll-behavior-x: contain;
   border: 1px solid var(--tf-border-control);
   border-radius: var(--tf-radius);
   background: var(--tf-fill);
+  scrollbar-width: none;
 }
 .tv-switcher__one {
   position: relative;
   z-index: 1;
   display: inline-flex;
+  flex: none;
   align-items: center;
   justify-content: center;
   gap: 6px;
@@ -458,4 +463,20 @@
   .tv-step::after { content: ''; flex: 1 1 0; height: 4px; border-radius: 2px; background: var(--tf-border-control); }
   .tv-step.is-done::after { background: color-mix(in srgb, var(--tf-success) 70%, transparent); }
   .tv-step.is-now::after { background: var(--tf-accent-1); }
+}
+
+/* ---- a value between two others ---- */
+
+.tv-slider { position: relative; display: block; min-width: 0; height: 24px; border-radius: 8px; cursor: pointer; touch-action: pan-y; }
+.tv-slider__line { position: absolute; top: 10px; right: 0; left: 0; height: 4px; overflow: hidden; border-radius: 2px; background: var(--tf-border-control); }
+.tv-slider__fill { width: 100%; height: 100%; background: var(--tf-gradient-accent); transform-origin: 0 0; transform: scaleX(var(--share)); transition: transform var(--tf-quick) var(--tf-ease-out); }
+.tv-slider__knob { position: absolute; top: 4px; left: calc((100% - 16px) * var(--share)); width: 16px; height: 16px; border: 2px solid #fff; border-radius: 50%; background: var(--tf-accent-1); box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45); transition: left var(--tf-quick) var(--tf-ease-out), scale var(--tf-calm) var(--tf-spring-snappy); }
+.tv-slider:hover > .tv-slider__knob { scale: 1.12; }
+.tv-slider:active > .tv-slider__knob { scale: 1.24; }
+.tv-slider:focus-visible { box-shadow: none; }
+.tv-slider:focus-visible > .tv-slider__knob { box-shadow: 0 0 0 3px var(--tf-bg-window), 0 0 0 5px var(--tf-accent-2); }
+@media (pointer: coarse) {
+  .tv-slider { height: 36px; }
+  .tv-slider__line { top: 16px; }
+  .tv-slider__knob { top: 7px; left: calc((100% - 22px) * var(--share)); width: 22px; height: 22px; }
 }

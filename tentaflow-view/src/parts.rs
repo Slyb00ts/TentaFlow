@@ -6,10 +6,11 @@
 // =============================================================================
 
 use std::borrow::Cow;
+use std::rc::Rc;
 
 use crate::data::{Right, Tone, Value};
 use crate::locale::Locale;
-use crate::node::{boxed, icon, text, Kind, Node, On, Place, Str};
+use crate::node::{boxed, icon, text, Event, Kind, Node, On, Phase, Place, Str};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Weight {
@@ -311,6 +312,48 @@ pub fn progress<M: 'static>(share: f64, tone: Tone, label: Str) -> Node<M> {
         .attr("aria-valuenow", format!("{:.0}", share.clamp(0.0, 1.0) * 100.0))
         .attr("data-tone", tone.name())
         .child(boxed("tv-progress__fill").place(Place::Var("--share", format!("{:.2}%", share.clamp(0.0, 1.0) * 100.0))))
+}
+
+/// A value between two others, by hand, with the arrows, Home and End.
+pub fn slider<M: 'static>(label: Str, says: String, value: f64, (least, most): (f64, f64), step: f64, to: impl Fn(f64) -> M + 'static) -> Node<M> {
+    let share = ((value - least) / (most - least).max(1e-9)).clamp(0.0, 1.0);
+    let to = Rc::new(to);
+    let near = move |value: f64| (((value - least) / step).round() * step + least).clamp(least, most);
+    let at = {
+        let to = to.clone();
+        move |event: &Event| {
+            // The knob does not leave the line at either end.
+            let part = ((event.in_x - 8.0) / (event.width - 16.0).max(1.0)).clamp(0.0, 1.0);
+            let next = near(least + part * (most - least));
+            ((next - value).abs() > step * 1e-3).then(|| to(next))
+        }
+    };
+    let (pressed, dragged) = (at.clone(), at);
+    boxed("tv-slider")
+        .attr("role", "slider")
+        .attr("tabindex", "0")
+        .attr("aria-label", label)
+        .attr("aria-valuemin", least.to_string())
+        .attr("aria-valuemax", most.to_string())
+        .attr("aria-valuenow", format!("{value:.3}"))
+        .attr("aria-valuetext", says)
+        .place(Place::Var("--share", format!("{share:.4}")))
+        .on(On::Press, pressed)
+        .on(On::Drag, move |event| if event.phase == Phase::Cancel { None } else { dragged(event) })
+        .on(On::Key, move |event| {
+            let next = match event.text.as_str() {
+                "ArrowLeft" | "ArrowDown" => near(value - step),
+                "ArrowRight" | "ArrowUp" => near(value + step),
+                "PageDown" => near(value - step * 4.0),
+                "PageUp" => near(value + step * 4.0),
+                "Home" => least,
+                "End" => most,
+                _ => return None,
+            };
+            Some(to(next))
+        })
+        .child(boxed("tv-slider__line").child(boxed("tv-slider__fill")))
+        .child(boxed("tv-slider__knob"))
 }
 
 /// A place where nothing is yet, and what to do about it.

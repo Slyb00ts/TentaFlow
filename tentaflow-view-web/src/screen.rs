@@ -11,7 +11,7 @@ use js_sys::{Array, Function, Reflect};
 use tentaflow_view::{icons, Caret, Key, Kind, On, Place, Surface};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
-use web_sys::{AddEventListenerOptions, Document, Element, HtmlElement, HtmlInputElement, HtmlTextAreaElement, ResizeObserver};
+use web_sys::{AddEventListenerOptions, Document, Element, HtmlElement, HtmlInputElement, HtmlTextAreaElement, ResizeObserver, SvgElement};
 
 use crate::settle::{self, Settles};
 use crate::{shape, tip, writing};
@@ -162,8 +162,11 @@ impl Screen {
     }
 
     fn style(&self, id: u32, name: &str, value: &str) {
-        if let Some(element) = self.element(id).and_then(|element| element.dyn_ref::<HtmlElement>()) {
-            let _ = element.style().set_property(name, value);
+        let Some(element) = self.element(id) else { return };
+        // What is drawn is another family of elements, with looks of the same kind.
+        let looks = element.dyn_ref::<HtmlElement>().map(HtmlElement::style).or_else(|| element.dyn_ref::<SvgElement>().map(SvgElement::style));
+        if let Some(looks) = looks {
+            let _ = looks.set_property(name, value);
         }
     }
 

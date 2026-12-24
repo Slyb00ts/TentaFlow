@@ -16,6 +16,6 @@ wasm-bindgen = { workspace = true }
 js-sys = { workspace = true }
 web-sys = { workspace = true, features = [
     "AddEventListenerOptions", "Attr", "Blob", "Clipboard", "CssStyleDeclaration", "DataTransfer", "DataTransferItem", "DataTransferItemList",
-    "Document", "DomParser", "DomRect", "DragEvent", "Element", "Event", "EventTarget", "File", "FileList", "HtmlCollection", "HtmlElement", "HtmlInputElement", "HtmlTextAreaElement", "InputEvent", "KeyboardEvent", "MediaQueryList", "MouseEvent",
+    "Document", "DomParser", "DomRect", "DragEvent", "Element", "Event", "EventTarget", "File", "FileList", "HtmlCollection", "HtmlElement", "HtmlInputElement", "HtmlTextAreaElement", "SvgElement", "InputEvent", "KeyboardEvent", "MediaQueryList", "MouseEvent",
     "Navigator", "Node", "NodeList", "Performance", "PointerEvent", "Range", "ResizeObserver", "ResizeObserverEntry", "Selection", "ShadowRoot", "StaticRange", "SupportedType", "Text", "Url", "WheelEvent", "Window",
 ] }

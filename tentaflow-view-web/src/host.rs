@@ -277,7 +277,7 @@ impl<C: Control + 'static> Running<C> {
         let Some(element) = Self::target(event) else { return };
         if let Some(tip) = &self.tip {
             match name {
-                "pointerover" if event.dyn_ref::<PointerEvent>().is_some_and(|own| own.pointer_type() == "mouse") => tip.at(Some(&element), false),
+                "pointerover" if event.dyn_ref::<PointerEvent>().is_some_and(|own| own.pointer_type() == "mouse" && own.buttons() == 0) => tip.at(Some(&element), false),
                 "focusin" if element.matches(":focus-visible").unwrap_or(false) => tip.at(Some(&element), true),
                 "pointerleave" | "pointerdown" | "focusout" | "keydown" | "scroll" => tip.hide(),
                 _ => {}
@@ -1291,8 +1291,28 @@ fn clipboard(event: &web_sys::Event) -> Option<DataTransfer> {
     Reflect::get(event, &"clipboardData".into()).ok()?.dyn_into().ok()
 }
 
-/// Scrolls what is around so that all of the element can be seen.
+/// Scrolls what is around so that all of the element can be seen. One with `within`
+/// moves only what it lies in, sideways, and keeps so many pixels free beside it: the
+/// page stays where the person has it.
 fn into_sight(element: &Element) {
+    if let Some(free) = element.get_attribute("within").and_then(|free| free.parse::<f64>().ok()) {
+        let mut around = element.parent_element();
+        while let Some(own) = around.take_if(|own| own.scroll_width() <= own.client_width() || own.matches("svg *").unwrap_or(false)) {
+            around = own.parent_element();
+        }
+        let Some(around) = around else { return };
+        let (own, room) = (element.get_bounding_client_rect(), around.get_bounding_client_rect());
+        let by = if own.left() - free < room.left() { own.left() - free - room.left() } else { (own.right() + free - room.right()).max(0.0) };
+        if by != 0.0 {
+            let options = Object::new();
+            let _ = Reflect::set(&options, &"left".into(), &(f64::from(around.scroll_left()) + by).into());
+            let _ = Reflect::set(&options, &"behavior".into(), &"smooth".into());
+            if let Some(scroll) = Reflect::get(&around, &"scrollTo".into()).ok().and_then(|own| own.dyn_into::<Function>().ok()) {
+                let _ = scroll.call1(&around, &options);
+            }
+        }
+        return;
+    }
     let options = Object::new();
     for (name, value) in [("inline", "nearest"), ("block", "nearest"), ("behavior", "smooth")] {
         let _ = Reflect::set(&options, &name.into(), &value.into());

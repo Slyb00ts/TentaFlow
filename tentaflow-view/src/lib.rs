@@ -39,6 +39,7 @@ pub mod parts;
 pub mod people;
 pub mod plane;
 pub mod prose;
+pub mod quantum;
 pub mod relations;
 pub mod run;
 #[cfg(test)]
@@ -59,6 +60,8 @@ mod tests_console;
 mod tests_editor;
 #[cfg(test)]
 mod tests_maps;
+#[cfg(test)]
+mod tests_quantum;
 #[cfg(test)]
 mod tests_talk;
 #[cfg(test)]
@@ -81,4 +84,4 @@ pub use run::{Control, Cx, Effect, Nested, Told};
 pub use toasts::Say;
 
 /// Looks of everything in this crate, for a surface that understands CSS.
-pub const STYLE: &str = concat!(include_str!("../style/tokens.css"), include_str!("../style/parts.css"), include_str!("../style/grid.css"), include_str!("../style/frame.css"), include_str!("../style/work.css"), include_str!("../style/talk.css"), include_str!("../style/chart.css"), include_str!("../style/cards.css"), include_str!("../style/board.css"), include_str!("../style/calendar.css"), include_str!("../style/writer.css"), include_str!("../style/find.css"), include_str!("../style/editor.css"), include_str!("../style/changes.css"), include_str!("../style/console.css"), include_str!("../style/plane.css"));
+pub const STYLE: &str = concat!(include_str!("../style/tokens.css"), include_str!("../style/parts.css"), include_str!("../style/grid.css"), include_str!("../style/frame.css"), include_str!("../style/work.css"), include_str!("../style/talk.css"), include_str!("../style/chart.css"), include_str!("../style/cards.css"), include_str!("../style/board.css"), include_str!("../style/calendar.css"), include_str!("../style/writer.css"), include_str!("../style/find.css"), include_str!("../style/editor.css"), include_str!("../style/changes.css"), include_str!("../style/console.css"), include_str!("../style/plane.css"), include_str!("../style/quantum.css"));

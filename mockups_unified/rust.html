@@ -66,6 +66,7 @@ const KINDS = [
   ['versions', 'Wersje', 'co się zmieniło, przyjmowanie po kolei, konflikty, dokument do czytania, wiele plików'],
   ['console', 'Terminal', 'powłoka serwera, dziennik zadania z krokami, długi dziennik, zerwane połączenie'],
   ['maps', 'Mapa i schemat', 'co jest z czym powiązane, kto komu podlega'],
+  ['quantum', 'Obwód kwantowy', 'bramki, stan kubitów, splątanie i pomiary'],
   ['steps', 'Kreator', 'nowa rzecz krok po kroku'],
   ['rights', 'Uprawnienia', 'jedna matryca: ma, nie ma, dziedziczy oraz odczyt, zapis, usuwanie'],
   ['scans', 'Grid', 'pół miliona wierszy w przeglądarce, wszystkie funkcje włączone', 500000],
@@ -91,7 +92,7 @@ const whole = what === 'program';
 const long = rows === undefined && !whole;
 document.body.classList.toggle('is-whole', whole);
 document.body.classList.toggle('is-long', long);
-const grid = whole ? showProgram(host, document.getElementById('logo').src, asked.get('ekran') || '', language) : ['files', 'voice', 'news', 'heads', 'talk', 'charts', 'cards', 'states', 'boards', 'agenda', 'notes', 'code', 'versions', 'console', 'maps'].includes(what) ? showGallery(host, what, language) : long ? showControls(host, what, language) : showGrid(host, what, language, Number(asked.get('wiersze')) || rows);
+const grid = whole ? showProgram(host, document.getElementById('logo').src, asked.get('ekran') || '', language) : ['files', 'voice', 'news', 'heads', 'talk', 'charts', 'cards', 'states', 'boards', 'agenda', 'notes', 'code', 'versions', 'console', 'maps', 'quantum'].includes(what) ? showGallery(host, what, language) : long ? showControls(host, what, language) : showGrid(host, what, language, Number(asked.get('wiersze')) || rows);
 window.tookMs = Math.round(performance.now() - began);
 const tell = document.getElementById('tell');
 let hide;
