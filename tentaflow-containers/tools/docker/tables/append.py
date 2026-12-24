@@ -18,6 +18,8 @@ Iceberg: a failure leaves the table as it was.
 
 import argparse
 import json
+import os
+import shutil
 import sys
 
 MARK = "TABLES-JOB "
@@ -73,8 +75,15 @@ def encoding_of(sample):
 
 
 def in_utf8(path, encoding):
-    """The file as Spark can read it."""
-    return path
+    """A copy of the file in UTF-8 in the work directory of the job: Spark 4
+    reads CSV in UTF-8 and a few others, not in windows-1250. A byte the
+    encoding has no letter for becomes U+FFFD, as Spark itself would read it."""
+    copy = os.path.join(os.path.dirname(path), "work", "utf8-" + os.path.basename(path))
+    with open(path, encoding=encoding, errors="replace", newline="") as source, open(
+        copy, "w", encoding="utf-8", newline=""
+    ) as into:
+        shutil.copyfileobj(source, into, 1024 * 1024)
+    return copy
 
 
 def matched(file_columns, table_columns, header):
@@ -128,10 +137,12 @@ def read(spark, path, form, header):
     head = sample.decode("utf-8" if encoding == "UTF-8" else "cp1250", errors="replace")
     head = head.lstrip("\ufeff")
     sep = separator(head)
+    if encoding != "UTF-8":
+        path = in_utf8(path, encoding)
     rows = spark.read.options(
         header="true" if header else "false",
         sep=sep,
-        encoding=encoding,
+        encoding="UTF-8",
         mode="FAILFAST",
     ).csv(path)
     first = rows.columns[0] if rows.columns else ""
