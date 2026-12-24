@@ -64,6 +64,8 @@ pub enum BridgeKind {
     /// node, chosen by `endpoint.backend`.
     #[serde(rename = "message_log")]
     MessageLog,
+    /// HL7 v2 messages straight from or to a hospital system.
+    Mllp,
 }
 
 impl BridgeKind {
@@ -73,6 +75,7 @@ impl BridgeKind {
             BridgeKind::Mqtt => "mqtt",
             BridgeKind::Amqp => "amqp",
             BridgeKind::MessageLog => "message_log",
+            BridgeKind::Mllp => "mllp",
         }
     }
 
@@ -82,6 +85,7 @@ impl BridgeKind {
             "mqtt" => Some(BridgeKind::Mqtt),
             "amqp" => Some(BridgeKind::Amqp),
             "message_log" => Some(BridgeKind::MessageLog),
+            "mllp" => Some(BridgeKind::Mllp),
             _ => None,
         }
     }
@@ -147,6 +151,18 @@ impl BridgeConfig {
             .and_then(Value::as_str)
             .is_none_or(|mode| mode == "off")
     }
+
+    /// See the function of the same name.
+    pub fn listens(&self) -> bool {
+        listens(self.kind.as_str(), &self.endpoint)
+    }
+}
+
+/// Whether a bridge waits for others to connect to it: its hosts are then its own
+/// addresses, and in TLS it is the server.
+pub fn listens(kind: &str, endpoint: &Map<String, Value>) -> bool {
+    kind == BridgeKind::Mllp.as_str()
+        && endpoint.get("role").and_then(Value::as_str) == Some("listen")
 }
 
 /// `[a-z0-9-]{1,48}`, neither starting nor ending with `-`.

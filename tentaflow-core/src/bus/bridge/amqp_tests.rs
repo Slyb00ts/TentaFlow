@@ -280,6 +280,7 @@ mod tls_wire {
             }],
             env: tentaflow_protocol::environment::NodeEnvironment::Dev,
             cursor: None,
+            server_tls: None,
         }
     }
 

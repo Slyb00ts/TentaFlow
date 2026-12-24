@@ -86,6 +86,14 @@ fn check_driver(config: &BridgeConfig) -> Result<(), ConfigFault> {
                 message: e.message,
             })
         }
+        #[cfg(not(any(target_os = "ios", target_os = "android")))]
+        super::model::BridgeKind::Mllp => {
+            super::mllp::validate_config(config).map_err(|e| ConfigFault::Driver {
+                field: e.field,
+                code: e.code,
+                message: e.message,
+            })
+        }
         super::model::BridgeKind::MessageLog => {
             super::journal::validate_config(config).map_err(|e| ConfigFault::Driver {
                 field: e.field,
@@ -274,10 +282,12 @@ async fn run_within(
         let started = Instant::now();
         steps.push(TestStep::ok(STEP_ADDRESS, started, "local=1".to_string()));
         steps.push(TestStep::ok(STEP_TLS, started, "mode=off".to_string()));
-        (Vec::new(), None)
+        (Vec::new(), tls::OwnSide::default())
     } else {
         let started = Instant::now();
         let hosts = match parse_hosts(&config.endpoint) {
+            // Its own address: there is nothing to look up.
+            Ok(_) if config.listens() => Vec::new(),
             Ok(hosts) => hosts,
             Err(_) => {
                 steps.push(TestStep::failed(
@@ -351,11 +361,12 @@ async fn run_within(
                 }
             }
         }
-        steps.push(TestStep::ok(
-            STEP_ADDRESS,
-            started,
-            format!("hosts={} addresses={address_count}", hosts.len()),
-        ));
+        let facts = if config.listens() {
+            "listen=1".to_string()
+        } else {
+            format!("hosts={} addresses={address_count}", hosts.len())
+        };
+        steps.push(TestStep::ok(STEP_ADDRESS, started, facts));
 
         let started = Instant::now();
         // Reading the system trust store can take a while: not on a worker.
@@ -363,9 +374,10 @@ async fn run_within(
         let client_key = secrets
             .get("client_key_pem")
             .map(|key| BridgeSecret::new(key.expose().to_string()));
+        let listens = config.listens();
         let built = tokio::task::spawn_blocking(move || {
             TlsSettings::from_json(&tls_json)
-                .and_then(|settings| tls::build_client_config(&settings, client_key.as_ref()))
+                .and_then(|settings| tls::OwnSide::build(&settings, client_key.as_ref(), listens))
         })
         .await
         .unwrap_or_else(|_| {
@@ -387,11 +399,12 @@ async fn run_within(
                 return steps;
             }
         };
-        let detail = match &built {
-            None => "mode=off".to_string(),
-            Some(b) => b
-                .earliest_not_after_ms
-                .map_or_else(String::new, |ms| format!("not_after_ms={ms}")),
+        let detail = if built.is_off() {
+            "mode=off".to_string()
+        } else {
+            built
+                .earliest_not_after_ms()
+                .map_or_else(String::new, |ms| format!("not_after_ms={ms}"))
         };
         steps.push(TestStep::ok(STEP_TLS, started, detail));
         (resolved, built)
@@ -405,7 +418,8 @@ async fn run_within(
         endpoint: config.endpoint.clone(),
         auth: config.auth.clone(),
         limits: config.limits.clone().unwrap_or_default(),
-        tls: built,
+        tls: built.client,
+        server_tls: built.server,
         secrets,
         addresses: resolved,
         env,
@@ -485,6 +499,20 @@ fn connect_failure(
     kind: BridgeKind,
     endpoint: Option<&str>,
 ) -> TestStep {
+    // A port of this computer that cannot be opened: what is wrong is here, not there.
+    if matches!(
+        e.code.as_str(),
+        "port_in_use" | "address_not_here" | "port_not_allowed" | "port_not_opened"
+    ) {
+        let detail = format!("code={}", e.code);
+        return TestStep::failed(
+            STEP_CONNECT,
+            started,
+            "port_not_opened",
+            "check_port",
+            detail,
+        );
+    }
     let (code, hint) = match (e.class, e.code.as_str()) {
         (_, "tls_certificate" | "tls_handshake") => ("tls_invalid", "check_certificates"),
         (ErrorClass::Auth, _) => ("auth_refused", "check_login"),
@@ -493,7 +521,8 @@ fn connect_failure(
         (ErrorClass::Transient, _) => ("connect_failed", "check_server"),
     };
     let mut detail = Vec::new();
-    if let Some(endpoint) = endpoint {
+    // An MLLP bridge has one address, and it is the one on the screen.
+    if let Some(endpoint) = endpoint.filter(|_| kind != BridgeKind::Mllp) {
         detail.push(format!("broker={endpoint}"));
     }
     // The handshake goes to an address: no server name is sent. A failure that
@@ -501,10 +530,11 @@ fn connect_failure(
     // name, so only MQTT can be missing it.
     if e.code == "tls_handshake" && kind == BridgeKind::Mqtt {
         detail.push("sni=none".to_string());
-    } else if e.code == "protocol" {
+    } else if matches!(e.code.as_str(), "protocol" | "hung_up") {
         // An answer the bridge cannot read: usually the port of another
-        // listener (login or TLS expected, or not).
-        detail.push("code=protocol".to_string());
+        // listener (login or TLS expected, or not). Or a door shut at once: the
+        // other side does not know this node.
+        detail.push(format!("code={}", e.code));
     } else if e.class == ErrorClass::Config && !e.code.starts_with("tls_") {
         // A refused setting is named by its fixed code (a virtual host the
         // login cannot open, an address the rules refuse), never by what the

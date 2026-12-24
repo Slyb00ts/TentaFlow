@@ -55,7 +55,10 @@ pub fn classify_rustls(error: &rustls::Error) -> NetFault {
             | A::CertificateUnknown
             | A::UnknownCA
             | A::AccessDenied
-            | A::CertificateRequired,
+            | A::CertificateRequired
+            // Signed by another authority of the same name, or the key of another
+            // certificate.
+            | A::DecryptError,
         ) => NetFault::Certificate,
         // The peer cannot agree with us on versions or ciphers: a setting,
         // which retrying does not change.

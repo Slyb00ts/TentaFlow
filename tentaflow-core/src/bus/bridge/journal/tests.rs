@@ -159,6 +159,7 @@ fn start_with(fx: &Fixture, dir: &Path, content: ContentMode, full_content: bool
         addresses: Vec::new(),
         env: NodeEnvironment::Dev,
         cursor: None,
+        server_tls: None,
     };
     let conn = SharedConnection::new(
         Arc::new(JournalDriverFactory::with_data_dir(dir.to_path_buf())),

@@ -16135,6 +16135,7 @@ dependencies = [
  "shlex 2.0.1",
  "smallvec",
  "smartcore",
+ "socket2 0.6.3",
  "subtle",
  "symphonia",
  "sysinfo 0.39.5",

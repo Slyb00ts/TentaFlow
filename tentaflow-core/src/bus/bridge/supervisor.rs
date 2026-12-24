@@ -1054,8 +1054,9 @@ impl BridgeSupervisor {
         row: &DbBusBridge,
         cfg: &BridgeConfig,
     ) -> Result<(Arc<SharedConnection>, Option<i64>), String> {
-        // A journal that writes to a file of this node connects to no host.
-        let hosts = if journal_is_local(cfg) {
+        // A journal that writes to a file of this node connects to no host, and
+        // neither does a bridge others connect to.
+        let hosts = if journal_is_local(cfg) || cfg.listens() {
             Vec::new()
         } else {
             parse_hosts(&cfg.endpoint)?
@@ -1086,9 +1087,10 @@ impl BridgeSupervisor {
             return Err(status::coded_detail(code, "secret=password"));
         }
         let settings = TlsSettings::from_json(&cfg.tls).map_err(|e| e.to_string())?;
-        let built = tls::build_client_config(&settings, secrets.get("client_key_pem"))
-            .map_err(|e| e.to_string())?;
-        let cert_expires = built.as_ref().and_then(|b| b.earliest_not_after_ms);
+        let key = secrets.get("client_key_pem");
+        let built =
+            tls::OwnSide::build(&settings, key, cfg.listens()).map_err(|e| e.to_string())?;
+        let cert_expires = built.earliest_not_after_ms();
         let spec = DriverSpec {
             kind: cfg.kind,
             instance_id: row.instance_id.clone(),
@@ -1096,7 +1098,8 @@ impl BridgeSupervisor {
             endpoint: cfg.endpoint.clone(),
             auth: cfg.auth.clone(),
             limits: cfg.limits.clone().unwrap_or_default(),
-            tls: built,
+            tls: built.client,
+            server_tls: built.server,
             secrets,
             addresses: Vec::new(),
             env: self.svc.node_environment(),
