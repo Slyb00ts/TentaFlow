@@ -7186,7 +7186,7 @@
     "filter_active": "Activos",
     "filter_admin": "Admin",
     "filter_inactive": "Inactivos",
-    "members_count": "{n} miembros",
+    "members_count": "{count} {count|miembro|miembros}",
     "role_power": "Power User",
     "modal_create_user": "Nuevo usuario",
     "modal_edit_user": "Editar usuario",

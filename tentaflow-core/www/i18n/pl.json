@@ -7033,7 +7033,7 @@
     "filter_active": "Aktywni",
     "filter_admin": "Admin",
     "filter_inactive": "Nieaktywni",
-    "members_count": "{n} członków",
+    "members_count": "{count} {count|członek|członków|członków}",
     "role_power": "Power User",
     "modal_create_user": "Nowy użytkownik",
     "modal_edit_user": "Edycja usera",

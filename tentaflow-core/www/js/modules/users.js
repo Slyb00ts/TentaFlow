@@ -329,7 +329,7 @@ function renderGroupRow(g) {
           </div>
         </div>
       </td>
-      <td><span class="group-tag">${escapeHtml(I18n.t('users.members_count', { n: g.memberCount || 0 }))}</span></td>
+      <td><span class="group-tag">${escapeHtml(I18n.t('users.members_count', { count: g.memberCount || 0 }))}</span></td>
       <td style="color:var(--text-2); font-size:12px;">${escapeHtml(groupSays(g) || '-')}</td>
       <td class="actions-col">
         <div class="row-actions">
@@ -615,7 +615,7 @@ function renderGroupDetailScreen(root, g) {
   const subLine = groupSays(g);
   const chev = '<svg viewBox="0 0 24 24"><polyline points="9 18 15 12 9 6"/></svg>';
   const groupIco = '<svg viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/></svg>';
-  const membersChip = `<tf-chip variant="accent">${escapeHtml(I18n.t('users.members_count', { n: membersCount }))}</tf-chip>`;
+  const membersChip = `<tf-chip variant="accent">${escapeHtml(I18n.t('users.members_count', { count: membersCount }))}</tf-chip>`;
 
   root.innerHTML = `
     <tf-screen>
