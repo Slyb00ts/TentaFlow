@@ -2264,8 +2264,35 @@ async fn dataset_key(
                     tentanas::jobs::helper_error_line(&out.stderr, "zfs load-key failed"),
                 ));
             }
+            // A loaded key alone leaves the files out of reach: the file
+            // system comes back the way it went, mounted. A mount that does
+            // not work (canmount=off, a busy mount point) is not a failed
+            // unlock: the key stays loaded and the view shows "not mounted"
+            // with its own button.
+            if let Some(dataset) = key_dataset(name).await? {
+                if mount_after_load(&dataset) {
+                    let mount = HelperCommand::ZfsMount {
+                        dataset: name.to_string(),
+                    };
+                    if let Err(e) = run_now(&g, "mount", &mount, secret).await {
+                        tracing::warn!(dataset = name, error = ?e, "tentanas: key loaded, mount failed");
+                    }
+                }
+            }
         }
         "unload" => {
+            // `zfs unload-key` refuses a mounted file system ("dataset is
+            // busy"), so locking unmounts it first, together with the file
+            // systems mounted below it. Open files stop the unmount, and its
+            // refusal is the answer.
+            if let Some(dataset) = key_dataset(name).await? {
+                if unmount_before_unload(&dataset) {
+                    let unmount = HelperCommand::ZfsUnmount {
+                        dataset: name.to_string(),
+                    };
+                    run_now(&g, "unmount", &unmount, secret).await?;
+                }
+            }
             run_now(
                 &g,
                 "unload-key",
@@ -2283,6 +2310,23 @@ async fn dataset_key(
         }
     }
     dataset_view(&g, name).await
+}
+
+async fn key_dataset(name: &str) -> Result<Option<NasDataset>, ProtocolError> {
+    tentanas::datasets::get(name)
+        .await
+        .map_err(|e| broker_error("dataset", e))
+}
+
+/// Locking a mounted file system needs an unmount first; a zvol has no mount.
+fn unmount_before_unload(dataset: &NasDataset) -> bool {
+    dataset.kind == "filesystem" && dataset.mounted
+}
+
+/// After its key is loaded, a file system with a mount point is mounted
+/// again; `none` and `legacy` mount points are left to the administrator.
+fn mount_after_load(dataset: &NasDataset) -> bool {
+    dataset.kind == "filesystem" && !dataset.mounted && dataset.mountpoint.is_some()
 }
 
 async fn dataset_mount(
@@ -8937,3 +8981,51 @@ mod registration_tests {
     }
 }
 
+#[cfg(test)]
+mod key_tests {
+    use super::*;
+
+    fn dataset(kind: &str, mounted: bool, mountpoint: Option<&str>) -> NasDataset {
+        NasDataset {
+            name: "badania/pacjenci".into(),
+            pool: "badania".into(),
+            kind: kind.into(),
+            mounted,
+            mountpoint: mountpoint.map(str::to_string),
+            encryption: "aes-256-gcm".into(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn locking_a_mounted_file_system_unmounts_it_first() {
+        assert!(unmount_before_unload(&dataset(
+            "filesystem",
+            true,
+            Some("/mnt/badania/pacjenci")
+        )));
+        assert!(!unmount_before_unload(&dataset(
+            "filesystem",
+            false,
+            Some("/mnt/badania/pacjenci")
+        )));
+        assert!(!unmount_before_unload(&dataset("volume", false, None)));
+    }
+
+    #[test]
+    fn unlocking_mounts_the_file_system_again_only_where_it_has_a_mount_point() {
+        assert!(mount_after_load(&dataset(
+            "filesystem",
+            false,
+            Some("/mnt/badania/pacjenci")
+        )));
+        assert!(!mount_after_load(&dataset(
+            "filesystem",
+            true,
+            Some("/mnt/badania/pacjenci")
+        )));
+        // `none` and `legacy` are parsed to no mount point.
+        assert!(!mount_after_load(&dataset("filesystem", false, None)));
+        assert!(!mount_after_load(&dataset("volume", false, None)));
+    }
+}
