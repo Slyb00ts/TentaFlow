@@ -72,6 +72,11 @@ def encoding_of(sample):
     return "UTF-8"
 
 
+def in_utf8(path, encoding):
+    """The file as Spark can read it."""
+    return path
+
+
 def matched(file_columns, table_columns, header):
     """For each column of the table, the column of the file that fills it."""
     if not header:

@@ -8,11 +8,12 @@ Spark is not needed; the rest of the job is tried with the containers.
 
 import os
 import sys
+import tempfile
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from append import Refused, encoding_of, matched, separator  # noqa: E402
+from append import Refused, encoding_of, in_utf8, matched, separator  # noqa: E402
 
 TABLE = ["data", "pacjent", "rodzaj", "dawka_mGy", "czas_min", "lekarz"]
 
@@ -39,6 +40,24 @@ class HowTheFileIsRead(unittest.TestCase):
     def test_a_letter_cut_at_the_end_of_the_sample_is_still_utf8(self):
         cut = "dr K. Wójcik;ż".encode("utf-8")[:-1]
         self.assertEqual(encoding_of(cut), "UTF-8")
+
+    def test_a_file_in_windows_1250_reaches_spark_in_utf8_beside_it(self):
+        # Spark 4 reads CSV in UTF-8 and a few others, not in windows-1250.
+        with tempfile.TemporaryDirectory() as job:
+            os.mkdir(os.path.join(job, "work"))
+            source = os.path.join(job, "source.csv")
+            polish = "lekarz;opis\r\ndr K. Wójcik;żółć\r\n"
+            with open(source, "wb") as f:
+                f.write(polish.encode("cp1250"))
+            given = in_utf8(source, "windows-1250")
+            self.assertEqual(os.path.dirname(given), os.path.join(job, "work"))
+            with open(given, "rb") as f:
+                self.assertEqual(f.read(), polish.encode("utf-8"))
+            # A byte windows-1250 has no letter for is shown as not readable.
+            with open(source, "wb") as f:
+                f.write(b"opis\n\x81\n")
+            with open(in_utf8(source, "windows-1250"), encoding="utf-8") as f:
+                self.assertEqual(f.read(), "opis\n\ufffd\n")
 
 
 class WhichColumnFillsWhich(unittest.TestCase):
