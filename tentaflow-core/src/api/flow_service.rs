@@ -18,7 +18,7 @@ use serde_json::{json, Value};
 
 use super::bus_rest::{error_response, json_response};
 use super::bus_schema_rest::{read_body_capped, BodyError};
-use super::flow_jobs::{self, Ask, Jobs, Order};
+use super::flow_jobs::{self, Ask, Jobs, Order, Work};
 use super::openai::server::{
     core_error_to_response, v1_actor, v1_authorize_public, OpenAIBody, MAX_JSON_BODY_BYTES,
 };
@@ -143,13 +143,8 @@ where
     if is_sent {
         return match of_jobs() {
             Ok((jobs, owner)) => {
-                let order = Order {
-                    service: name,
-                    owner,
-                    input,
-                    user,
-                    actor,
-                };
+                let work = Work::Service { name, user, actor };
+                let order = Order { work, owner, input };
                 flow_jobs::send(jobs, router, order)
             }
             Err(refusal) => refusal,
@@ -247,8 +242,8 @@ where
 pub struct Made {
     /// `None`: the flow ended without a result.
     pub mime: Option<String>,
-    /// Set for a file.
-    pub disposition: Option<String>,
+    /// Set for a file, empty for one without a name.
+    pub name: Option<String>,
     pub bytes: Vec<u8>,
 }
 
@@ -260,7 +255,7 @@ impl Made {
     fn document(document: &Value) -> Self {
         Self {
             mime: Some("application/json".into()),
-            disposition: None,
+            name: None,
             bytes: document.to_string().into_bytes(),
         }
     }
@@ -278,8 +273,12 @@ impl Made {
             HeaderValue::from_str(&mime)
                 .unwrap_or(HeaderValue::from_static("application/octet-stream")),
         );
-        let disposition = self.disposition.as_deref().map(HeaderValue::from_str);
-        if let Some(Ok(value)) = disposition {
+        // Never shown in place: the file would run as a page of this server.
+        let disposition = self.name.map(|name| match name.as_str() {
+            "" => "attachment".to_string(),
+            name => format!("attachment; filename*=UTF-8''{}", urlencoding::encode(name)),
+        });
+        if let Some(Ok(value)) = disposition.as_deref().map(HeaderValue::from_str) {
             headers.insert(CONTENT_DISPOSITION, value);
         }
         response
@@ -309,13 +308,9 @@ pub async fn made(router: &Router, result: FlowValue) -> anyhow::Result<Made> {
         .get(&blob)
         .await
         .context("the file a flow service made could not be read")?;
-    let name = name.map_or(String::new(), |name| {
-        format!("; filename*=UTF-8''{}", urlencoding::encode(&name))
-    });
     Ok(Made {
         mime: Some(mime),
-        // Never shown in place: the file would run as a page of this server.
-        disposition: Some(format!("attachment{name}")),
+        name: Some(name.unwrap_or_default()),
         bytes,
     })
 }

@@ -71,9 +71,9 @@ test('a published flow gets an address and a description of its data', async () 
 test('a part that is switched off shows only its switch', async () => {
   const { win, seen } = await open({ current: null });
   const fields = [...win.querySelectorAll('tf-input, tf-textarea, tf-select')];
-  assert.equal(fields.length, 9);
+  assert.equal(fields.length, 11);
   assert.deepEqual(fields.filter(seen), []);
-  assert.equal([...win.querySelectorAll('tf-toggle')].filter(seen).length, 3);
+  assert.equal([...win.querySelectorAll('tf-toggle')].filter(seen).length, 4);
 });
 
 test('without a name in the API there is no service', async () => {

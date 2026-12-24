@@ -9795,6 +9795,8 @@ pub enum MessageBody {
     TakeoutBody(crate::takeout::TakeoutPayload),
     /// What goes wrong on the node, and who is told.
     AlertsBody(crate::alerts::AlertsPayload),
+    /// Applications with a form that a flow answers.
+    FlowAppsBody(crate::flow_apps::FlowAppsPayload),
 }
 
 /// Most bytes one `MessageBody::AddonClientModuleChunk` carries.

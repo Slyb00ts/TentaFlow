@@ -28,6 +28,7 @@ pub mod environment;
 pub mod events;
 pub mod external_services;
 pub mod features;
+pub mod flow_apps;
 pub mod image_apps;
 pub mod legal;
 pub mod mesh;

@@ -182,6 +182,10 @@ pub(super) fn validate_flow_json_str(
         crate::api::flow_service::check(service)
             .map_err(|e| ProtocolError::bad_request(format!("flow rest service: {e}")))?;
     }
+    if let Some(app) = &parsed.app {
+        super::flow_apps::check(app)
+            .map_err(|e| ProtocolError::bad_request(format!("flow application: {e}")))?;
+    }
     dispatcher.validate_flow(&parsed).map_err(|e| {
         use crate::flow_engine::dispatcher::FlowSaveValidationError;
         if let FlowSaveValidationError::BusConsumeConfig { node_id, detail } = &e {
@@ -11993,6 +11997,7 @@ pub fn addon_ui_dispatch(
                 });
             }
             apps.extend(super::image_apps::tiles(ctx, &user_id)?);
+            apps.extend(super::flow_apps::tiles(ctx, &user_id)?);
             apps.sort_by(|a, b| {
                 a.sort_order
                     .cmp(&b.sort_order)

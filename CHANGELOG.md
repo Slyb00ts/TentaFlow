@@ -554,6 +554,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   odpowiada od razu numerem zadania, a system pyta o stan i odbiera wynik później.
   Zadanie można zatrzymać, a wynik czeka 7 dni. Zadanie widzi tylko klucz, którym je
   wysłano.
+- Z przepływu z dowolnym modelem można zrobić aplikację z formularzem. Autor wpisuje
+  listę pól w „Ustawieniach” przepływu, a osoby z prawem do niego mają kafelek we
+  „Wszystkich aplikacjach”: wypełniają pola, wysyłają pliki i widzą wynik na stronie.
+  Praca idzie w tle, więc stronę można zamknąć, a wynik czeka na liście 7 dni.
+  Opis: `docs/APLIKACJA_Z_FORMULARZEM.md`.
 - Przepływ można uruchomić krok po kroku. W oknie „Uruchom” zaznacza się „Krok po
   kroku”, a przepływ staje przed każdym blokiem i pokazuje, co blok dostanie i co
   naprawdę zrobi: wyśle wiadomość, utworzy plik, wywoła usługę. Po wykonaniu widać

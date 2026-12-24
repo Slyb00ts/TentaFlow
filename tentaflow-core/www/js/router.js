@@ -76,6 +76,7 @@ function showActiveItem([{ target: list }]) {
 const navOwners = {
   'config-import': 'settings',
   'image-app': 'apps-home',
+  'flow-app': 'apps-home',
   'flow-builder': 'flows',
   'meeting-live': 'meeting',
   'profile-report': 'profiling-sessions',

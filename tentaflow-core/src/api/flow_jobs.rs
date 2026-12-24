@@ -1,10 +1,11 @@
 // =============================================================================
-// File: api/flow_jobs.rs - a flow service as a job: sent now, collected later
+// File: api/flow_jobs.rs - work for a flow as a job: sent now, collected later
 //
 // `POST /v1/flows/{name}/jobs` takes the same document as the service itself and
 // answers at once with the number of a job. Its state is at `.../jobs/{id}`, its
 // result at `.../jobs/{id}/result`; DELETE stops a job or deletes what it left.
-// Whoever sent a job is the only one who sees it.
+// Whoever sent a job is the only one who sees it. The applications with a form
+// (`dispatch/flow_apps.rs`) work on what people type the same way.
 //
 // A job stays on the node that took it. The jobs are in a file of their own and
 // the results beside it, for a week. What was asked is only in memory: a job the
@@ -38,7 +39,8 @@ const FILE: &str = "jobs.db";
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS jobs (
     id          TEXT PRIMARY KEY,
-    service     TEXT NOT NULL,
+    -- The service or the application (`Work::place`).
+    place       TEXT NOT NULL,
     -- Whose key or account it was sent with.
     owner       TEXT NOT NULL,
     state       TEXT NOT NULL,
@@ -47,11 +49,12 @@ CREATE TABLE IF NOT EXISTS jobs (
     ended_ms    INTEGER,
     error_code  TEXT,
     error       TEXT,
-    -- The type of the result, none for one without content, and how a file is given.
+    -- The type of the result, none for one without content, and the name of a file.
     mime        TEXT,
-    disposition TEXT
+    name        TEXT
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS jobs_ended ON jobs(ended_ms);
+CREATE INDEX IF NOT EXISTS jobs_owner ON jobs(place, owner, created_ms);
 ";
 
 const AT_ONCE: usize = 4;
@@ -70,7 +73,7 @@ fn now_ms() -> i64 {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum State {
+pub enum State {
     Waiting,
     Running,
     Done,
@@ -87,7 +90,7 @@ impl State {
         Self::Cancelled,
     ];
 
-    fn as_str(self) -> &'static str {
+    pub fn as_str(self) -> &'static str {
         match self {
             Self::Waiting => "waiting",
             Self::Running => "running",
@@ -103,16 +106,17 @@ impl State {
 }
 
 #[derive(Debug, Clone)]
-struct Job {
-    id: String,
-    service: String,
-    state: State,
-    created_ms: i64,
+pub struct Job {
+    pub id: String,
+    place: String,
+    pub state: State,
+    pub created_ms: i64,
     started_ms: Option<i64>,
-    ended_ms: Option<i64>,
-    error: Option<(String, String)>,
-    mime: Option<String>,
-    disposition: Option<String>,
+    pub ended_ms: Option<i64>,
+    /// The code and the message.
+    pub error: Option<(String, String)>,
+    pub mime: Option<String>,
+    pub name: Option<String>,
 }
 
 fn read_job(row: &Row<'_>) -> rusqlite::Result<Job> {
@@ -121,7 +125,7 @@ fn read_job(row: &Row<'_>) -> rusqlite::Result<Job> {
     let error: Option<String> = row.get("error")?;
     Ok(Job {
         id: row.get("id")?,
-        service: row.get("service")?,
+        place: row.get("place")?,
         state: State::ALL
             .into_iter()
             .find(|known| known.as_str() == state)
@@ -131,13 +135,13 @@ fn read_job(row: &Row<'_>) -> rusqlite::Result<Job> {
         ended_ms: row.get("ended_ms")?,
         error: code.zip(error),
         mime: row.get("mime")?,
-        disposition: row.get("disposition")?,
+        name: row.get("name")?,
     })
 }
 
 impl Job {
     fn path(&self) -> String {
-        let service = urlencoding::encode(&self.service);
+        let service = urlencoding::encode(&self.place);
         format!("{PATH}{service}/jobs/{}", self.id)
     }
 
@@ -179,19 +183,66 @@ pub enum Ask {
 /// Who may see the job: the key or the account it was sent with.
 pub fn owner_of(principal: &Principal) -> String {
     match principal {
-        Principal::User { user_id, .. } => format!("user:{user_id}"),
+        Principal::User { user_id, .. } => of_user(user_id),
         Principal::Group { group_id } => format!("group:{group_id}"),
         Principal::ApiKey { uid } => format!("api_key:{uid}"),
     }
 }
 
-/// A document to be worked on, for whom, by whom.
+pub fn of_user(user_id: &str) -> String {
+    format!("user:{user_id}")
+}
+
+/// What works on a document.
+pub enum Work {
+    /// The service published under this name.
+    Service {
+        name: String,
+        user: Option<UserContext>,
+        actor: FlowActor,
+    },
+    /// The application this flow is, for a person of the console.
+    App {
+        flow_id: String,
+        user_id: String,
+        org_id: String,
+    },
+}
+
+/// Where the jobs of an application are.
+pub fn app_place(flow_id: &str) -> String {
+    format!("app:{flow_id}")
+}
+
+impl Work {
+    fn place(&self) -> String {
+        match self {
+            Self::Service { name, .. } => name.clone(),
+            Self::App { flow_id, .. } => app_place(flow_id),
+        }
+    }
+
+    async fn run(&self, router: &Router, input: Value) -> Result<Made> {
+        let result = match self {
+            Self::Service { name, user, actor } => {
+                let (user, actor) = (user.clone(), actor.clone());
+                router.route_flow_service(name, input, user, actor).await?
+            }
+            Self::App {
+                flow_id,
+                user_id,
+                org_id,
+            } => router.run_flow_for(flow_id, input, user_id, org_id).await?,
+        };
+        made(router, result).await
+    }
+}
+
+/// A document to be worked on, and whose the result is.
 pub struct Order {
-    pub service: String,
+    pub work: Work,
     pub owner: String,
     pub input: Value,
-    pub user: Option<UserContext>,
-    pub actor: FlowActor,
 }
 
 struct Live {
@@ -275,16 +326,39 @@ impl Jobs {
         Ok(())
     }
 
-    fn find(&self, service: &str, owner: &str, id: &str) -> Result<Option<Job>> {
-        let sql = "SELECT * FROM jobs WHERE id = ?1 AND service = ?2 AND owner = ?3";
+    pub fn find(&self, place: &str, owner: &str, id: &str) -> Result<Option<Job>> {
+        let sql = "SELECT * FROM jobs WHERE id = ?1 AND place = ?2 AND owner = ?3";
         let db = self.db.lock();
-        Ok(db
-            .query_row(sql, [id, service, owner], read_job)
-            .optional()?)
+        Ok(db.query_row(sql, [id, place, owner], read_job).optional()?)
+    }
+
+    /// The last jobs of `owner`, the newest first.
+    pub fn last(&self, place: &str, owner: &str, count: u32) -> Result<Vec<Job>> {
+        let db = self.db.lock();
+        let mut stmt = db.prepare_cached(
+            "SELECT * FROM jobs WHERE place = ?1 AND owner = ?2 ORDER BY created_ms DESC LIMIT ?3",
+        )?;
+        let jobs = stmt.query_map(params![place, owner, count], read_job)?;
+        Ok(jobs.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// A part of a result, and how long all of it is.
+    pub fn part(&self, job: &Job, offset: u64, length: u64) -> Result<(u64, Vec<u8>)> {
+        use std::io::{Read, Seek, SeekFrom};
+
+        if job.mime.is_none() {
+            return Ok((0, Vec::new()));
+        }
+        let mut file = std::fs::File::open(self.result_path(&job.id))?;
+        let total = file.metadata()?.len();
+        file.seek(SeekFrom::Start(offset))?;
+        let mut bytes = Vec::new();
+        file.take(length).read_to_end(&mut bytes)?;
+        Ok((total, bytes))
     }
 
     /// Takes the order; `None`: too much waits already.
-    fn take(self: &Arc<Self>, router: &Arc<Router>, order: Order) -> Result<Option<Job>> {
+    pub fn take(self: &Arc<Self>, router: &Arc<Router>, order: Order) -> Result<Option<Job>> {
         let held = order.input.to_string().len();
         let id = uuid::Uuid::new_v4().to_string();
         let cancel = CancellationToken::new();
@@ -299,20 +373,20 @@ impl Jobs {
         }
         let job = Job {
             id: id.clone(),
-            service: order.service.clone(),
+            place: order.work.place(),
             state: State::Waiting,
             created_ms: now_ms(),
             started_ms: None,
             ended_ms: None,
             error: None,
             mime: None,
-            disposition: None,
+            name: None,
         };
         let written = self.db.lock().execute(
-            "INSERT INTO jobs(id, service, owner, state, created_ms) VALUES (?1, ?2, ?3, ?4, ?5)",
+            "INSERT INTO jobs(id, place, owner, state, created_ms) VALUES (?1, ?2, ?3, ?4, ?5)",
             params![
                 job.id,
-                job.service,
+                job.place,
                 order.owner,
                 job.state.as_str(),
                 job.created_ms
@@ -348,15 +422,8 @@ impl Jobs {
         }
         let began = std::time::Instant::now();
         loop {
-            let (input, user) = (order.input.clone(), order.user.clone());
-            let result = router
-                .route_flow_service(&order.service, input, user, order.actor.clone())
-                .await;
-            let error = match result {
-                Ok(result) => match made(router, result).await {
-                    Ok(made) => return End::Made(made),
-                    Err(error) => error,
-                },
+            let error = match order.work.run(router, order.input.clone()).await {
+                Ok(made) => return End::Made(made),
                 Err(error) => error,
             };
             let Told {
@@ -379,7 +446,7 @@ impl Jobs {
 
     async fn end(&self, id: &str, end: End) -> Result<()> {
         let mut state = State::Done;
-        let (mut mime, mut disposition, mut error) = (None, None, None);
+        let (mut mime, mut name, mut error) = (None, None, None);
         match end {
             End::Made(made) => {
                 let written = match made.mime {
@@ -387,7 +454,7 @@ impl Jobs {
                     None => Ok(()),
                 };
                 match written {
-                    Ok(()) => (mime, disposition) = (made.mime, made.disposition),
+                    Ok(()) => (mime, name) = (made.mime, made.name),
                     Err(e) => {
                         tracing::error!(job = %id, "the result of a job was not written: {e}");
                         state = State::Failed;
@@ -405,16 +472,8 @@ impl Jobs {
         // One that was stopped a moment ago stays stopped.
         let kept = self.db.lock().execute(
             "UPDATE jobs SET state = ?2, ended_ms = ?3, error_code = ?4, error = ?5, mime = ?6, \
-                 disposition = ?7 WHERE id = ?1 AND state IN ('waiting', 'running')",
-            params![
-                id,
-                state.as_str(),
-                now_ms(),
-                code,
-                message,
-                mime,
-                disposition
-            ],
+                 name = ?7 WHERE id = ?1 AND state IN ('waiting', 'running')",
+            params![id, state.as_str(), now_ms(), code, message, mime, name],
         )?;
         if kept == 0 {
             remove_if_there(&self.result_path(id))?;
@@ -423,7 +482,7 @@ impl Jobs {
     }
 
     /// Stops a job that has not ended, deletes one that has.
-    fn stop(&self, job: &Job) -> Result<()> {
+    pub fn stop(&self, job: &Job) -> Result<()> {
         let sql = "UPDATE jobs SET state = 'cancelled', ended_ms = ?2 \
                    WHERE id = ?1 AND state IN ('waiting', 'running')";
         let stopped = self.db.lock().execute(sql, params![job.id, now_ms()])?;
@@ -538,7 +597,7 @@ async fn result(jobs: &Jobs, job: Job) -> Response<OpenAIBody> {
             match bytes {
                 Ok(bytes) => Made {
                     mime: job.mime,
-                    disposition: job.disposition,
+                    name: job.name,
                     bytes,
                 }
                 .respond(),
@@ -549,15 +608,20 @@ async fn result(jobs: &Jobs, job: Job) -> Response<OpenAIBody> {
 }
 
 #[cfg(test)]
-pub(super) mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    /// Jobs for the handlers, which ask for the ones of the node.
+    pub fn start_for_tests() {
+        JOBS.get_or_init(|| jobs_in(&tempfile::tempdir().unwrap().keep(), AT_ONCE));
+    }
 
     pub fn jobs_in(dir: &Path, at_once: usize) -> Arc<Jobs> {
         Arc::new(Jobs::open(dir.join(DIR), at_once).unwrap())
     }
 
     fn put(jobs: &Jobs, id: &str, state: State, ended_ms: Option<i64>) {
-        let sql = "INSERT INTO jobs(id, service, owner, state, created_ms, ended_ms, mime) \
+        let sql = "INSERT INTO jobs(id, place, owner, state, created_ms, ended_ms, mime) \
                    VALUES (?1, 's', 'o', ?2, 1, ?3, 'application/json')";
         let state = state.as_str();
         let db = jobs.db.lock();

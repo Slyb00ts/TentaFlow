@@ -2983,6 +2983,41 @@ export const encode = {
   },
 
   // -------------------------------------------------------------------------
+  // Applications with a form
+  // -------------------------------------------------------------------------
+
+  /** FlowAppsBody::GetRequest - the fields of one, and what the person sent before. */
+  flowAppsGetRequest(correlationId, { id }, sequence = 1) {
+    assertReady();
+    return bodyFrame(correlationId, sequence, requests.encodeFlowAppsGetRequest(id));
+  },
+
+  /** FlowAppsBody::StartRequest - `values` is an object, a file is `{ field, uploadId, name, mime }`. */
+  flowAppsStartRequest(correlationId, { id, values, files = [] }, sequence = 1) {
+    assertReady();
+    const sent = files.map(({ field, uploadId, name, mime }) => ({ field, upload_id: uploadId, name, mime }));
+    return bodyFrame(correlationId, sequence, requests.encodeFlowAppsStartRequest(id, JSON.stringify(values), sent));
+  },
+
+  /** FlowAppsBody::RunsRequest - what the person sent, and how far it is. */
+  flowAppsRunsRequest(correlationId, { id }, sequence = 1) {
+    assertReady();
+    return bodyFrame(correlationId, sequence, requests.encodeFlowAppsRunsRequest(id));
+  },
+
+  /** FlowAppsBody::ResultRequest - a part of a result from `offset` on. */
+  flowAppsResultRequest(correlationId, { id, runId, offset = 0 }, sequence = 1) {
+    assertReady();
+    return bodyFrame(correlationId, sequence, requests.encodeFlowAppsResultRequest(id, runId, offset));
+  },
+
+  /** FlowAppsBody::StopRequest - stops what has not ended, deletes what has. */
+  flowAppsStopRequest(correlationId, { id, runId }, sequence = 1) {
+    assertReady();
+    return bodyFrame(correlationId, sequence, requests.encodeFlowAppsStopRequest(id, runId));
+  },
+
+  // -------------------------------------------------------------------------
   // Meeting Bot
   // -------------------------------------------------------------------------
 

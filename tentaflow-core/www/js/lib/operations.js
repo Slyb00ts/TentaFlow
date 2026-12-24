@@ -17,6 +17,7 @@ const PLACES = [
   [/^Cluster/, 'nav.clusters'],
   [/^(Mesh|Sync|Baseline)/, 'nav.mesh'],
   [/^(Model|Alias|Rerank)/, 'nav.models'],
+  [/^FlowApps/, 'nav.apps_home'],
   [/^Flow/, 'nav.flows_user'],
   [/^Prompt/, 'nav.prompts'],
   [/^(Agent|Tools)/, 'nav.agents'],

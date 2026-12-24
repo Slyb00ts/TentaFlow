@@ -4803,6 +4803,20 @@ pub fn list_active_flows_of(pool: &DbPool, service_type: &str) -> Result<Vec<DbF
     Ok(rows)
 }
 
+/// Active flows that are applications with a form (`FlowDefinition::app`).
+pub fn list_active_flow_apps(pool: &DbPool) -> Result<Vec<DbFlow>> {
+    let conn = acquire_read(pool)?;
+    let mut stmt = conn.prepare_cached(&format!(
+        "SELECT {FLOW_COLS} FROM flows WHERE status = 'active' AND \
+             CASE WHEN json_valid(flow_json) THEN json_type(flow_json, '$.app') END = 'object' \
+         ORDER BY name"
+    ))?;
+    let rows = stmt
+        .query_map([], row_to_flow)?
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    Ok(rows)
+}
+
 /// Active flows in `(name, id)` order, strictly after `after`. Keyset paging:
 /// names are not unique and flows change between pages, so an OFFSET could skip
 /// or repeat a row, while the `(name, id)` cursor cannot.

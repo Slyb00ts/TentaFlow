@@ -46,6 +46,7 @@ pub mod compliance_admin;
 pub mod environment;
 pub mod events_browser;
 pub mod external_services;
+pub mod flow_apps;
 pub mod flow_trial;
 pub mod handlers;
 pub mod legal_admin;
@@ -1390,6 +1391,21 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
             tentaflow_protocol::PromptsPayload::DeleteRequest { .. } => "PromptsDeleteRequest",
             tentaflow_protocol::PromptsPayload::DeleteResponse { .. } => "PromptsDeleteResponse",
         },
+        MessageBody::FlowAppsBody(p) => {
+            use tentaflow_protocol::flow_apps::FlowAppsPayload as P;
+            match p {
+                P::GetRequest { .. } => "FlowAppsGetRequest",
+                P::GetResponse { .. } => "FlowAppsGetResponse",
+                P::StartRequest { .. } => "FlowAppsStartRequest",
+                P::StartResponse { .. } => "FlowAppsStartResponse",
+                P::RunsRequest { .. } => "FlowAppsRunsRequest",
+                P::RunsResponse { .. } => "FlowAppsRunsResponse",
+                P::ResultRequest { .. } => "FlowAppsResultRequest",
+                P::ResultResponse { .. } => "FlowAppsResultResponse",
+                P::StopRequest { .. } => "FlowAppsStopRequest",
+                P::StopResponse { .. } => "FlowAppsStopResponse",
+            }
+        }
         MessageBody::ImageAppsBody(p) => match p {
             tentaflow_protocol::image_apps::ImageAppsPayload::ModelsRequest { .. } => "ImageAppsModelsRequest",
             tentaflow_protocol::image_apps::ImageAppsPayload::ModelsResponse { .. } => "ImageAppsModelsResponse",
