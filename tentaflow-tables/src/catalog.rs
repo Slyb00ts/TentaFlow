@@ -60,6 +60,14 @@ pub struct Dropped {
     pub at: String,
 }
 
+impl Dropped {
+    /// Until when (Unix ms) its files stay and it can be taken back; `None`
+    /// when the time the catalog gave does not read.
+    pub fn kept_until_ms(&self) -> Option<i64> {
+        None
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Column {
     pub name: String,
@@ -523,5 +531,19 @@ mod tests {
               "summary": { "operation": "overwrite", "total-records": "4" } },
         ]));
         assert_eq!(told.changes[0].what, "overwrite");
+    }
+
+    #[test]
+    fn a_dropped_table_is_kept_a_week_from_when_it_was_dropped() {
+        let dropped = |at: &str| Dropped {
+            id: "1".into(),
+            schema: "kardiologia".into(),
+            name: "ekg".into(),
+            at: at.into(),
+        };
+        let week_ms = 7 * 24 * 3600 * 1000;
+        let at = dropped("2026-12-24T13:47:02.035787Z");
+        assert_eq!(at.kept_until_ms(), Some(1_798_120_022_035 + week_ms));
+        assert_eq!(dropped("wczoraj").kept_until_ms(), None);
     }
 }
