@@ -42,6 +42,7 @@ members = [
     "tentaflow-desktop/macos",
     "tentaflow-desktop/windows",
     "tentaflow-hardware",
+    "tentaflow-health",
     "tentaflow-infer/crates/forge-cli",
     "tentaflow-infer/crates/forge-engine",
     "tentaflow-infer/crates/forge-formats",
@@ -298,6 +299,7 @@ tentaflow-bus = {path = "tentaflow-bus"}
 tentaflow-core = {path = "tentaflow-core", default-features = false}
 tentaflow-desktop-core = {path = "tentaflow-desktop/core"}
 tentaflow-hardware = {path = "tentaflow-hardware", default-features = false}
+tentaflow-health = {path = "tentaflow-health"}
 tentaflow-macros = {path = "tentaflow-macros"}
 tentaflow-codec-core = {path = "tentaflow-codec-core"}
 tentaflow-privacy = {path = "tentaflow-privacy"}
