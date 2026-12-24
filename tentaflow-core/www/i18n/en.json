@@ -9433,6 +9433,8 @@
       "nobody": "The e-mail was not sent: the data has no address to send it to.",
       "people": "The e-mail was not sent: there are more than {name} addresses.",
       "text_long": "The e-mail was not sent: the text is longer than 256 KB.",
+      "no_file": "The e-mail was not sent: nothing came to the block that could be attached.",
+      "file_large": "The e-mail was not sent: the file is larger than 10 MB.",
       "no_server": "The e-mail was not sent: the administrator has not set a mail server yet.",
       "domain": "The e-mail was not sent: the administrator does not let flows write to addresses in the domain {name}.",
       "full": "The e-mail was not sent: too many others are waiting to be sent.",

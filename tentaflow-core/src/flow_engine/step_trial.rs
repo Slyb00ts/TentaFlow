@@ -67,6 +67,7 @@ impl Effect {
             | "bus_consume"
             | "bus_transform"
             | "hl7_message"
+            | "data_watch"
             | "on_subagent_complete"
             | "output"
             | "flow_result"

@@ -9400,6 +9400,8 @@
       "nobody": "L’e-mail n’a pas été envoyé : les données ne contiennent aucune adresse.",
       "people": "L’e-mail n’a pas été envoyé : il y a plus de {name} adresses.",
       "text_long": "L’e-mail n’a pas été envoyé : le texte dépasse 256 Ko.",
+      "no_file": "L’e-mail n’a pas été envoyé : aucune donnée à joindre n’est arrivée.",
+      "file_large": "L’e-mail n’a pas été envoyé : le fichier dépasse 10 Mo.",
       "no_server": "L’e-mail n’a pas été envoyé : l’administrateur n’a pas encore défini de serveur de messagerie.",
       "domain": "L’e-mail n’a pas été envoyé : l’administrateur ne permet pas aux flux d’écrire aux adresses du domaine {name}.",
       "full": "L’e-mail n’a pas été envoyé : trop d’autres attendent déjà.",

@@ -16,7 +16,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result};
 use lettre::message::header::{ContentType, Header, HeaderName, HeaderValue};
-use lettre::message::Mailbox;
+use lettre::message::{Attachment, Mailbox, MultiPart, SinglePart};
 use lettre::transport::smtp::authentication::Credentials;
 use lettre::transport::smtp::client::{Certificate, Tls, TlsParameters};
 use lettre::transport::smtp::extension::ClientId;
@@ -34,6 +34,9 @@ const TIMEOUT: Duration = Duration::from_secs(30);
 /// Characters of what a mail server answered that are kept.
 const ANSWER_MAX: usize = 300;
 const SENDER_NAME: &str = "TentaFlow";
+const ANY_FILE: &str = "application/octet-stream";
+/// A slower line than this to the mail server is as good as none.
+const BYTES_PER_SECOND: u64 = 100_000;
 
 const MINUTE_MS: i64 = 60_000;
 /// After so many minutes a letter that did not go is tried again; the last holds
@@ -335,10 +338,39 @@ impl Header for Automatic {
     }
 }
 
+/// A file that goes with a letter.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct File {
+    pub name: String,
+    pub mime: String,
+    pub content: Vec<u8>,
+}
+
+impl File {
+    fn part(&self) -> SinglePart {
+        let kind = ContentType::parse(&self.mime)
+            .unwrap_or_else(|_| ContentType::parse(ANY_FILE).expect("a constant type"));
+        // A name with a path in it would tell the program that saves it where to.
+        let name: String = self
+            .name
+            .chars()
+            .map(|c| {
+                if c.is_control() || "/\\:".contains(c) {
+                    '_'
+                } else {
+                    c
+                }
+            })
+            .collect();
+        Attachment::new(name).body(self.content.clone(), kind)
+    }
+}
+
 pub struct Letter<'a> {
     pub to: &'a str,
     pub subject: &'a str,
     pub text: &'a str,
+    pub file: Option<&'a File>,
 }
 
 impl Letter<'_> {
@@ -351,14 +383,22 @@ impl Letter<'_> {
             .chars()
             .map(|c| if c.is_control() { ' ' } else { c })
             .collect();
-        Ok(Message::builder()
+        let message = Message::builder()
             .from(from)
             .to(Mailbox::new(None, self.to.parse()?))
             .subject(subject)
             .message_id(Some(format!("<{}@{domain}>", uuid::Uuid::new_v4())))
-            .header(Automatic)
-            .header(ContentType::TEXT_PLAIN)
-            .body(self.text.to_string())?)
+            .header(Automatic);
+        Ok(match self.file {
+            Some(file) => {
+                let text = SinglePart::plain(self.text.to_string());
+                let parts = MultiPart::mixed().singlepart(text);
+                message.multipart(parts.singlepart(file.part()))?
+            }
+            None => message
+                .header(ContentType::TEXT_PLAIN)
+                .body(self.text.to_string())?,
+        })
     }
 }
 
@@ -401,7 +441,9 @@ pub async fn send(
     // The timeout of the transport is for one answer; a server that answers a
     // word at a time must not hold the letters of the others.
     let sending = transport.build::<Tokio1Executor>();
-    match tokio::time::timeout(TIMEOUT * 2, sending.send(message)).await {
+    let size = letter.file.map_or(0, |file| file.content.len() as u64);
+    let most = TIMEOUT * 2 + Duration::from_secs(size / BYTES_PER_SECOND);
+    match tokio::time::timeout(most, sending.send(message)).await {
         Ok(Ok(_)) => Ok(()),
         Ok(Err(e)) => Err(not_sent(&e)),
         Err(_) => Err(NotSent::new(Trouble::Unreachable, "timeout")),

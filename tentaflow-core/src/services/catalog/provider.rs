@@ -614,6 +614,8 @@ pub(crate) const MODALITY_PASSTHROUGH_NODE_TYPES: &[&str] = &[
     "external_service",
     // Tells people of whatever reached it, and hands it on.
     "send_email",
+    // Counts whatever reached it, and hands it on.
+    "data_watch",
     // Reads and writes a document of a hospital, which is text or fields.
     "hl7_message",
 ];

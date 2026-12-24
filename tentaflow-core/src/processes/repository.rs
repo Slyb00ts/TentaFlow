@@ -4766,6 +4766,11 @@ const MAX_VERSION_NOTE_CHARS: usize = 500;
 /// the whole model checked.
 fn publishable_model(draft: &ProcessModel, repin_calendar: Option<bool>) -> Result<ProcessModel> {
     let mut prepared_model = draft.clone();
+    // Every version published from now on refuses a field that is not there in
+    // the inputs of a step and in what it sends out; the versions before keep
+    // their rule, so their cases replay as they ran. A trial of the draft is
+    // pinned here too and tries the rule the version will have.
+    prepared_model.field_rule = tentaflow_protocol::processes::ProcessFieldRule::Strict;
     let state = super::calendar::calendar_pin_state(&prepared_model)?;
     if state == Some(tentaflow_protocol::processes::ProcessCalendarPinState::Stale) {
         ensure!(
@@ -9908,7 +9913,8 @@ fn apply_call_steps_on(
                         )?.context("called child input lost its captured activity witness")?;
                         call_extra.extend(super::runtime::activity_inputs_extra(&inputs)?);
                     }
-                    let expected_variables = super::runtime::patch_variables(input_mapping,
+                    let expected_variables = super::runtime::patch_variables_by(
+                        parent_model.field_rule, input_mapping,
                         &serde_json::json!({}), &effective, &Value::Null, &call_extra)?;
                     ensure!(call.variables == expected_variables,
                         "called child input differs from its pinned parent mapping");
@@ -12414,8 +12420,19 @@ fn validate_termination_immediate_failure_on(
         // Signal payload and admission are replayed before this token proof.
         return Ok(());
     }
-    ensure!(!plan.event_sources.values().any(|id| id == &source.token_id),
-        "termination immediate failure has an unrelated sourced effect");
+    if matches!(&node.kind, ProcessNodeKind::SendTask { .. }) {
+        // A Send whose message cannot be made names its parked activation as the
+        // source of the incident and of nothing else; no message leaves it. The
+        // failure itself is recomputed below like that of a Throw.
+        ensure!(plan.event_sources.get(&event_index) == Some(&source.token_id)
+            && plan.event_sources.values().filter(|id| *id == &source.token_id).count() == 1
+            && plan.create_messages.iter().all(|message|
+                message.source_activation_id != source.token_id),
+            "parked Send failure lacks its unique source-linked incident");
+    } else {
+        ensure!(!plan.event_sources.values().any(|id| id == &source.token_id),
+            "termination immediate failure has an unrelated sourced effect");
+    }
     let (code, message, expected) = match &node.kind {
         ProcessNodeKind::ExclusiveGateway { default_flow_id } => {
             let mut matches = Vec::new();
@@ -13030,6 +13047,9 @@ fn validate_action_sources_on(
                 Vec::new()
             }
             (ProcessNodeKind::SendTask { .. }, "send_admission_failed") => Vec::new(),
+            // A Send whose message cannot be made waits where it is;
+            // validate_script_actions_on recomputes the failure and its parked wait.
+            (ProcessNodeKind::SendTask { .. }, "incident") => Vec::new(),
             (ProcessNodeKind::MessageThrow { .. }, "message_queued")
             | (ProcessNodeKind::SendTask { .. }, "send_task_admitted") => {
                 let queued = plan.create_messages.iter().filter(|message|
@@ -16563,7 +16583,7 @@ fn validate_script_actions_on(
                         serde_json::json!({"group_id":row.group_id,"index":row.ordinal,
                             "item":row.item}))]).unwrap_or_default();
                 }
-                let expected = super::messages::evaluate_key(correlation_expression,
+                let expected = super::messages::evaluate_key(model.field_rule, correlation_expression,
                     &effective, &receive_extra);
                 match expected {
                     Ok(key) => ensure!(arm.len() == 1
@@ -16921,7 +16941,7 @@ fn validate_activity_io_results_on(
                         &fact.scope_id)?
                 };
                 ensure!(parse::<Value>(job_input_json.clone())?
-                    == super::runtime::prepare_service_input(
+                    == super::runtime::prepare_service_input(model.field_rule,
                         input_mapping, &expected_variables, &replay_extra)?,
                     "Service job input differs from its authenticated activity inputs");
                 let observed: ObservedActivityResult = parse(observed_json)?;
@@ -19143,7 +19163,7 @@ fn validate_activity_io_inputs_on(
                 Uuid::parse_str(id).is_ok() && event_ids.insert(id))
             && !plan.event_sources.contains_key(&event_index),
             "activity IO input changed its event identity or action classification");
-        let evaluated = super::runtime::evaluate_activity_inputs(
+        let evaluated = super::runtime::evaluate_activity_inputs(model.field_rule,
             io, modeling, &local, &effective, &extra);
         match fact {
             ActivityIoInputFact::Captured { inputs, .. } => {
@@ -19163,7 +19183,7 @@ fn validate_activity_io_inputs_on(
                             && job.token_id == *activation_token_id).collect::<Vec<_>>();
                     ensure!(jobs.len() == 1,
                         "captured Service IO input lacks one planned service job");
-                    ensure!(jobs[0].input == super::runtime::prepare_service_input(
+                    ensure!(jobs[0].input == super::runtime::prepare_service_input(model.field_rule,
                         input_mapping, &effective, &body_extra)?,
                         "planned Service job ignored its authenticated activity inputs");
                 }
@@ -19219,7 +19239,7 @@ fn validate_activity_io_inputs_on(
                         .collect::<Vec<_>>();
                     ensure!(subscriptions.len() == 1,
                         "captured Receive IO input lacks one planned subscription");
-                    match super::messages::evaluate_key(
+                    match super::messages::evaluate_key(model.field_rule,
                         correlation_expression, &effective, &body_extra,
                     ) {
                         Ok(key) => ensure!(subscriptions[0].status
@@ -19281,7 +19301,7 @@ fn validate_activity_io_inputs_on(
                             || candidate.kind == "incident"
                                 && plan.call_requests.iter().all(|request|
                                     request.parent_token_id != *activation_token_id)
-                                && super::runtime::patch_variables(&call.input_mapping,
+                                && super::runtime::patch_variables_by(model.field_rule, &call.input_mapping,
                                     &serde_json::json!({}), &effective, &Value::Null,
                                     &body_extra)
                                     .err().is_some_and(|error| {
@@ -19367,7 +19387,7 @@ fn validate_activity_io_inputs_on(
                             matches!(&earlier.kind, ProcessNodeKind::MessageCatch { .. }
                                 | ProcessNodeKind::ReceiveTask { .. }
                                 | ProcessNodeKind::SignalCatch { .. })) {
-                            ensure!(super::runtime::evaluate_activity_inputs(
+                            ensure!(super::runtime::evaluate_activity_inputs(model.field_rule,
                                 earlier_io, modeling, &local, &effective, &extra).is_ok(),
                                 "event race input failure skipped an earlier failing branch");
                         }
@@ -20908,7 +20928,7 @@ fn repetition_activity_inputs_on(
         "index": occurrence.ordinal,
         "item": occurrence.item.clone(),
     }))];
-    super::runtime::evaluate_activity_inputs(
+    super::runtime::evaluate_activity_inputs(model.field_rule,
         io,
         modeling,
         &occurrence.input_variables,
@@ -20965,7 +20985,7 @@ fn repetition_admission_reservation_on(
             let node = scope_node(model, &selected_process_id, scopes, instance_id, &group.scope_id, &group.node_id)?;
             let activity_inputs = repetition_inputs_unless_failed_on(
                 model, &selected_process_id, scopes, instance_id, group, occurrence, node)?;
-            reserved = reserved.checked_add(super::runtime::repetition_immediate_reservation(
+            reserved = reserved.checked_add(super::runtime::repetition_immediate_reservation(model.field_rule,
                 node, &group.group_id, occurrence.ordinal, &occurrence.item,
                 &occurrence.input_variables, activity_inputs.as_deref())?)
                 .context("pending repetition reservation overflow")?;
@@ -21583,7 +21603,7 @@ fn apply_repetition_plan_on(
                         && request.parent_token_id == row.token_id
                         && request.call_node_id == group.node_id).collect::<Vec<_>>();
                 if let ProcessNodeKind::CallActivity(ProcessCallActivity { input_mapping, .. }) = &node.kind {
-                    let expected = super::runtime::patch_variables(input_mapping,
+                    let expected = super::runtime::patch_variables_by(model.field_rule, input_mapping,
                         &serde_json::json!({}), &row.input_variables, &Value::Null,
                         &row_body_extra)?;
                     ensure!(plan.call_requests.iter().filter(|request|
@@ -21633,7 +21653,7 @@ fn apply_repetition_plan_on(
                     bail!("repetition Service job is attached to a non-service node");
                 };
                 ensure!(token_id == row.token_id && parse::<Value>(input_json)? ==
-                    super::runtime::prepare_service_input(input_mapping, expected_variables,
+                    super::runtime::prepare_service_input(model.field_rule, input_mapping, expected_variables,
                         &row_body_extra)?,
                     "repetition Service input differs from its pinned ordinal mapping");
             }
@@ -22370,7 +22390,7 @@ fn apply_repetition_plan_on(
                 };
                 let activity_inputs = repetition_inputs_unless_failed_on(
                     model, &selected_process_id, scopes, instance_id, group, &candidate, node)?;
-                let reserve = super::runtime::repetition_immediate_reservation(node,
+                let reserve = super::runtime::repetition_immediate_reservation(model.field_rule, node,
                     &group.group_id, *ordinal, &item, input_variables,
                     activity_inputs.as_deref())?;
                 let start = serde_json::json!({
@@ -28923,7 +28943,7 @@ fn validate_escalation_provenance_on(
         let activity_extra = planned_activity_io_extra_for_activation(
             plan, scope_id, &job.node_id, &job.token_id,
         )?;
-        ensure!(job.input == super::runtime::prepare_service_input(
+        ensure!(job.input == super::runtime::prepare_service_input(model.field_rule,
             input_mapping, mapped_effective, &activity_extra)?,
             "escalation queued service input differs from its pinned mapping");
         expected_events.push(PlannedEvent { scope_id: scope_id.to_owned(),
@@ -29010,7 +29030,7 @@ fn validate_escalation_provenance_on(
                 plan, scope_id, &subscription.node_id,
                 subscription.token_id.as_str(),
             )?;
-            let expected_key = super::messages::evaluate_key(
+            let expected_key = super::messages::evaluate_key(model.field_rule,
                 expression, mapped_effective, &activity_extra)?;
             ensure!(subscription.correlation_key.as_deref() == Some(expected_key.as_str()),
                 "escalation subscription correlation differs from its pinned expression");
@@ -36383,7 +36403,10 @@ mod tests {
         )
         .unwrap();
         assert_eq!(published.published_version, Some(1));
-        assert_eq!(version.model, model);
+        // The version holds the draft with the rule for a missing field it runs by.
+        let mut pinned = model.clone();
+        pinned.field_rule = tentaflow_protocol::processes::ProcessFieldRule::Strict;
+        assert_eq!(version.model, pinned);
         assert_eq!(
             replay_definition_publication(&db, &actor, &publication, &definition.definition_id)
                 .unwrap(),

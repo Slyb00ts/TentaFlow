@@ -9495,6 +9495,8 @@
       "nobody": "Wiadomość nie została wysłana: w danych nie ma adresu, na który ma pójść.",
       "people": "Wiadomość nie została wysłana: jest więcej niż {name} adresów.",
       "text_long": "Wiadomość nie została wysłana: treść jest dłuższa niż 256 KB.",
+      "no_file": "Wiadomość nie została wysłana: do bloku nie przyszły dane, które można załączyć.",
+      "file_large": "Wiadomość nie została wysłana: plik jest większy niż 10 MB.",
       "no_server": "Wiadomość nie została wysłana: administrator nie ustawił jeszcze serwera poczty.",
       "domain": "Wiadomość nie została wysłana: administrator nie pozwolił przepływom pisać na adresy w domenie {name}.",
       "full": "Wiadomość nie została wysłana: na wysłanie czeka już za dużo innych.",

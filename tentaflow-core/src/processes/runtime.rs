@@ -11,8 +11,8 @@ use anyhow::{bail, ensure, Context, Result};
 use serde_json::{json, Value};
 use tentaflow_protocol::processes::{
     ActivityOutcome, ActivityResult, ActivityVerification, ProcessIncident, ProcessInstanceStatus,
-    ProcessActivityIo, ProcessBodyModeling, ProcessCallActivity, ProcessInputAssociation,
-    ProcessModel, ProcessMultiInstanceInput, ProcessMultiInstanceMode, ProcessNode,
+    ProcessActivityIo, ProcessBodyModeling, ProcessCallActivity, ProcessFieldRule,
+    ProcessInputAssociation, ProcessModel, ProcessMultiInstanceInput, ProcessMultiInstanceMode, ProcessNode,
     ProcessNodeKind, ProcessRepeatSpec, ProcessRepetitionGroupMode,
     ProcessRepetitionGroupStatus, ProcessRepetitionOccurrenceStatus, ProcessScopeSummary, ProcessTimerKind,
     ProcessTimerStatus, ProcessUserTask, ProcessUserTaskInput, ProcessUserTaskInputValue,
@@ -158,7 +158,24 @@ impl std::fmt::Display for CallReturnMappingRejected {
 
 impl std::error::Error for CallReturnMappingRejected {}
 
+/// Lenient: conditions, mappings back into the case and every version
+/// published before the rule existed read `a.b` of something without fields as
+/// `false`.
 pub(super) fn evaluate(
+    expression: &str,
+    variables: &Value,
+    outputs: &Value,
+    extra: &[(String, Value)],
+) -> Result<Value> {
+    evaluate_by(ProcessFieldRule::Lenient, expression, variables, outputs, extra)
+}
+
+/// The inputs of a step and what a process sends out, under the rule of the
+/// version the case runs: a strict version refuses a field that is not there
+/// and names it. The rule comes from the pinned model, so a replay reaches the
+/// verdict the case reached.
+pub(super) fn evaluate_by(
+    rule: ProcessFieldRule,
     expression: &str,
     variables: &Value,
     outputs: &Value,
@@ -178,17 +195,17 @@ pub(super) fn evaluate(
             .iter()
             .map(|(name, value)| (name.as_str(), value.clone())),
     );
-    Ok(expr::evaluate_lenient(
-        expression,
-        &ExprScope {
-            vars: &vars,
-            payload: &payload,
-            artifacts: &HashMap::new(),
-            meta: &BTreeMap::new(),
-            extras: &extras,
-        },
-        None,
-    )?)
+    let scope = ExprScope {
+        vars: &vars,
+        payload: &payload,
+        artifacts: &HashMap::new(),
+        meta: &BTreeMap::new(),
+        extras: &extras,
+    };
+    Ok(match rule {
+        ProcessFieldRule::Lenient => expr::evaluate_lenient(expression, &scope, None)?,
+        ProcessFieldRule::Strict => expr::evaluate_naming_missing(expression, &scope, None)?,
+    })
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -210,6 +227,7 @@ pub(super) enum ActivityIoOutputOwner {
 const MAX_ACTIVITY_IO_INPUTS_EVENT_BYTES: usize = 384 * 1024 - 4096;
 
 pub(super) fn evaluate_activity_inputs(
+    rule: ProcessFieldRule,
     io: &ProcessActivityIo,
     modeling: &ProcessBodyModeling,
     local: &Value,
@@ -240,7 +258,7 @@ pub(super) fn evaluate_activity_inputs(
                 (id.clone(), Some(source_object_ref_id.clone()), observed)
             }
             ProcessInputAssociation::CelAssignment { id, from_expression, .. } => {
-                let value = evaluate(from_expression, effective, &Value::Null, extra)
+                let value = evaluate_by(rule, from_expression, effective, &Value::Null, extra)
                     .map_err(|source| ActivityIoAssociationFailure {
                         position, association_id: id.clone(), source,
                     })?;
@@ -452,6 +470,7 @@ pub(super) fn patch_script_variables(
 }
 
 pub fn prepare_service_input(
+    rule: ProcessFieldRule,
     mapping: &BTreeMap<String, String>,
     variables: &Value,
     extra: &[(String, Value)],
@@ -459,7 +478,7 @@ pub fn prepare_service_input(
     let mut payload = variables.clone();
     let mut activity_vars = serde_json::Map::new();
     for (key, expression) in mapping {
-        let value = evaluate(expression, variables, &Value::Null, extra)?;
+        let value = evaluate_by(rule, expression, variables, &Value::Null, extra)?;
         if key == "payload" {
             payload = value;
         } else {
@@ -472,7 +491,7 @@ pub fn prepare_service_input(
 }
 
 pub(super) fn repetition_immediate_reservation(
-    node: &ProcessNode, group_id: &str, ordinal: u32, item: &Value,
+    rule: ProcessFieldRule, node: &ProcessNode, group_id: &str, ordinal: u32, item: &Value,
     input_variables: &Value, activity_inputs: Option<&[IoObservedInput]>,
 ) -> Result<u64> {
     match &node.kind {
@@ -487,7 +506,7 @@ pub(super) fn repetition_immediate_reservation(
             if let Some(inputs) = activity_inputs {
                 extra.extend(activity_inputs_extra(inputs)?);
             }
-            let input = match prepare_service_input(input_mapping, input_variables, &extra) {
+            let input = match prepare_service_input(rule, input_mapping, input_variables, &extra) {
                 Ok(input) => input,
                 Err(_) => return Ok(0),
             };
@@ -537,6 +556,19 @@ pub(super) fn patch_variables(
     outputs: &Value,
     extra: &[(String, Value)],
 ) -> Result<Value> {
+    patch_variables_by(ProcessFieldRule::Lenient, mapping, local, effective, outputs, extra)
+}
+
+/// [`patch_variables`] for the variables a step hands on (the input of a
+/// called process), under the rule of the version.
+pub(super) fn patch_variables_by(
+    rule: ProcessFieldRule,
+    mapping: &BTreeMap<String, String>,
+    local: &Value,
+    effective: &Value,
+    outputs: &Value,
+    extra: &[(String, Value)],
+) -> Result<Value> {
     let mut patched = local
         .as_object()
         .context("process variables must be an object")?
@@ -544,7 +576,7 @@ pub(super) fn patch_variables(
     for (key, expression) in mapping {
         patched.insert(
             key.clone(),
-            evaluate(expression, effective, outputs, extra)?,
+            evaluate_by(rule, expression, effective, outputs, extra)?,
         );
     }
     let value = Value::Object(patched);
@@ -1242,7 +1274,8 @@ impl<'a> Transition<'a> {
         } else {
             (self.local()?.clone(), self.effective()?, Vec::new())
         };
-        evaluate_activity_inputs(io, modeling, &local, &effective, &extra).map(Some)
+        evaluate_activity_inputs(self.model.field_rule, io, modeling, &local, &effective, &extra)
+            .map(Some)
     }
 
     fn repetition_activity_io_inputs(
@@ -1259,7 +1292,7 @@ impl<'a> Transition<'a> {
         let modeling = super::model::io_modeling(selected.modeling);
         let extra = Self::repeat_extra(&group.group_id, occurrence.ordinal,
             occurrence.item.clone());
-        evaluate_activity_inputs(io, modeling, &occurrence.input_variables,
+        evaluate_activity_inputs(self.model.field_rule, io, modeling, &occurrence.input_variables,
             &occurrence.input_variables, &extra).map(Some)
     }
 
@@ -1868,8 +1901,8 @@ impl<'a> Transition<'a> {
                         .is_some() => None,
                     Err(error) => return Err(error),
                 };
-                bytes = bytes.checked_add(repetition_immediate_reservation(node,
-                    &group.group_id, occurrence.ordinal, &occurrence.item,
+                bytes = bytes.checked_add(repetition_immediate_reservation(
+                    self.model.field_rule, node, &group.group_id, occurrence.ordinal, &occurrence.item,
                     &occurrence.input_variables, activity_inputs.as_deref())?)
                     .context("pending repetition admission byte count overflow")?;
             } else if let Some(job_id) = &occurrence.job_id {
@@ -3189,8 +3222,8 @@ impl<'a> Transition<'a> {
                     (self.effective()?, Vec::new())
                 };
             let extra = merge_activity_inputs_extra(&repeat_extra, io_inputs.as_deref())?;
-            Some(patch_variables(input_mapping, &json!({}), &source_variables,
-                &Value::Null, &extra))
+            Some(patch_variables_by(self.model.field_rule, input_mapping, &json!({}),
+                &source_variables, &Value::Null, &extra))
         } else {
             None
         };
@@ -3217,7 +3250,7 @@ impl<'a> Transition<'a> {
         } else {
             repeat_extra.clone()
         };
-        match prepared_io_mapping.unwrap_or_else(|| patch_variables(
+        match prepared_io_mapping.unwrap_or_else(|| patch_variables_by(self.model.field_rule,
             input_mapping, &json!({}), &source_variables, &Value::Null, &extra)) {
             Ok(variables) => {
                 let request = super::repository::CallRequest {
@@ -3631,7 +3664,8 @@ impl<'a> Transition<'a> {
             self.captured_activity_inputs(&node.id, token_id)?.as_deref(),
         )?;
         let predicate = correlation
-            .map(|expression| super::messages::evaluate_key(expression, &effective, &body_extra))
+            .map(|expression| super::messages::evaluate_key(self.model.field_rule, expression,
+                &effective, &body_extra))
             .transpose();
         let (key, status, reason) = match predicate {
             Ok(key) => (key, S::Open, None),
@@ -5021,7 +5055,8 @@ impl<'a> Transition<'a> {
                     if let Some(inputs) = observed_inputs.as_deref() {
                         body_extra.extend(activity_inputs_extra(inputs)?);
                     }
-                    match prepare_service_input(&input_mapping, &variables, &body_extra) {
+                    match prepare_service_input(self.model.field_rule, &input_mapping, &variables,
+                        &body_extra) {
                         Ok(input) => {
                             let token_id = self.wait(&token, "waiting");
                             if let Some(inputs) = observed_inputs {

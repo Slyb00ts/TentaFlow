@@ -79,8 +79,8 @@ const isEmpty = (value) => value === null || value === undefined || (typeof valu
 
 /** Whether publishing the draft would give a version that differs from the published one, its drawing included. */
 export const processDiffers = (published, draft) => !sameValue(withoutPins(published), withoutPins(draft));
-// The pin of a calendar is made by publishing, not by the author.
-const withoutPins = (model) => ({ ...model, calendarPin: null, additionalProcesses: (model.additionalProcesses ?? []).map((body) => ({ ...body, calendarPin: null })) });
+// The pin of a calendar and the rule for a missing field are made by publishing, not by the author.
+const withoutPins = (model) => ({ ...model, calendarPin: null, fieldRule: null, additionalProcesses: (model.additionalProcesses ?? []).map((body) => ({ ...body, calendarPin: null })) });
 
 const SIGN = { ok: 'plus', bad: 'minus', '': 'edit' };
 export const changesHtml = (changes) => `<ul class="fb-changes">${changes.map(({ tone, text }) => `<li class="${tone ? `is-${tone}` : ''}">${icon(SIGN[tone])}<span>${escapeHtml(text)}</span></li>`).join('')}</ul>`;

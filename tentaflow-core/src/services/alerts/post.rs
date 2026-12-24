@@ -41,6 +41,7 @@ impl Post {
             to,
             subject: &said.subject,
             text: &said.text,
+            file: None,
         };
         mail::send(server, self.password.as_deref(), &letter).await
     }

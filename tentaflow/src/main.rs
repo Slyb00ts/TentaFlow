@@ -20,6 +20,7 @@ use tentaflow_core::paths;
 mod mlx_swift_init;
 mod receipt;
 mod service;
+mod soap_login;
 mod update;
 #[cfg(windows)]
 mod windows_host;
@@ -110,6 +111,15 @@ enum Subcommand {
     },
     /// Wypisuje informacje o systemie + wykrytych GPU + dostepnych silnikach
     SystemCheck,
+    /// The login a system signs in with inside a SOAP question (WS-Security),
+    /// given to an API key
+    SoapLogin {
+        /// The database of the server (default <tentaflow_home>/data/tentaflow.db)
+        #[arg(long = "db")]
+        db: Option<PathBuf>,
+        #[command(subcommand)]
+        action: soap_login::Action,
+    },
     /// Slim GPU vision worker process - spawned and supervised by the core
     /// process per `[vision].workers_per_gpu` (not intended for manual use)
     VisionWorker {
@@ -1019,6 +1029,7 @@ fn run_subcommand(cmd: &Subcommand, verbose: bool) -> Result<()> {
             Ok(())
         }
         Subcommand::Update { check, force } => update::run(*check, *force),
+        Subcommand::SoapLogin { db, action } => soap_login::run(action, db.as_deref()),
         Subcommand::VisionWorker {
             worker_id,
             gpu,

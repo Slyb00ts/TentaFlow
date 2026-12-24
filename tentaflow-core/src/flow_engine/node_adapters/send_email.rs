@@ -7,9 +7,13 @@
 // `{payload.wynik}` in the addresses, the subject or the text is a value of the message.
 // Braces around anything else stay as they are, so a text may hold JSON.
 //
+// With `attach` the data that came goes with the letter: a file as it is, rows as a table
+// that Excel opens, anything else as text.
+//
 // An author writes only to the domains the administrator chose beside the mail server.
 // What was anonymized for another destination does not leave in a letter.
 
+use std::collections::HashSet;
 use std::sync::LazyLock;
 
 use anyhow::{anyhow, Result};
@@ -25,12 +29,14 @@ use super::settings::{require, SettingsError};
 use crate::db::DbPool;
 use crate::flow_engine::dispatcher::FlowOrigin;
 use crate::flow_engine::dispatchers::SafeFailure;
-use crate::flow_engine::envelope::{FlowEnvelope, NodeInput};
+use crate::flow_engine::envelope::{FlowEnvelope, FlowValue, NodeInput};
 use crate::flow_engine::expr::{evaluate, ExprScope};
 use crate::flow_engine::node_adapter::{ExecutionContext, NodeAdapter, PortSpec};
 use crate::flow_engine::types::{FlowDataType, FlowNode};
-use crate::services::mail::{self, outbox, Server};
+use crate::services::data_watch::measure::rows_of;
+use crate::services::mail::{self, outbox, File, Server};
 use crate::services::org::DEFAULT_ORG_ID;
+use crate::services::org_structure::import::export::guard_formula;
 
 pub const NODE_TYPE: &str = "send_email";
 /// How many letters the block left, for the blocks after it.
@@ -38,6 +44,8 @@ const LEFT_META: &str = "emails_left";
 /// More is a mailing list, which has a server of its own.
 const MOST_PEOPLE: usize = 50;
 const TEXT_MAX: usize = 256 * 1024;
+/// Many mail servers take no more than 10 to 25 MB, and a file grows by a third on the way.
+const FILE_MAX: u64 = 10 * 1024 * 1024;
 
 /// The block's configuration, as the editor stores it.
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -47,6 +55,9 @@ struct Settings {
     to: String,
     subject: String,
     text: String,
+    attach: bool,
+    /// Empty for the name the file came with.
+    file_name: String,
 }
 
 /// `{payload.osoba.email}`, `{vars.numer}`, `{payload.wyniki[0]['kod-badania']}`.
@@ -136,6 +147,9 @@ struct Letter {
     to: Vec<String>,
     subject: String,
     text: String,
+    /// The name the author gave the file.
+    file_name: String,
+    file: Option<File>,
     /// Whether anything in it is from the message.
     has_content: bool,
 }
@@ -179,8 +193,116 @@ fn letter(settings: &Settings, envelope: &FlowEnvelope) -> Result<Letter> {
         to,
         subject,
         text,
-        has_content: parts.iter().any(|part| FIELD.is_match(part)),
+        file_name: filled(settings.file_name.trim(), &scope)?,
+        file: None,
+        has_content: settings.attach || parts.iter().any(|part| FIELD.is_match(part)),
     })
+}
+
+/// Rows the way a Polish Excel opens them; `None` when the data is no table.
+fn table(value: &Value) -> Result<Option<Vec<u8>>> {
+    let rows = rows_of(value);
+    let Some(rows) = rows
+        .iter()
+        .map(Value::as_object)
+        .collect::<Option<Vec<_>>>()
+    else {
+        return Ok(None);
+    };
+    let mut columns: Vec<&String> = Vec::new();
+    let mut known = HashSet::new();
+    columns.extend(
+        rows.iter()
+            .flat_map(|row| row.keys())
+            .filter(|name| known.insert(*name)),
+    );
+    if columns.is_empty() {
+        return Ok(None);
+    }
+    let mut csv = csv::WriterBuilder::new()
+        .delimiter(b';')
+        .from_writer("\u{feff}".as_bytes().to_vec());
+    csv.write_record(columns.iter().map(|name| guard_formula(name)))?;
+    for row in rows {
+        csv.write_record(columns.iter().map(|name| match row.get(*name) {
+            None | Some(Value::Null) => String::new(),
+            // A number below zero is no formula.
+            Some(Value::Number(number)) => number.to_string(),
+            Some(value) => guard_formula(&as_text(value.clone())),
+        }))?;
+    }
+    Ok(Some(csv.into_inner().map_err(|e| anyhow!("csv: {e}"))?))
+}
+
+/// The data that came, as a file.
+async fn file(payload: &FlowValue, name: &str, ctx: &ExecutionContext) -> Result<File> {
+    let (its_name, mime, content) = match &*document(payload) {
+        FlowValue::Empty | FlowValue::Embedding(_) => {
+            return Err(refusal("no_file", "", "nothing came that could be a file"));
+        }
+        FlowValue::Json(value) => match table(value)? {
+            Some(rows) => ("data.csv".into(), "text/csv; charset=utf-8".into(), rows),
+            None => {
+                let text = serde_json::to_vec_pretty(value)?;
+                ("data.json".into(), "application/json".into(), text)
+            }
+        },
+        FlowValue::Text(text) => {
+            let mime = "text/plain; charset=utf-8".to_string();
+            ("text.txt".into(), mime, text.clone().into_bytes())
+        }
+        FlowValue::Audio { blob_ref, mime, .. }
+        | FlowValue::Image { blob_ref, mime, .. }
+        | FlowValue::Video { blob_ref, mime, .. }
+        | FlowValue::Other { blob_ref, mime, .. } => {
+            if blob_ref.size_bytes > FILE_MAX {
+                return Err(too_large());
+            }
+            let its_name = match payload {
+                FlowValue::Other {
+                    filename: Some(name),
+                    ..
+                } => name.clone(),
+                _ => unnamed(mime),
+            };
+            (its_name, mime.clone(), ctx.blobs.get(blob_ref).await?)
+        }
+    };
+    if content.len() as u64 > FILE_MAX {
+        return Err(too_large());
+    }
+    let name = if name.is_empty() {
+        its_name
+    } else {
+        name.into()
+    };
+    Ok(File {
+        name,
+        mime,
+        content,
+    })
+}
+
+fn too_large() -> anyhow::Error {
+    refusal("file_large", "", "the file is larger than 10 MB")
+}
+
+/// `image/png` is `file.png`. A kind with a longer name has no ending people know.
+fn unnamed(mime: &str) -> String {
+    let kind = mime.split(';').next().unwrap_or_default().trim();
+    let ending = match kind {
+        "text/plain" => "txt",
+        "audio/mpeg" => "mp3",
+        "image/jpeg" => "jpg",
+        _ => kind.rsplit('/').next().unwrap_or_default(),
+    };
+    let is_ending =
+        (2..=4).contains(&ending.len()) && ending.bytes().all(|b| b.is_ascii_alphanumeric());
+    if is_ending {
+        format!("file.{ending}")
+    } else {
+        "file".into()
+    }
 }
 
 /// Where a run is known from.
@@ -244,6 +366,7 @@ fn leave(db: &DbPool, letter: &Letter, run: &Run) -> Result<()> {
         subject: &letter.subject,
         text: &letter.text,
         origin: &run.name(db)?,
+        file: letter.file.as_ref(),
     };
     match outbox::leave(db, &letters, chrono::Utc::now().timestamp_millis())? {
         true => Ok(()),
@@ -278,10 +401,13 @@ impl NodeAdapter for SendEmailNodeAdapter {
             .ok_or_else(|| anyhow!("send_email node requires exactly 1 input edge"))?;
         let settings: Settings = serde_json::from_value(node.config.clone())
             .map_err(|e| refusal("settings", "", &format!("a setting has a wrong value: {e}")))?;
-        let letter = letter(&settings, &input.envelope)?;
+        let mut letter = letter(&settings, &input.envelope)?;
         if letter.has_content {
             let org = ctx.org_id.as_deref().unwrap_or(DEFAULT_ORG_ID);
             authorize_delivery(ctx, org, "email", "", "").await?;
+        }
+        if settings.attach {
+            letter.file = Some(file(&input.envelope.payload, &letter.file_name, ctx).await?);
         }
         let (db, _) = ctx
             .evidence
@@ -433,6 +559,66 @@ mod tests {
         let said = refused(sent(&ctx, finding(), message("jan@szpital.pl")).await);
         assert!(said.starts_with("send_email.no_server"), "{said}");
         assert!(left(&db).is_empty());
+    }
+
+    #[tokio::test]
+    async fn the_data_that_came_goes_with_the_letter_as_a_file() {
+        let (db, ctx) = run();
+        let config = |name: &str| {
+            json!({ "to": "anna@szpital.pl", "subject": "Raport", "text": "W załączniku.",
+                    "attach": true, "file_name": name })
+        };
+        let last = || -> (String, String, String) {
+            let sql = "SELECT f.name, f.mime, CAST(f.content AS TEXT) FROM mail_outbox m \
+                       JOIN mail_outbox_files f ON f.id = m.file_id ORDER BY m.id DESC LIMIT 1";
+            let conn = db.read().unwrap();
+            conn.query_row(sql, [], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+                .unwrap()
+        };
+        let rows = FlowValue::Json(json!({ "numer": 7, "wyniki": [
+            { "badanie": "TK; głowa", "ile": -3 },
+            { "badanie": "=1+1", "ile": null, "opis": ["a", "b"] },
+        ]}));
+        sent(&ctx, config("Raport {payload.numer}.csv"), rows)
+            .await
+            .unwrap();
+        let (name, mime, text) = last();
+        assert_eq!(name, "Raport 7.csv");
+        assert_eq!(mime, "text/csv; charset=utf-8");
+        assert_eq!(
+            text,
+            "\u{feff}badanie;ile;opis\n\"TK; głowa\";-3;\n'=1+1;;a, b\n"
+        );
+
+        let blob = ctx
+            .blobs
+            .put(b"PK".to_vec(), "application/zip")
+            .await
+            .unwrap();
+        let of_file = |filename: Option<&str>| FlowValue::Other {
+            blob_ref: blob.clone(),
+            mime: "application/zip".into(),
+            filename: filename.map(String::from),
+        };
+        for (filename, name) in [(Some("raport.xlsx"), "raport.xlsx"), (None, "file.zip")] {
+            sent(&ctx, config(""), of_file(filename)).await.unwrap();
+            assert_eq!(last(), (name.into(), "application/zip".into(), "PK".into()));
+        }
+        sent(&ctx, config(""), FlowValue::Text("opis".into()))
+            .await
+            .unwrap();
+        assert_eq!(last().0, "text.txt");
+
+        let long = "x".repeat(FILE_MAX as usize + 1);
+        for (payload, code) in [
+            (FlowValue::Empty, "no_file"),
+            (FlowValue::Text(long), "file_large"),
+        ] {
+            let error = sent(&ctx, config(""), payload).await.unwrap_err();
+            let failure = error.downcast_ref::<SafeFailure>().unwrap();
+            let said = failure.reason().to_string();
+            assert!(said.starts_with(&format!("send_email.{code}")), "{said}");
+        }
     }
 
     #[tokio::test]

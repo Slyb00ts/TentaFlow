@@ -8,6 +8,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
 
 ### Uwagi do aktualizacji
 
+- Migracja v276 (`soap_logins`, numer roboczy): loginy usług SOAP i jednorazowe
+  wartości ich skrótów. Bez zmian w istniejących danych.
 - Trzeba zaktualizować wszystkie węzły. Węzeł z inną wersją protokołu
   jest teraz odrzucany przy każdym połączeniu między węzłami, także przy
   parowaniu (`SCHEMA_VERSION` 38). Zmiany dla niego czekają w kolejce do jego
@@ -589,6 +591,20 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   wynik przepływu, a dane niezgodne z opisem są odrzucane przed uruchomieniem.
   Klucz API potrzebuje prawa do przepływu; bez niego dostaje to samo co dla adresu,
   którego nie ma. Usługa podaje własny opis OpenAPI.
+  Opis: `docs/PRZEPLYW_JAKO_USLUGA_REST.md`.
+- Ten sam przepływ może być usługą SOAP 1.1 i 1.2 pod `/v1/flows/<nazwa>/soap`, gdy
+  deklaracja usługi ma `soap`, opis danych wejściowych i opis wyniku. WSDL powstaje
+  sam z tych opisów pod `/v1/flows/<nazwa>/soap?wsdl`. Klucz, prawa, limity,
+  zapisy i sprawdzanie danych są te same co przy REST, a błąd wychodzi jako Fault
+  ze zdaniem i numerem zdarzenia, bez szczegółów z wnętrza programu. Ekranu do
+  tego jeszcze nie ma.
+  Opis: `docs/PRZEPLYW_JAKO_USLUGA_REST.md`.
+- Usługa SOAP przepływu przyjmuje też logowanie w samej wiadomości (WS-Security,
+  nazwa i hasło jawne albo jako skrót), dla systemów, które nie dodadzą klucza w
+  nagłówku HTTP. Nazwę i hasło dostaje klucz API poleceniem
+  `tentaflow soap-login set`; pytanie wchodzi jako ten klucz. Tylko przez https, skrót
+  z oknem 5 minut i bez powtórzeń tej samej wiadomości. Hasło jest zaszyfrowane jak
+  inne tajne ustawienia, a skasowanie klucza kasuje login.
   Opis: `docs/PRZEPLYW_JAKO_USLUGA_REST.md`.
 - Pracę, która trwa dłużej, można zlecić przepływowi w tle: `/v1/flows/<nazwa>/jobs`
   odpowiada od razu numerem zadania, a system pyta o stan i odbiera wynik później.

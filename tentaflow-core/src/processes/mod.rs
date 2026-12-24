@@ -30,6 +30,8 @@ pub mod verification;
 mod activity_result_tests;
 #[cfg(test)]
 mod activity_io_tests;
+#[cfg(test)]
+mod field_rule_tests;
 
 #[cfg(test)]
 mod scope_tests;

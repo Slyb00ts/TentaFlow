@@ -9400,6 +9400,8 @@
       "nobody": "El correo no se envió: en los datos no hay ninguna dirección.",
       "people": "El correo no se envió: hay más de {name} direcciones.",
       "text_long": "El correo no se envió: el texto supera los 256 KB.",
+      "no_file": "El correo no se envió: no llegaron datos que se puedan adjuntar.",
+      "file_large": "El correo no se envió: el archivo supera los 10 MB.",
       "no_server": "El correo no se envió: el administrador aún no ha definido un servidor de correo.",
       "domain": "El correo no se envió: el administrador no permite que los flujos escriban a direcciones del dominio {name}.",
       "full": "El correo no se envió: ya hay demasiados en espera.",

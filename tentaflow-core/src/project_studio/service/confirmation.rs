@@ -95,6 +95,7 @@ fn leave(
         subject: &subject,
         text: &text,
         origin: &project.name,
+        file: None,
     };
     Ok(match outbox::leave(core_db, &letters, now_ms)? {
         true => ("confirmation", address),
