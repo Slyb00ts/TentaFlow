@@ -3523,6 +3523,28 @@
       "load_failed_title": "Nie udało się wczytać ustawień sieci",
       "load_failed": "Serwer nie podał bieżących ustawień, więc nie można ich teraz zmienić. Sprawdź połączenie i spróbuj ponownie."
     },
+    "zabbix": {
+      "title": "Podgląd w Zabbix",
+      "hint": "Zabbix szpitala może co minutę sprawdzać, jak pracuje ten serwer: procesor, pamięć, dysk, karty graficzne, usługi, przepływy, magazyn i szyna. Dostaje same liczby, bez treści dokumentów i rozmów. Przełącznik dotyczy tylko tego serwera, na każdym włącza się go osobno.",
+      "switch": "Pozwól Zabbixowi sprawdzać ten serwer",
+      "turned_on": "Zabbix może już sprawdzać ten serwer",
+      "turned_off": "Zabbix nie dostaje już danych z tego serwera",
+      "save_failed": "Nie udało się zapisać. Spróbuj jeszcze raz.",
+      "step_template": "Pobierz gotowy szablon i wczytaj go w Zabbixie. Są w nim wszystkie pomiary i alarmy.",
+      "template": "Pobierz szablon",
+      "step_values": "W Zabbixie dodaj ten serwer jako host z szablonem „TentaFlow Node” i wpisz w makrach dwie wartości.",
+      "address": "Adres, makro {$TENTAFLOW.METRICS.URL}",
+      "key": "Klucz, makro {$TENTAFLOW.METRICS.TOKEN}",
+      "key_once_title": "Skopiuj klucz teraz",
+      "key_once": "Po wyjściu z tego ekranu nie da się go już zobaczyć. Gdy się zgubi, zrób nowy.",
+      "key_set": "Klucz jest ustawiony. Nie da się go odczytać, można tylko zrobić nowy.",
+      "new_key": "Zrób nowy klucz",
+      "new_key_title": "Zrobić nowy klucz?",
+      "new_key_lead": "Zabbix przestanie dostawać dane z tego serwera, dopóki nie wpiszesz w nim nowego klucza.",
+      "step_certificate": "Zabbix musi ufać certyfikatowi tego serwera. Certyfikat szpitala wystarczy, jeśli Zabbix zna szpitalny urząd certyfikacji. Certyfikat, który serwer zrobił sam, trzeba w Zabbixie dodać do zaufanych.",
+      "copy_what": "Kopiuj: {what}",
+      "copy_failed": "Przeglądarka nie pozwoliła skopiować. Zaznacz tekst i skopiuj go ręcznie."
+    },
     "alert_collectors": {
       "title": "Kolektory alertów w sieci wewnętrznej",
       "hint": "Przekazywanie alertów TentaNas każdej organizacji trafia tylko na adresy publiczne i na hosty, adresy lub sieci z tej listy (np. siem.lan, 10.0.5.20, 10.0.5.0/24; sieć najwyżej /16 lub /48). Podany port ogranicza wpis do tego portu. Tylko administrator platformy widzi i zmienia tę listę.",

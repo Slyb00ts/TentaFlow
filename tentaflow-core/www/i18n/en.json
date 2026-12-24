@@ -3523,6 +3523,28 @@
       "load_failed_title": "The network settings could not be loaded",
       "load_failed": "The server did not give its current settings, so they cannot be changed now. Check the connection and try again."
     },
+    "zabbix": {
+      "title": "Monitoring in Zabbix",
+      "hint": "The Zabbix of the hospital can check every minute how this server is doing: processor, memory, disk, graphics cards, services, flows, storage and the bus. It gets numbers only, never the content of documents or conversations. The switch covers this server only; each server has its own.",
+      "switch": "Let Zabbix check this server",
+      "turned_on": "Zabbix can check this server now",
+      "turned_off": "Zabbix no longer gets data from this server",
+      "save_failed": "This could not be saved. Try again.",
+      "step_template": "Download the ready template and import it in Zabbix. It holds all the measurements and alerts.",
+      "template": "Download the template",
+      "step_values": "In Zabbix, add this server as a host with the template “TentaFlow Node” and enter two values in its macros.",
+      "address": "Address, macro {$TENTAFLOW.METRICS.URL}",
+      "key": "Key, macro {$TENTAFLOW.METRICS.TOKEN}",
+      "key_once_title": "Copy the key now",
+      "key_once": "It cannot be seen again once you leave this screen. If it gets lost, make a new one.",
+      "key_set": "The key is set. It cannot be read, only replaced by a new one.",
+      "new_key": "Make a new key",
+      "new_key_title": "Make a new key?",
+      "new_key_lead": "Zabbix stops getting data from this server until you enter the new key there.",
+      "step_certificate": "Zabbix has to trust the certificate of this server. A certificate of the hospital is enough when Zabbix knows the certificate authority of the hospital. A certificate the server made itself has to be added to the trusted ones in Zabbix.",
+      "copy_what": "Copy: {what}",
+      "copy_failed": "The browser did not allow copying. Select the text and copy it by hand."
+    },
     "alert_collectors": {
       "title": "Alert collectors on the internal network",
       "hint": "Each organisation’s TentaNas alert forwarding reaches public addresses only, plus the hosts, addresses or networks on this list (e.g. siem.lan, 10.0.5.20, 10.0.5.0/24; networks at most /16 or /48). A port limits the entry to that port. Only the platform admin sees and changes this list.",

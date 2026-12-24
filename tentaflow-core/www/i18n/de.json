@@ -3490,6 +3490,28 @@
       "load_failed_title": "Die Netzwerkeinstellungen konnten nicht geladen werden",
       "load_failed": "Der Server hat seine aktuellen Einstellungen nicht mitgeteilt, daher können sie jetzt nicht geändert werden. Prüfen Sie die Verbindung und versuchen Sie es erneut."
     },
+    "zabbix": {
+      "title": "Überwachung in Zabbix",
+      "hint": "Das Zabbix des Krankenhauses kann jede Minute prüfen, wie dieser Server arbeitet: Prozessor, Speicher, Festplatte, Grafikkarten, Dienste, Abläufe, Datenspeicher und Bus. Es bekommt nur Zahlen, nie den Inhalt von Dokumenten oder Gesprächen. Der Schalter gilt nur für diesen Server, jeder Server hat seinen eigenen.",
+      "switch": "Zabbix darf diesen Server prüfen",
+      "turned_on": "Zabbix kann diesen Server jetzt prüfen",
+      "turned_off": "Zabbix bekommt keine Daten mehr von diesem Server",
+      "save_failed": "Das konnte nicht gespeichert werden. Versuchen Sie es noch einmal.",
+      "step_template": "Laden Sie die fertige Vorlage herunter und importieren Sie sie in Zabbix. Sie enthält alle Messwerte und Alarme.",
+      "template": "Vorlage herunterladen",
+      "step_values": "Fügen Sie diesen Server in Zabbix als Host mit der Vorlage „TentaFlow Node“ hinzu und tragen Sie zwei Werte in die Makros ein.",
+      "address": "Adresse, Makro {$TENTAFLOW.METRICS.URL}",
+      "key": "Schlüssel, Makro {$TENTAFLOW.METRICS.TOKEN}",
+      "key_once_title": "Kopieren Sie den Schlüssel jetzt",
+      "key_once": "Nach dem Verlassen dieser Seite ist er nicht mehr zu sehen. Geht er verloren, erstellen Sie einen neuen.",
+      "key_set": "Der Schlüssel ist gesetzt. Er lässt sich nicht lesen, nur durch einen neuen ersetzen.",
+      "new_key": "Neuen Schlüssel erstellen",
+      "new_key_title": "Neuen Schlüssel erstellen?",
+      "new_key_lead": "Zabbix bekommt keine Daten mehr von diesem Server, bis Sie dort den neuen Schlüssel eintragen.",
+      "step_certificate": "Zabbix muss dem Zertifikat dieses Servers vertrauen. Ein Zertifikat des Krankenhauses genügt, wenn Zabbix dessen Zertifizierungsstelle kennt. Ein Zertifikat, das der Server selbst erstellt hat, muss in Zabbix zu den vertrauenswürdigen hinzugefügt werden.",
+      "copy_what": "Kopieren: {what}",
+      "copy_failed": "Der Browser hat das Kopieren nicht erlaubt. Markieren Sie den Text und kopieren Sie ihn von Hand."
+    },
     "alert_collectors": {
       "title": "Alarm-Kollektoren im internen Netz",
       "hint": "Die TentaNas-Alarmweiterleitung jeder Organisation erreicht nur öffentliche Adressen sowie die Hosts, Adressen oder Netze dieser Liste (z. B. siem.lan, 10.0.5.20, 10.0.5.0/24; Netze höchstens /16 oder /48). Ein Port beschränkt den Eintrag auf diesen Port. Nur der Plattform-Admin sieht und ändert diese Liste.",

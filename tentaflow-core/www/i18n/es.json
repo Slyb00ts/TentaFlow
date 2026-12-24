@@ -3490,6 +3490,28 @@
       "load_failed_title": "No se pudieron cargar los ajustes de red",
       "load_failed": "El servidor no indicó sus ajustes actuales, por lo que ahora no se pueden cambiar. Compruebe la conexión e inténtelo de nuevo."
     },
+    "zabbix": {
+      "title": "Supervisión en Zabbix",
+      "hint": "El Zabbix del hospital puede comprobar cada minuto cómo funciona este servidor: procesador, memoria, disco, tarjetas gráficas, servicios, flujos, almacén y bus. Solo recibe números, nunca el contenido de documentos ni conversaciones. El interruptor vale solo para este servidor, cada servidor tiene el suyo.",
+      "switch": "Permitir que Zabbix compruebe este servidor",
+      "turned_on": "Zabbix ya puede comprobar este servidor",
+      "turned_off": "Zabbix ya no recibe datos de este servidor",
+      "save_failed": "No se pudo guardar. Inténtalo de nuevo.",
+      "step_template": "Descarga la plantilla lista e impórtala en Zabbix. Contiene todas las mediciones y alertas.",
+      "template": "Descargar la plantilla",
+      "step_values": "En Zabbix, añade este servidor como host con la plantilla «TentaFlow Node» y escribe dos valores en sus macros.",
+      "address": "Dirección, macro {$TENTAFLOW.METRICS.URL}",
+      "key": "Clave, macro {$TENTAFLOW.METRICS.TOKEN}",
+      "key_once_title": "Copia la clave ahora",
+      "key_once": "No se podrá volver a ver al salir de esta pantalla. Si se pierde, crea una nueva.",
+      "key_set": "La clave está definida. No se puede leer, solo sustituir por una nueva.",
+      "new_key": "Crear una clave nueva",
+      "new_key_title": "¿Crear una clave nueva?",
+      "new_key_lead": "Zabbix dejará de recibir datos de este servidor hasta que escribas allí la clave nueva.",
+      "step_certificate": "Zabbix tiene que confiar en el certificado de este servidor. Un certificado del hospital basta si Zabbix conoce la autoridad de certificación del hospital. Un certificado creado por el propio servidor hay que añadirlo a los de confianza en Zabbix.",
+      "copy_what": "Copiar: {what}",
+      "copy_failed": "El navegador no permitió copiar. Selecciona el texto y cópialo a mano."
+    },
     "alert_collectors": {
       "title": "Colectores de alertas en la red interna",
       "hint": "El reenvío de alertas de TentaNas de cada organización solo llega a direcciones públicas y a los hosts, direcciones o redes de esta lista (p. ej. siem.lan, 10.0.5.20, 10.0.5.0/24; redes como máximo /16 o /48). Un puerto limita la entrada a ese puerto. Solo el administrador de la plataforma ve y cambia esta lista.",

@@ -3490,6 +3490,28 @@
       "load_failed_title": "Impossible de charger les paramètres réseau",
       "load_failed": "Le serveur n’a pas indiqué ses paramètres actuels, ils ne peuvent donc pas être modifiés maintenant. Vérifiez la connexion et réessayez."
     },
+    "zabbix": {
+      "title": "Surveillance dans Zabbix",
+      "hint": "Le Zabbix de l’hôpital peut vérifier chaque minute comment fonctionne ce serveur : processeur, mémoire, disque, cartes graphiques, services, flux, stockage et bus. Il ne reçoit que des chiffres, jamais le contenu des documents ou des conversations. L’interrupteur ne concerne que ce serveur, chaque serveur a le sien.",
+      "switch": "Autoriser Zabbix à vérifier ce serveur",
+      "turned_on": "Zabbix peut maintenant vérifier ce serveur",
+      "turned_off": "Zabbix ne reçoit plus de données de ce serveur",
+      "save_failed": "L’enregistrement a échoué. Réessayez.",
+      "step_template": "Téléchargez le modèle prêt à l’emploi et importez-le dans Zabbix. Il contient toutes les mesures et les alertes.",
+      "template": "Télécharger le modèle",
+      "step_values": "Dans Zabbix, ajoutez ce serveur comme hôte avec le modèle « TentaFlow Node » et saisissez deux valeurs dans ses macros.",
+      "address": "Adresse, macro {$TENTAFLOW.METRICS.URL}",
+      "key": "Clé, macro {$TENTAFLOW.METRICS.TOKEN}",
+      "key_once_title": "Copiez la clé maintenant",
+      "key_once": "Elle ne sera plus visible une fois cet écran quitté. Si elle est perdue, créez-en une nouvelle.",
+      "key_set": "La clé est définie. Elle ne peut pas être lue, seulement remplacée par une nouvelle.",
+      "new_key": "Créer une nouvelle clé",
+      "new_key_title": "Créer une nouvelle clé ?",
+      "new_key_lead": "Zabbix ne recevra plus de données de ce serveur tant que vous n’y aurez pas saisi la nouvelle clé.",
+      "step_certificate": "Zabbix doit faire confiance au certificat de ce serveur. Un certificat de l’hôpital suffit si Zabbix connaît l’autorité de certification de l’hôpital. Un certificat créé par le serveur lui-même doit être ajouté aux certificats de confiance dans Zabbix.",
+      "copy_what": "Copier : {what}",
+      "copy_failed": "Le navigateur n’a pas permis la copie. Sélectionnez le texte et copiez-le à la main."
+    },
     "alert_collectors": {
       "title": "Collecteurs d’alertes sur le réseau interne",
       "hint": "Le transfert d’alertes TentaNas de chaque organisation n’atteint que des adresses publiques et les hôtes, adresses ou réseaux de cette liste (ex. siem.lan, 10.0.5.20, 10.0.5.0/24 ; réseaux au plus /16 ou /48). Un port limite l’entrée à ce port. Seul l’administrateur de la plateforme voit et modifie cette liste.",
