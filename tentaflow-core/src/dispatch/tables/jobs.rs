@@ -196,7 +196,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn a_person_gives_spark_a_file_they_may_read_and_nobody_elses() {
         let live = Live::start("tables-gives");
-        let ewa = live.user("ewa", &["s3.write"]);
+        let ewa = live.user("ewa", &["s3.read", "s3.write"]);
         let jan = live.user("jan", &["s3.read"]);
         live.bucket(BUCKET, &ewa, false).await;
         let text = b"data;pacjent\n2026-12-24;P-01130\n";

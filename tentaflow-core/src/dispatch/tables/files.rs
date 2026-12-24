@@ -332,7 +332,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn who_reads_a_file_learns_which_tables_name_it() {
         let room = Room::new("tables-files-uses");
-        let ewa = room.reader("ewa", &["s3.write"]);
+        let ewa = room.reader("ewa", &["s3.read", "s3.write"]);
         let jan = room.reader("jan", &["s3.read"]);
         let ola = room.live.user("ola", &["s3.read"]);
         room.live.bucket(BUCKET, &ewa, false).await;
