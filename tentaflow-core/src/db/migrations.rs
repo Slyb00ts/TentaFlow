@@ -1588,6 +1588,11 @@ fn get_migrations() -> Vec<(i64, &'static str, MigrationStep)> {
             MigrationStep::Rust(crate::bus::bridge::store::keep_secret_places),
         ),
         (
+            268,
+            "bus_bridges_mllp_kind",
+            MigrationStep::Sql(BUS_BRIDGES_MLLP_KIND),
+        ),
+        (
             270,
             "system_alerts",
             MigrationStep::Sql(crate::services::alerts::store::TABLES),
@@ -4006,6 +4011,41 @@ CREATE TABLE bus_bridges_new (
     bridge_id     TEXT NOT NULL,
     name          TEXT NOT NULL CHECK(length(name) BETWEEN 1 AND 48),
     kind          TEXT NOT NULL CHECK(kind IN ('kafka','mqtt','amqp','message_log')),
+    enabled       INTEGER NOT NULL DEFAULT 0 CHECK(enabled IN (0,1)),
+    environment   TEXT NOT NULL CHECK(environment IN ('dev','test','prod')),
+    endpoint_json TEXT NOT NULL CHECK(json_valid(endpoint_json) AND json_type(endpoint_json) = 'object'),
+    tls_json      TEXT NOT NULL CHECK(json_valid(tls_json) AND json_type(tls_json) = 'object'),
+    auth_json     TEXT NOT NULL CHECK(json_valid(auth_json) AND json_type(auth_json) = 'object'),
+    limits_json   TEXT CHECK(limits_json IS NULL OR (json_valid(limits_json) AND json_type(limits_json) = 'object')),
+    routes_json   TEXT NOT NULL CHECK(json_valid(routes_json) AND json_type(routes_json) = 'array'),
+    key_uid       TEXT NOT NULL,
+    created_by    TEXT,
+    created_at_ms INTEGER NOT NULL,
+    updated_at_ms INTEGER NOT NULL,
+    generation    INTEGER NOT NULL DEFAULT 1,
+    PRIMARY KEY (instance_id, org_id, bridge_id),
+    UNIQUE (instance_id, org_id, name)
+);
+INSERT INTO bus_bridges_new
+    SELECT instance_id, org_id, bridge_id, name, kind, enabled, environment,
+           endpoint_json, tls_json, auth_json, limits_json, routes_json,
+           key_uid, created_by, created_at_ms, updated_at_ms, generation
+    FROM bus_bridges;
+DROP TABLE bus_bridges;
+ALTER TABLE bus_bridges_new RENAME TO bus_bridges;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_bus_bridges_key ON bus_bridges(key_uid);
+"#;
+
+/// `bus_bridges.kind` may also be `mllp` (HL7 messages straight from or to a hospital
+/// system). The table is rebuilt in the same way as for `message_log`.
+const BUS_BRIDGES_MLLP_KIND: &str = r#"
+DROP TABLE IF EXISTS bus_bridges_new;
+CREATE TABLE bus_bridges_new (
+    instance_id   TEXT NOT NULL,
+    org_id        TEXT NOT NULL,
+    bridge_id     TEXT NOT NULL,
+    name          TEXT NOT NULL CHECK(length(name) BETWEEN 1 AND 48),
+    kind          TEXT NOT NULL CHECK(kind IN ('kafka','mqtt','amqp','message_log','mllp')),
     enabled       INTEGER NOT NULL DEFAULT 0 CHECK(enabled IN (0,1)),
     environment   TEXT NOT NULL CHECK(environment IN ('dev','test','prod')),
     endpoint_json TEXT NOT NULL CHECK(json_valid(endpoint_json) AND json_type(endpoint_json) = 'object'),
@@ -17549,6 +17589,7 @@ mod tests {
                 (263, "prompt_library".into()),
                 (264, "model_history".into()),
                 (265, "bridge_secret_place".into()),
+                (268, "bus_bridges_mllp_kind".into()),
             ]
         );
         conn.execute(
@@ -18004,6 +18045,40 @@ mod tests {
             )
         };
         insert("message_log", "b2").expect("the journal kind is accepted");
+        assert!(insert("postgres", "b3").is_err(), "any other kind is still refused");
+    }
+
+    #[test]
+    fn mllp_kind_migration_keeps_bridges() {
+        let conn = Connection::open_in_memory().unwrap();
+        let ladder = get_migrations();
+        let rung = ladder
+            .iter()
+            .position(|(_, name, _)| *name == "bus_bridges_mllp_kind")
+            .unwrap();
+        run_ladder_up_to(&conn, ladder[rung - 1].0);
+        let insert = |kind: &str, id: &str| {
+            conn.execute(
+                "INSERT INTO bus_bridges (instance_id, org_id, bridge_id, name, kind, enabled, environment, \
+                 endpoint_json, tls_json, auth_json, routes_json, key_uid, created_at_ms, updated_at_ms, \
+                 generation) \
+                 VALUES ('i1','o1',?1,?1,?2,1,'dev','{}','{}','{}','[]',?1,1,20,3)",
+                rusqlite::params![id, kind],
+            )
+        };
+        insert("message_log", "b1").unwrap();
+        assert!(insert("mllp", "b2").is_err());
+        run(&conn).unwrap();
+        let kept: (String, i64, i64) = conn
+            .query_row(
+                "SELECT kind, generation, updated_at_ms FROM bus_bridges WHERE bridge_id = 'b1'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(kept, ("message_log".to_string(), 3, 20));
+        assert!(index_exists(&conn, "idx_bus_bridges_key"));
+        insert("mllp", "b2").expect("the kind of the hospital messages is accepted");
         assert!(insert("postgres", "b3").is_err(), "any other kind is still refused");
     }
 

@@ -36,6 +36,18 @@ use super::BusServiceError;
 pub const PRODUCER_SEQ_KEYSPACE: &str = "producer_seq";
 const SEP: u8 = 0;
 
+/// What the producer id of a message that is a stream of its own starts with
+/// (`single_id`).
+const SINGLE_PREFIX: &str = "once:";
+
+/// The producer id of one message from a source without numbers, whose repeat is known
+/// only by what it says (`identity`). The topic then refuses the repeat like a repeated
+/// batch of any producer. A mark lives as long as its message (`expire_singles`).
+pub fn single_id(route_id: &str, identity: &str) -> String {
+    let hash = blake3::hash(identity.as_bytes()).to_hex();
+    format!("{SINGLE_PREFIX}{route_id}:{}", &hash[..32])
+}
+
 /// One producer session's identity, carried by `PublishBatch` (PLAN §6.1).
 #[derive(Debug, Clone)]
 pub struct ProducerIdentity {
@@ -332,6 +344,29 @@ impl ProducerSeqStore {
         Ok(n)
     }
 
+    /// Removes the marks of `single_id` whose message retention has removed from the
+    /// partition (it lay below `earliest`): there is one per message, so without this
+    /// they would only ever grow. Returns the number of marks removed.
+    pub fn expire_singles(
+        &self,
+        org_id: &str,
+        topic: &str,
+        partition: u32,
+        earliest: u64,
+    ) -> Result<usize, BusServiceError> {
+        let prefix = Self::key(org_id, topic, partition, SINGLE_PREFIX);
+        let mut expired = 0;
+        for entry in self.keyspace.prefix(&prefix) {
+            let (key, value) = entry.into_inner()?;
+            let record: SeqRecord = decode(value.as_ref())?;
+            if record.offset < earliest {
+                self.keyspace.remove(key)?;
+                expired += 1;
+            }
+        }
+        Ok(expired)
+    }
+
     /// The highest epoch of any mark whose producer id starts with
     /// `producer_prefix` on `topic`: where a route's new epoch has to start
     /// above, when its cursor is gone but its marks are not.
@@ -582,6 +617,23 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[test]
+    fn the_mark_of_a_single_message_goes_with_the_message() {
+        let (_dir, db) = temp_db();
+        let store = ProducerSeqStore::open(&db).unwrap();
+        let (gone, kept) = (single_id("r1", "a"), single_id("r1", "b"));
+        assert_ne!(gone, kept);
+        assert_ne!(gone, single_id("r2", "a"));
+        mark(&store, &gone, 0, 0, 9);
+        mark(&store, &kept, 0, 0, 10);
+        mark(&store, "br:r1:aa:0", 0, 7, 3);
+
+        assert_eq!(store.expire_singles("o", "t", 0, 10).unwrap(), 1);
+        assert_eq!(last_seq(&store, &gone, 0), None);
+        assert_eq!(last_seq(&store, &kept, 0), Some(0));
+        assert_eq!(last_seq(&store, "br:r1:aa:0", 0), Some(7));
     }
 
     #[test]

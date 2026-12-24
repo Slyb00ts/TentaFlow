@@ -362,6 +362,7 @@ fn spec(port: u16, endpoint: Value) -> DriverSpec {
         }],
         env: tentaflow_protocol::environment::NodeEnvironment::Dev,
         cursor: None,
+        server_tls: None,
     }
 }
 

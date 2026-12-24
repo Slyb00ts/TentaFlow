@@ -1743,6 +1743,7 @@ mod connection {
             addresses: Vec::new(),
             env,
             cursor: None,
+            server_tls: None,
         }
     }
 

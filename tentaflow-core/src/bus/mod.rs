@@ -12794,6 +12794,14 @@ impl BusService {
                         now,
                     ) {
                         Ok(outcome) => {
+                            if outcome.deleted_segments > 0 {
+                                let earliest = part.earliest_offset();
+                                if let Err(e) =
+                                    self.producer_seq.expire_singles(org_id, &cfg.name, p, earliest)
+                                {
+                                    tracing::warn!(org_id, topic = %cfg.name, partition = p, error = %e, "bus retention sweep: the marks of removed messages stay until the next sweep");
+                                }
+                            }
                             report.deleted_segments += outcome.deleted_segments;
                             report.deleted_bytes += outcome.deleted_bytes;
                             reclaimed_bytes = reclaimed_bytes.saturating_add(outcome.deleted_bytes);

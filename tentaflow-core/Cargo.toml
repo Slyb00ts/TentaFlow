@@ -127,6 +127,8 @@ tentaflow-macros = { workspace = true }
 # Linker-based handler registration (per-handler submit, no monolithic const array)
 inventory = { workspace = true }
 ipnet = { workspace = true }
+# Keepalive of the connections hospital systems keep open for days (MLLP).
+socket2 = { workspace = true }
 
 # Async runtime
 tokio = { workspace = true, features = ["full"] }

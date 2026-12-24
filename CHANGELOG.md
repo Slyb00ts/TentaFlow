@@ -168,6 +168,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   początku nie ma. Jeśli projekt miał już własną funkcję o tym identyfikatorze,
   zostaje ona z tą samą nazwą i osobami pod identyfikatorem `customer-2`. Baza
   projektów i baza każdego projektu mają nowe tabele na zgłoszenia serwisowe.
+- Migracja v268 (`bus_bridges_mllp_kind`) pozwala zapisać mostek HL7 v2. Taki
+  mostek da się utworzyć dopiero wtedy, gdy nową wersję mają wszystkie nody
+  z TentaBus.
 - Migracja v270 (`system_alerts`) dodaje listę tego, co się zepsuło, i kolejkę
   wiadomości o tym. Dopóki nikt nie jest wpisany w „Ustawieniach” na karcie
   „Powiadomienia”, nic nie wychodzi z serwera.
@@ -523,6 +526,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   pacjenta”, albo wpisuje, np. `PID-5.1`. Gdy się nie uda, port „błąd” mówi,
   które miejsce i jaka reguła, bez wartości z wiadomości. Opis:
   `docs/DANE_MEDYCZNE.md`.
+- Nowy rodzaj mostka TentaBus, „HL7 v2 (MLLP)”, łączy topik z systemem szpitala.
+  Szpital łączy się z nami i dostaje potwierdzenie dopiero po zapisaniu
+  wiadomości, albo my łączymy się ze szpitalem i wysyłamy wiadomości po kolei.
+  Powtórzona wiadomość nie wchodzi drugi raz. Mostek jest wyłączony, dopóki
+  administrator go nie włączy, a połączenie bez szyfrowania wymaga osobnej zgody.
 - Wiadomość z topiku HL7 albo XML wchodzi do przepływu jako tekst. Wcześniej
   trafiała do odrzuconych, bo przepływ czytał tylko JSON. Litery wiadomości HL7
   są czytane i przy publikacji zapisywane tak, jak podaje jej pole MSH-18.

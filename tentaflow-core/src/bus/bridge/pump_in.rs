@@ -389,6 +389,15 @@ pub async fn run(env: PumpEnv) {
                             env.now_ms(),
                         );
                     }
+                    if let Some(refused) = driver.take_refusals(&route) {
+                        let (code, text) = (refused.code, refused.text.as_str());
+                        if refused.messages > 0 {
+                            env.stats
+                                .note_rejections(refused.messages, code, text, env.now_ms());
+                        } else {
+                            env.stats.record_error(code, text, env.now_ms());
+                        }
+                    }
                     env.stats
                         .set_source_positions(driver.source_positions(&route));
                     env.stats.set_cursor_reset(driver.cursor_reset(&route));

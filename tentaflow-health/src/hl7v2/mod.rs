@@ -7,6 +7,7 @@
 mod answer;
 mod check;
 mod definitions;
+mod exchange;
 mod letters;
 mod path;
 mod problem;
@@ -16,6 +17,7 @@ mod value;
 pub use answer::{answer, refuse_unread, Accepted};
 pub use check::check;
 pub use definitions::{Definitions, ValueKind, VERSIONS};
+pub use exchange::{arrived, number_to_send, verdict, Arrived, Refused, Unsendable, Verdict};
 pub use letters::Letters;
 pub use path::{NotAPlace, Path, Which};
 pub use problem::{Problem, Rule};

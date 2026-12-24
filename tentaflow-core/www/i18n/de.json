@@ -25003,6 +25003,9 @@
       "updated": "Letzte Änderung"
     },
     "attention": {
+      "port_text_now": "Die Brücke versucht, ihn zu öffnen. Prüfen Sie, ob der Port frei ist und die Adresse zu diesem Computer gehört.",
+      "port_text": "Die Brücke versucht seit {since}, ihn zu öffnen. Prüfen Sie, ob der Port frei ist und die Adresse zu diesem Computer gehört.",
+      "port_title": "Der Port ist nicht offen",
       "act_connection": "Verbindung ändern",
       "act_consumers": "Empfänger öffnen",
       "act_dlq": "Anzeigen",
@@ -25053,6 +25056,7 @@
       "secret_awaited_text": "{detail} Die Brücke verbindet sich von selbst, sobald es ankommt."
     },
     "blocker": {
+      "lacks_mllp_support": "{node} läuft mit einer älteren Version ohne Unterstützung für HL7-Nachrichten eines Krankenhauses.",
       "lacks_bridge_support": "{node} läuft mit einer älteren Version ohne Brückenunterstützung.",
       "lacks_message_log_support": "{node} läuft mit einer älteren Version ohne Unterstützung für das Nachrichtenjournal.",
       "membership_unknown": "Es ist noch nicht bekannt, welche Nodes zu dieser Instanz gehören.",
@@ -25307,6 +25311,7 @@
       "impact_new_out": "Eine ausgehende Route, die noch nie lief, sendet die Nachrichten ab dem Zeitpunkt, zu dem sie hinzugefügt wurde, nicht ab dem Anfang des Topics."
     },
     "errors": {
+      "bridge_topic_not_hl7": "Das Topic „{topic}“ ist nicht für HL7-v2-Nachrichten. Wählen Sie ein anderes.",
       "bridge_changed": "Jemand hat diese Brücke inzwischen geändert. Die Seite wurde aktualisiert: prüfen und erneut versuchen.",
       "bridge_confirm_name_mismatch": "Der eingegebene Name stimmt nicht mit dem Brückennamen überein.",
       "bridge_corrupt": "Die gespeicherte Brücke ist beschädigt. Löschen Sie sie und legen Sie sie neu an.",
@@ -25349,6 +25354,10 @@
     },
     "form": {
       "adv": {
+        "answerTimeoutMs_hint": "Von 1000 bis 300000. Leer: 30000.",
+        "answerTimeoutMs": "Zeit für eine Antwort (ms)",
+        "maxConnections_hint": "Von 1 bis 256. Leer: 16.",
+        "maxConnections": "Verbindungen gleichzeitig",
         "connectTimeoutMs": "Zeit für den Verbindungsaufbau (ms)",
         "connectTimeoutMs_hint": "Von 1000 bis 120000. Leer: 10000.",
         "keepaliveS": "Verbindungsprüfung (s)",
@@ -25380,6 +25389,13 @@
       "cert": "Clientzertifikat",
       "cert_hint": "Eine PEM-Datei mit dem Zertifikat der Brücke.",
       "err": {
+        "extra_host_invalid_mllp": "Nur die Adresse eingeben, ohne mllp:// und Pfad.",
+        "host_invalid_mllp": "Nur die Adresse eingeben, ohne mllp:// und Pfad.",
+        "allow_too_many": "Höchstens 64 Adressen.",
+        "allow_invalid": "Geben Sie IP-Adressen oder Netze ein, z. B. 10.1.0.0/16.",
+        "allow_empty": "Geben Sie mindestens eine Adresse ein.",
+        "own_host_not_ip": "Das ist keine IP-Adresse.",
+        "own_host_empty": "Geben Sie eine IP-Adresse ein.",
         "extra_host_empty": "Geben Sie die Adresse ein oder entfernen Sie diesen Server.",
         "extra_host_invalid": "Geben Sie nur die Adresse ein, ohne mqtt://, Anmeldename oder Pfad.",
         "extra_host_invalid_amqp": "Nur die Adresse eingeben, ohne amqp://, Anmeldung und Pfad.",
@@ -25701,6 +25717,7 @@
       "done": "Schlüssel der Brücke {name} aktiviert"
     },
     "kind": {
+      "mllp_blurb": "Ein Krankenhaussystem, das HL7-v2-Nachrichten sendet oder annimmt.",
       "amqp_blurb": "RabbitMQ-Warteschlangen und andere AMQP-Broker.",
       "kafka_blurb": "Datenströme in einem anderen Kafka-Cluster.",
       "label": "Art des Systems",
@@ -25710,6 +25727,16 @@
       "message_log_blurb": "Hält fest, wer wann an welches Topic gesendet hat. Standardmäßig nur Metadaten. Schreibt in Ihre PostgreSQL-Datenbank oder in eine SQLite-Datei auf jedem Node."
     },
     "last_error": {
+      "hung_up": "Die Gegenseite hat die Verbindung sofort beendet",
+      "port_closed": "Der Port wurde geschlossen",
+      "port_not_opened": "Der Port ließ sich nicht öffnen",
+      "port_not_allowed": "Das Betriebssystem erlaubt es nicht, diesen Port zu öffnen",
+      "address_not_here": "Dieser Computer hat keine solche Adresse",
+      "port_in_use": "Ein anderes Programm belegt diesen Port",
+      "peer_tls": "Die Verbindung des Systems, das sich verbinden wollte, ließ sich nicht verschlüsseln",
+      "too_many_connections": "Zu viele Verbindungen gleichzeitig",
+      "peer_not_allowed": "Jemand, der nicht auf der Liste der Erlaubten steht, wollte sich verbinden",
+      "message_refused": "Die Nachricht wurde abgelehnt",
       "access_denied": "Der Brückenschlüssel hat kein Recht auf das Topic",
       "ack": "Keine Bestätigung vom Server",
       "address_not_allowed": "Diese Adresse ist nicht erlaubt",
@@ -25825,6 +25852,82 @@
       "col_when": "Wann",
       "col_who": "Wer",
       "none": "Das Protokoll ist leer."
+    },
+    "mllp": {
+      "place": "Krankenhaussystem",
+      "role": "Wer verbindet sich mit wem?",
+      "role_listen": "Das Krankenhaus verbindet sich mit uns",
+      "role_listen_desc": "Das Krankenhaussystem sendet Nachrichten, und wir speichern sie in einem Topic.",
+      "role_connect": "Wir verbinden uns mit dem Krankenhaus",
+      "role_connect_desc": "Wir senden die Nachrichten eines Topics an das Krankenhaussystem.",
+      "listen_title": "Wo warten wir auf Nachrichten?",
+      "listen_sub": "Geben Sie Adresse und Port ein, mit denen sich das Krankenhaussystem verbindet, und wer sich verbinden darf.",
+      "connect_title": "Wohin senden wir Nachrichten?",
+      "connect_sub": "Geben Sie die Adresse des Krankenhaussystems ein und wählen Sie, wie die Verbindung geschützt wird.",
+      "own_address": "Unsere Adresse",
+      "own_address_hint": "Die IP-Adresse dieses Computers im Krankenhausnetz. Geben Sie 0.0.0.0 ein, um unter jeder seiner Adressen zu warten.",
+      "their_address": "Adresse des Krankenhaussystems",
+      "their_address_hint": "Nur der Name oder die IP-Adresse.",
+      "allow": "Wer sich verbinden darf",
+      "allow_hint": "Die IP-Adressen der Krankenhaussysteme, eine pro Zeile. Auch ein ganzes Netz ist möglich, z. B. 10.1.0.0/16.",
+      "allow_hint_mutual": "Optional. Leer: jeder, der ein bekanntes Zertifikat vorzeigt.",
+      "allow_certificates": "jeder, der ein bekanntes Zertifikat vorzeigt",
+      "security_mutual": "Verschlüsselt, mit Zertifikaten beider Seiten",
+      "listen_server_desc": "Das Krankenhaus prüft unser Zertifikat.",
+      "listen_mutual_desc": "Wir prüfen auch, wer sich verbindet.",
+      "connect_server_desc": "Wir prüfen das Zertifikat des Krankenhauses.",
+      "connect_mutual_desc": "Das Krankenhaus prüft auch unseres.",
+      "plain_text": "Patientendaten sind für jeden sichtbar, der Zugriff auf das Netz zwischen uns und dem Krankenhaus hat.",
+      "own_cert": "Unser Zertifikat",
+      "own_cert_hint": "Eine PEM-Datei. Damit weisen wir uns aus.",
+      "own_key": "Unser privater Schlüssel",
+      "their_ca": "Zertifizierungsstelle (CA) des Krankenhauses",
+      "their_ca_hint": "Eine PEM-Datei. Damit prüfen wir die Zertifikate derer, die sich verbinden.",
+      "max_msg_hint": "Von 1 bis 33554432 (32 MB). Eine größere Nachricht wird abgelehnt. Leer: 8388608 (8 MB).",
+      "messages_listen_title": "Wo sollen Nachrichten gespeichert werden?",
+      "messages_listen_sub": "Das Krankenhaus erhält erst dann eine Bestätigung, wenn die Nachricht gespeichert ist.",
+      "messages_connect_title": "Welche Nachrichten sollen gesendet werden?",
+      "messages_connect_sub": "Wir senden sie der Reihe nach. Die nächste geht hinaus, wenn das Krankenhaus die vorige bestätigt hat.",
+      "topic_hint": "Die Liste enthält nur Topics für HL7-v2-Nachrichten.",
+      "no_topics_title": "Es gibt noch kein Topic für HL7-v2-Nachrichten",
+      "no_topics_text": "Erstellen Sie eines im Tab „Topics“ und kommen Sie dann hierher zurück.",
+      "check": "Nachrichten ablehnen, die dem HL7-Standard widersprechen",
+      "check_desc": "Ohne Häkchen nehmen wir jede lesbare Nachricht an.",
+      "check_row": "Prüfung",
+      "check_standard": "Nachrichten, die dem HL7-Standard widersprechen, werden abgelehnt",
+      "check_readable": "Jede lesbare Nachricht wird angenommen",
+      "more": "Weitere Einstellungen",
+      "letters": "Zeichenkodierung",
+      "letters_hint": "Gilt, wenn die Nachricht sie nicht selbst angibt.",
+      "letters_auto": "Standard (UTF-8)",
+      "letters_line": "Buchstaben: {name}",
+      "letters_opt": {
+        "unicode_utf_8": "UTF-8",
+        "8859_2": "Mitteleuropäisch (ISO 8859-2)",
+        "windows_1250": "Mitteleuropäisch (Windows-1250)",
+        "8859_1": "Westeuropäisch (ISO 8859-1)",
+        "8859_15": "Westeuropäisch mit Euro (ISO 8859-15)",
+        "8859_5": "Kyrillisch (ISO 8859-5)",
+        "windows_1251": "Kyrillisch (Windows-1251)"
+      },
+      "topic_in": "Gespeichert im Topic",
+      "topic_out": "Gesendet aus dem Topic",
+      "will_listen": "Es wird eine angehaltene Brücke mit eigenem Schlüssel erstellt. Der Port öffnet sich erst, wenn Sie sie aktivieren.",
+      "will_connect": "Es wird eine angehaltene Brücke mit eigenem Schlüssel erstellt. Es wird nichts gesendet, bis Sie sie aktivieren.",
+      "created_listen": "Sobald Sie sie aktivieren, kann sich das Krankenhaussystem mit {address} verbinden.",
+      "created_connect": "Sobald Sie sie aktivieren, sendet sie Nachrichten an {address}.",
+      "test_incomplete": "Füllen Sie zuerst die Pflichtfelder und Zertifikate aus.",
+      "change_lead": "Die Änderung schließt den Port für einen Moment. Die Krankenhaussysteme verbinden sich von selbst wieder.",
+      "will_route_in": "Neue Nachrichten aus dem Krankenhaus kommen in das Topic {topic}.",
+      "will_route_out": "Die Nachrichten des Topics {topic} werden an das Krankenhaussystem gesendet.",
+      "key_info_b": "“. Niemand kann ihn von außen verwenden, und seine Rechte gelten nur für das Topic dieser Brücke. Er verschwindet mit der Brücke.",
+      "lacks": {
+        "host": "Geben Sie eine gültige Adresse ein.",
+        "allow": "Geben Sie an, wer sich verbinden darf.",
+        "ca": "Fügen Sie die Zertifizierungsstelle (CA) des Krankenhauses hinzu.",
+        "cert": "Fügen Sie unser Zertifikat hinzu.",
+        "clientKey": "Fügen Sie unseren privaten Schlüssel hinzu."
+      }
     },
     "notice": {
       "certificate": "Zertifikat gespeichert",
@@ -26219,6 +26322,7 @@
       "will_text": "Es wird eine Brücke mit eigenem Schlüssel und Rechten an den Topics ihrer Routen erstellt. Es wird nichts gesendet, bis Sie sie aktivieren."
     },
     "test": {
+      "ok_address_listen": "Unter dieser Adresse werden wir warten.",
       "again": "Erneut testen",
       "close": "Schließen",
       "col_detail": "Details",
@@ -26234,6 +26338,8 @@
       "failed_text": "Es hat beim Schritt angehalten: {step}.",
       "failed_title": "Die Verbindung funktioniert nicht",
       "hint": {
+        "check_peer": "Prüfen Sie, ob das Krankenhaussystem Verbindungen von unserer Adresse annimmt und ob beide Seiten gleich verschlüsseln.",
+        "check_port": "Wählen Sie einen anderen Port oder eine Adresse, die zu diesem Computer gehört.",
         "address_not_allowed": "Diese Adresse ist durch die Sicherheitsregeln gesperrt (zum Beispiel eine Metadaten- oder Link-Local-Adresse).",
         "check_address": "Prüfen Sie die Adresse und ob der Node sie erreichen kann.",
         "check_certificates": "Prüfen Sie die Zertifikate und den Schlüssel.",
@@ -26256,6 +26362,7 @@
       "loopback_dev_only": "Loopback- und localhost-Adressen sind nur in der Umgebung Dev erlaubt.",
       "ms": "{ms} ms",
       "msg": {
+        "port_not_opened": "Der Port ließ sich nicht öffnen.",
         "address_not_allowed": "Diese Adresse ist nicht erlaubt.",
         "address_unresolved": "Die Serveradresse wurde nicht gefunden.",
         "auth_refused": "Der Server hat die Anmeldung abgelehnt.",
@@ -26273,6 +26380,8 @@
       },
       "none_title": "Der Test hat kein Ergebnis geliefert",
       "ok": {
+        "connected": "Verbunden.",
+        "port": "Der Port lässt sich öffnen.",
         "address": "Adresse gefunden.",
         "config": "Die Einstellungen sind gültig.",
         "connect": "Verbunden und angemeldet.",
@@ -26342,6 +26451,7 @@
       "title": "Dieses Topic kann nicht gelöscht werden."
     },
     "wizard": {
+      "step_messages": "Nachrichten",
       "access_sub": "Die Brücke erhält einen eigenen Schlüssel mit Rechten nur für die Topics ihrer Routen.",
       "access_title": "Was die Brücke sehen wird",
       "connection_sub": "Adresse, Sicherheit und Anmeldung. Passwörter und Schlüssel werden nur schreibbar für die Brücke gespeichert.",

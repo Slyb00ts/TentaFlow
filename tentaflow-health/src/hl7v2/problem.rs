@@ -25,6 +25,8 @@ pub enum Rule {
     ValueWithdrawn,
     Format,
     Code,
+    OwnRules,
+    NotNow,
 }
 
 impl Rule {
@@ -50,6 +52,8 @@ impl Rule {
             Self::ValueWithdrawn => "this version does not use the value any more",
             Self::Format => "the value is not written as its type says",
             Self::Code => "the code is not in the table of HL7",
+            Self::OwnRules => "the rules of the receiver refuse the message",
+            Self::NotNow => "the message cannot be taken now, send it again later",
         }
     }
 

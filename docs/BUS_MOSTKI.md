@@ -5,6 +5,9 @@ TentaFlow. Dziś działają mostki **MQTT** (3.1.1 i 5) i **RabbitMQ** (AMQP
 0-9-1) oraz mostek **„Dziennik komunikatów”**, który nie łączy z brokerem, tylko
 zapisuje wykaz wiadomości w PostgreSQL albo SQLite (opis w osobnym dokumencie:
 `docs/BUS_STATYSTYKI_DZIENNIK.md`; dane osobowe: `docs/BUS_RODO_STATYSTYKI_DZIENNIK.md`).
+Mostek **HL7 v2 (MLLP)** łączy topik wprost z systemem szpitala, bez brokera, i jako
+jedyny otwiera własny port. Ma krótszy kreator i inne ustawienia, opisane w
+`docs/DANE_MEDYCZNE.md`, rozdział „Połączenie z systemem szpitala (MLLP)”.
 Mostek Kafka jest planowany (ostatni rozdział). Opisane jest to, co jest
 w kodzie i w interfejsie w dniu pisania; liczby i nazwy z ekranów są cytowane
 dosłownie. Zakres wspólny dla obu rodzajów opisują rozdziały ogólne, a to, co
@@ -1657,6 +1660,11 @@ mostka ma pierwszeństwo przed stanem trasy.
 | „Nie dostarczono wiadomości na zewnątrz” | `bridge_delivery_failed` | błąd trwały; kopia w „Nieprzetworzonych” |
 | „Wiadomość została odłożona jako niedostarczona” | `delivery_failure` | |
 | „Trasa ma błędne ustawienia” | `route_invalid` | np. trasa „na zewnątrz” bez tematu |
+| „Ten port zajmuje inny program” | `port_in_use` | HL7: port jest zajęty; mostek ponawia sam |
+| „Ten komputer nie ma takiego adresu”, „System nie pozwala otworzyć tego portu”, „Nie udało się otworzyć portu” | `address_not_here`, `port_not_allowed`, `port_not_opened` | HL7: zły „Nasz adres” albo port poniżej 1024 bez uprawnień |
+| „Wiadomość została odrzucona” | `message_refused` | HL7: wiadomości nie da się odczytać albo łamie standard; obok jest miejsce i reguła |
+| „Łączył się ktoś spoza listy dozwolonych”, „Za dużo połączeń naraz”, „Nie udało się zaszyfrować połączenia z systemem, który się łączył” | `peer_not_allowed`, `too_many_connections`, `peer_tls` | HL7: popraw „Kto może się łączyć”, limit połączeń albo certyfikaty; obok jest adres, z którego ktoś się łączył |
+| „Druga strona od razu zamknęła połączenie” | `hung_up` | HL7: szpital nie przyjmuje połączeń z naszego adresu albo szyfrowanie jest inne po obu stronach |
 | „Ten adres jest niedozwolony”, „Nie znaleziono adresu” | `address_not_allowed`, `address_unresolved` | reguły adresów, DNS |
 | „Sterownik tego rodzaju mostka jest niedostępny” | `driver_unavailable` | node bez sterownika |
 

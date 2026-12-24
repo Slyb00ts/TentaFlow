@@ -25003,6 +25003,9 @@
       "updated": "Último cambio"
     },
     "attention": {
+      "port_text_now": "El puente intenta abrirlo. Compruebe que el puerto esté libre y que la dirección pertenezca a este equipo.",
+      "port_text": "El puente intenta abrirlo desde {since}. Compruebe que el puerto esté libre y que la dirección pertenezca a este equipo.",
+      "port_title": "El puerto no está abierto",
       "act_connection": "Cambiar la conexión",
       "act_consumers": "Abrir Receptores",
       "act_dlq": "Mostrar",
@@ -25053,6 +25056,7 @@
       "secret_awaited_text": "{detail} El puente se conectará solo en cuanto llegue."
     },
     "blocker": {
+      "lacks_mllp_support": "{node} ejecuta una versión anterior sin compatibilidad con los mensajes HL7 de un hospital.",
       "lacks_bridge_support": "{node} ejecuta una versión anterior sin compatibilidad con puentes.",
       "lacks_message_log_support": "{node} ejecuta una versión anterior sin compatibilidad con el diario de mensajes.",
       "membership_unknown": "Aún no se sabe qué nodos pertenecen a esta instancia.",
@@ -25307,6 +25311,7 @@
       "impact_new_out": "Una ruta de salida que aún no ha funcionado envía los mensajes escritos desde que se añadió, no desde el principio del tópico."
     },
     "errors": {
+      "bridge_topic_not_hl7": "El tópico «{topic}» no es para mensajes HL7 v2. Elija otro.",
       "bridge_changed": "Alguien cambió este puente mientras tanto. La página se actualizó: revise e inténtelo de nuevo.",
       "bridge_confirm_name_mismatch": "El nombre escrito no coincide con el nombre del puente.",
       "bridge_corrupt": "El puente guardado está dañado. Elimínelo y créelo de nuevo.",
@@ -25349,6 +25354,10 @@
     },
     "form": {
       "adv": {
+        "answerTimeoutMs_hint": "De 1000 a 300000. Vacío: 30000.",
+        "answerTimeoutMs": "Tiempo para responder (ms)",
+        "maxConnections_hint": "De 1 a 256. Vacío: 16.",
+        "maxConnections": "Conexiones a la vez",
         "connectTimeoutMs": "Tiempo para conectar (ms)",
         "connectTimeoutMs_hint": "De 1000 a 120000. Vacío: 10000.",
         "keepaliveS": "Comprobación de la conexión (s)",
@@ -25380,6 +25389,13 @@
       "cert": "Certificado de cliente",
       "cert_hint": "Un archivo PEM con el certificado del puente.",
       "err": {
+        "extra_host_invalid_mllp": "Escriba solo la dirección, sin mllp:// ni ruta.",
+        "host_invalid_mllp": "Escriba solo la dirección, sin mllp:// ni ruta.",
+        "allow_too_many": "Como máximo 64 direcciones.",
+        "allow_invalid": "Introduzca direcciones IP o redes, p. ej. 10.1.0.0/16.",
+        "allow_empty": "Introduzca al menos una dirección.",
+        "own_host_not_ip": "Esto no es una dirección IP.",
+        "own_host_empty": "Introduzca una dirección IP.",
         "extra_host_empty": "Introduzca la dirección o quite este servidor.",
         "extra_host_invalid": "Introduzca solo la dirección, sin mqtt://, usuario ni ruta.",
         "extra_host_invalid_amqp": "Escribe solo la dirección, sin amqp://, usuario ni ruta.",
@@ -25701,6 +25717,7 @@
       "done": "Clave del puente {name} activada"
     },
     "kind": {
+      "mllp_blurb": "Un sistema del hospital que envía o recibe mensajes HL7 v2.",
       "amqp_blurb": "Colas de RabbitMQ y otros brokers AMQP.",
       "kafka_blurb": "Flujos de datos en otro clúster de Kafka.",
       "label": "Tipo de sistema",
@@ -25710,6 +25727,16 @@
       "message_log_blurb": "Registra quién envió qué, cuándo y a qué tópico. Por defecto solo metadatos. Escribe en tu base PostgreSQL o en un archivo SQLite en cada nodo."
     },
     "last_error": {
+      "hung_up": "El otro lado cerró la conexión enseguida",
+      "port_closed": "El puerto se cerró",
+      "port_not_opened": "No se pudo abrir el puerto",
+      "port_not_allowed": "El sistema operativo no permite abrir este puerto",
+      "address_not_here": "Este equipo no tiene esa dirección",
+      "port_in_use": "Otro programa ocupa este puerto",
+      "peer_tls": "No se pudo cifrar la conexión del sistema que se conectaba",
+      "too_many_connections": "Demasiadas conexiones a la vez",
+      "peer_not_allowed": "Intentó conectarse alguien que no está en la lista permitida",
+      "message_refused": "El mensaje fue rechazado",
       "access_denied": "La clave del puente no tiene derecho al tópico",
       "ack": "Sin confirmación del servidor",
       "address_not_allowed": "Esta dirección no está permitida",
@@ -25825,6 +25852,82 @@
       "col_when": "Cuándo",
       "col_who": "Quién",
       "none": "El registro está vacío."
+    },
+    "mllp": {
+      "place": "sistema del hospital",
+      "role": "¿Quién se conecta con quién?",
+      "role_listen": "El hospital se conecta con nosotros",
+      "role_listen_desc": "El sistema del hospital envía mensajes y los guardamos en un tópico.",
+      "role_connect": "Nos conectamos con el hospital",
+      "role_connect_desc": "Enviamos los mensajes de un tópico al sistema del hospital.",
+      "listen_title": "¿Dónde esperamos los mensajes?",
+      "listen_sub": "Introduzca la dirección y el puerto a los que se conectará el sistema del hospital e indique quién puede conectarse.",
+      "connect_title": "¿Adónde enviamos los mensajes?",
+      "connect_sub": "Introduzca la dirección del sistema del hospital y elija cómo se protege la conexión.",
+      "own_address": "Nuestra dirección",
+      "own_address_hint": "La dirección IP de este equipo en la red del hospital. Escriba 0.0.0.0 para esperar en todas sus direcciones.",
+      "their_address": "Dirección del sistema del hospital",
+      "their_address_hint": "Solo el nombre o la dirección IP.",
+      "allow": "Quién puede conectarse",
+      "allow_hint": "Las direcciones IP de los sistemas del hospital, una por línea. También vale una red entera, p. ej. 10.1.0.0/16.",
+      "allow_hint_mutual": "Opcional. Vacío: cualquiera que muestre un certificado conocido.",
+      "allow_certificates": "cualquiera que muestre un certificado conocido",
+      "security_mutual": "Cifrada, con certificados de ambos lados",
+      "listen_server_desc": "El hospital comprueba nuestro certificado.",
+      "listen_mutual_desc": "También comprobamos quién se conecta.",
+      "connect_server_desc": "Comprobamos el certificado del hospital.",
+      "connect_mutual_desc": "El hospital también comprueba el nuestro.",
+      "plain_text": "Los datos de los pacientes serán visibles para cualquiera con acceso a la red entre nosotros y el hospital.",
+      "own_cert": "Nuestro certificado",
+      "own_cert_hint": "Un archivo PEM. Dice quiénes somos.",
+      "own_key": "Nuestra clave privada",
+      "their_ca": "Autoridad de certificación (CA) del hospital",
+      "their_ca_hint": "Un archivo PEM. Con él comprobamos los certificados de quienes se conectan.",
+      "max_msg_hint": "De 1 a 33554432 (32 MB). Un mensaje mayor se rechaza. Vacío: 8388608 (8 MB).",
+      "messages_listen_title": "¿Dónde guardar los mensajes?",
+      "messages_listen_sub": "El hospital recibe una confirmación solo cuando el mensaje está guardado.",
+      "messages_connect_title": "¿Qué mensajes enviar?",
+      "messages_connect_sub": "Los enviamos en orden. El siguiente sale cuando el hospital ha confirmado el anterior.",
+      "topic_hint": "La lista solo contiene tópicos para mensajes HL7 v2.",
+      "no_topics_title": "Todavía no hay ningún tópico para mensajes HL7 v2",
+      "no_topics_text": "Cree uno en la pestaña «Topics» y vuelva aquí.",
+      "check": "Rechazar los mensajes que no cumplen el estándar HL7",
+      "check_desc": "Si no se marca, aceptamos todo mensaje que se pueda leer.",
+      "check_row": "Comprobación",
+      "check_standard": "Se rechazan los mensajes que no cumplen el estándar HL7",
+      "check_readable": "Se acepta todo mensaje que se pueda leer",
+      "more": "Más ajustes",
+      "letters": "Codificación de las letras",
+      "letters_hint": "Se usa cuando el propio mensaje no la indica.",
+      "letters_auto": "Predeterminado (UTF-8)",
+      "letters_line": "Letras: {name}",
+      "letters_opt": {
+        "unicode_utf_8": "UTF-8",
+        "8859_2": "Europa central (ISO 8859-2)",
+        "windows_1250": "Europa central (Windows-1250)",
+        "8859_1": "Europa occidental (ISO 8859-1)",
+        "8859_15": "Europa occidental con euro (ISO 8859-15)",
+        "8859_5": "Cirílico (ISO 8859-5)",
+        "windows_1251": "Cirílico (Windows-1251)"
+      },
+      "topic_in": "Se guardan en el tópico",
+      "topic_out": "Se envían desde el tópico",
+      "will_listen": "Se crea un puente en pausa con su propia clave. El puerto se abre solo cuando lo active.",
+      "will_connect": "Se crea un puente en pausa con su propia clave. No se envía nada hasta que lo active.",
+      "created_listen": "Cuando lo active, el sistema del hospital podrá conectarse a {address}.",
+      "created_connect": "Cuando lo active, empezará a enviar mensajes a {address}.",
+      "test_incomplete": "Complete primero los campos y certificados obligatorios.",
+      "change_lead": "El cambio cierra el puerto un momento. Los sistemas del hospital vuelven a conectarse solos.",
+      "will_route_in": "Los mensajes nuevos del hospital irán al tópico {topic}.",
+      "will_route_out": "Los mensajes del tópico {topic} se enviarán al sistema del hospital.",
+      "key_info_b": "». Nadie puede usarla desde fuera y sus permisos solo abarcan el tópico de este puente. Desaparece con el puente.",
+      "lacks": {
+        "host": "Introduzca una dirección válida.",
+        "allow": "Indique quién puede conectarse.",
+        "ca": "Añada la autoridad de certificación (CA) del hospital.",
+        "cert": "Añada nuestro certificado.",
+        "clientKey": "Añada nuestra clave privada."
+      }
     },
     "notice": {
       "certificate": "Certificado guardado",
@@ -26219,6 +26322,7 @@
       "will_text": "Se crea un puente con su propia clave y permisos sobre los tópicos de sus rutas. No se envía nada hasta que lo active."
     },
     "test": {
+      "ok_address_listen": "Esperaremos en esta dirección.",
       "again": "Probar de nuevo",
       "close": "Cerrar",
       "col_detail": "Detalles",
@@ -26234,6 +26338,8 @@
       "failed_text": "Se detuvo en el paso: {step}.",
       "failed_title": "La conexión no funciona",
       "hint": {
+        "check_peer": "Compruebe que el sistema del hospital acepte conexiones desde nuestra dirección y que ambos lados usen el mismo cifrado.",
+        "check_port": "Elija otro puerto o una dirección que pertenezca a este equipo.",
         "address_not_allowed": "Esta dirección está bloqueada por las reglas de seguridad (por ejemplo, una dirección de servicio de metadatos o de enlace local).",
         "check_address": "Compruebe la dirección y si el nodo puede alcanzarla.",
         "check_certificates": "Compruebe los certificados y la clave.",
@@ -26256,6 +26362,7 @@
       "loopback_dev_only": "Las direcciones loopback y localhost solo se permiten en el entorno Dev.",
       "ms": "{ms} ms",
       "msg": {
+        "port_not_opened": "No se pudo abrir el puerto.",
         "address_not_allowed": "Esta dirección no está permitida.",
         "address_unresolved": "No se encontró la dirección del servidor.",
         "auth_refused": "El servidor rechazó el inicio de sesión.",
@@ -26273,6 +26380,8 @@
       },
       "none_title": "La prueba no dio ningún resultado",
       "ok": {
+        "connected": "Conectado.",
+        "port": "El puerto se puede abrir.",
         "address": "Dirección encontrada.",
         "config": "La configuración es válida.",
         "connect": "Conectado y con sesión iniciada.",
@@ -26342,6 +26451,7 @@
       "title": "Este tópico no se puede eliminar."
     },
     "wizard": {
+      "step_messages": "Mensajes",
       "access_sub": "El puente recibe su propia clave con permisos solo sobre los tópicos de sus rutas.",
       "access_title": "Lo que verá el puente",
       "connection_sub": "Dirección, seguridad e inicio de sesión. Las contraseñas y claves se guardan solo para escritura en el puente.",

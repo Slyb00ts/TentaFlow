@@ -622,6 +622,7 @@ body:has(tf-modal[open]) .toast-container { z-index: 10000; }
 .tb-window .tb-impact-list { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; color: var(--tf-text-2); }
 .tb-window .wizard-section-sub { margin-top: 16px; }
 .tb-bridge-window .stack { display: flex; flex-direction: column; gap: 12px; }
+.tb-bridge-window :is([data-role="plain-warning"], [data-role="plain-ok"], [data-role="tls-files"], [data-role="advanced"], .tb-test-row, [data-role="test-result"]:not(:empty)) { margin-top: 12px; }
 .tb-root .tb-back-row { margin-top: 12px; }
 .tb-root .tb-bridges-alert { display: flex; flex-direction: column; gap: 8px; }
 .tb-root .tb-bridges-alert:empty { display: none; }

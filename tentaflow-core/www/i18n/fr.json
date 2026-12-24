@@ -25003,6 +25003,9 @@
       "updated": "Dernière modification"
     },
     "attention": {
+      "port_text_now": "Le pont essaie de l’ouvrir. Vérifiez que le port est libre et que l’adresse appartient à cet ordinateur.",
+      "port_text": "Le pont essaie de l’ouvrir depuis {since}. Vérifiez que le port est libre et que l’adresse appartient à cet ordinateur.",
+      "port_title": "Le port n’est pas ouvert",
       "act_connection": "Modifier la connexion",
       "act_consumers": "Ouvrir Destinataires",
       "act_dlq": "Afficher",
@@ -25053,6 +25056,7 @@
       "secret_awaited_text": "{detail} Le pont se connectera tout seul dès son arrivée."
     },
     "blocker": {
+      "lacks_mllp_support": "{node} exécute une version plus ancienne sans prise en charge des messages HL7 d’un hôpital.",
       "lacks_bridge_support": "{node} exécute une version plus ancienne sans prise en charge des ponts.",
       "lacks_message_log_support": "{node} exécute une version plus ancienne sans prise en charge du journal des messages.",
       "membership_unknown": "On ne sait pas encore quels nodes appartiennent à cette instance.",
@@ -25307,6 +25311,7 @@
       "impact_new_out": "Une route sortante qui n’a pas encore fonctionné envoie les messages écrits depuis son ajout, pas depuis le début du topic."
     },
     "errors": {
+      "bridge_topic_not_hl7": "Le topic « {topic} » n’est pas destiné aux messages HL7 v2. Choisissez-en un autre.",
       "bridge_changed": "Quelqu'un a modifié ce pont entre-temps. La page a été actualisée : vérifiez et réessayez.",
       "bridge_confirm_name_mismatch": "Le nom saisi ne correspond pas au nom du pont.",
       "bridge_corrupt": "Le pont enregistré est endommagé. Supprimez-le et créez-le à nouveau.",
@@ -25349,6 +25354,10 @@
     },
     "form": {
       "adv": {
+        "answerTimeoutMs_hint": "De 1000 à 300000. Vide : 30000.",
+        "answerTimeoutMs": "Délai de réponse (ms)",
+        "maxConnections_hint": "De 1 à 256. Vide : 16.",
+        "maxConnections": "Connexions simultanées",
         "connectTimeoutMs": "Délai de connexion (ms)",
         "connectTimeoutMs_hint": "De 1000 à 120000. Vide : 10000.",
         "keepaliveS": "Vérification de la connexion (s)",
@@ -25380,6 +25389,13 @@
       "cert": "Certificat client",
       "cert_hint": "Un fichier PEM contenant le certificat du pont.",
       "err": {
+        "extra_host_invalid_mllp": "Saisissez seulement l’adresse, sans mllp:// ni chemin.",
+        "host_invalid_mllp": "Saisissez seulement l’adresse, sans mllp:// ni chemin.",
+        "allow_too_many": "64 adresses au maximum.",
+        "allow_invalid": "Saisissez des adresses IP ou des réseaux, p. ex. 10.1.0.0/16.",
+        "allow_empty": "Saisissez au moins une adresse.",
+        "own_host_not_ip": "Ce n’est pas une adresse IP.",
+        "own_host_empty": "Saisissez une adresse IP.",
         "extra_host_empty": "Saisissez l’adresse ou retirez ce serveur.",
         "extra_host_invalid": "Saisissez uniquement l'adresse, sans mqtt://, identifiant ni chemin.",
         "extra_host_invalid_amqp": "Saisissez seulement l’adresse, sans amqp://, identifiant ni chemin.",
@@ -25701,6 +25717,7 @@
       "done": "Clé du pont {name} activée"
     },
     "kind": {
+      "mllp_blurb": "Un système d’hôpital qui envoie ou reçoit des messages HL7 v2.",
       "amqp_blurb": "Files RabbitMQ et autres courtiers AMQP.",
       "kafka_blurb": "Flux de données dans un autre cluster Kafka.",
       "label": "Type de système",
@@ -25710,6 +25727,16 @@
       "message_log_blurb": "Enregistre qui a envoyé quoi, quand et vers quel topic. Métadonnées seules par défaut. Écrit dans votre base PostgreSQL ou dans un fichier SQLite sur chaque node."
     },
     "last_error": {
+      "hung_up": "L’autre côté a raccroché aussitôt",
+      "port_closed": "Le port a été fermé",
+      "port_not_opened": "Le port n’a pas pu être ouvert",
+      "port_not_allowed": "Le système d’exploitation n’autorise pas l’ouverture de ce port",
+      "address_not_here": "Cet ordinateur n’a pas cette adresse",
+      "port_in_use": "Un autre programme occupe ce port",
+      "peer_tls": "La connexion du système qui s’est connecté n’a pas pu être chiffrée",
+      "too_many_connections": "Trop de connexions simultanées",
+      "peer_not_allowed": "Quelqu’un qui ne figure pas sur la liste autorisée a tenté de se connecter",
+      "message_refused": "Le message a été refusé",
       "access_denied": "La clé du pont n'a pas de droit sur le topic",
       "ack": "Aucune confirmation du serveur",
       "address_not_allowed": "Cette adresse n'est pas autorisée",
@@ -25825,6 +25852,82 @@
       "col_when": "Quand",
       "col_who": "Qui",
       "none": "Le journal est vide."
+    },
+    "mllp": {
+      "place": "système de l’hôpital",
+      "role": "Qui se connecte à qui ?",
+      "role_listen": "L’hôpital se connecte à nous",
+      "role_listen_desc": "Le système de l’hôpital envoie des messages et nous les enregistrons dans un topic.",
+      "role_connect": "Nous nous connectons à l’hôpital",
+      "role_connect_desc": "Nous envoyons les messages d’un topic au système de l’hôpital.",
+      "listen_title": "Où attendons-nous les messages ?",
+      "listen_sub": "Saisissez l’adresse et le port auxquels le système de l’hôpital se connectera, et indiquez qui peut se connecter.",
+      "connect_title": "Où envoyons-nous les messages ?",
+      "connect_sub": "Saisissez l’adresse du système de l’hôpital et choisissez la protection de la connexion.",
+      "own_address": "Notre adresse",
+      "own_address_hint": "L’adresse IP de cet ordinateur dans le réseau de l’hôpital. Saisissez 0.0.0.0 pour attendre à toutes ses adresses.",
+      "their_address": "Adresse du système de l’hôpital",
+      "their_address_hint": "Seulement le nom ou l’adresse IP.",
+      "allow": "Qui peut se connecter",
+      "allow_hint": "Les adresses IP des systèmes de l’hôpital, une par ligne. Un réseau entier convient aussi, p. ex. 10.1.0.0/16.",
+      "allow_hint_mutual": "Facultatif. Vide : quiconque présente un certificat connu.",
+      "allow_certificates": "quiconque présente un certificat connu",
+      "security_mutual": "Chiffrée, avec les certificats des deux côtés",
+      "listen_server_desc": "L’hôpital vérifie notre certificat.",
+      "listen_mutual_desc": "Nous vérifions aussi qui se connecte.",
+      "connect_server_desc": "Nous vérifions le certificat de l’hôpital.",
+      "connect_mutual_desc": "L’hôpital vérifie aussi le nôtre.",
+      "plain_text": "Les données des patients seront visibles par toute personne ayant accès au réseau entre nous et l’hôpital.",
+      "own_cert": "Notre certificat",
+      "own_cert_hint": "Un fichier PEM. Il dit qui nous sommes.",
+      "own_key": "Notre clé privée",
+      "their_ca": "Autorité de certification (CA) de l’hôpital",
+      "their_ca_hint": "Un fichier PEM. Il sert à vérifier les certificats de ceux qui se connectent.",
+      "max_msg_hint": "De 1 à 33554432 (32 Mo). Un message plus grand est refusé. Vide : 8388608 (8 Mo).",
+      "messages_listen_title": "Où enregistrer les messages ?",
+      "messages_listen_sub": "L’hôpital ne reçoit une confirmation qu’une fois le message enregistré.",
+      "messages_connect_title": "Quels messages envoyer ?",
+      "messages_connect_sub": "Nous les envoyons dans l’ordre. Le suivant part quand l’hôpital a confirmé le précédent.",
+      "topic_hint": "La liste ne contient que les topics destinés aux messages HL7 v2.",
+      "no_topics_title": "Il n’y a pas encore de topic pour les messages HL7 v2",
+      "no_topics_text": "Créez-en un dans l’onglet « Topics », puis revenez ici.",
+      "check": "Refuser les messages non conformes à la norme HL7",
+      "check_desc": "Si la case est décochée, nous acceptons tout message lisible.",
+      "check_row": "Vérification",
+      "check_standard": "Les messages non conformes à la norme HL7 sont refusés",
+      "check_readable": "Tout message lisible est accepté",
+      "more": "Plus de réglages",
+      "letters": "Codage des lettres",
+      "letters_hint": "Utilisé quand le message ne l’indique pas lui-même.",
+      "letters_auto": "Par défaut (UTF-8)",
+      "letters_line": "Lettres : {name}",
+      "letters_opt": {
+        "unicode_utf_8": "UTF-8",
+        "8859_2": "Europe centrale (ISO 8859-2)",
+        "windows_1250": "Europe centrale (Windows-1250)",
+        "8859_1": "Europe occidentale (ISO 8859-1)",
+        "8859_15": "Europe occidentale avec l’euro (ISO 8859-15)",
+        "8859_5": "Cyrillique (ISO 8859-5)",
+        "windows_1251": "Cyrillique (Windows-1251)"
+      },
+      "topic_in": "Enregistrés dans le topic",
+      "topic_out": "Envoyés depuis le topic",
+      "will_listen": "Un pont en pause avec sa propre clé est créé. Le port ne s’ouvre que lorsque vous l’activez.",
+      "will_connect": "Un pont en pause avec sa propre clé est créé. Rien n’est envoyé tant que vous ne l’activez pas.",
+      "created_listen": "Une fois activé, le système de l’hôpital peut se connecter à {address}.",
+      "created_connect": "Une fois activé, il commence à envoyer des messages à {address}.",
+      "test_incomplete": "Remplissez d’abord les champs et certificats obligatoires.",
+      "change_lead": "La modification ferme le port un instant. Les systèmes de l’hôpital se reconnectent d’eux-mêmes.",
+      "will_route_in": "Les nouveaux messages de l’hôpital iront dans le topic {topic}.",
+      "will_route_out": "Les messages du topic {topic} seront envoyés au système de l’hôpital.",
+      "key_info_b": " ». Personne ne peut l’utiliser de l’extérieur, et ses droits ne couvrent que le topic de ce pont. Elle disparaît avec le pont.",
+      "lacks": {
+        "host": "Saisissez une adresse valide.",
+        "allow": "Indiquez qui peut se connecter.",
+        "ca": "Ajoutez l’autorité de certification (CA) de l’hôpital.",
+        "cert": "Ajoutez notre certificat.",
+        "clientKey": "Ajoutez notre clé privée."
+      }
     },
     "notice": {
       "certificate": "Certificat enregistré",
@@ -26219,6 +26322,7 @@
       "will_text": "Un pont est créé avec sa propre clé et des droits sur les topics de ses routes. Rien n'est envoyé tant que vous ne l'activez pas."
     },
     "test": {
+      "ok_address_listen": "Nous attendrons à cette adresse.",
       "again": "Tester de nouveau",
       "close": "Fermer",
       "col_detail": "Détails",
@@ -26234,6 +26338,8 @@
       "failed_text": "Il s'est arrêté à l'étape : {step}.",
       "failed_title": "La connexion ne fonctionne pas",
       "hint": {
+        "check_peer": "Vérifiez que le système de l’hôpital accepte les connexions depuis notre adresse et que le chiffrement est le même des deux côtés.",
+        "check_port": "Choisissez un autre port ou une adresse qui appartient à cet ordinateur.",
         "address_not_allowed": "Cette adresse est bloquée par les règles de sécurité (par exemple une adresse de service de métadonnées ou de lien local).",
         "check_address": "Vérifiez l'adresse et si le node peut la joindre.",
         "check_certificates": "Vérifiez les certificats et la clé.",
@@ -26256,6 +26362,7 @@
       "loopback_dev_only": "Les adresses loopback et localhost ne sont autorisées que dans l'environnement Dev.",
       "ms": "{ms} ms",
       "msg": {
+        "port_not_opened": "Le port n’a pas pu être ouvert.",
         "address_not_allowed": "Cette adresse n'est pas autorisée.",
         "address_unresolved": "L'adresse du serveur est introuvable.",
         "auth_refused": "Le serveur a refusé la connexion.",
@@ -26273,6 +26380,8 @@
       },
       "none_title": "Le test n'a donné aucun résultat",
       "ok": {
+        "connected": "Connecté.",
+        "port": "Le port peut être ouvert.",
         "address": "Adresse trouvée.",
         "config": "Les paramètres sont valides.",
         "connect": "Connecté et authentifié.",
@@ -26342,6 +26451,7 @@
       "title": "Ce topic ne peut pas être supprimé."
     },
     "wizard": {
+      "step_messages": "Messages",
       "access_sub": "Le pont reçoit sa propre clé avec des droits uniquement sur les topics de ses routes.",
       "access_title": "Ce que le pont verra",
       "connection_sub": "Adresse, sécurité et identification. Les mots de passe et les clés sont enregistrés en écriture seule pour le pont.",

@@ -2,8 +2,9 @@
 
 use serde_json::{json, Value};
 use tentaflow_health::hl7v2::{
-    answer, check, decode, encode, messages_of, refuse_unread, Accepted, Definitions, Kind,
-    Letters, Message, Path, Problem, Rule, VERSIONS,
+    answer, arrived, check, decode, encode, messages_of, number_to_send, refuse_unread, verdict,
+    Accepted, Definitions, Kind, Letters, Message, Path, Problem, Rule, Unsendable, Verdict,
+    VERSIONS,
 };
 
 /// A result of a laboratory, made up.
@@ -411,6 +412,142 @@ fn an_answer_goes_back_to_the_sender_and_names_no_value() {
         .unwrap()
         .write();
     assert!(refused.contains("\rMSA|AR|\rERR|||207^Application internal error^HL70357|E||||the message does not begin with MSH\r"), "{refused}");
+}
+
+const NOW: &str = "20261223101501";
+
+fn answered(reply: Option<Vec<u8>>) -> Message {
+    Message::read(&reply.expect("the sender waits for an answer"), None).unwrap()
+}
+
+#[test]
+fn a_message_is_taken_as_it_came_or_with_its_letters_named() {
+    let taken = arrived(RESULT.as_bytes(), None, true).unwrap();
+    assert_eq!(taken.payload, RESULT.as_bytes());
+    assert_eq!(taken.sender(), "LAB|SZPITAL");
+    let answer = answered(taken.reply(Accepted::Taken, NOW, "TF-9"));
+    assert_eq!(
+        (answer.text("MSA-1"), answer.text("MSA-2")),
+        ("AA".into(), "LAB-1".into())
+    );
+
+    let unnamed = RESULT.replace("|UNICODE UTF-8", "|");
+    let (polish, _, _) = encoding_rs::ISO_8859_2.encode(&unnamed);
+    let refused = arrived(&polish, None, false).unwrap_err();
+    assert_eq!(refused.problems, [Problem::new("MSH-18", Rule::Letters)]);
+    // The sender still learns which message it was.
+    assert_eq!(answered(refused.reply(NOW, "TF-9")).text("MSA-2"), "LAB-1");
+    let taken = arrived(&polish, Some("8859/2"), false).unwrap();
+    let kept = Message::read(&taken.payload, None).unwrap();
+    assert_eq!(kept.text("MSH-18"), "8859/2");
+    assert_eq!(kept.text("PID-11.1"), "Zmyślona 4");
+    // What is UTF-8 is never read as anything else.
+    let taken = arrived(unnamed.as_bytes(), Some("8859/2"), false).unwrap();
+    let kept = Message::read(&taken.payload, None).unwrap();
+    assert_eq!(kept.text("MSH-18"), "UNICODE UTF-8");
+    assert_eq!(kept.text("PID-11.1"), "Zmyślona 4");
+}
+
+#[test]
+fn a_wrong_message_is_refused_with_places_and_no_values() {
+    let broken = RESULT.replace("92.5", "tajne");
+    assert!(arrived(broken.as_bytes(), None, false).is_ok());
+    let refused = arrived(broken.as_bytes(), None, true).unwrap_err();
+    let answer = answered(refused.reply(NOW, "TF-9"));
+    assert_eq!(
+        (answer.text("MSA-1"), answer.text("MSA-2")),
+        ("AE".into(), "LAB-1".into())
+    );
+    assert_eq!(answer.text("ERR-2.1"), "OBX");
+    assert!(!answer.write().contains("tajne"));
+
+    // Two messages without a number could not be told apart.
+    let unnumbered = RESULT.replace("|LAB-1|", "||");
+    for is_checked in [false, true] {
+        let refused = arrived(unnumbered.as_bytes(), None, is_checked).unwrap_err();
+        assert_eq!(
+            refused.problems,
+            [Problem::new("MSH-10", Rule::ValueMissing)]
+        );
+    }
+
+    let refused = arrived(b"GET / HTTP/1.1", None, false).unwrap_err();
+    assert_eq!(answered(refused.reply(NOW, "TF-9")).text("MSA-1"), "AR");
+}
+
+#[test]
+fn a_repeat_is_the_same_message_and_a_used_number_is_not() {
+    let identity = |text: &str| arrived(text.as_bytes(), None, false).unwrap().identity();
+    let first = identity(RESULT);
+    assert_eq!(
+        first,
+        identity(&RESULT.replace("20261223101500", "20261223101730"))
+    );
+    assert_eq!(first, identity(&RESULT.replace('\r', "\r\n")));
+    assert_ne!(first, identity(&RESULT.replace("LAB-1", "LAB-2")));
+    assert_ne!(first, identity(&RESULT.replace("92.5", "180")));
+    assert_ne!(first, identity(&RESULT.replace("|LAB|", "|LAB2|")));
+}
+
+#[test]
+fn a_sender_gets_only_the_answers_it_asks_for() {
+    let replies = |asked: &str| {
+        let text = RESULT.replace("|2.5.1|||||", &format!("|2.5.1|||{asked}||"));
+        let message = arrived(text.as_bytes(), None, false).unwrap();
+        [Accepted::Taken, Accepted::Wrong, Accepted::NotNow].map(|accepted| {
+            let reply = message.reply(accepted, NOW, "TF-9");
+            reply.map(|reply| Message::read(&reply, None).unwrap().text("MSA-1"))
+        })
+    };
+    let some = |code: &str| Some(code.to_string());
+    assert_eq!(replies(""), [some("AA"), some("AE"), some("AR")]);
+    assert_eq!(replies("AL"), [some("CA"), some("CE"), some("CR")]);
+    assert_eq!(replies("ER"), [None, some("CE"), some("CR")]);
+    assert_eq!(replies("SU"), [some("CA"), None, None]);
+    assert_eq!(replies("NE"), [None, None, None]);
+}
+
+#[test]
+fn a_message_to_send_needs_a_number_and_an_answer_in_every_case() {
+    assert_eq!(number_to_send(RESULT.as_bytes()), Ok("LAB-1".to_string()));
+    let missing = Problem::new("MSH-10", Rule::ValueMissing);
+    assert_eq!(
+        number_to_send(RESULT.replace("|LAB-1|", "||").as_bytes()),
+        Err(Unsendable::Wrong(missing))
+    );
+    for asked in ["NE", "ER", "SU"] {
+        let text = RESULT.replace("|2.5.1|||||", &format!("|2.5.1|||{asked}||"));
+        assert_eq!(
+            number_to_send(text.as_bytes()),
+            Err(Unsendable::Unanswered),
+            "{asked}"
+        );
+    }
+}
+
+#[test]
+fn an_answer_is_read_for_its_message_and_without_its_words() {
+    let said = |rest: &str| {
+        let answer = format!("MSH|^~\\&|REJESTR|CMC|LAB|SZPITAL|||ACK|7|P|2.5.1\r{rest}\r");
+        verdict(answer.as_bytes(), "LAB-1")
+    };
+    assert_eq!(said("MSA|AA|LAB-1"), Some(Verdict::Taken));
+    assert_eq!(said("MSA|CA|LAB-1"), Some(Verdict::Taken));
+    assert_eq!(said("MSA|AA|LAB-2"), None);
+    assert_eq!(said("MSA|AA|"), None);
+    assert_eq!(said("PID|1"), None);
+    assert_eq!(verdict(b"HTTP/1.1 400", "LAB-1"), None);
+    // The words after the codes may quote the patient.
+    let wrong = said("MSA|AE|LAB-1|Jan Kowalski\rERR||PID^1^5|101^Kowalski^HL70357|E||||Kowalski");
+    assert_eq!(wrong, Some(Verdict::Wrong("AE, 101 at PID[1]-5".into())));
+    assert_eq!(said("MSA|AR|"), Some(Verdict::NotNow("AR".into())));
+    // This version it will never take, however often it is asked.
+    let version = said("MSA|AR|LAB-1\rERR|||203^Unsupported version id^HL70357|E");
+    assert_eq!(version, Some(Verdict::Wrong("AR, 203".into())));
+    assert_eq!(
+        said("MSA|AE|LAB-1||||101"),
+        Some(Verdict::Wrong("AE, 101".into()))
+    );
 }
 
 #[test]
