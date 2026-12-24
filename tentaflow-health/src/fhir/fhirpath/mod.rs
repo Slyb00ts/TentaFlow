@@ -16,13 +16,14 @@ pub use run::Item;
 use super::node::Node;
 
 /// How much counting a document is worth. It grows with the document, so a small one made
-/// to keep a computer busy ends with "not checked" within a second or two; twice as much
-/// as the published examples need.
+/// to keep a computer busy ends with "not checked" within a second or two. The limit on
+/// elements a document may have bounds it from above, so no other bound is needed: one
+/// lower than that left most rules of the published `dataelements` unchecked.
 pub(super) fn steps_for(document: &Node) -> u64 {
     fn count(node: &Node) -> u64 {
         1 + node.children().iter().map(count).sum::<u64>()
     }
-    (10_000_000 + 750 * count(document)).min(300_000_000)
+    10_000_000 + 750 * count(document)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]

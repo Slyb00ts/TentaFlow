@@ -7,7 +7,7 @@
 use std::path::Path;
 
 use super::json::{self, Json};
-use super::{read, Codes};
+use super::{read, Codes, Rule};
 use crate::xml::{self, Element, Inside, XHTML};
 
 /// The same content: the order of names in an object means nothing, that of a list does,
@@ -127,18 +127,34 @@ fn faults(file: &Path) -> Vec<String> {
     faults
 }
 
+/// Not resources to check: the manifest of the package, and the definitions of all the
+/// resources at once, larger than any message this program takes.
+const NOT_FOR_US: [&str; 2] = ["package-min-ver.json", "profiles-resources.json"];
+
+/// Every example is read, written in both forms without losing anything, and every rule
+/// of the standard is counted on it. What the examples break is printed, to be compared
+/// with what the validator of HL7 says about them.
 #[test]
 #[ignore = "needs the published examples"]
 fn the_published_examples() {
     let mut documents = 0;
+    let mut failed = Vec::new();
     for variable in ["FHIR_JSON", "FHIR_XML"] {
         for file in files(variable) {
             documents += 1;
             let name = file.file_name().unwrap().to_string_lossy().into_owned();
             for fault in faults(&file) {
                 println!("{variable} {name}: {fault}");
+                let is_known = NOT_FOR_US.contains(&&*name) && fault.starts_with("Unread");
+                let is_lost = fault.starts_with("Lost") || fault.starts_with("Unread");
+                let is_uncounted = fault.contains(Rule::ConstraintNotChecked.says());
+                if (is_lost || is_uncounted) && !is_known {
+                    failed.push(format!("{name}: {fault}"));
+                }
             }
         }
     }
     println!("{documents} documents");
+    assert!(documents > 4000, "{documents} documents");
+    assert!(failed.is_empty(), "{failed:#?}");
 }
