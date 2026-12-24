@@ -639,6 +639,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
 - Strona internetowa może użyć API prosto z przeglądarki, jeśli administrator
   wpisał ją na listę: „Dostęp i klucze API”, karta „Strony internetowe”. Lista jest
   na początku pusta. Programów i serwerów nie dotyczy.
+- Administrator może wskazać adresy IP i sieci, z których wolno albo nie wolno używać
+  API, dla wszystkich kluczy albo dla jednego: „Dostęp i klucze API”, karta „Adresy
+  IP”. Lista jest na początku pusta i wtedy API działa z każdego adresu. Liczy się
+  adres połączenia, nagłówki pośredników nie są brane pod uwagę. Konsoli lista nie
+  dotyczy, a klucze S3 mają adresy we własnych ustawieniach.
 - Pomiar łączy między węzłami klastra i PIN trwającego parowania są tylko dla
   administratora. Wcześniej miał do nich dostęp każdy zalogowany.
 - Synteza mowy ukrywa dane osobowe, zanim usunie z tekstu znaki, których lektor

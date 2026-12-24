@@ -16026,6 +16026,7 @@ dependencies = [
  "image",
  "indexmap",
  "inventory",
+ "ipnet",
  "iroh",
  "iroh-mainline-address-lookup",
  "iroh-mdns-address-lookup",

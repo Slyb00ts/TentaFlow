@@ -967,6 +967,13 @@ fn resolve_models_auth(
         };
     };
     match resolve_bearer_api_key(db, settings_cipher, &token) {
+        BearerAuthResult::Ok(key) if !crate::api::addresses::may_use(db, Some(&key.uid)) => {
+            audit_api_key_rejected(db, audit_ref, ctx, "address_not_allowed");
+            Err(json_error(
+                StatusCode::FORBIDDEN,
+                "{\"error\":\"address_not_allowed\"}",
+            ))
+        }
         BearerAuthResult::Ok(key) => {
             if let Some(retry) =
                 crate::api::rate_limit::per_key_rate_limiter().check(&key.uid, key.rate_limit_rps)

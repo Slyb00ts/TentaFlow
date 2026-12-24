@@ -92,6 +92,9 @@ const WHAT = {
   'project_studio.ownership_transferred': 'owner_change',
   'api.site.add': 'site_add',
   'api.site.remove': 'site_remove',
+  'api.address.allow': 'address_allow',
+  'api.address.forbid': 'address_forbid',
+  'api.address.remove': 'address_remove',
   'api.requests.keep': 'requests_kept',
   'audit.export': 'log_export',
   'audit.cleanup': 'log_cleanup',
@@ -106,7 +109,7 @@ const TELLING = new Set(['mesh.network_config.update']);
 /** Reasons the server writes as codes, with words under `audit.reason`. */
 const REASONS = new Set([
   'wrong_password', 'wrong_current_password', 'unknown_login', 'account_off', 'too_many_attempts',
-  'too_many_from_address', 'no_account', 'invalid_answer', 'unknown_key', 'no_key', 'key_off',
+  'too_many_from_address', 'no_account', 'invalid_answer', 'unknown_key', 'no_key', 'key_off', 'address',
   'owner_off', 'check_failed', 'wrong_secret', 'expired', 'no_right', 'not_signed_in',
   'many_different',
 ]);

@@ -28,6 +28,7 @@ pub mod addon_files;
 mod addon_client;
 pub mod addon_perm_broadcast;
 pub mod app_gate;
+pub mod api_addresses;
 pub mod api_sites;
 pub mod app_route;
 pub mod audit_broadcast;
@@ -1866,6 +1867,12 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
             tentaflow_protocol::IamPayload::ReqApiSiteAdd { .. } => "IamApiSiteAddRequest",
             tentaflow_protocol::IamPayload::ReqApiSiteRemove { .. } => "IamApiSiteRemoveRequest",
             tentaflow_protocol::IamPayload::ResApiSites { .. } => "IamApiSitesResponse",
+            tentaflow_protocol::IamPayload::ReqApiAddresses => "IamApiAddressesRequest",
+            tentaflow_protocol::IamPayload::ReqApiAddressSet { .. } => "IamApiAddressSetRequest",
+            tentaflow_protocol::IamPayload::ReqApiAddressRemove { .. } => {
+                "IamApiAddressRemoveRequest"
+            }
+            tentaflow_protocol::IamPayload::ResApiAddresses { .. } => "IamApiAddressesResponse",
         },
         MessageBody::AuditLogListRequestBody(_) => "AuditLogListRequest",
         MessageBody::AuditLogListResponseBody(_) => "AuditLogListResponse",

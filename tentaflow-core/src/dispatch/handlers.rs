@@ -4309,10 +4309,10 @@ pub fn settings_update(
         }
     }
 
-    // The list of sites and how the requests to the API are kept have requests
+    // The lists of sites and addresses and how the requests to the API are kept have requests
     // of their own, which check them and write what changed to the log.
     if let Some(entry) = payload.entries.iter().find(|entry| {
-        entry.key == crate::api::sites::KEY
+        [crate::api::sites::KEY, crate::api::addresses::KEY].contains(&entry.key.as_str())
             || crate::api::request_log::settings::KEYS.contains(&entry.key.as_str())
     }) {
         return Err(ProtocolError::bad_request(format!(
@@ -11616,6 +11616,10 @@ pub fn iam_dispatch(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBo
         P::ReqApiSites | P::ReqApiSiteAdd { .. } | P::ReqApiSiteRemove { .. } => {
             return Err(ProtocolError::bad_request("request about sites misrouted"));
         }
+        // `dispatch::api_addresses`.
+        P::ReqApiAddresses | P::ReqApiAddressSet { .. } | P::ReqApiAddressRemove { .. } => {
+            return Err(ProtocolError::bad_request("request about addresses misrouted"));
+        }
 
         // Response-only variants nie powinny byc requestowane przez klienta.
         P::ResOrganizationsOverview { .. }
@@ -11635,6 +11639,7 @@ pub fn iam_dispatch(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBo
         | P::ResListOrganizations { .. }
         | P::ResSessionActivity { .. }
         | P::ResApiSites { .. }
+        | P::ResApiAddresses { .. }
         | P::ResOk => {
             return Err(ProtocolError::bad_request("response variant in request"));
         }
