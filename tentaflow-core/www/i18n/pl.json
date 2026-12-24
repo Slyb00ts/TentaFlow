@@ -2959,6 +2959,7 @@
     "save": "Zapisz",
     "cancel": "Anuluj",
     "details": "Szczegóły",
+    "technical_details": "Szczegóły techniczne",
     "regenerate": "Wygeneruj ponownie",
     "scroll_left": "Przewiń w lewo",
     "scroll_right": "Przewiń w prawo",
@@ -8009,6 +8010,7 @@
     "action_failed": "Akcja nie powiodła się. Spróbuj ponownie.",
     "action_time_limit": "Akcja trwała zbyt długo i została przerwana (błąd {code}).",
     "action_failed_code": "Akcja nie powiodła się (błąd {code}). Spróbuj ponownie.",
+    "open_timeout": "Panel nie otworzył się na czas. Spróbuj ponownie.",
     "render_failed": "Nie udało się wyświetlić tego panelu.",
     "component_failed": "Nie można wyświetlić tego elementu."
   },

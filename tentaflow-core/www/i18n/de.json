@@ -2926,6 +2926,7 @@
     "save": "Speichern",
     "cancel": "Abbrechen",
     "details": "Details",
+    "technical_details": "Technische Details",
     "regenerate": "Neu generieren",
     "scroll_left": "Nach links scrollen",
     "scroll_right": "Nach rechts scrollen",
@@ -5545,6 +5546,7 @@
     "action_failed": "Die Aktion ist fehlgeschlagen. Versuchen Sie es erneut.",
     "action_time_limit": "Die Aktion dauerte zu lange und wurde abgebrochen (Fehler {code}).",
     "action_failed_code": "Die Aktion ist fehlgeschlagen (Fehler {code}). Versuchen Sie es erneut.",
+    "open_timeout": "Das Panel wurde nicht rechtzeitig geöffnet. Versuchen Sie es erneut.",
     "render_failed": "Dieses Panel konnte nicht angezeigt werden.",
     "component_failed": "Dieses Element kann nicht angezeigt werden."
   },

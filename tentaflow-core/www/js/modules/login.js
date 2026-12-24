@@ -13,13 +13,13 @@ import FaceBackground from '/js/modules/faceBackground.js';
 import { Sfx } from '/js/lib/sfx.js';
 import { forgetIdleEnd, idleEndMinutes } from '/js/lib/idle/presence.js';
 import { askForCode } from '/js/modules/login/second-step.js';
+import { serverText } from '/js/protocol/server-words.js';
 
 /** What the person reads when the server lets nobody in. */
 function refusalText(err, passwordRotation) {
-  const message = String(err?.message ?? '');
   if (err?.code === 'RateLimited') return I18n.t('login.error_too_many');
-  if (err?.code !== 'AuthRequired') return message || I18n.t('common.error');
-  if (message.includes('disabled')) return I18n.t('login.error_account_off');
+  if (err?.code !== 'AuthRequired') return err?.message || I18n.t('common.error');
+  if (serverText(err).includes('disabled')) return I18n.t('login.error_account_off');
   return I18n.t(passwordRotation ? 'login.error_current_password' : 'login.error_credentials');
 }
 

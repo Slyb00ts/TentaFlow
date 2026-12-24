@@ -1,6 +1,7 @@
 // ============ File: project-studio-media.js - Durable binary uploads and bounded native attachment streams ============
 
 import { ApiBinary } from '/js/protocol/api-binary-shim.js';
+import { worded } from '/js/protocol/server-words.js';
 
 // CBOR metadata shares the transport's 1 MiB frame budget with the file bytes.
 export const ATTACHMENT_CHUNK_BYTES = 512 * 1024;
@@ -136,7 +137,7 @@ function installWorkerListener() {
         session.ports.clear();
         if (data.type === 'download-complete') session.onComplete?.();
         else if (data.type === 'download-canceled') session.onCancel?.();
-        else session.onError?.(new Error(data.error));
+        else session.onError?.(worded(new Error(data.error)));
         return;
       }
       if (data.type !== 'read') return;

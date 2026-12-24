@@ -86,6 +86,7 @@ import '/js/components/tf-timeline.js';
 import '/js/components/tf-tree.js';
 import '/js/components/tf-multiselect.js';
 import '/js/components/tf-video-stream.js';
+import { serverText } from '/js/protocol/server-words.js';
 
 // Wizard templates map 1:1 to the wire `template` field; modules are the
 // initial toggles for step 2 (knowledge is always locked on).
@@ -7987,7 +7988,7 @@ async function saveCaseFromEditor() {
   } catch (err) {
     // Optimistic-locking conflict: someone saved a newer version. Reload the
     // fresh detail instead of silently overwriting.
-    if (/conflict|version|wersj/i.test(err.message || '')) {
+    if (err.code === 'Conflict' || /conflict|version/i.test(serverText(err))) {
       toast(t('case_conflict'), 'error');
       ed.loaded = false;
       await renderTestsView();

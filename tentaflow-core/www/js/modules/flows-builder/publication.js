@@ -21,6 +21,7 @@ import {
   buildRestServiceSection, restServiceOf, sameRestService, schemaRefusal, serviceAddress, withRestService,
 } from '/js/modules/flows-builder/rest-service.js';
 import { buildSchedulesSection } from '/js/modules/flows-builder/schedules.js';
+import { serverText } from '/js/protocol/server-words.js';
 
 export const MODEL_NAME_MAX = 64;
 
@@ -59,7 +60,7 @@ export function publicationChange(initial, { enabled, name }) {
  */
 export function nameClash(err) {
   const code = typeof err?.code === 'string' ? err.code.toLowerCase() : err?.code;
-  const text = String(err?.message ?? '');
+  const text = serverText(err);
   if (!/flow publish name/i.test(text)) return null;
   if (code != null && code !== 10 && code !== 'bad_request' && code !== 'badrequest') return null;
   if (/active alias/i.test(text)) return { kind: 'alias' };

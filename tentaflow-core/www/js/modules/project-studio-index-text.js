@@ -7,12 +7,13 @@ import { whileShown } from '/js/lib/session-rights.js';
 import { isOutOfReach } from './project-studio-files.js';
 import '/js/components/tf-button.js';
 import '/js/components/tf-spinner.js';
+import { serverText } from '/js/protocol/server-words.js';
 
 const PART = 50;
 const t = (key, vars) => I18n.t(`project_files.${key}`, vars);
 
 /// Whether the preview of the original was refused because the file is not a text file.
-export const isNotText = (error) => /only for text files/i.test(error?.message ?? '');
+export const isNotText = (error) => /only for text files/i.test(serverText(error));
 
 /// The number the evidence of an AI task and the footnotes of a chat give the same fragment.
 export const fragmentName = (index) => I18n.t('governance.selected_passage', { n: Number(index ?? 0) + 1 });
@@ -37,7 +38,8 @@ const maskedHtml = (canChange) => `
 // Empty when the server decided nothing about the text: a lost connection says neither that
 // the reader may not see it nor that it is another version.
 function refusal(error, canChange) {
-  const { code, message } = error;
+  const { code } = error;
+  const message = serverText(error);
   if (code === 'Conflict') return t('index_changed');
   if (isOutOfReach(error)) return t('index_denied');
   if (code !== 'NotAvailable') return '';

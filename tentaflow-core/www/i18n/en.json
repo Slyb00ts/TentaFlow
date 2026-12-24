@@ -2959,6 +2959,7 @@
     "save": "Save",
     "cancel": "Cancel",
     "details": "Details",
+    "technical_details": "Technical details",
     "regenerate": "Regenerate",
     "scroll_left": "Scroll left",
     "scroll_right": "Scroll right",
@@ -7947,6 +7948,7 @@
     "action_failed": "The action failed. Try again.",
     "action_time_limit": "The action took too long and was stopped (error {code}).",
     "action_failed_code": "The action failed (error {code}). Try again.",
+    "open_timeout": "The panel did not open in time. Try again.",
     "render_failed": "This panel could not be displayed.",
     "component_failed": "This element cannot be displayed."
   },

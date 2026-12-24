@@ -2,6 +2,7 @@
 
 import { I18n } from '/js/i18n.js';
 import { getNodeDisplayTitle } from './node-i18n.js';
+import { sentenceOf, serverText } from '/js/protocol/server-words.js';
 
 const ELEMENTS = [
   ['Start', 'start', 'play', 'events', 56, 56],
@@ -911,7 +912,7 @@ const ID_SLOT = /\b(?:task|node|event|gateway|activity|element|boundary|repeat|c
 // The refusals that need no element name, told in plain words; null for any
 // other message. The engine's own wording stays for what is not known here.
 export function processPlainError(message) {
-  const text = String(message ?? '');
+  const text = serverText(message);
   if (/process draft revision conflict or archived definition/.test(text)) return I18n.t('bpmn.error_draft_conflict');
   if (/publication needs a Current verified calendar pin/.test(text)) return I18n.t('bpmn.error_calendar_pin');
   if (/source agent (is no longer enabled|no longer runs on a model)/.test(text)) return I18n.t('bpmn.error_source_agent');
@@ -986,7 +987,7 @@ export function processExplainError(message, model, options = null) {
     for (const node of body?.nodes || []) if (node.kind?.SubProcess) collect(node.kind.SubProcess.body);
   };
   bodies.forEach(collect);
-  const text = String(message ?? '').replace(/^protocol error \w+:\s*/i, '');
+  const text = serverText(message).replace(/^protocol error \w+:\s*/i, '');
   const plain = processPlainError(text);
   if (plain) return plain;
   if (/explicit IANA timezone/.test(text)) return processTimezoneText(processTimezoneGaps(model)[0]);
@@ -1044,7 +1045,8 @@ export function processExplainError(message, model, options = null) {
     const key = ESCALATION_PATH_REASONS.includes(path[2]) ? path[2] : 'other';
     return I18n.t(`bpmn.routing_warning_escalation_path_${key}`, { names: names.get(path[1]) });
   }
-  return processReplaceIds(text, names, flows);
+  const sentence = sentenceOf(text, message?.code);
+  return sentence === text ? processReplaceIds(text, names, flows) : sentence;
 }
 
 function processReplaceIds(text, names, flows) {

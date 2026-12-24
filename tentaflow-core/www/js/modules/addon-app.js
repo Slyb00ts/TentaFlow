@@ -37,6 +37,8 @@ import { ApiBinary } from '/js/protocol/api-binary-shim.js';
 import { escapeHtml, byId, toast, isMacPlatform } from '/js/utils.js';
 import { I18n } from '/js/i18n.js';
 import { wireRevRefusalText } from '/js/modules/addons/wire-rev.js';
+import { sentenceOf, worded } from '/js/protocol/server-words.js';
+import { technicalDetails } from '/js/lib/technical-details.js';
 import { Router } from '/js/router.js';
 import { codecReady } from '/js/protocol/codec.js';
 import { browserTransport } from '/js/lib/binary-channel.js';
@@ -250,7 +252,7 @@ const AddonAppScreen = {
     try {
       client = await ApiBinary.client();
     } catch (e) {
-      if (showSeq === _showSeq) showError(errorMessage(e));
+      if (showSeq === _showSeq) showError(errorMessage(worded(e)));
       return;
     }
     if (showSeq !== _showSeq) return;
@@ -627,14 +629,13 @@ function openPanel(s) {
     Object.keys(resume).length > 0 ? JSON.stringify(resume) : undefined
   );
   sendRequestFrame(s, intent, encodeRequestFrame(s, intent, body), (err) => {
-    const message = errorMessage(err);
-    if (_session === s && message.startsWith('protocol error')) showError(message);
+    if (_session === s && errorMessage(err).startsWith('protocol error')) showError(errorMessage(worded(err)));
   });
   clearTimeout(s.shellTimer);
   s.shellTimer = setTimeout(() => {
     if (_session !== s || !s.awaitingShell) return;
     abandonOpen(s);
-    showError('Panel open timed out');
+    showError(I18n.t('addon.open_timeout'));
   }, PANEL_OPEN_TIMEOUT_MS);
 }
 
@@ -1140,7 +1141,7 @@ function dispatchPayload(s, env, decoded) {
     const correlated = !!toSeq(env.correlationId);
     // The answer to an older open: the pending one decides.
     if (correlated && !sameSeq(env.correlationId, s.openIntent)) return false;
-    const text = wireRevRefusalText(decoded.message) ?? (decoded.message || 'Panel error');
+    const text = wireRevRefusalText(decoded.message) ?? sentenceOf(decoded.message || 'panel error', 'Panel');
     if (!correlated && decoded.code != null && Number(decoded.code) === ERROR_ADDON_UNLOADED) {
       endPanelSession(s, text);
       return false;
@@ -2332,6 +2333,8 @@ function showError(message) {
   const shell = shellElement();
   if (shell) {
     shell.innerHTML = `<p class="error">${escapeHtml(message)}</p>`;
+    const fold = technicalDetails(message);
+    if (fold) shell.appendChild(fold);
   }
 }
 

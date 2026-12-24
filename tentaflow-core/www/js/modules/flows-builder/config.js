@@ -334,7 +334,7 @@ export class FlowConfig {
 
   // Server messages cite elements by id; the author reads their names.
   _explain(error) {
-    return processExplainError(error.message, this.opts.getCanvas().getData(), this.opts.processOptions);
+    return processExplainError(error, this.opts.getCanvas().getData(), this.opts.processOptions);
   }
 
   _activityIoReferences() {

@@ -738,7 +738,7 @@ const FlowBuilderScreen = {
     if (state.saveProblem !== 'draftsSave' && state.saveProblem !== 'draftsPublish') this._clearSaveProblem(state);
     this._sync(state);
     try { await action(state); } catch (error) {
-      if (this._current(state)) this._reportProblem(state, p('request_error', { error: this._explain(state, error.message) }), 'request');
+      if (this._current(state)) this._reportProblem(state, p('request_error', { error: this._explain(state, error) }), 'request');
     } finally {
       state.operationBusy = false;
       if (this._current(state)) this._sync(state);
@@ -773,7 +773,7 @@ const FlowBuilderScreen = {
       publish: async (note) => {
         const command = state.publishCommand({ definitionId: state.flowId, expectedRevision: state.definition.draftRevision, note, ...(repin ? { repinCalendar: true } : {}) });
         let response;
-        try { response = await ApiBinary.one('processDefinitionPublishRequest', command); } catch (error) { throw new Error(this._explain(state, error.message)); }
+        try { response = await ApiBinary.one('processDefinitionPublishRequest', command); } catch (error) { throw new Error(this._explain(state, error)); }
         if (!this._current(state)) return;
         state.definition = { ...response.definition, model: response.version.model };
         state.published = response.version;
@@ -826,7 +826,7 @@ const FlowBuilderScreen = {
     const params = { start: 0, starterUserId: state.sample?.starterUserId ?? state.definition.ownerUserId, awayUserIds: state.sample?.awayUserIds ?? [], variables: { ...defaults(state.canvas.processModel), ...(state.sample?.variables ?? {}) } };
     // With one start and nothing the engine cannot run there is nothing to ask about first.
     if (starts.length > 1 || simulationUnsupportedSteps(state.canvas.getData()).length) this._openTrialData(state, params, state.root.querySelector('[data-act="simulate"]'));
-    else await this._beginTrial(state, params).catch((error) => toast(simulationErrorText(error.message, state.canvas.getData(), { atStart: true }), 'error'));
+    else await this._beginTrial(state, params).catch((error) => toast(simulationErrorText(error, state.canvas.getData(), { atStart: true }), 'error'));
   },
 
   _trialStarts(state) {
@@ -1257,7 +1257,7 @@ const FlowBuilderScreen = {
       if (!silent) toast(process ? p('saved') : t('save_success'), 'success');
       return true;
     } catch (error) {
-      if (this._current(s)) this._refuseSave(s, this._explain(s, error.message), silent);
+      if (this._current(s)) this._refuseSave(s, this._explain(s, error), silent);
       return false;
     } finally {
       s.saving = false;
@@ -1307,8 +1307,8 @@ const FlowBuilderScreen = {
 
   // Messages from the server and the codec cite elements by internal id; the
   // author sees their names.
-  _explain(state, message) {
-    return state.mode === 'bpmn' ? processExplainError(message, state.canvas.getData(), state.processOptions) : explainServiceAccountError(message);
+  _explain(state, error) {
+    return state.mode === 'bpmn' ? processExplainError(error, state.canvas.getData(), state.processOptions) : explainServiceAccountError(error);
   },
 
   // A save of its own that cannot go through says so quietly, by the tools and

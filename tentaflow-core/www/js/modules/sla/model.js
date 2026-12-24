@@ -8,6 +8,7 @@
 
 import { I18n } from '/js/i18n.js';
 import { fmtExact } from '/js/utils.js';
+import { serverText } from '/js/protocol/server-words.js';
 
 export const T = (key, vars) => I18n.t(`sla.${key}`, vars);
 
@@ -174,7 +175,7 @@ const PROTOCOL_CODES = {
 export function protocolErrorKind(err) {
   const code = typeof err?.code === 'string' ? err.code.toLowerCase() : err?.code;
   if (code != null && PROTOCOL_CODES[code]) return PROTOCOL_CODES[code];
-  if (/timed out/i.test(String(err?.message ?? ''))) return 'timeout';
+  if (/timed out/i.test(serverText(err))) return 'timeout';
   return 'generic';
 }
 

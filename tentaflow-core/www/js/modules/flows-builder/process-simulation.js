@@ -138,7 +138,7 @@ export function openTrialData({ definition: { name, model }, starts, people, par
     note: blocking.length ? { tone: 'warning', text: text('simulation_blocked_by_steps', { names: blocking.join(', ') }) } : { text: t('lead') },
     sections: [...(starts.length > 1 ? [where] : []), sampleSection({ fields, people, draft }), technical],
     submitLabel: t('start'), submitIcon: 'play', busyLabel: text('simulation_starting'),
-    errorMessage: (error) => simulationErrorText(error?.message, model, { atStart: true }),
+    errorMessage: (error) => simulationErrorText(error, model, { atStart: true }),
     validate: () => {
       try { variables.readValue(); } catch (_) { return false; }
       return !fixtures || fixtures.readFixtures().errors.size === 0;
@@ -199,7 +199,8 @@ export class ProcessTrial {
       done = true;
     } catch (error) {
       if (this.ended) return false;
-      this.error = simulationErrorText(taskErrorText(error), this.model, { horizonMs: this.view.clock.horizonMs });
+      const refused = taskErrorText(error);
+      this.error = simulationErrorText(refused === error.message ? error : refused, this.model, { horizonMs: this.view.clock.horizonMs });
       // A refusal that says the run moved on is answered with the run as it is now.
       try { this.view = (await ApiBinary.one('processSimulationViewRequest', { simulationId: this.view.simulationId })).view; } catch (_) { /* the run may be gone */ }
     }
@@ -220,7 +221,7 @@ export class ProcessTrial {
     try {
       await this.begin();
       for (const make of again) { this.view = (await make(this.view)).view; this.done.push(make); }
-    } catch (error) { this.error = simulationErrorText(error.message, this.model, { atStart: !this.done.length }); }
+    } catch (error) { this.error = simulationErrorText(error, this.model, { atStart: !this.done.length }); }
     this._release(old);
     this.busy = false;
     if (this.ended) { this._release(this.view.simulationId); return; }

@@ -2926,6 +2926,7 @@
     "save": "Enregistrer",
     "cancel": "Annuler",
     "details": "Détails",
+    "technical_details": "Détails techniques",
     "regenerate": "Régénérer",
     "scroll_left": "Défiler vers la gauche",
     "scroll_right": "Défiler vers la droite",
@@ -5545,6 +5546,7 @@
     "action_failed": "L'action a échoué. Réessayez.",
     "action_time_limit": "L'action a pris trop de temps et a été interrompue (erreur {code}).",
     "action_failed_code": "L'action a échoué (erreur {code}). Réessayez.",
+    "open_timeout": "Le panneau ne s’est pas ouvert à temps. Réessayez.",
     "render_failed": "Impossible d'afficher ce panneau.",
     "component_failed": "Impossible d'afficher cet élément."
   },
