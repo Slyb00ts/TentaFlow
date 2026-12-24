@@ -225,6 +225,7 @@ fn column(c: Column) -> TablesColumn {
     let nested = ["array", "map", "row", "varbinary"];
     TablesColumn {
         plain: !nested.iter().any(|n| c.kind.starts_with(n)),
+        file: tentaflow_tables::catalog::holds_files(&c.kind),
         name: c.name,
         kind: c.kind,
         description: None,

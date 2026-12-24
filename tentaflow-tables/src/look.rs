@@ -164,7 +164,7 @@ fn has(column: &Column, value: &str) -> Option<String> {
     let shown = match &column.kind {
         Kind::Text => at,
         Kind::Plain(_) => format!("CAST({at} AS varchar)"),
-        Kind::Bytes | Kind::Nested(_) => return None,
+        Kind::Bytes | Kind::Nested(_) | Kind::File => return None,
     };
     let pattern = inside(value);
     let escape = if pattern.contains('\\') {
@@ -190,7 +190,7 @@ impl Filter {
         let value = |value: &str| match &column.kind {
             Kind::Text => Some(text(value)),
             Kind::Plain(kind) => Some(format!("CAST({} AS {kind})", text(value))),
-            Kind::Bytes | Kind::Nested(_) => None,
+            Kind::Bytes | Kind::Nested(_) | Kind::File => None,
         };
         let moment = matches!(&column.kind, Kind::Plain(k) if k.starts_with("timestamp"));
         Some(match &self.is {

@@ -346,6 +346,10 @@ pub struct TablesColumn {
     pub description: Option<String>,
     /// A person can filter and sort by it.
     pub plain: bool,
+    /// It holds files of the store: where each is, its version and its
+    /// SHA-256.
+    #[serde(default)]
+    pub file: bool,
 }
 
 /// A state of a table. The first of the list is the one shown now.

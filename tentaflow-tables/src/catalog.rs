@@ -88,6 +88,19 @@ pub enum Kind {
     Bytes,
     /// A list, a map or a record in a cell.
     Nested(&'static str),
+    /// A file of the store, a record of [`FILE_FIELDS`]: where it is, its
+    /// version and what it held then.
+    File,
+}
+
+/// The fields of a column of files, each a text. Trino makes one with
+/// `ROW(store varchar, bucket varchar, key varchar, version varchar,
+/// sha256 varchar)`.
+pub const FILE_FIELDS: [&str; 5] = ["store", "bucket", "key", "version", "sha256"];
+
+/// Whether a column of an answer, of this type as Trino names it, holds files.
+pub fn holds_files(_kind: &str) -> bool {
+    false
 }
 
 /// A state of a table: every change of its rows leaves one.
@@ -540,6 +553,58 @@ mod tests {
               "summary": { "operation": "overwrite", "total-records": "4" } },
         ]));
         assert_eq!(told.changes[0].what, "overwrite");
+    }
+
+    /// A record of exactly the fields of a file, each a text, is a column of
+    /// files whatever their order; any other record is a record.
+    #[test]
+    fn a_column_of_files_is_known_by_its_fields() {
+        let field = |id: u32, name: &str, kind: &str| {
+            json!({ "id": id, "name": name, "required": false, "type": kind })
+        };
+        let record = |fields: Vec<Value>| json!({ "type": "struct", "fields": fields });
+        let file = record(vec![
+            field(11, "key", "string"),
+            field(12, "store", "string"),
+            field(13, "bucket", "string"),
+            field(14, "sha256", "string"),
+            field(15, "version", "string"),
+        ]);
+        assert_eq!(Kind::of(&file), Kind::File);
+
+        let mut without = file.clone();
+        without["fields"].as_array_mut().unwrap().pop();
+        let mut more = file.clone();
+        more["fields"]
+            .as_array_mut()
+            .unwrap()
+            .push(field(16, "opis", "string"));
+        let mut number = file.clone();
+        number["fields"][0]["type"] = json!("long");
+        let mut renamed = file.clone();
+        renamed["fields"][0]["name"] = json!("klucz");
+        for other in [without, more, number, renamed] {
+            assert_eq!(Kind::of(&other), Kind::Nested("row"), "{other}");
+        }
+    }
+
+    #[test]
+    fn a_column_of_an_answer_holds_files_by_its_type() {
+        for files in [
+            "row(store varchar, bucket varchar, key varchar, version varchar, sha256 varchar)",
+            r#"row("sha256" varchar, "key" varchar, "store" varchar, "bucket" varchar, "version" varchar)"#,
+        ] {
+            assert!(holds_files(files), "{files}");
+        }
+        for other in [
+            "varchar",
+            "row(store varchar, bucket varchar, key varchar, version varchar)",
+            "row(store varchar, bucket varchar, key varchar, version varchar, sha256 bigint)",
+            "row(store varchar, bucket varchar, key varchar, version varchar, sha256 varchar(64))",
+            "array(row(store varchar, bucket varchar, key varchar, version varchar, sha256 varchar))",
+        ] {
+            assert!(!holds_files(other), "{other}");
+        }
     }
 
     #[test]

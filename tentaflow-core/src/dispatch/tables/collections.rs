@@ -462,17 +462,20 @@ pub(super) async fn described(
 pub(super) async fn table(ctx: &HandlerContext, id: &str, name: &str) -> Result<P, ProtocolError> {
     let (_, told) = described(&Who::of(ctx)?, id, name).await?;
     let column = |c: catalog::Column| {
+        let file = c.kind == Kind::File;
         let (kind, plain) = match c.kind {
             Kind::Text => ("varchar".to_string(), true),
             Kind::Plain(kind) => (kind, true),
             Kind::Bytes => ("varbinary".to_string(), false),
             Kind::Nested(kind) => (kind.to_string(), false),
+            Kind::File => ("row".to_string(), false),
         };
         TablesColumn {
             name: c.name,
             kind,
             description: c.comment,
             plain,
+            file,
         }
     };
     let change = |c: &catalog::Change| TablesChange {
