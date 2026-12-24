@@ -6,6 +6,9 @@
 
 import { I18n } from '/js/i18n.js';
 import { buildField } from '/js/lib/actions/fields.js';
+import { copyText } from '/js/lib/clipboard.js';
+import { toast } from '/js/utils.js';
+import '/js/components/tf-button.js';
 import '/js/components/tf-disclosure.js';
 import '/js/components/tf-input.js';
 import '/js/components/tf-toggle.js';
@@ -49,14 +52,39 @@ function readSchema(text) {
   return { problem: true };
 }
 
-function readonlyAddress(label) {
+/** An address to give to somebody: how it is called stands before it, and only the address is copied. */
+function readonlyAddress(label, method, hint = '') {
   const input = document.createElement('tf-input');
   input.setAttribute('label', label);
   input.setAttribute('readonly', '');
+  const copy = document.createElement('tf-button');
+  copy.setAttribute('variant', 'secondary');
+  copy.setAttribute('icon', 'copy');
+  copy.textContent = I18n.t('common.copy');
+  const row = document.createElement('div');
+  row.className = 'fb-address';
+  row.append(input, copy);
   const el = document.createElement('div');
   el.className = 'tf-act__field tf-act__field--wide';
-  el.append(input);
-  return { el, input };
+  el.append(row);
+  if (hint) {
+    const note = document.createElement('div');
+    note.className = 'fb-field-hint';
+    note.textContent = hint;
+    el.append(note);
+  }
+  let address = '';
+  copy.addEventListener('click', async () => {
+    const copied = await copyText(address);
+    toast(copied ? I18n.t('common.copied') : T('copy_failed'), copied ? 'success' : 'error');
+  });
+  return {
+    el,
+    show(next) {
+      address = next;
+      input.setAttribute('value', next ? `${method} ${next}` : '');
+    },
+  };
 }
 
 /**
@@ -75,9 +103,8 @@ export function buildRestServiceSection(current) {
   toggleField.className = 'tf-act__field tf-act__field--wide';
   toggleField.append(toggle, note);
 
-  const call = readonlyAddress(T('address'));
-  const description = readonlyAddress(T('description'));
-  description.input.setAttribute('hint', T('description_hint'));
+  const call = readonlyAddress(T('address'), 'POST');
+  const description = readonlyAddress(T('description'), 'GET', T('description_hint'));
   const schema = buildField({
     key: 'rest_schema', kind: 'area', label: T('schema'), hint: T('schema_hint'),
     placeholder: '{ "type": "object", "required": ["pesel"], "properties": { "pesel": { "type": "string" } } }',
@@ -99,8 +126,8 @@ export function buildRestServiceSection(current) {
     toggle.toggleAttribute('disabled', !name);
     note.textContent = T(name ? 'access' : 'needs_name');
     for (const el of [call.el, more]) el.hidden = !enabled();
-    call.input.setAttribute('value', name ? `POST ${serviceAddress(name)}` : '');
-    description.input.setAttribute('value', name ? `GET ${serviceAddress(name)}/openapi.json` : '');
+    call.show(name && serviceAddress(name));
+    description.show(name && `${serviceAddress(name)}/openapi.json`);
   };
   toggle.addEventListener('change', refresh);
   refresh();

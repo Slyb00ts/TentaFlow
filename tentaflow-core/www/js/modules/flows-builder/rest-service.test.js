@@ -67,6 +67,23 @@ test('a published flow gets an address and a description of its data', async () 
   assert.deepEqual(saved[0].restService, service);
 });
 
+test('the address is copied without the word before it, and a refusal of the browser is said', async (t) => {
+  const { part, flip, toggle } = await open();
+  flip(toggle);
+  const copied = [];
+  const clipboard = { writeText: async (text) => { copied.push(text); } };
+  Object.defineProperty(globalThis.navigator, 'clipboard', { configurable: true, value: clipboard });
+  t.after(() => { delete globalThis.navigator.clipboard; });
+  for (const button of part.querySelectorAll('.fb-address tf-button')) button.click();
+  await settle();
+  const address = `${location.origin}/v1/flows/pr%C3%B3bka%20nowa`;
+  assert.deepEqual(copied, [address, `${address}/openapi.json`]);
+  clipboard.writeText = async () => { throw new Error('denied'); };
+  part.querySelector('.fb-address tf-button').click();
+  await settle();
+  assert.match(document.body.textContent, /Zaznacz adres i skopiuj go ręcznie/);
+});
+
 test('a part that is switched off shows only its switch', async () => {
   const { win, seen } = await open({ current: null });
   const fields = [...win.querySelectorAll('tf-input, tf-textarea, tf-select')];
