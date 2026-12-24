@@ -99,8 +99,27 @@ pub enum Kind {
 pub const FILE_FIELDS: [&str; 5] = ["store", "bucket", "key", "version", "sha256"];
 
 /// Whether a column of an answer, of this type as Trino names it, holds files.
-pub fn holds_files(_kind: &str) -> bool {
-    false
+pub fn holds_files(kind: &str) -> bool {
+    let kind = kind.replace('"', "").to_lowercase();
+    let Some(fields) = kind.strip_prefix("row(").and_then(|k| k.strip_suffix(')')) else {
+        return false;
+    };
+    let named = fields.split(',').map(|f| match f.trim().split_once(' ') {
+        Some((name, "varchar")) => Some(name.to_string()),
+        _ => None,
+    });
+    named
+        .collect::<Option<Vec<_>>>()
+        .is_some_and(|n| are_files(&n))
+}
+
+/// The names of a record's fields, each a text, are those of a file.
+fn are_files(names: &[String]) -> bool {
+    let mut names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let mut file = FILE_FIELDS;
+    names.sort_unstable();
+    file.sort_unstable();
+    names == file
 }
 
 /// A state of a table: every change of its rows leaves one.
@@ -130,11 +149,12 @@ pub struct Described {
 impl Kind {
     fn of(t: &Value) -> Self {
         let Some(name) = t.as_str() else {
-            return Self::Nested(match t["type"].as_str() {
-                Some("list") => "array",
-                Some("map") => "map",
-                _ => "row",
-            });
+            return match t["type"].as_str() {
+                Some("list") => Self::Nested("array"),
+                Some("map") => Self::Nested("map"),
+                _ if Self::of_files(t) => Self::File,
+                _ => Self::Nested("row"),
+            };
         };
         let plain = match name {
             "string" => return Self::Text,
@@ -149,6 +169,22 @@ impl Kind {
             same => same,
         };
         Self::Plain(plain.to_string())
+    }
+
+    fn of_files(record: &Value) -> bool {
+        let fields = record["fields"]
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        let text = |f: &Value| {
+            (f["type"] == "string")
+                .then(|| f["name"].as_str())
+                .flatten()
+        };
+        let names = fields.iter().map(|f| text(f).map(str::to_string));
+        names
+            .collect::<Option<Vec<_>>>()
+            .is_some_and(|n| are_files(&n))
     }
 }
 
@@ -560,7 +596,10 @@ mod tests {
     #[test]
     fn a_column_of_files_is_known_by_its_fields() {
         let field = |id: u32, name: &str, kind: &str| {
-            json!({ "id": id, "name": name, "required": false, "type": kind })
+            let mut field = json!({ "id": id, "required": false });
+            field["name"] = json!(name);
+            field["type"] = json!(kind);
+            field
         };
         let record = |fields: Vec<Value>| json!({ "type": "struct", "fields": fields });
         let file = record(vec![
