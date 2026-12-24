@@ -84,3 +84,13 @@ test('row counts take the Polish form of their number, also past a thousand', as
   assert.equal(rows(48210), '48\u00a0210 wierszy');
   assert.equal(I18n.t('tables.table.rows_of', { shown: '1\u00a0204', n: 48210, all: '48\u00a0210' }), '1\u00a0204 z 48\u00a0210 wierszy');
 });
+
+test('a size is shown in the unit that reads, so a small copy is not 0 GB', async () => {
+  await I18n.setLanguage('pl');
+  const { fmtSize } = await import('./words.js');
+  assert.equal(fmtSize(512), '512 B');
+  assert.equal(fmtSize(48 * 1024), '48 KB');
+  assert.equal(fmtSize(3.5 * 1024 ** 2), '3,5 MB');
+  assert.equal(fmtSize(16 * 1024 ** 3), '16 GB');
+  assert.equal(fmtSize(7.4 * 1024 ** 4), '7,4 TB');
+});
