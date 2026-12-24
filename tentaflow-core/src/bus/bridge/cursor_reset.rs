@@ -573,6 +573,7 @@ async fn plan(
         addresses: Vec::new(),
         env,
         cursor: None,
+        server_tls: None,
     };
     let connection = SharedConnection::new(factory, spec, hosts, env, Arc::new(SystemClock));
     let asked = tokio::time::timeout(PLAN_TIMEOUT, async {

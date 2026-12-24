@@ -6,6 +6,7 @@
 
 pub mod agent_account;
 pub mod agent_runtime;
+pub mod alerts;
 pub mod cancel_registry;
 pub mod gpu_snapshot;
 pub mod ingest_gate;
@@ -56,6 +57,7 @@ pub mod lidar_push;
 pub mod lidar_relay;
 pub mod lifecycle;
 pub mod localization;
+pub mod mail;
 pub mod mesh_keys;
 pub mod mesh_registry;
 pub mod metrics_export;

@@ -5099,6 +5099,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "email-encoding"
+version = "0.4.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3a39e1f97267413d1585683852a5abb1dd99046e53ad175512f193565a1edc2b"
+dependencies = [
+ "base64 0.23.1",
+ "memchr",
+]
+
+[[package]]
+name = "email_address"
+version = "0.2.10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5ab6bbd053d3cdc62ba3de82aae11530a97bbd5b3a572fbdbcd0f0e545e3ff21"
+
+[[package]]
 name = "emath"
 version = "0.34.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8936,6 +8952,33 @@ name = "lebe"
 version = "0.5.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7a79a3332a6609480d7d0c9eab957bca6b455b91bb84e66d19f5ff66294b85b8"
+
+[[package]]
+name = "lettre"
+version = "0.11.26"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "35263186e88019728d6587ceb8f70b0ce8fd1b9eb53de5b0707fbf9aecff237e"
+dependencies = [
+ "async-trait",
+ "base64 0.23.1",
+ "email-encoding",
+ "email_address",
+ "fastrand",
+ "futures-io",
+ "futures-util",
+ "httpdate",
+ "idna",
+ "mime",
+ "nom 8.0.0",
+ "percent-encoding",
+ "quoted_printable",
+ "rustls",
+ "rustls-native-certs",
+ "socket2 0.6.3",
+ "tokio",
+ "tokio-rustls",
+ "url",
+]
 
 [[package]]
 name = "libappindicator"
@@ -12821,6 +12864,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "quoted_printable"
+version = "0.5.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "478e0585659a122aa407eb7e3c0e1fa51b1d8a870038bd29f0cf4a8551eea972"
+
+[[package]]
 name = "r-efi"
 version = "5.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -16033,6 +16082,7 @@ dependencies = [
  "iroh-mdns-address-lookup",
  "jsonwebtoken",
  "lapin",
+ "lettre",
  "libc",
  "libloading 0.9.0",
  "lru",
@@ -16085,6 +16135,7 @@ dependencies = [
  "shlex 2.0.1",
  "smallvec",
  "smartcore",
+ "socket2 0.6.3",
  "subtle",
  "symphonia",
  "sysinfo 0.39.5",
@@ -16093,6 +16144,7 @@ dependencies = [
  "tentaflow-addon-wasm-check",
  "tentaflow-bus",
  "tentaflow-hardware",
+ "tentaflow-health",
  "tentaflow-macros",
  "tentaflow-privacy",
  "tentaflow-protocol",
@@ -16217,6 +16269,19 @@ dependencies = [
  "socket2 0.6.3",
  "tokio",
  "webrtc",
+]
+
+[[package]]
+name = "tentaflow-health"
+version = "0.6.0-beta"
+dependencies = [
+ "encoding_rs",
+ "quick-xml 0.41.0",
+ "regex",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.18",
+ "zstd 0.13.3",
 ]
 
 [[package]]

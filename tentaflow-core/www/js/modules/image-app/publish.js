@@ -10,17 +10,18 @@ import '/js/components/tf-button.js';
 import '/js/components/tf-chip.js';
 import '/js/components/tf-input.js';
 import '/js/components/tf-menu.js';
+import { serverText } from '/js/protocol/server-words.js';
 
 // The limits of the server (`dispatch/image_apps.rs`).
 const MAX = { name: 80, description: 300 };
 
 function whyNot(err) {
   if (err.reason?.code === 'group_forbidden') return T('group_forbidden', err.reason.params);
-  const said = err.message ?? '';
+  const said = serverText(err);
   if (/somebody else changed/.test(said)) return T('changed_meanwhile');
   if (/changed in the flow builder/.test(said)) return T('changed_in_flow');
   if (/no longer exists/.test(said)) return T('gone');
-  return T('not_published', { message: said });
+  return T('not_published', { message: err.message });
 }
 
 /**

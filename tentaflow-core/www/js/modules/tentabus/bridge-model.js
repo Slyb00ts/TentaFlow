@@ -14,7 +14,7 @@ import { I18n } from '/js/i18n.js';
 
 export const TB = (key, params) => I18n.t(`tentabus_bridges.${key}`, params);
 
-const KIND_LABELS = { mqtt: 'MQTT', kafka: 'Kafka', amqp: 'RabbitMQ' };
+const KIND_LABELS = { mqtt: 'MQTT', kafka: 'Kafka', amqp: 'RabbitMQ', mllp: 'HL7 v2 (MLLP)' };
 export const kindLabel = (kind) => (kind === 'message_log' ? TB('kind.message_log') : KIND_LABELS[kind] || String(kind || ''));
 
 /** `model::MAX_NAME_CHARS`. */
@@ -182,6 +182,8 @@ export const KNOWN_ERRORS = new Set([
   'content_needs_rule', 'rule_conceals_nothing',
   'file_busy', 'file_corrupt', 'file_error', 'file_unavailable', 'journal_file_limit', 'journal_maintenance_failed', 'journal_rule_conceals_nothing',
   'journal_schema_newer', 'maintenance_permission_denied', 'partition_missing', 'permission_denied', 'table_missing',
+  // A hospital system over MLLP: who connects, the port of this computer, and what the other side answered.
+  'message_refused', 'peer_not_allowed', 'too_many_connections', 'peer_tls', 'port_in_use', 'address_not_here', 'port_not_allowed', 'port_not_opened', 'port_closed', 'hung_up',
 ]);
 
 /** A short stable token the runtime reports, in words; an unknown token degrades to the generic line. */
@@ -203,7 +205,7 @@ export function uncheckedBlockers(blockers) {
   return (blockers || []).filter((b) => b.reason === 'unchecked');
 }
 
-const BLOCKER_REASONS = new Set(['lacks_bridge_support', 'lacks_message_log_support', 'not_answering', 'unchecked', 'membership_unknown']);
+const BLOCKER_REASONS = new Set(['lacks_bridge_support', 'lacks_message_log_support', 'lacks_mllp_support', 'not_answering', 'unchecked', 'membership_unknown']);
 
 /** One line for a blocker: "Serwer B ma starszą wersję…"; `nodeName(id)` names a node the server only gave an id. */
 export function blockerLine(blocker, nodeName = (id, label) => label || id) {
@@ -232,7 +234,7 @@ export function parseNodesNotReady(message) {
 export const BRIDGE_ERROR_CODES = [
   'bridge_not_found', 'bridge_name_taken', 'bridge_changed', 'bridge_immutable', 'bridge_invalid', 'bridge_tls_invalid', 'bridge_mapping_invalid',
   'bridge_confirm_name_mismatch', 'bridge_unencrypted_unconfirmed', 'bridge_nodes_not_ready', 'bridge_secret_too_large', 'bridge_route_not_found',
-  'bridge_corrupt', 'bridge_db_error', 'bridge_key_managed', 'bridge_key_protected', 'topic_used_by_bridge',
+  'bridge_topic_not_hl7', 'bridge_corrupt', 'bridge_db_error', 'bridge_key_managed', 'bridge_key_protected', 'topic_used_by_bridge',
   'bridge_cursor_unreachable', 'bridge_cursor_unavailable', 'bridge_cursor_failed', 'bridge_cursor_conflict', 'bridge_cursor_access_refused',
   // The message journal: what a save of its route refuses, and what reading it answers.
   'bridge_content_needs_rule', 'bridge_content_conceals_nothing',
@@ -262,6 +264,7 @@ export function bridgeErrorText(message, nodeName = (id) => id) {
     const m = /bus\.topic_used_by_bridge:\s*'([^']*)'\s+by\s+'([^']*)'/.exec(text);
     return TB('errors.topic_used_by_bridge', { topic: m?.[1] || '', bridge: m?.[2] || '' });
   }
+  if (code === 'bridge_topic_not_hl7') return TB('errors.bridge_topic_not_hl7', { topic: /bus\.bridge_topic_not_hl7:\s*'([^']*)'/.exec(text)?.[1] || '' });
   if (code === 'bridge_nodes_not_ready') {
     const lines = parseNodesNotReady(text).map((b) => blockerLine(b, nodeName));
     return `${TB('errors.bridge_nodes_not_ready')}${lines.length ? ` ${lines.join(' ')}` : ''}`;
@@ -374,6 +377,8 @@ export const endpointOf = (config) => object(parseJson(config?.endpointJson));
 
 /** Whether two endpoints name different servers: the server then drops the stored secrets (`endpoint_targets` in `bus_bridge.rs`). */
 export function hostsChanged(before, after) {
+  // A port of this computer names nobody a secret could be sent to.
+  if (object(before).role === 'listen' && object(after).role === 'listen') return false;
   return JSON.stringify(endpointTargets(before)) !== JSON.stringify(endpointTargets(after));
 }
 
@@ -400,7 +405,7 @@ export const MQTT_VERSIONS = ['auto', 'v5', 'v3'];
 /** `tls.min_version`: not set (TLS 1.2 or 1.3), "1.2" (the same, written out) or "1.3" (TLS 1.3 only). */
 export const TLS_MIN_VERSIONS = ['', '1.2', '1.3'];
 /** The logins a kind offers: AMQP has no "bez logowania" (`none` is refused by the server); Kafka has no certificate login (mutual TLS goes with any of its logins). */
-export const LOGIN_MODES = { mqtt: ['none', 'plain', 'external'], amqp: ['plain', 'external'], kafka: ['none', 'plain', 'scram256', 'scram512'], message_log: ['plain', 'external'] };
+export const LOGIN_MODES = { mqtt: ['none', 'plain', 'external'], amqp: ['plain', 'external'], kafka: ['none', 'plain', 'scram256', 'scram512'], message_log: ['plain', 'external'], mllp: ['none'] };
 /** The defaults and limits of a message journal (`journal::JournalSettings`). */
 export const JOURNAL_DEFAULTS = { schema: 'tentabus', table: 'message_log', retentionDays: 30, maxFileMb: 1024 };
 export const JOURNAL_LIMITS = { retentionDays: 3650, maxFileMb: 100 * 1024 * 1024 };
@@ -435,11 +440,19 @@ export const ADVANCED_ENDPOINT = {
     ['fetch_max_wait_ms', 'fetchMaxWaitMs', 10, 10_000, 500],
     ['fetch_max_bytes', 'fetchMaxBytes', 65_536, 16_777_216, 1_048_576],
   ],
+  mllp_listen: [
+    ['max_connections', 'maxConnections', 1, 256, 16],
+    ['answer_timeout_ms', 'answerTimeoutMs', 1000, 300_000, 30_000],
+  ],
+  mllp_connect: [
+    ['connect_timeout_ms', 'connectTimeoutMs', 1000, 120_000, 10_000],
+    ['answer_timeout_ms', 'answerTimeoutMs', 1000, 300_000, 30_000],
+  ],
 };
 export const loginModes = (kind) => LOGIN_MODES[kind] || LOGIN_MODES.mqtt;
-export const advancedEndpoint = (kind) => ADVANCED_ENDPOINT[kind] || ADVANCED_ENDPOINT.mqtt;
+export const advancedEndpoint = (draft) => ADVANCED_ENDPOINT[draft.kind === 'mllp' ? `mllp_${draft.role}` : draft.kind] || ADVANCED_ENDPOINT.mqtt;
 /** The default ports of a kind: encrypted first, then plain. */
-const DEFAULT_PORTS = { mqtt: ['8883', '1883'], amqp: ['5671', '5672'], kafka: ['9093', '9092'], message_log: ['5432', '5432'] };
+const DEFAULT_PORTS = { mqtt: ['8883', '1883'], amqp: ['5671', '5672'], kafka: ['9093', '9092'], message_log: ['5432', '5432'], mllp: ['2575', '2575'] };
 /** The port a new connection of a kind starts on for a security choice. */
 export const defaultPort = (kind, security) => (DEFAULT_PORTS[kind] || DEFAULT_PORTS.mqtt)[security === 'off' ? 1 : 0];
 /** The port a security choice moves a default port to: 8883 <-> 1883, 5671 <-> 5672, 9093 <-> 9092; `null` when the port is not a default. */
@@ -457,6 +470,64 @@ export const LIMIT_KEYS = [
   ['max_inflight_msgs', 'maxInflightMsgs', 1000, 1, 10_000],
   ['max_msg_bytes', 'maxMsgBytes', 8 * 1024 * 1024, 1, 64 * 1024 * 1024],
 ];
+/** The limits a kind has: a hospital system sends one message at a time, and the server reads HL7 up to 32 MB. */
+const MLLP_LIMIT_KEYS = [['max_msg_bytes', 'maxMsgBytes', 8 * 1024 * 1024, 1, 32 * 1024 * 1024]];
+export const limitKeys = (kind) => (kind === 'mllp' ? MLLP_LIMIT_KEYS : LIMIT_KEYS);
+
+// ---------------------------------------------------------------------------
+// A hospital system (HL7 v2 over MLLP): who connects to whom (`bus/bridge/mllp`)
+// ---------------------------------------------------------------------------
+
+/** Whether the other side connects to us: the connection then is a port of this computer. */
+export const listens = (draft) => draft.kind === 'mllp' && draft.role === 'listen';
+/** A bridge whose port is open says who it is with its own certificate as soon as the connection is encrypted. */
+export const hasOwnCertificate = (draft) => draft.security === 'mutual' || (listens(draft) && draft.security !== 'off');
+/** The name of a security choice: with a hospital system both sides are named plainly. */
+export const securityText = (draft) => TB(draft.kind === 'mllp' && draft.security === 'mutual' ? 'mllp.security_mutual' : `form.security_${draft.security}`);
+/** The direction of the routes of a bridge: MLLP has the one its role gives. */
+export const mllpDirection = (draft) => (draft.role === 'listen' ? 'in' : 'out');
+/** `mllp::MOST_ALLOWED`. */
+const MOST_ALLOWED = 64;
+/** The character sets offered for a message that names none (the names of the HL7 table 0211). */
+export const HL7_LETTERS = ['', 'UNICODE UTF-8', '8859/2', 'WINDOWS-1250', '8859/1', '8859/15', '8859/5', 'WINDOWS-1251'];
+
+/** Whether a text is an IP address, as the server reads one. */
+export function validIp(text) {
+  if (!text.includes(':')) return /^(?:(?:0|[1-9]\d{0,2})(?:\.|$)){4}$/.test(text) && !text.endsWith('.') && text.split('.').every((n) => Number(n) <= 255);
+  try { return Boolean(new URL(`http://[${text}]`).hostname); } catch { return false; }
+}
+
+/** The addresses and networks typed under "Kto może się łączyć". */
+export const allowedPeers = (draft) => String(draft.allow || '').split(/[\s,;]+/).filter(Boolean);
+
+const validNetwork = (text) => {
+  const [address, length, ...rest] = text.split('/');
+  if (rest.length || !validIp(address)) return false;
+  return length === undefined || (/^\d{1,3}$/.test(length) && Number(length) <= (address.includes(':') ? 128 : 32));
+};
+
+function listenerProblems(draft, out) {
+  const host = String(draft.host || '').trim();
+  if (!host) out.host = 'empty';
+  else if (!validIp(host)) out.host = 'not_ip';
+  else delete out.host;
+  const peers = allowedPeers(draft);
+  if (!peers.length) { if (draft.security !== 'mutual') out.allow = 'empty'; } else if (peers.length > MOST_ALLOWED) out.allow = 'too_many';
+  else if (!peers.every(validNetwork)) out.allow = 'invalid';
+  if (draft.security === 'mutual' && !String(draft.caPem || '').trim()) out.ca = 'empty';
+}
+
+function mllpEndpoint(draft, base) {
+  const out = { ...object(base), role: draft.role, port: portValue(draft.port) };
+  if (draft.role === 'listen') {
+    out.hosts = [String(draft.host).trim()];
+    out.allow = allowedPeers(draft);
+  } else {
+    out.hosts = [draft.host, ...(draft.extraHosts || [])].map((h) => String(h).trim());
+    if (out.port == null) delete out.port;
+  }
+  return out;
+}
 
 /** A new connection draft. Secrets live in `secrets` only while the form is open. */
 export function newConnectionDraft(kind = 'mqtt') {
@@ -480,7 +551,7 @@ export function newConnectionDraft(kind = 'mqtt') {
     pin: '',
     // `tls.min_version`: '' (not set: TLS 1.2 or 1.3), '1.2' or '1.3'.
     minVersion: '',
-    login: 'plain',
+    login: loginModes(kind).includes('plain') ? 'plain' : 'none',
     username: '',
     keepaliveS: '',
     sessionExpiryS: '',
@@ -494,6 +565,11 @@ export function newConnectionDraft(kind = 'mqtt') {
     maxInflightBytes: '',
     maxInflightMsgs: '',
     maxMsgBytes: '',
+    // A hospital system only: who connects to whom, and for a port of ours who may.
+    role: 'listen',
+    allow: '',
+    maxConnections: '',
+    answerTimeoutMs: '',
     // A message journal only (`endpoint.backend` and what follows it).
     backend: 'postgres',
     database: '',
@@ -552,13 +628,14 @@ export function connectionProblems(draft, { secretsSet = [] } = {}) {
   if (loginHasPassword(draft.login) && !String(draft.username || '').trim()) out.username = 'empty';
   if (loginHasPassword(draft.login) && !secretsSet.includes('password') && !draft.secrets?.password) out.password = 'empty';
   if (draft.login === 'external' && draft.security !== 'mutual') out.login = 'needs_mutual';
-  if (draft.security === 'mutual') {
+  if (listens(draft)) listenerProblems(draft, out);
+  if (hasOwnCertificate(draft)) {
     if (!String(draft.certPem || '').trim()) out.cert = 'empty';
     if (!secretsSet.includes('client_key_pem') && !draft.secrets?.clientKeyPem) out.clientKey = 'empty';
   }
-  if (draft.pin && draft.security !== 'off' && !/^(sha256\/)?[0-9a-fA-F:]{64,95}$/.test(String(draft.pin).trim())) out.pin = 'invalid';
-  for (const [, field, min, max] of advancedEndpoint(draft.kind)) if (advancedNumber(draft[field], min, max).bad) out[field] = 'range';
-  for (const [, field, , min, max] of LIMIT_KEYS) if (advancedNumber(draft[field], min, max).bad) out[field] = 'range';
+  if (draft.pin && draft.security !== 'off' && !listens(draft) && !/^(sha256\/)?[0-9a-fA-F:]{64,95}$/.test(String(draft.pin).trim())) out.pin = 'invalid';
+  for (const [, field, min, max] of advancedEndpoint(draft)) if (advancedNumber(draft[field], min, max).bad) out[field] = 'range';
+  for (const [, field, , min, max] of limitKeys(draft.kind)) if (advancedNumber(draft[field], min, max).bad) out[field] = 'range';
   return out;
 }
 
@@ -586,16 +663,16 @@ function journalEndpoint(draft, base) {
 /** `endpoint` of the config: only what the draft sets, over what the server already holds (`base`). */
 export function buildEndpoint(draft, base = {}) {
   if (draft.kind === 'message_log') return journalEndpoint(draft, base);
-  const out = { ...object(base), hosts: [draft.host, ...(draft.extraHosts || [])].map((h) => String(h).trim()), port: portValue(draft.port) };
+  const out = draft.kind === 'mllp' ? mllpEndpoint(draft, base) : { ...object(base), hosts: [draft.host, ...(draft.extraHosts || [])].map((h) => String(h).trim()), port: portValue(draft.port) };
   if (out.port == null) delete out.port;
-  // The AMQP and Kafka endpoints are strict: AMQP has a virtual host and no protocol version, Kafka has neither.
+  // The AMQP, Kafka and MLLP endpoints are strict: AMQP has a virtual host and no protocol version, the others have neither.
   if (draft.kind === 'amqp') out.vhost = draft.vhost;
   else if (draft.kind === 'kafka') {
     const clientId = String(draft.clientId || '').trim();
     if (clientId) out.client_id = clientId; else delete out.client_id;
     if (draft.compression && draft.compression !== DEFAULT_COMPRESSION) out.compression = draft.compression; else delete out.compression;
-  } else out.version = draft.version;
-  for (const [key, field, min, max] of advancedEndpoint(draft.kind)) {
+  } else if (draft.kind !== 'mllp') out.version = draft.version;
+  for (const [key, field, min, max] of advancedEndpoint(draft)) {
     const n = advancedNumber(draft[field], min, max);
     if (n.value != null) out[key] = n.value;
     else if (n.empty) delete out[key];
@@ -611,10 +688,11 @@ export function buildTls(draft, base = {}) {
   for (const key of ['ca_pem', 'client_cert_pem', 'server_name', 'pin_sha256', 'min_version']) delete out[key];
   if (draft.minVersion) out.min_version = draft.minVersion;
   if (draft.security === 'off') return { ...out, mode: 'off' };
-  if (String(draft.caPem || '').trim()) out.ca_pem = draft.caPem;
-  if (String(draft.serverName || '').trim()) out.server_name = String(draft.serverName).trim();
-  if (String(draft.pin || '').trim()) out.pin_sha256 = String(draft.pin).trim();
-  if (draft.security === 'mutual' && String(draft.certPem || '').trim()) out.client_cert_pem = draft.certPem;
+  // A port of ours checks a certificate only when the other side has to show one, and names no server.
+  if (String(draft.caPem || '').trim() && (!listens(draft) || draft.security === 'mutual')) out.ca_pem = draft.caPem;
+  if (String(draft.serverName || '').trim() && !listens(draft)) out.server_name = String(draft.serverName).trim();
+  if (String(draft.pin || '').trim() && !listens(draft)) out.pin_sha256 = String(draft.pin).trim();
+  if (hasOwnCertificate(draft) && String(draft.certPem || '').trim()) out.client_cert_pem = draft.certPem;
   return out;
 }
 
@@ -624,6 +702,7 @@ export function buildAuth(draft, base = {}) {
     if (isFileJournal(draft)) return {};
     return { ...object(base), mechanism: draft.login === 'external' ? 'certificate' : 'scram_sha_256', username: String(draft.username).trim() };
   }
+  if (draft.kind === 'mllp') return {};
   const out = { ...object(base) };
   delete out.username;
   out.mechanism = draft.kind === 'kafka' ? KAFKA_MECHANISMS[draft.login] || 'none' : draft.login;
@@ -634,7 +713,7 @@ export function buildAuth(draft, base = {}) {
 /** `limits` of the config, or `null` when nothing is set. */
 export function buildLimits(draft, base = null) {
   const out = { ...object(base) };
-  for (const [key, field, , min, max] of LIMIT_KEYS) {
+  for (const [key, field, , min, max] of limitKeys(draft.kind)) {
     const n = advancedNumber(draft[field], min, max);
     if (n.value != null) out[key] = n.value;
     else if (n.empty) delete out[key];
@@ -666,6 +745,9 @@ export function connectionDraftFromConfig(config) {
     draft.retentionDays = String(endpoint.retention_days ?? JOURNAL_DEFAULTS.retentionDays);
     draft.maxFileMb = String(endpoint.max_file_mb ?? JOURNAL_DEFAULTS.maxFileMb);
     draft.allowPlain = endpoint.allow_unencrypted === true;
+  } else if (draft.kind === 'mllp') {
+    draft.role = endpoint.role === 'connect' ? 'connect' : 'listen';
+    draft.allow = (Array.isArray(endpoint.allow) ? endpoint.allow : []).join('\n');
   } else if (draft.kind === 'amqp') draft.vhost = typeof endpoint.vhost === 'string' && endpoint.vhost ? endpoint.vhost : '/';
   else if (draft.kind === 'kafka') {
     draft.clientId = typeof endpoint.client_id === 'string' ? endpoint.client_id : '';
@@ -682,7 +764,7 @@ export function connectionDraftFromConfig(config) {
   const modes = loginModes(draft.kind);
   draft.login = modes.includes(mechanism) ? mechanism : modes.includes('none') ? 'none' : 'plain';
   draft.username = String(auth.username || '');
-  for (const [key, field] of advancedEndpoint(draft.kind)) draft[field] = endpoint[key] == null ? '' : String(endpoint[key]);
+  for (const [key, field] of advancedEndpoint(draft)) draft[field] = endpoint[key] == null ? '' : String(endpoint[key]);
   for (const [key, field] of LIMIT_KEYS) draft[field] = limits[key] == null ? '' : String(limits[key]);
   return draft;
 }
@@ -715,8 +797,8 @@ export function draftSecrets(draft) {
   const s = draft.secrets || {};
   const out = [];
   if (loginHasPassword(draft.login) && s.password) out.push({ name: 'password', value: s.password });
-  if (draft.security === 'mutual' && s.clientKeyPem) out.push({ name: 'client_key_pem', value: s.clientKeyPem });
-  if (draft.security === 'mutual' && s.clientKeyPassword) out.push({ name: 'client_key_password', value: s.clientKeyPassword });
+  if (hasOwnCertificate(draft) && s.clientKeyPem) out.push({ name: 'client_key_pem', value: s.clientKeyPem });
+  if (hasOwnCertificate(draft) && s.clientKeyPassword) out.push({ name: 'client_key_password', value: s.clientKeyPassword });
   return out;
 }
 
@@ -729,7 +811,7 @@ const secretNameText = (name) => TB(`secret.name_${SECRET_NAME_KEYS.includes(nam
  */
 export function connectionClearLines(held, draft) {
   const typed = draftSecrets(draft).map((s) => s.name);
-  const needed = (name) => (name === 'password' ? loginHasPassword(draft.login) : name.startsWith('client_key') ? draft.security === 'mutual' : true);
+  const needed = (name) => (name === 'password' ? loginHasPassword(draft.login) : name.startsWith('client_key') ? hasOwnCertificate(draft) : true);
   const left = held.filter((n) => needed(n) && !typed.includes(n));
   const lines = [TB('connection.will_clear', { secrets: held.map(secretNameText).join(', ') })];
   if (left.length) lines.push(TB('connection.will_clear_again', { secrets: left.map(secretNameText).join(', ') }));
@@ -912,6 +994,9 @@ export function newRouteDraft(direction = 'out', kind = 'mqtt') {
     start: 'latest',
     startAt: '',
     maxPartitions: '',
+    // A hospital system: whether a message that breaks the HL7 standard is refused, and the letters of one that names none.
+    check: false,
+    letters: '',
     confirmOut: 'once',
     retain: 'no',
     retained: 'deliver',
@@ -996,6 +1081,7 @@ export function routeProblems(draft, { topics = null, queues = [] } = {}) {
   if (!draft.topic) out.topic = 'empty';
   else if (String(draft.topic).startsWith('__')) out.topic = 'reserved';
   else if (topics && !topics.includes(draft.topic)) out.topic = 'unknown';
+  if (draft.kind === 'mllp') return out;
   const dir = draft.direction;
   if (draft.kind === 'kafka') {
     if (dir === 'out' || dir === 'both') {
@@ -1070,7 +1156,7 @@ function commonRouteProblems(draft, out) {
 }
 
 /** The fields of a route form that can have a problem, in the order the form shows them (the first one is the one said). */
-export const routeFieldNames = (kind) => (kind === 'amqp'
+export const routeFieldNames = (kind) => (kind === 'mllp' ? ['topic'] : kind === 'amqp'
   ? ['topic', 'exchange', 'routingKey', 'queue', 'prefetch', 'keyExpr', 'headerList', 'destination', 'extraHeaders', 'contentFixed', 'hopsMax']
   : kind === 'kafka'
     ? ['topic', 'place', 'partition', 'filters', 'startAt', 'maxPartitions', 'keyExpr', 'headerList', 'destination', 'extraHeaders', 'contentFixed', 'hopsMax']
@@ -1204,7 +1290,8 @@ export function routesFromDraft(draft, originals = {}) {
       if (topic) external.topic = topic; else delete external.topic;
       external.partitioner = PARTITIONERS.includes(draft.partitioner) ? draft.partitioner : 'key';
       if (external.partitioner === 'fixed') external.partition = Number(String(draft.partition).trim()); else delete external.partition;
-    } else {
+    // The connection of an MLLP bridge is the place: its route has nothing more to name.
+    } else if (draft.kind !== 'mllp') {
       delete external.topic_template;
       external.topic = String(draft.place).trim();
       external.qos = QOS_OF_OUT[draft.confirmOut] ?? 1;
@@ -1228,6 +1315,9 @@ export function routesFromDraft(draft, originals = {}) {
       // The server refuses a queue type for a queue the bridge does not create.
       if (draft.createQueue) external.queue_type = draft.queueType === 'classic' ? 'classic' : 'quorum';
       else delete external.queue_type;
+    } else if (draft.kind === 'mllp') {
+      external.check = draft.check ? 'standard' : 'readable';
+      if (draft.letters) external.letters = draft.letters; else delete external.letters;
     } else if (draft.kind === 'kafka') {
       external.topics = filtersOf(draft.filters);
       external.start = KAFKA_START.includes(draft.start) ? draft.start : 'latest';
@@ -1285,6 +1375,9 @@ export function routeToDraft(route, kind = 'mqtt') {
       draft.routingKey = String(external.routing_key || '');
       draft.mandatory = external.mandatory !== false;
     }
+  } else if (kind === 'mllp') {
+    draft.check = external.check === 'standard';
+    draft.letters = typeof external.letters === 'string' ? external.letters : '';
   } else if (kind === 'kafka') {
     if (route.direction === 'in') {
       draft.filters = (Array.isArray(external.topics) ? external.topics : []).join(', ');
@@ -1367,8 +1460,10 @@ const JOURNAL_ROUTE_KEYS = new Set(['content_mode', 'store_full_content_topic', 
 /**
  * The place a route names outside, as a line: "szpital/wyniki" or the filters. A destination expression replaces the
  * MQTT topic and the routing key of an out route (they are never used then), so the line names the expression instead.
+ * `kind` = the bridge's: a route of a hospital system names no place, the connection is the place.
  */
-export function routePlace(route) {
+export function routePlace(route, kind = '') {
+  if (kind === 'mllp') return TB('mllp.place');
   const external = object(parseJson(route.externalJson ?? JSON.stringify(route.external || {})));
   // A journal route names no place outside: it holds journal keys only, or none.
   if (route.direction !== 'in' && Object.keys(external).every((key) => JOURNAL_ROUTE_KEYS.has(key))) return journalModeText(route);
@@ -1387,8 +1482,9 @@ export function routePlace(route) {
  * What an out route sets beyond its place, as short lines for the route's row and window: the destination expression, the
  * added headers and the provenance headers. Empty for a route that sets none of them.
  */
-export function routeExtras(route) {
+export function routeExtras(route, kind = '') {
   const external = object(parseJson(route.externalJson ?? JSON.stringify(route.external || {})));
+  if (kind === 'mllp') return route.direction === 'in' ? [checkText(external.check === 'standard'), external.letters ? TB('mllp.letters_line', { name: lettersText(external.letters) }) : ''].filter(Boolean) : [];
   if (isKafkaExternal(external)) {
     const kafka = [];
     if (route.direction === 'in') {
@@ -1417,6 +1513,11 @@ function routeOutExtras(route) {
   return lines;
 }
 
+/** What happens to a message that breaks the HL7 standard, in words. */
+export const checkText = (checked) => TB(checked ? 'mllp.check_standard' : 'mllp.check_readable');
+/** The name of a character set as the form offers it; one that is not offered is shown as it is stored. */
+export const lettersText = (name) => (name === '' ? TB('mllp.letters_auto') : HL7_LETTERS.includes(name) ? TB(`mllp.letters_opt.${name.toLowerCase().replace(/[^a-z0-9]+/g, '_')}`) : name);
+
 /** Whether a route form has been started: something typed that "Dodaj trasę" has not taken yet. */
 export function routeDraftStarted(draft) {
   const typed = [draft.topic, draft.destination, draft.extraHeaders, draft.kind === 'amqp' ? draft.exchange || draft.routingKey || draft.queue : draft.place || draft.filters];
@@ -1431,6 +1532,7 @@ const exchangeLine = (exchange, key) => {
 
 /** The place of a route draft as a line, for the lists that show a draft before it is saved. */
 export function routeDraftPlace(draft) {
+  if (draft.kind === 'mllp') return TB('mllp.place');
   const byExpression = destinationOf(draft) ? TB('route.by_destination') : '';
   if (draft.kind === 'amqp') {
     const exchange = String(draft.exchange || '').trim();
@@ -1444,8 +1546,8 @@ export function routeDraftPlace(draft) {
 }
 
 /** "↑ wyniki-badan → szpital/wyniki" */
-export function routeLine(route) {
-  return `${route.direction === 'in' ? '↓' : '↑'} ${route.topic} ${route.direction === 'in' ? '←' : '→'} ${routePlace(route)}`;
+export function routeLine(route, kind = '') {
+  return `${route.direction === 'in' ? '↓' : '↑'} ${route.topic} ${route.direction === 'in' ? '←' : '→'} ${routePlace(route, kind)}`;
 }
 
 /** How a route confirms, in the words of the mockup (never "QoS"). */
@@ -1649,8 +1751,8 @@ export const newerPoints = (points, lastX) => points.filter((p) => p.x > lastX);
 export const TEST_STEPS = ['config', 'driver', 'address', 'tls', 'connect', 'places'];
 /** The texts of the PostgreSQL connection settings TB-08 added: the leave to connect without TLS, the table names, a node's version. */
 export const TC = (key, params) => I18n.t(`tentabus.connections.${key}`, params);
-const TEST_CODES = new Set(['ok', 'skipped', 'config_invalid', 'driver_unavailable', 'address_unresolved', 'address_not_allowed', 'tls_invalid', 'auth_refused', 'connect_failed', 'place_missing', 'place_refused', 'place_maintenance_refused', 'queue_locked']);
-const TEST_HINTS = new Set(['fix_configuration', 'driver_unavailable', 'fix_hosts', 'check_address', 'check_certificates', 'check_login', 'check_server', 'check_places', 'check_rights']);
+const TEST_CODES = new Set(['ok', 'skipped', 'config_invalid', 'driver_unavailable', 'address_unresolved', 'address_not_allowed', 'tls_invalid', 'auth_refused', 'connect_failed', 'place_missing', 'place_refused', 'place_maintenance_refused', 'queue_locked', 'port_not_opened']);
+const TEST_HINTS = new Set(['check_port', 'fix_configuration', 'driver_unavailable', 'fix_hosts', 'check_address', 'check_certificates', 'check_login', 'check_server', 'check_places', 'check_rights']);
 
 /** Splits a step's `key=value` facts. */
 export function stepFacts(detail) {
@@ -1669,10 +1771,11 @@ export function stepFacts(detail) {
  * `kind` = the bridge's: a Kafka bridge's places are topics, so what to do about a missing one is worded for them.
  */
 export function testRows(steps, fmtDate = (ms) => String(ms), routes = [], kind = '') {
+  const opensPort = (steps || []).some((s) => s.step === 'address' && s.ok && stepFacts(s.detail).listen);
   return (steps || []).flatMap((s) => {
     const places = kind === 'kafka' && s.step === 'places' && !s.ok ? placeRows(s, routes) : null;
     if (places) return places;
-    return [oneTestRow(s, fmtDate, routes, kind)];
+    return [oneTestRow(s, fmtDate, routes, kind, opensPort)];
   });
 }
 
@@ -1739,7 +1842,7 @@ function namesRow(s) {
   return { step: 'names', label: TC('table_names.step'), result: taken ? 'warn' : unknown ? 'skip' : 'ok', ms: unknown ? null : num(s.ms), text, hint: '' };
 }
 
-function oneTestRow(s, fmtDate, routes, kind) {
+function oneTestRow(s, fmtDate, routes, kind, opensPort) {
   if (s.step === 'names') return namesRow(s);
   const facts = stepFacts(s.detail);
   // A kind with no places to check (MQTT) answers `none`: shown as not tried, never as "exist".
@@ -1749,6 +1852,7 @@ function oneTestRow(s, fmtDate, routes, kind) {
   if (notApplicable) text = TB('test.ok.places_none');
   else if (s.ok) {
     if (s.step === 'driver' && facts.kind) text = TB('test.ok_driver', { kind: kindLabel(facts.kind) });
+    else if (s.step === 'address' && facts.listen) text = TB('test.ok_address_listen');
     else if (s.step === 'address' && facts.hosts) text = TB('test.ok_address', { hosts: facts.hosts, h: facts.hosts, addresses: facts.addresses || '0', a: facts.addresses || '0' });
     else if (s.step === 'tls') text = facts.mode === 'off' ? TB('test.ok_tls_off') : facts.not_after_ms ? TB('test.ok_tls_until', { date: fmtDate(Number(facts.not_after_ms)) }) : TB('test.ok_tls');
     // A missing queue the bridge will create is not an existing place: it is said so.
@@ -1757,6 +1861,8 @@ function oneTestRow(s, fmtDate, routes, kind) {
     else if (s.step === 'places' && facts.rights === 'unverified') text = TB('test.ok.places_unverified');
     // A Kafka connection also reached every server the cluster named: how many.
     else if (s.step === 'connect' && Number(facts.brokers) > 0) text = TB(facts.login === 'none' ? 'test.ok.connect_brokers_nologin' : 'test.ok.connect_brokers', { count: Number(facts.brokers), n: Number(facts.brokers) });
+    else if (s.step === 'connect' && opensPort) text = TB('test.ok.port');
+    else if (s.step === 'connect' && kind === 'mllp') text = TB('test.ok.connected');
     // A connection with no login was not logged in.
     else if (s.step === 'connect' && facts.login === 'none') text = TB('test.ok.connect_nologin');
     else text = TB(`test.ok.${s.step}`);
@@ -1775,13 +1881,14 @@ function oneTestRow(s, fmtDate, routes, kind) {
     if (facts.timeout) text = `${text} ${TB('test.timeout')}`;
     // The route the places step stopped at: said by its line (topic and place), never by an id.
     const named = s.step === 'places' && facts.route ? (routes || []).find((r) => r.routeId === facts.route) : null;
-    if (named) text = `${text} ${TB('test.route_named', { route: routeLine(named) })}`;
+    if (named) text = `${text} ${TB('test.route_named', { route: routeLine(named, kind) })}`;
   }
   const hintKey = kind === 'kafka' && (s.hintCode === 'check_places' || s.hintCode === 'check_rights') ? `${s.hintCode}_kafka` : s.hintCode;
   let hint = s.hintCode && TEST_HINTS.has(s.hintCode) ? TB(`test.hint.${hintKey}`) : '';
   // An address the security rules refuse (loopback outside Dev, a metadata or link-local address) is not an address "the node cannot see".
   if (s.messageCode === 'address_not_allowed' && result === 'err') hint = TB(facts.reason === 'loopback_dev_only' ? 'test.loopback_dev_only' : 'test.hint.address_not_allowed');
   if (facts.sni === 'none' && result === 'err') hint = `${hint} ${TB('test.sni_none')}`.trim();
+  if (facts.code === 'hung_up' && result === 'err') hint = TB('test.hint.check_peer');
   if (facts.code === 'vhost_not_allowed' && result === 'err') hint = TB('test.hint.check_vhost');
   // A server that answers in a way the bridge does not speak: most often the port of another listener (login or TLS expected, or the other way round).
   if (facts.code === 'protocol' && result === 'err') hint = TB(kind === 'kafka' ? 'test.hint.check_listener_kafka' : 'test.hint.check_listener');
@@ -1979,7 +2086,7 @@ export const orphanConsumerLabel = () => TB('integ.consumers.orphan_label');
 export function bridgeConsumerLabel(hit) {
   const route = (hit.bridge.routes || []).find((r) => r.routeId === hit.routeId);
   if (!route) return TB('integ.consumers.label_bridge', { bridge: hit.bridge.name });
-  return TB('integ.consumers.label', { bridge: hit.bridge.name, route: `${route.topic} ${route.direction === 'in' ? '←' : '→'} ${routePlace(route)}` });
+  return TB('integ.consumers.label', { bridge: hit.bridge.name, route: `${route.topic} ${route.direction === 'in' ? '←' : '→'} ${routePlace(route, hit.bridge.kind)}` });
 }
 
 /** The topic rights of a general key as the "Zakres" column says them: up to `max` names, then "+N". */
@@ -2004,6 +2111,7 @@ export function asStored(route) {
 /** "MQTT 5" / "MQTT 3.1.1" / "AMQP 0-9-1" / "Kafka" / "SQLite" / "PostgreSQL" from what a node reports for the live connection; `null` when none. */
 export function protocolLabel(protocol) {
   if (!protocol) return null;
+  if (/mllp/i.test(String(protocol))) return 'MLLP';
   if (/amqp/i.test(String(protocol))) return 'AMQP 0-9-1';
   if (/kafka/i.test(String(protocol))) return 'Kafka';
   if (/sqlite/i.test(String(protocol))) return 'SQLite';
@@ -2019,7 +2127,7 @@ export function bridgesUsingTopic(list, details, topic) {
   const out = [];
   for (const b of list || []) {
     const routes = (details?.get?.(b.bridgeId)?.config?.routes || []).filter((r) => r.topic === topic);
-    if (routes.length) out.push({ bridge: b.name, bridgeId: b.bridgeId, routes: routes.map((r) => ({ direction: r.direction, line: `${r.topic} ${r.direction === 'in' ? '←' : '→'} ${routePlace(r)}` })) });
+    if (routes.length) out.push({ bridge: b.name, bridgeId: b.bridgeId, routes: routes.map((r) => ({ direction: r.direction, line: `${r.topic} ${r.direction === 'in' ? '←' : '→'} ${routePlace(r, b.kind)}` })) });
   }
   return out;
 }

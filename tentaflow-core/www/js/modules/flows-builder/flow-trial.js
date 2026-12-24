@@ -22,7 +22,7 @@ const t = (key, values) => I18n.t(`flow_trial.${key}`, values);
 // The server says whether a block does anything outside the run; its kind only names what. A kind missing
 // here gets the general sentence, so a new block is never described by a wrong one.
 const DOES = {
-  bus_publish: 'message', camera_alert: 'alarm', external_service: 'service', document_create: 'file', persist_turn: 'conversation',
+  bus_publish: 'message', send_email: 'email', camera_alert: 'alarm', external_service: 'service', document_create: 'file', persist_turn: 'conversation',
   memory: 'memory', vector: 'knowledge', store: 'knowledge', tentagraf_build: 'knowledge',
   agent: 'agent', spawn: 'agent', delegate_cli: 'agent', subflow: 'flow', loop: 'steps', map: 'steps', tool_exec: 'tool', exec_command: 'command', patch_review: 'patch',
 };

@@ -510,6 +510,21 @@ pub(super) fn of_bucket(
         Ok((rights, naming))
     };
     let (rights, naming) = about(&row, rights)?.ok_or_else(|| refuse("no_such_bucket", []))?;
+    // The screen of a bucket opens with this question, so to somebody who came
+    // by a link and has no right there the answer is the refusal.
+    if subject_type == "me"
+        && !rights.iter().any(anywhere)
+        && require_bucket_admin(ctx, instance_id, bucket).is_err()
+    {
+        crate::audit::access::refused(
+            &ctx.state.db,
+            Some(user_id(ctx)?),
+            "S3BucketRightsRequest",
+            Some(format!("s3_bucket:{bucket}")),
+            "no_right",
+            "",
+        );
+    }
     Ok(S3Payload::BucketRightsResponse {
         instance_id: instance_id.to_string(),
         bucket: bucket.to_string(),

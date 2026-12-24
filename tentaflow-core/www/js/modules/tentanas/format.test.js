@@ -110,8 +110,8 @@ test('every refusal code the node sends is worded in every locale, an unknown on
   // A lost node is worded whatever the forwarder wrote, and no 64-hex id is
   // ever passed through (critic wave 7, BLOCKER 1).
   const id = 'b'.repeat(64);
-  assert.equal(errMessage(new Error(`protocol error NodeUnreachable: node '${id}' did not answer: timeout`)), 'Węzeł nie odpowiada - utracono połączenie przez mesh');
-  assert.equal(errMessage(Object.assign(new Error(`node '${id}' did not answer`), { code: 'NodeUnreachable' })), 'Węzeł nie odpowiada - utracono połączenie przez mesh');
+  assert.equal(errMessage(new Error(`protocol error NodeUnreachable: node '${id}' did not answer: timeout`)), 'Węzeł nie odpowiada - utracono z nim połączenie');
+  assert.equal(errMessage(Object.assign(new Error(`node '${id}' did not answer`), { code: 'NodeUnreachable' })), 'Węzeł nie odpowiada - utracono z nim połączenie');
   const other = errMessage(new Error(`protocol error Internal: peer '${id}' closed the stream`));
   assert.ok(!other.includes(id), other);
   assert.match(other, /closed the stream/);

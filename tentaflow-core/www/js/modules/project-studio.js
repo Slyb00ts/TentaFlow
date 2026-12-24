@@ -86,6 +86,7 @@ import '/js/components/tf-timeline.js';
 import '/js/components/tf-tree.js';
 import '/js/components/tf-multiselect.js';
 import '/js/components/tf-video-stream.js';
+import { serverText } from '/js/protocol/server-words.js';
 
 // Wizard templates map 1:1 to the wire `template` field; modules are the
 // initial toggles for step 2 (knowledge is always locked on).
@@ -7987,7 +7988,7 @@ async function saveCaseFromEditor() {
   } catch (err) {
     // Optimistic-locking conflict: someone saved a newer version. Reload the
     // fresh detail instead of silently overwriting.
-    if (/conflict|version|wersj/i.test(err.message || '')) {
+    if (err.code === 'Conflict' || /conflict|version/i.test(serverText(err))) {
       toast(t('case_conflict'), 'error');
       ed.loaded = false;
       await renderTestsView();
@@ -8708,7 +8709,7 @@ function startGenLive(run, initiator) {
           if (s.genDetail !== gd || s.view !== 'gen-detail') return;
           s.genWidget?.applyEvent(body);
           const step = TfAgentActivity.stepsFromEvents([body], activityLabels())[0];
-          step.ts = new Date().toLocaleTimeString();
+          step.ts = new Date().toLocaleTimeString(I18n.getLanguage());
           s.genSteps.push(step);
           const tl = byId('ps-gen-timeline');
           if (tl) {
@@ -14938,21 +14939,6 @@ function renderTaskBoard() {
   if (!host || !tv) return;
 
   const board = document.createElement('tf-kanban');
-  board.setAttribute('empty-text', t('board_column_empty'));
-  board.labels = {
-    empty: t('board_column_empty'),
-    dragHint: t('board_drag_hint'),
-    countLabel: '{n}',
-    limitLabel: '{n}/{limit}',
-    cardsLabel: t('board_cards_label'),
-    limitExceeded: t('board_limit_exceeded'),
-    addCard: t('board_add_card'),
-    cardMenu: t('action_more'),
-    grabbed: t('board_a11y_grabbed'),
-    moved: t('board_a11y_moved'),
-    dropped: t('board_a11y_dropped'),
-    cancelled: t('board_a11y_cancelled'),
-  };
   board.columns = TASK_BOARD_COLUMNS.map((col) => ({
     id: col.id,
     label: t(`task_status_${col.id}`),

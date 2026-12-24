@@ -101,11 +101,19 @@ const WHAT = {
   'api.address.forbid': 'address_forbid',
   'api.address.remove': 'address_remove',
   'api.requests.keep': 'requests_kept',
+  'audit.data_actions.off': 'data_actions_off',
+  'audit.data_actions.on': 'data_actions_on',
   'audit.export': 'log_export',
   'audit.cleanup': 'log_cleanup',
   'ai.completion': 'model_answer',
   'flow_run.request_started': 'flow_start',
   'mesh.network_config.update': 'network_change',
+  'alerts.recipient.set': 'alerts_who',
+  'alerts.recipient.remove': 'alerts_who_less',
+  'mail.server.set': 'mail_server',
+  'mail.server.remove': 'mail_server_off',
+  'mail.sent': 'mail_sent',
+  'mail.given_up': 'mail_given_up',
   'takeout.start': 'takeout_start',
   'takeout.pause': 'takeout_pause',
   'takeout.resume': 'takeout_resume',
@@ -175,6 +183,7 @@ export function subjectOf(entry, details) {
   if (kind === 'operation') return operationName(id);
   if (kind === 'takeout') return String(details.folder ?? '');
   if (kind === 'api_requests') return details.keep_days ? t('requests.days', { count: details.keep_days }) : t('tab_requests');
+  if (kind === 'data_actions') return '';
   if (['auth', 'login', 'many', 'user', 'apikey', 's3_key'].includes(kind) && !id) return '';
   return id || kind;
 }
@@ -209,6 +218,8 @@ export function whatAbout(entry) {
   const names = (list) => (Array.isArray(list) && list.length ? list.join(', ') : '');
   return [
     subjectOf(entry, details),
+    // What was tried with a thing the person may not use.
+    entry.action === 'access.denied' && details.operation ? operationName(details.operation) : '',
     rightTo(entry, details),
     typeof details.role === 'string' ? level(details.role) : '',
     names(details.added) && t('added', { names: names(details.added) }),

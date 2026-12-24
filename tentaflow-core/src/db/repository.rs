@@ -1176,6 +1176,7 @@ pub const SHARED_SECRET_SETTING_KEYS: &[&str] = &[
     "ngc_api_key",
     "api_key_pepper",
     API_KEY_PEPPER_RETIRED_KEY,
+    crate::services::mail::PASSWORD_KEY,
 ];
 
 /// Followed by the id of an account: what its codes from a phone are checked by
@@ -1280,6 +1281,12 @@ pub const SHARED_SETTING_KEYS: &[&str] = &[
     crate::api::request_log::settings::KEEP_DAYS_KEY,
     crate::api::request_log::settings::STORAGE_KEY,
     crate::api::request_log::settings::PG_BRIDGE_KEY,
+    // Whether what is done with data is written down at all.
+    crate::audit::data::KEY,
+    // The mail server the letters go through, and who is told when something
+    // goes wrong.
+    crate::services::mail::SERVER_KEY,
+    crate::services::alerts::recipients::KEY,
 ];
 
 /// Prefixes of per-instance non-secret keys that replicate fleet-wide: a key
@@ -4792,6 +4799,20 @@ pub fn list_active_flows_of(pool: &DbPool, service_type: &str) -> Result<Vec<DbF
     ))?;
     let rows = stmt
         .query_map([service_type], row_to_flow)?
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    Ok(rows)
+}
+
+/// Active flows that are applications with a form (`FlowDefinition::app`).
+pub fn list_active_flow_apps(pool: &DbPool) -> Result<Vec<DbFlow>> {
+    let conn = acquire_read(pool)?;
+    let mut stmt = conn.prepare_cached(&format!(
+        "SELECT {FLOW_COLS} FROM flows WHERE status = 'active' AND \
+             CASE WHEN json_valid(flow_json) THEN json_type(flow_json, '$.app') END = 'object' \
+         ORDER BY name"
+    ))?;
+    let rows = stmt
+        .query_map([], row_to_flow)?
         .collect::<std::result::Result<Vec<_>, _>>()?;
     Ok(rows)
 }
@@ -13715,7 +13736,9 @@ pub struct OrgGroupRow {
 /// column - groups are platform-global - so org scoping is membership-based:
 /// a group is returned ONLY when at least one active member of the org
 /// belongs to it (otherwise a tenant would see other tenants' group names
-/// with a zero count), and `member_count` counts only those members.
+/// with a zero count), and `member_count` counts only those members. The
+/// groups of the ready roles are the same everywhere and are always returned:
+/// a role is given its rights before anybody has it.
 pub fn list_org_groups(pool: &DbPool, org_id: &str) -> Result<Vec<OrgGroupRow>> {
     let conn = acquire_read(pool)?;
     let mut stmt = conn.prepare_cached(
@@ -13727,10 +13750,14 @@ pub fn list_org_groups(pool: &DbPool, org_id: &str) -> Result<Vec<OrgGroupRow>> 
                      JOIN org_memberships m ON m.user_id = u.id AND m.org_id = ?1 \
                      WHERE gm.group_id = g.id) AS org_members \
              FROM user_groups g) \
-         WHERE org_members > 0 ORDER BY name",
+         WHERE org_members > 0 OR id IN (SELECT value FROM json_each(?2)) ORDER BY name",
     )?;
+    let roles: Vec<&str> = crate::auth::ready_roles::groups()
+        .map(|(_, group)| group.id)
+        .collect();
+    let roles = serde_json::json!(roles).to_string();
     let rows = stmt
-        .query_map(rusqlite::params![org_id], |row| {
+        .query_map(rusqlite::params![org_id, roles], |row| {
             Ok(OrgGroupRow {
                 id: row.get(0)?,
                 name: row.get(1)?,

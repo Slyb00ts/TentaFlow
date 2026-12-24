@@ -170,6 +170,18 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   projektów i baza każdego projektu mają nowe tabele na zgłoszenia serwisowe.
 - Migracja v267 (`tables_collections`) dodaje zbiory tabel, prawa do nich i zapisane
   zapytania aplikacji „Tabele i zapytania”.
+- Migracja v268 (`bus_bridges_mllp_kind`) pozwala zapisać mostek HL7 v2. Taki
+  mostek da się utworzyć dopiero wtedy, gdy nową wersję mają wszystkie nody
+  z TentaBus.
+- Migracja v269 (`system_alerts`) dodaje listę tego, co się zepsuło, i kolejkę
+  wiadomości o tym. Dopóki nikt nie jest wpisany w „Ustawieniach” na karcie
+  „Powiadomienia”, nic nie wychodzi z serwera.
+- Migracja v270 (`mail_outbox`) dodaje kolejkę listów z bloku „Wyślij e-mail”
+  i potwierdzeń zgłoszeń. Dopóki administrator nie wpisze domen, na które wolno
+  pisać, przepływy, procesy i projekty nie wysyłają wiadomości.
+- Migracja v271 (`audit_data_switch`) dodaje przełącznik zapisu działań na danych,
+  po aktualizacji włączony. Ustawienie `[middleware] audit_logging_enabled`
+  w pliku, które niczego nie robiło, zniknęło.
 
 ### Sieć i certyfikat
 
@@ -236,6 +248,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   je razem z historią: kto zmienił, kiedy, co było i co jest.
 - „Pobierz listę” zapisuje wszystkie zgłoszenia do pliku CSV: momenty, terminy
   i przekroczenia, dokładnie oraz jako liczba rozpoczętych godzin albo dni.
+- Każde nowe zgłoszenie ma potwierdzenie e-mailem: numer, godzina przyjęcia,
+  kategoria i terminy. Dostaje je osoba, która zgłasza, na adres ze swojego
+  konta. Przy zgłoszeniu z e-maila albo telefonu wykonawca wpisuje adres tej
+  osoby. Historia zgłoszenia mówi, dokąd potwierdzenie idzie albo dlaczego nie
+  idzie, np. bo administrator nie ustawił serwera poczty.
 
 ### Czat i Zdarzenia
 
@@ -517,6 +534,27 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
 
 ### Dodatki i przepływy
 
+- Nowy blok „Wyślij e-mail” w przepływach i procesach: wiadomość o skończonej
+  analizie albo potwierdzenie przyjęcia zgłoszenia. Adres, temat i treść mogą
+  zawierać dane z przepływu, np. `{payload.wynik}`, które wybiera się z listy.
+  Blok nie czeka na serwer poczty: list trafia do kolejki, jest ponawiany przez
+  trzy dni i przetrwa restart. Wolno pisać tylko do domen, które administrator
+  wpisał w „Ustawieniach” na karcie „Powiadomienia”. Dziennik audytu zapisuje
+  adresata i nazwę przepływu, bez treści.
+- Nowy blok „Wiadomość HL7” (grupa „Dane medyczne”) odczytuje pola wiadomości
+  HL7 v2.5.1, 2.6 i 2.7, zmienia ją, tworzy nową, dzieli plik na wiadomości
+  i sprawdza zgodność z normą. Miejsca wybiera się po nazwie, np. „Numer
+  pacjenta”, albo wpisuje, np. `PID-5.1`. Gdy się nie uda, port „błąd” mówi,
+  które miejsce i jaka reguła, bez wartości z wiadomości. Opis:
+  `docs/DANE_MEDYCZNE.md`.
+- Nowy rodzaj mostka TentaBus, „HL7 v2 (MLLP)”, łączy topik z systemem szpitala.
+  Szpital łączy się z nami i dostaje potwierdzenie dopiero po zapisaniu
+  wiadomości, albo my łączymy się ze szpitalem i wysyłamy wiadomości po kolei.
+  Powtórzona wiadomość nie wchodzi drugi raz. Mostek jest wyłączony, dopóki
+  administrator go nie włączy, a połączenie bez szyfrowania wymaga osobnej zgody.
+- Wiadomość z topiku HL7 albo XML wchodzi do przepływu jako tekst. Wcześniej
+  trafiała do odrzuconych, bo przepływ czytał tylko JSON. Litery wiadomości HL7
+  są czytane i przy publikacji zapisywane tak, jak podaje jej pole MSH-18.
 - Nowy blok „Wywołaj usługę” łączy przepływy i procesy z cudzymi systemami REST.
   Systemy dodaje administrator w „Ustawieniach” na zakładce „Usługi zewnętrzne”:
   adres, logowanie (także OAuth2 client credentials), własny urząd certyfikatów
@@ -541,6 +579,15 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   Klucz API potrzebuje prawa do przepływu; bez niego dostaje to samo co dla adresu,
   którego nie ma. Usługa podaje własny opis OpenAPI.
   Opis: `docs/PRZEPLYW_JAKO_USLUGA_REST.md`.
+- Pracę, która trwa dłużej, można zlecić przepływowi w tle: `/v1/flows/<nazwa>/jobs`
+  odpowiada od razu numerem zadania, a system pyta o stan i odbiera wynik później.
+  Zadanie można zatrzymać, a wynik czeka 7 dni. Zadanie widzi tylko klucz, którym je
+  wysłano.
+- Z przepływu z dowolnym modelem można zrobić aplikację z formularzem. Autor wpisuje
+  listę pól w „Ustawieniach” przepływu, a osoby z prawem do niego mają kafelek we
+  „Wszystkich aplikacjach”: wypełniają pola, wysyłają pliki i widzą wynik na stronie.
+  Praca idzie w tle, więc stronę można zamknąć, a wynik czeka na liście 7 dni.
+  Opis: `docs/APLIKACJA_Z_FORMULARZEM.md`.
 - Przepływ można uruchomić krok po kroku. W oknie „Uruchom” zaznacza się „Krok po
   kroku”, a przepływ staje przed każdym blokiem i pokazuje, co blok dostanie i co
   naprawdę zrobi: wyśle wiadomość, utworzy plik, wywoła usługę. Po wykonaniu widać
@@ -608,6 +655,22 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
 
 ### Bezpieczeństwo
 
+- Karta „Powiadomienia” w „Ustawieniach”: serwer sam wysyła e-mail, gdy coś się
+  zepsuje, i drugi, gdy wszystko wróci do normy. Mówi o usłudze, która przestała
+  działać albo odpowiada za wolno, serwerze bez łączności, kończącym się
+  certyfikacie, pełnym dysku, magazynie danych, który nie działa, przepływie
+  z błędem, procesie, który stanął, zgadywaniu haseł, nowym administratorze,
+  zdjęciu kodu z telefonu i zabieraniu danych. Każda osoba wybiera, o czym chce
+  wiedzieć i w jakim języku. Zamiast osoby można wpisać adres https programu,
+  który dostanie to samo jako JSON. Wiadomość, która nie wyszła, jest ponawiana
+  przez trzy dni, a karta pokazuje, dlaczego nie wyszła.
+- „Dziennik audytu” ma przełącznik zapisu działań na danych. Administrator
+  wyłącza nim, od razu na wszystkich węzłach, zapis operacji na plikach w S3,
+  żądań do API oraz wpisów o dokumentach, bazach modułów i topikach. Musi podać
+  powód, a pasek nad dziennikiem mówi, kto to zrobił, kiedy i dlaczego.
+  Logowania, odmowy, zmiany uprawnień i samo przełączenie zapisują się zawsze.
+- Serwer poczty ustawia się raz dla wszystkich węzłów. Hasło idzie tylko przez
+  szyfrowane połączenie i tylko do serwera, do którego je wpisano.
 - Administrator zakłada konto i wybiera gotową rolę: administrator, analityk,
   badacz, operator biobanku albo audytor. Każda ma jedno zdanie opisu
   i najmniejsze potrzebne prawa. Konto bez roli nie może nic i widać to na

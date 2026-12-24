@@ -44,6 +44,7 @@ pub mod bus_rest;
 pub mod bus_schema_rest;
 
 /// Published flows as REST services with an address of their own.
+pub mod flow_jobs;
 pub mod flow_service;
 
 /// Results that other systems send to a one-time address.

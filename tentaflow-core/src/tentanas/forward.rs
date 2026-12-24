@@ -935,6 +935,12 @@ async fn send_webhook(
     node_id: &str,
     policy: &AddressPolicy,
 ) -> Result<()> {
+    post_json(url, &webhook_body(rows, hostname, node_id), policy).await
+}
+
+/// POSTs `body` to the web address of a program that takes alerts, by the rules
+/// above. The error is a code the screen words.
+pub(crate) async fn post_json(url: &str, body: &serde_json::Value, policy: &AddressPolicy) -> Result<()> {
     // An address stored before the https-only rule (or before its entry left
     // the list) is not sent to.
     validate_webhook_url(url, policy).map_err(|_| not_accepted())?;
@@ -942,7 +948,6 @@ async fn send_webhook(
     let host = parsed.host_str().ok_or_else(not_accepted)?.to_string();
     let port = parsed.port_or_known_default().ok_or_else(not_accepted)?;
     let addr = checked_address(&host, port, policy, parsed.scheme() == "http").await?;
-    let body = webhook_body(rows, hostname, node_id);
     let client = reqwest::Client::builder()
         .timeout(SEND_TIMEOUT)
         // Pinned: the connection goes to the address that was checked, even
@@ -955,7 +960,7 @@ async fn send_webhook(
             tracing::warn!("tentanas forwarding: HTTP client: {e}");
             not_accepted()
         })?;
-    let response = client.post(parsed).json(&body).send().await.map_err(|e| {
+    let response = client.post(parsed).json(body).send().await.map_err(|e| {
         tracing::info!("tentanas forwarding: webhook POST failed: {e}");
         not_accepted()
     })?;

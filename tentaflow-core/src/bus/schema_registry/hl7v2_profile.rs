@@ -256,9 +256,11 @@ impl SchemaKindOps for Hl7v2ProfileOps {
                 "validate called with a non-hl7v2_profile compiled schema",
             ));
         };
+        let message = PayloadFormat::Hl7V2.text(payload);
+        let message = message.map_err(|e| SchemaError::Violation(e.to_string()))?;
         let mut seen = vec![false; c.segments.len()];
         let mut occurrences: BTreeMap<&str, usize> = BTreeMap::new();
-        hl7v2::for_each_segment(payload, |id, fields, first| {
+        hl7v2::for_each_segment(&message, |id, fields, first| {
             if let Ok(idx) = c.segments.binary_search_by(|s| s.as_str().cmp(id)) {
                 seen[idx] = true;
             }

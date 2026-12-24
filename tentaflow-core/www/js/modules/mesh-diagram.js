@@ -113,7 +113,7 @@ export function renderDiagram(nodes) {
           from: hopPos,
           to,
           dashed: true,
-          label: I18n.t('mesh.hops_label', { count: route.hops }),
+          label: I18n.t('mesh.hops', { count: route.hops }),
           color: 'var(--info, #60a5fa)',
         });
       }
@@ -164,7 +164,7 @@ export function renderDiagram(nodes) {
 
   return `
     <div class="mesh-diagram" data-allow-pinch>
-      <button type="button" class="diag-reset-btn" data-diag-reset title="${escapeAttr(I18n.t('mesh.diagram_reset') || 'Reset')}">⟳</button>
+      <button type="button" class="diag-reset-btn" data-diag-reset title="${escapeAttr(I18n.t('mesh.diagram_reset'))}">⟳</button>
       <div class="mesh-diagram-inner">
         <svg class="diagram-lines" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet">
           ${linesSvg}

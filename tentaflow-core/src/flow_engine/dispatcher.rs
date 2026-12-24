@@ -42,14 +42,14 @@ use crate::flow_engine::executor::{
 };
 use crate::flow_engine::node_adapter::{AdapterRegistry, ExecutionContext, NodeAdapter, UsageSink};
 use crate::flow_engine::node_adapters::{
-    external_service, AgentContextNodeAdapter, AgentNodeAdapter, AgentRouterNodeAdapter, AskUserNodeAdapter,
+    external_service, hl7_message, send_email, settings::SettingsError, AgentContextNodeAdapter, AgentNodeAdapter, AgentRouterNodeAdapter, AskUserNodeAdapter,
     AwaitSubagentsNodeAdapter, CameraAlertNodeAdapter, CameraVerdictNodeAdapter, ChunkNodeAdapter,
     CombineNodeAdapter, CompactContextNodeAdapter, ConditionNodeAdapter,
     ConversationHistoryNodeAdapter, CriticGateNodeAdapter, DelegateCliNodeAdapter,
     DocumentMergeNodeAdapter, DocumentParseNodeAdapter, DocumentRouterNodeAdapter,
     EmbedChunksNodeAdapter, EmbeddingsNodeAdapter, ExcelExtractNodeAdapter, ExecCommandNodeAdapter,
     ExternalServiceNodeAdapter,
-    GraphicElementsNodeAdapter, IntervalNodeAdapter, LlmNodeAdapter,
+    GraphicElementsNodeAdapter, Hl7MessageNodeAdapter, IntervalNodeAdapter, LlmNodeAdapter,
     LoopNodeAdapter, MapNodeAdapter, MemoryNodeAdapter, OcrNodeAdapter, OcrPagesNodeAdapter,
     OnSubagentCompleteNodeAdapter, OutputNodeAdapter, PageDetectNodeAdapter,
     PageDetectPagesNodeAdapter, PatchReviewNodeAdapter, PdfRasterizeNodeAdapter,
@@ -228,9 +228,9 @@ pub enum FlowSaveValidationError {
     },
     #[error("node '{node_id}': {detail}")]
     ProtectionConfig { node_id:String,detail:String },
-    /// An `external_service` block whose settings cannot make a call.
+    /// A block whose settings no message could make work.
     #[error("node '{node_id}': {error}")]
-    ExternalServiceConfig { node_id: String, error: external_service::SettingsError },
+    BlockSettings { node_id: String, error: SettingsError },
     /// A `combine` block whose inputs cannot become the fields of one document.
     #[error("node '{node_id}': {error}")]
     CombineFields {
@@ -331,6 +331,9 @@ fn node_expressions(node: &FlowNode) -> Vec<(String, &str, &'static [&'static st
             }
             _ => {}
         }
+    }
+    if node.node_type == hl7_message::NODE_TYPE {
+        found.extend(hl7_message::expressions(&node.config));
     }
     found
 }
@@ -1238,9 +1241,25 @@ impl FlowDispatcher {
             }
         }
         validate_bus_consume_configs(def)?;
-        for node in def.nodes.iter().filter(|node| node.node_type == external_service::NODE_TYPE) {
-            external_service::Settings::parse(&node.config).map_err(|error| {
-                FlowSaveValidationError::ExternalServiceConfig { node_id: node.id.clone(), error }
+        let sends_letters = def.nodes.iter().any(|node| node.node_type == send_email::NODE_TYPE);
+        // Without a server, or when it cannot be read now, the run tells of it.
+        let mail_server = sends_letters
+            .then(|| crate::services::mail::server(&self.db).ok().flatten())
+            .flatten();
+        for node in &def.nodes {
+            let checked = match node.node_type.as_str() {
+                external_service::NODE_TYPE => {
+                    external_service::Settings::parse(&node.config).map(|_| ())
+                }
+                hl7_message::NODE_TYPE => hl7_message::check_settings(&node.config),
+                send_email::NODE_TYPE => {
+                    send_email::check_settings(&node.config, mail_server.as_ref())
+                }
+                _ => continue,
+            };
+            checked.map_err(|error| FlowSaveValidationError::BlockSettings {
+                node_id: node.id.clone(),
+                error,
             })?;
         }
         validate_prompts(&self.db, def)?;
@@ -2971,6 +2990,7 @@ fn build_registry(
         Arc::new(crate::flow_engine::node_adapters::data_protection::DataProtection),
         Arc::new(OutputNodeAdapter::new()),
         Arc::new(crate::flow_engine::node_adapters::DocumentCreateNodeAdapter::new()),
+        Arc::new(send_email::SendEmailNodeAdapter),
         Arc::new(crate::flow_engine::node_adapters::ActivityResultNodeAdapter::new()),
         Arc::new(ConditionNodeAdapter::new()),
         Arc::new(CombineNodeAdapter::new()),
@@ -3103,6 +3123,7 @@ fn build_registry(
     r.register_stream_producer(Arc::new(LoopNodeAdapter::new(subflow_runner.clone())));
     r.register(Arc::new(MapNodeAdapter::new(subflow_runner.clone())));
     r.register(Arc::new(ExternalServiceNodeAdapter::new(external_services)));
+    r.register(Arc::new(Hl7MessageNodeAdapter));
     r.register_stream_producer(Arc::new(AgentNodeAdapter::new(
         agent_service,
         subflow_runner,
@@ -3525,6 +3546,7 @@ mod tests {
             ("loop", serde_json::json!({"until": "meta.done =="}), None),
             ("map", serde_json::json!({"items": "item"}), Some("item")),
             ("external_service", serde_json::json!({"body_fields": {"pesel": "pesel"}}), Some("pesel")),
+            ("hl7_message", serde_json::json!({"action": "change", "set": [{"place": "PID-5.1", "value": "nazwisko"}]}), Some("nazwisko")),
             ("llm", serde_json::json!({"input_mapping": {"model": "vars.("}}), None),
         ] {
             match save_refusal(node_type, config) {
@@ -3541,6 +3563,9 @@ mod tests {
             ("loop", serde_json::json!({"until": "iteration > 3"})),
             ("bus_publish", serde_json::json!({"key": "", "headers": {"source": "'laboratorium'"}})),
             ("external_service", serde_json::json!({"body_fields": {"reply_to": "callback_url"}})),
+            ("hl7_message", serde_json::json!({"action": "change", "add": [
+                {"segment": "OBX", "from": "payload.wyniki", "set": [{"place": "OBX-5", "value": "item.wartosc"}]}
+            ]})),
         ] {
             assert!(save_refusal(node_type, config.clone()).is_none(), "{config}");
         }

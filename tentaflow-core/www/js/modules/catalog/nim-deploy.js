@@ -39,7 +39,7 @@ export async function openNimDeployModal(container, preselectedNode = null) {
     <div slot="body">
       <div class="nim-summary">
         <div class="nim-summary-row">
-          <span class="label">Image:</span>
+          <span class="label">${escapeHtml(I18n.t('nim.image'))}:</span>
           <span class="value mono">${escapeHtml(container.image)}:${escapeHtml(container.latest_tag || 'latest')}</span>
         </div>
         ${container.min_gpu_memory_gb ? `
@@ -61,12 +61,12 @@ export async function openNimDeployModal(container, preselectedNode = null) {
           </tf-select>
         </div>
         <div class="form-group">
-          <tf-input type="number" id="nim-port" label="Port" value="8000"></tf-input>
+          <tf-input type="number" id="nim-port" label="${escapeAttr(I18n.t('nim.port'))}" value="8000"></tf-input>
         </div>
         <div class="form-group">
           <label>GPU</label>
           <tf-select id="nim-gpu" value="all">
-            <option value="all">All GPUs</option>
+            <option value="all">${escapeHtml(I18n.t('nim.all_gpus'))}</option>
             <option value="0">GPU 0</option>
           </tf-select>
         </div>
@@ -81,8 +81,8 @@ export async function openNimDeployModal(container, preselectedNode = null) {
         <label>${escapeHtml(I18n.t('nim.env_vars'))}</label>
         <div id="nim-env-vars">
           <div class="nim-env-row">
-            <tf-input type="text" class="nim-env-key" placeholder="Key"></tf-input>
-            <tf-input type="text" class="nim-env-value" placeholder="Value"></tf-input>
+            <tf-input type="text" class="nim-env-key" placeholder="${escapeAttr(I18n.t('nim.env_key'))}"></tf-input>
+            <tf-input type="text" class="nim-env-value" placeholder="${escapeAttr(I18n.t('nim.env_value'))}"></tf-input>
           </div>
         </div>
         <tf-button variant="ghost" size="sm" id="nim-add-env" style="margin-top:6px;">+ ${escapeHtml(I18n.t('nim.add_env'))}</tf-button>
@@ -110,7 +110,7 @@ export async function openNimDeployModal(container, preselectedNode = null) {
       if (gpus.length > 0) {
         const inner = gpuSelect.querySelector('select');
         if (!inner) return;
-        const options = ['<option value="all">All GPUs</option>'];
+        const options = [`<option value="all">${escapeHtml(I18n.t('nim.all_gpus'))}</option>`];
         gpus.forEach((gpu, idx) => {
           const vram = gpu.vramTotalMb ? Math.round(gpu.vramTotalMb / 1024) + ' GB' : '';
           options.push(`<option value="${idx}">GPU ${idx}: ${escapeHtml(gpu.name || '')}${vram ? ` (${vram})` : ''}</option>`);
@@ -133,8 +133,8 @@ export async function openNimDeployModal(container, preselectedNode = null) {
     const row = document.createElement('div');
     row.className = 'nim-env-row';
     row.innerHTML = `
-      <tf-input type="text" class="nim-env-key" placeholder="Key"></tf-input>
-      <tf-input type="text" class="nim-env-value" placeholder="Value"></tf-input>
+      <tf-input type="text" class="nim-env-key" placeholder="${escapeAttr(I18n.t('nim.env_key'))}"></tf-input>
+      <tf-input type="text" class="nim-env-value" placeholder="${escapeAttr(I18n.t('nim.env_value'))}"></tf-input>
     `;
     envContainer.appendChild(row);
   });
@@ -234,7 +234,7 @@ async function executeDeploy(container, overlay) {
         clearInterval(timerInterval);
         ws.close();
         if (msg.success) {
-          toast(`${container.display_name || container.name} deployed`, 'success');
+          toast(I18n.t('nim.deployed', { name: container.display_name || container.name }), 'success');
           setTimeout(() => {
             if (typeof overlay.close === 'function') overlay.close(true);
             else overlay.remove();

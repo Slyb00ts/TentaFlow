@@ -13,6 +13,7 @@
 
 import { ApiBinary } from '/js/protocol/api-binary-shim.js';
 import { I18n } from '/js/i18n.js';
+import { serverText } from '/js/protocol/server-words.js';
 
 // Bezpieczne granice (zgodne z FRAME_URL_TTL_MIN/MAX w hoscie).
 const TTL_MIN = 5;
@@ -138,7 +139,7 @@ class TfLiveCameraTile extends HTMLElement {
       this._applyUrl(url);
       this._scheduleRefresh((ttl * 1000) / 2);
     } catch (e) {
-      const message = String(e?.message ?? e ?? '');
+      const message = serverText(e);
       const code = e?.code;
       console.warn('[tf-live-camera-tile] frame_url fetch failed:', code, message);
       // Camera dopiero startuje albo nie ma jeszcze klatki w LRU - pipeline

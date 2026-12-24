@@ -1196,11 +1196,11 @@ function mlxReadoutHtml() {
   const tokens = mlxMaxContextFromBackend();
   if (tokens == null) return `<div class="adv-loading">${escapeHtml(tAdv('mlx_set_budget'))}</div>`;
   return `
-    <div class="adv-cell-value" style="font-size:1.4em;"><strong>${tokens.toLocaleString()}</strong> ${escapeHtml(tAdv('mlx_tokens_unit'))}</div>
+    <div class="adv-cell-value" style="font-size:1.4em;"><strong>${tokens.toLocaleString(I18n.getLanguage())}</strong> ${escapeHtml(tAdv('mlx_tokens_unit'))}</div>
     <div class="adv-cell-sub">${escapeHtml(tAdv('mlx_readout_sub', {
       pool: kvPoolGb.toFixed(2),
       weights: weightsGb.toFixed(1),
-      max: maxPos ? maxPos.toLocaleString() : '-',
+      max: maxPos ? maxPos.toLocaleString(I18n.getLanguage()) : '-',
     }))}</div>`;
 }
 
@@ -1337,7 +1337,11 @@ function renderStepAdvanced() {
         <div class="adv-summary-cell">
           <div class="adv-cell-label">${escapeHtml(tk('summary_model'))}</div>
           <div class="adv-cell-value"><code>${escapeHtml(model)}</code></div>
-          ${rec && rec.modelSpec ? `<div class="adv-cell-sub">${(rec.modelSpec.estimatedParamsBillions || 0).toFixed(1)}B params · ${escapeHtml(weightsFormat(rec.modelSpec))} · max ctx ${(rec.modelSpec.maxPositionEmbeddings || 0).toLocaleString()}</div>` : ''}
+          ${rec && rec.modelSpec ? `<div class="adv-cell-sub">${escapeHtml(tAdv('model_size', {
+            billions: (rec.modelSpec.estimatedParamsBillions || 0).toLocaleString(I18n.getLanguage(), { maximumFractionDigits: 1 }),
+            format: weightsFormat(rec.modelSpec),
+            context: (rec.modelSpec.maxPositionEmbeddings || 0).toLocaleString(I18n.getLanguage()),
+          }))}</div>` : ''}
         </div>
         <div class="adv-summary-cell">
           <div class="adv-cell-label">${escapeHtml(tk('summary_gpu'))}</div>
@@ -1445,7 +1449,7 @@ function renderSpeculativeCard(adv) {
     <div class="adv-section">
       <div class="adv-sec-title">
         <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="13 17 18 12 13 7"/><polyline points="6 17 11 12 6 7"/></svg>
-        Speculative Decoding
+        ${escapeHtml(tk('spec_title'))}
         <span class="adv-cell-sub" style="margin-left:8px;font-weight:normal;" title="${escapeAttr(tk('spec_tooltip'))}">vLLM --speculative-config</span>
       </div>
       <div class="adv-form-row">
@@ -1566,11 +1570,11 @@ function renderVramCard(rec, totalVramGb, gpuCount) {
       <div class="adv-kpi-grid" id="edw-adv-kpi">
         <div class="adv-kpi"><div class="k-label">${escapeHtml(tAdv('kpi_weights'))}</div><div class="k-value">${weightsGb.toFixed(1)} GB</div><div class="k-sub">${escapeHtml(weightsFormat(rec.modelSpec))}</div></div>
         <div class="adv-kpi ${kvCls}"><div class="k-label">${escapeHtml(isLcpp ? tAdv('kpi_kv_total') : tAdv('kpi_kv_pool'))}</div><div class="k-value">${kvGb.toFixed(1)} GB</div><div class="k-sub">${escapeHtml(tAdv(isLcpp ? 'kpi_kv_total_sub' : 'kpi_kv_pool_sub', {
-          tokens: poolTokens.toLocaleString(),
+          tokens: poolTokens.toLocaleString(I18n.getLanguage()),
           // llama.cpp: whole slots only (-c = ctx × slots); vLLM: fractional pool capacity.
-          seqs: isLcpp ? Math.max(1, Math.round(concurrentSeqs)).toLocaleString()
-            : (concurrentSeqs >= 10 ? Math.round(concurrentSeqs).toLocaleString() : concurrentSeqs.toFixed(1)),
-          ctx: (r.maxModelLen || 0).toLocaleString(),
+          seqs: isLcpp ? Math.max(1, Math.round(concurrentSeqs)).toLocaleString(I18n.getLanguage())
+            : (concurrentSeqs >= 10 ? Math.round(concurrentSeqs).toLocaleString(I18n.getLanguage()) : concurrentSeqs.toFixed(1)),
+          ctx: (r.maxModelLen || 0).toLocaleString(I18n.getLanguage()),
         }))}</div></div>
         <div class="adv-kpi"><div class="k-label">${escapeHtml(isLcpp ? tAdv('kpi_compute_buffer') : tAdv('kpi_activations'))}</div><div class="k-value">${actGb.toFixed(1)} GB</div><div class="k-sub">${escapeHtml(isLcpp ? tAdv('kpi_compute_buffer_sub') : tAdv('kpi_activations_sub'))}</div></div>
         <div class="adv-kpi ${leftCls}"><div class="k-label">${escapeHtml(tAdv('kpi_headroom'))}</div><div class="k-value">${headroomGb >= 0 ? headroomGb.toFixed(1) : '−' + Math.abs(headroomGb).toFixed(1)} GB</div><div class="k-sub">${escapeHtml(tAdv('kpi_headroom_sub', { p: Math.max(0, 100 - pctUsed) }))}</div></div>
@@ -1642,7 +1646,7 @@ function renderAutoAlert(rec) {
         ${escapeHtml(tAdv('rec_summary', {
           tp: r.tensorParallel || 1,
           pp: r.pipelineParallel || 1,
-          ctx: (r.maxModelLen || 0).toLocaleString(),
+          ctx: (r.maxModelLen || 0).toLocaleString(I18n.getLanguage()),
           dtype: r.kvCacheDtype || 'auto',
           seqs: r.maxNumSeqs || 0,
           mu: (r.gpuMemoryUtilization || 0.9).toFixed(2),
@@ -1719,7 +1723,7 @@ function renderAdvancedManualControls(adv, rec) {
   const adjustHint = (key, prevVal, newVal) => {
     if (lockedParam === key) return ''; // locked = user value, never auto-tune
     if (!autoAdjusted.has(key)) return '';
-    const fmt = (v) => typeof v === 'number' ? (v >= 1 ? v.toLocaleString() : v.toFixed(2)) : String(v ?? '?');
+    const fmt = (v) => typeof v === 'number' ? (v >= 1 ? v.toLocaleString(I18n.getLanguage()) : v.toFixed(2)) : String(v ?? '?');
     const prevTxt = fmt(prevVal);
     const newTxt = fmt(newVal);
     // "Auto-adjusted from X to X" is noise - only show a real delta.
@@ -1740,7 +1744,7 @@ function renderAdvancedManualControls(adv, rec) {
     if (active) cls.push('active');
     if (exceeds) cls.push('exceeds');
     const title = exceeds
-      ? tAdv('ctx_chip_exceeds', { max: maxCtx.toLocaleString() })
+      ? tAdv('ctx_chip_exceeds', { max: maxCtx.toLocaleString(I18n.getLanguage()) })
       : tAdv('ctx_chip_set', { label: p.label });
     return `<button type="button" class="${cls.join(' ')}" data-ctx="${p.value}" title="${escapeAttr(title)}" ${exceeds ? 'disabled' : ''}>${escapeHtml(p.label)}</button>`;
   }).join('');
@@ -1748,7 +1752,7 @@ function renderAdvancedManualControls(adv, rec) {
   // down to a 1024 boundary so the slider lands on a clean value.
   const vramFitCtx = Math.floor(vramMaxCtx / 1024) * 1024;
   const vramFitChip = vramFitCtx >= 1024
-    ? `<tf-button size="sm" variant="ghost" icon="zap" id="edw-adv-ctx-vram-max" data-ctx="${vramFitCtx}" title="${escapeAttr(tAdv('ctx_chip_vram_max_title', { ctx: vramFitCtx.toLocaleString() }))}">${escapeHtml(tAdv('ctx_chip_vram_max'))}</tf-button>`
+    ? `<tf-button size="sm" variant="ghost" icon="zap" id="edw-adv-ctx-vram-max" data-ctx="${vramFitCtx}" title="${escapeAttr(tAdv('ctx_chip_vram_max_title', { ctx: vramFitCtx.toLocaleString(I18n.getLanguage()) }))}">${escapeHtml(tAdv('ctx_chip_vram_max'))}</tf-button>`
     : '';
 
   // Hinty auto-adjust - porownujemy applied z recommended zeby pokazac
@@ -1761,8 +1765,8 @@ function renderAdvancedManualControls(adv, rec) {
   const memAdjust = adjustHint('gpu_memory_utilization', recCfg.gpuMemoryUtilization, applied.gpuMemoryUtilization);
 
   const ctxHint = vramMaxCtx
-    ? tAdv('ctx_hint_max_with_vram', { model: modelMaxCtx ? modelMaxCtx.toLocaleString() : '?', vram: vramMaxCtx.toLocaleString() })
-    : tAdv('ctx_hint_max', { model: modelMaxCtx ? modelMaxCtx.toLocaleString() : '?' });
+    ? tAdv('ctx_hint_max_with_vram', { model: modelMaxCtx ? modelMaxCtx.toLocaleString(I18n.getLanguage()) : '?', vram: vramMaxCtx.toLocaleString(I18n.getLanguage()) })
+    : tAdv('ctx_hint_max', { model: modelMaxCtx ? modelMaxCtx.toLocaleString(I18n.getLanguage()) : '?' });
 
   // Override kwantyzacji WAG - tylko vLLM-rodzina (safetensors). Dla llama.cpp
   // i MLX wagi wynikaja z pobranego pliku (GGUF / repo mlx-community), wiec
@@ -1868,7 +1872,7 @@ function renderAdvancedManualControls(adv, rec) {
     <div class="adv-form-row">
       <label>
         <span>${escapeHtml(tAdv('ctx_label'))} ${lockMark('max_model_len')}</span>
-        <span class="v" id="edw-adv-ctx-val">${ctx.toLocaleString()}</span>
+        <span class="v" id="edw-adv-ctx-val">${ctx.toLocaleString(I18n.getLanguage())}</span>
       </label>
       <input type="range" class="adv-range" id="edw-adv-ctx" min="512" max="${maxCtx}" step="512" value="${ctx}">
       <div class="adv-ctx-presets">${chips}${vramFitChip}</div>
@@ -2090,7 +2094,7 @@ function bindAdvancedHandlers() {
       selection.advanced[key] = v;
       if (key === 'gpu_memory_utilization') selection.advanced.gpu_memory_touched = true;
       if (lockable) selection.advanced.lockedParam = lockable;
-      if (valSpan) valSpan.textContent = displayFn ? displayFn(v) : v.toLocaleString();
+      if (valSpan) valSpan.textContent = displayFn ? displayFn(v) : v.toLocaleString(I18n.getLanguage());
       // Dla vLLM max_num_seqs to wylacznie cap schedulera - pula KV od niego
       // NIE zalezy, wiec ruch suwaka seqs NIE rusza kafelka KV. llama.cpp i MLX
       // licza n_ctx = max_model_len * max_num_seqs, wiec tam seqs REALNIE zmienia
@@ -2100,7 +2104,7 @@ function bindAdvancedHandlers() {
     });
   };
 
-  bindRange('edw-adv-ctx', 'edw-adv-ctx-val', 'max_model_len', (v) => parseInt(v, 10), (v) => v.toLocaleString(), 'max_model_len');
+  bindRange('edw-adv-ctx', 'edw-adv-ctx-val', 'max_model_len', (v) => parseInt(v, 10), (v) => v.toLocaleString(I18n.getLanguage()), 'max_model_len');
   bindRange('edw-adv-seqs', 'edw-adv-seqs-val', 'max_num_seqs', (v) => parseInt(v, 10), (v) => String(v), 'max_num_seqs');
   // gpu_memory_utilization nie ma osobnego locka w backendzie - jest stale
   // wejscie do auto-fit, nie parametr do dopasowania. Lockable=null.
@@ -2116,7 +2120,7 @@ function bindAdvancedHandlers() {
     const slider = document.getElementById('edw-adv-ctx');
     if (slider) slider.value = String(v);
     const valSpan = document.getElementById('edw-adv-ctx-val');
-    if (valSpan) valSpan.textContent = v.toLocaleString();
+    if (valSpan) valSpan.textContent = v.toLocaleString(I18n.getLanguage());
     document.querySelectorAll('.adv-ctx-chip[data-ctx]').forEach((c) => c.classList.remove('active'));
     if (chip) chip.classList.add('active');
     markKvTileEstimating();

@@ -162,7 +162,7 @@ fn build_config(
     default_environment: &str,
 ) -> Result<BridgeConfig, ProtocolError> {
     let kind = BridgeKind::parse(&w.kind)
-        .ok_or_else(|| invalid("kind must be kafka, mqtt, amqp or message_log"))?;
+        .ok_or_else(|| invalid("kind must be kafka, mqtt, amqp, mllp or message_log"))?;
     let limits = if w.limits_json.trim().is_empty() {
         None
     } else {
@@ -288,16 +288,17 @@ fn is_unencrypted(config: &BridgeConfig) -> bool {
 
 /// Refuses an unencrypted connection of a `prod` bridge the administrator has
 /// not confirmed (and, for an update, only when the encryption is being
-/// dropped: a confirmation that was given stands while nothing changes).
+/// dropped: a confirmation that was given stands while nothing changes). HL7
+/// messages are data of patients, so MLLP asks in every environment.
 fn check_unencrypted_confirmed(
     config: &BridgeConfig,
     stored: Option<&BridgeConfig>,
     confirmed: bool,
 ) -> Result<bool, ProtocolError> {
-    if !is_unencrypted(config) || config.environment != "prod" {
-        return Ok(false);
-    }
-    if stored.is_some_and(|old| is_unencrypted(old) && old.environment == "prod") {
+    let is_risky = |config: &BridgeConfig| {
+        is_unencrypted(config) && (config.environment == "prod" || config.kind == BridgeKind::Mllp)
+    };
+    if !is_risky(config) || stored.is_some_and(is_risky) {
         return Ok(false);
     }
     if confirmed {
@@ -438,6 +439,31 @@ async fn require_new_rights(
         require_topic_admin(ctx, g, &topic).await?;
     }
     Ok(())
+}
+
+/// An MLLP bridge carries HL7 v2 messages and nothing else, so its topics hold
+/// them: a message taken into a topic of another format would be refused, and
+/// the sender told that it is wrong.
+async fn require_hl7_topics(g: &Gate, config: &BridgeConfig) -> Result<(), ProtocolError> {
+    if config.kind != BridgeKind::Mllp {
+        return Ok(());
+    }
+    let (svc, org, routes) = (g.svc.clone(), g.org_id.clone(), config.routes.clone());
+    run_blocking(move || {
+        for route in routes {
+            let format = svc
+                .topic_payload_format(&org, &route.topic)
+                .map_err(super::map_bus_error)?;
+            if format != bus::payload_format::PayloadFormat::Hl7V2 {
+                return Err(ProtocolError::bad_request(format!(
+                    "bus.bridge_topic_not_hl7: '{}'",
+                    route.topic
+                )));
+            }
+        }
+        Ok(())
+    })
+    .await
 }
 
 // -----------------------------------------------------------------------------
@@ -719,7 +745,8 @@ pub(super) fn bridge_blockers(
 /// more than bridges: a node of a build before migration 222 knows bridges, but
 /// its CHECK of `bus_bridges.kind` refuses the row of a journal that the ledger
 /// replicates to it, so every node must also advertise
-/// `BUS_FEATURE_MESSAGE_LOG` (`lacks_message_log_support`).
+/// `BUS_FEATURE_MESSAGE_LOG` (`lacks_message_log_support`). The same goes for
+/// `mllp` and migration 268.
 fn blockers_for(
     svc: &BusService,
     db: &crate::db::DbPool,
@@ -771,13 +798,10 @@ fn blockers_for(
     let answers = coordinator.node_bridge_support(&ids, probe);
     // Asked after bridges: the answer of a node comes from what it announced
     // once, so the second question costs no round trip.
-    let log_answers = (kind == Some(BridgeKind::MessageLog)).then(|| {
-        coordinator.node_feature_support(
-            &ids,
-            probe,
-            bus::replication::frames::BUS_FEATURE_MESSAGE_LOG,
-        )
-    });
+    let of_kind = kind.and_then(feature_of);
+    let kind_answers =
+        of_kind.map(|(feature, _)| coordinator.node_feature_support(&ids, probe, feature));
+    let lacks_kind = of_kind.map_or("", |(_, reason)| reason);
     ids.into_iter()
         .zip(answers)
         .enumerate()
@@ -785,8 +809,8 @@ fn blockers_for(
             let reason = match answer {
                 bus::NodeForwarding::NotAMember => return None,
                 bus::NodeForwarding::Capable => {
-                    match log_answers.as_ref().and_then(|a| a.get(index)) {
-                        Some(bus::NodeForwarding::Lacking) => "lacks_message_log_support",
+                    match kind_answers.as_ref().and_then(|a| a.get(index)) {
+                        Some(bus::NodeForwarding::Lacking) => lacks_kind,
                         Some(bus::NodeForwarding::Unknown) if probe.is_zero() => "unchecked",
                         Some(bus::NodeForwarding::Unknown) => "not_answering",
                         _ => return None,
@@ -808,6 +832,19 @@ fn blockers_for(
             })
         })
         .collect()
+}
+
+/// What a node must advertise to take the row of a bridge of `kind`, and how the
+/// lack of it is named, for a kind younger than the bridges themselves.
+fn feature_of(kind: BridgeKind) -> Option<(u32, &'static str)> {
+    use bus::replication::frames;
+    match kind {
+        BridgeKind::MessageLog => {
+            Some((frames::BUS_FEATURE_MESSAGE_LOG, "lacks_message_log_support"))
+        }
+        BridgeKind::Mllp => Some((frames::BUS_FEATURE_MLLP, "lacks_mllp_support")),
+        BridgeKind::Kafka | BridgeKind::Mqtt | BridgeKind::Amqp => None,
+    }
 }
 
 /// S4: refuses while any node lacks bridge support or is not vouched for,
@@ -1536,6 +1573,7 @@ pub(super) async fn bridge_create_v1(
     check_journal_table(&config, None)?;
     let confirmed = check_unencrypted_confirmed(&config, None, confirm_unencrypted)?;
     require_new_rights(ctx, &g, &[], &config.routes).await?;
+    require_hl7_topics(&g, &config).await?;
     require_content_rules(ctx, &g, None, &[], &config).await?;
 
     // S4: not before every node that receives the bridge knows bridges.
@@ -1622,8 +1660,10 @@ async fn apply_config(
         journal::allows_unencrypted(&config) && !journal::allows_unencrypted(&old_config),
     ));
     require_new_rights(ctx, g, &old_config.routes, &config.routes).await?;
+    require_hl7_topics(g, &config).await?;
     require_content_rules(ctx, g, Some(&row.key_uid), &old_config.routes, &config).await?;
-    let hosts_changed = store::place(row) != store::place_of(&config.endpoint);
+    let hosts_changed =
+        store::place(row) != store::place_of(config.kind.as_str(), &config.endpoint);
     let (ctx2, g2, config2, old) = (ctx.clone(), g.clone(), config.clone(), row.clone());
     let (updated, cleared) = run_blocking(move || {
         let mut cleared = false;
@@ -1863,16 +1903,14 @@ pub(super) async fn bridge_set_enabled_v1(
 ) -> Result<BusPayload, ProtocolError> {
     let g = gate_bridge(ctx, instance_id)?;
     if enabled {
-        // A journal is enabled only where every node knows its kind (a row
-        // the ledger replicates to an older node would be refused there).
+        // A bridge of a younger kind is enabled only where every node knows the
+        // kind (a row the ledger replicates to an older node would be refused there).
         let (ctx2, g2, id) = (ctx.clone(), g.clone(), bridge_id.clone());
         let row = run_blocking(move || load_row(&ctx2, &g2, &id)).await?;
-        if BridgeKind::parse(&row.kind) == Some(BridgeKind::MessageLog) {
+        let kind = BridgeKind::parse(&row.kind).filter(|kind| feature_of(*kind).is_some());
+        if let Some(kind) = kind {
             let (svc, db, org) = (g.svc.clone(), ctx.state.db.clone(), g.org_id.clone());
-            run_blocking(move || {
-                require_nodes_ready(&svc, &db, &org, CREATE_PROBE, BridgeKind::MessageLog)
-            })
-            .await?;
+            run_blocking(move || require_nodes_ready(&svc, &db, &org, CREATE_PROBE, kind)).await?;
         }
     }
     let (ctx2, g2, id) = (ctx.clone(), g.clone(), bridge_id.clone());

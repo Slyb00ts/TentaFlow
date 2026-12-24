@@ -4,7 +4,7 @@
 // through the <tf-breadcrumb> dashboard web component.
 // =============================================================================
 
-import './_dom-test-harness.js';
+import { speakPolish } from './_dom-test-harness.js';
 import '../components/tf-breadcrumb.js';
 import { StateStore } from './state-store.js';
 import {
@@ -21,6 +21,8 @@ import {
 if (window.MutationObserver && !globalThis.MutationObserver) {
   globalThis.MutationObserver = window.MutationObserver;
 }
+
+await speakPolish();
 
 const results = [];
 function test(name, fn) {
@@ -93,7 +95,7 @@ test('Breadcrumb renders tf-breadcrumb with items, separators and aria-current',
   assertEq(el.getAttribute('data-separator'), 'chevron');
   document.body.appendChild(el);
   const nav = el.querySelector('nav.tf-breadcrumb');
-  assertEq(nav.getAttribute('aria-label'), 'components.breadcrumb_aria');
+  assertEq(nav.getAttribute('aria-label'), 'Ścieżka nawigacji');
   const items = nav.querySelectorAll('.tf-breadcrumb-item');
   assertEq(items.length, 3);
   assertEq(nav.querySelectorAll('.tf-breadcrumb-sep').length, 2);

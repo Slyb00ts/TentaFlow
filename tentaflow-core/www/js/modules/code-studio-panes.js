@@ -197,23 +197,8 @@ function relDate(iso) {
 
 // tf-diff carries English fallbacks only, so every instance is handed the
 // translated dict - the component is i18n-agnostic by design.
-function diffLabels() {
-  return {
-    diff: T('code_studio.panes.diff.diff'),
-    accept: T('code_studio.panes.diff.accept'),
-    reject: T('code_studio.panes.diff.reject'),
-    revert: T('code_studio.panes.diff.revert'),
-    state_accepted: T('code_studio.panes.diff.state_accepted'),
-    state_rejected: T('code_studio.panes.diff.state_rejected'),
-    state_conflicted: T('code_studio.panes.diff.state_conflicted'),
-    empty: T('code_studio.panes.diff.empty'),
-  };
-}
-
 function diffView(attrs) {
-  const view = el('tf-diff', attrs);
-  view.labels = diffLabels();
-  return view;
+  return el('tf-diff', attrs);
 }
 
 // ---------------------------------------------------------------------------

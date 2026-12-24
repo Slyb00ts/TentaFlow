@@ -52,7 +52,7 @@ use serde_json::{Map, Value};
 use super::driver::OutMessage;
 use super::mapping::WireIdentity;
 use super::model::{BridgeConfig, BridgeKind, RouteDirection};
-use crate::bus::{correlation, FetchedRecordMeta};
+use crate::bus::{correlation, FetchedRecordMeta, CONTENT_TYPE_HEADER};
 
 pub const BACKEND_POSTGRES: &str = "postgres";
 pub const BACKEND_SQLITE: &str = "sqlite";
@@ -313,7 +313,7 @@ impl Row {
             logged_by: clean(&origin.node_id),
             key_hash: message.key.as_ref().map(|k| k.to_vec()),
             size_bytes: i32::try_from(record.size_bytes).unwrap_or(i32::MAX),
-            content_type: header(&record.headers, "tf.content_type").map(clean),
+            content_type: header(&record.headers, CONTENT_TYPE_HEADER).map(clean),
             schema_id: (record.schema_id > 0)
                 .then(|| i32::try_from(record.schema_id).ok())
                 .flatten(),

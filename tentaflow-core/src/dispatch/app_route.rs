@@ -182,6 +182,8 @@ const READ_ONLY_VARIANTS: &[&str] = &[
     "DocumentsPurposesListRequest",
     "DocumentsTemplateInspectRequest",
     "DocumentsTemplatesListRequest",
+    "FlowAppsGetRequest",
+    "FlowAppsRunsRequest",
     "FlowDetailRequest",
     "FlowExecutionsListRequest",
     "FlowListRequest",

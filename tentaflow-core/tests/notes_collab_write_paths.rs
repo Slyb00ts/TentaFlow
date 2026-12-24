@@ -451,8 +451,14 @@ impl AddonExports for Addon {
             answers: Vec::new(),
         })
     }
-    fn permitted(&self, _addon_id: &str, _user_id: &str, _permissions: &[&str]) -> bool {
-        false
+    fn permitted(
+        &self,
+        _addon_id: &str,
+        _org_id: &str,
+        _user_id: &str,
+        _permissions: &[&str],
+    ) -> anyhow::Result<bool> {
+        Ok(false)
     }
 
     fn file_quota(&self, _addon_id: &str) -> Option<u64> {

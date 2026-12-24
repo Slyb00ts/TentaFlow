@@ -4,6 +4,7 @@ import { I18n } from '/js/i18n.js';
 import { escapeAttr, escapeHtml } from '/js/utils.js';
 import { protectionStop, withoutIds } from '/js/lib/protection-stop.js';
 import '/js/components/tf-disclosure.js';
+import { sentenceOf, serverText } from '/js/protocol/server-words.js';
 
 const t = (key, vars) => I18n.t(`project_files.${key}`, vars);
 
@@ -105,9 +106,8 @@ export function technicalHtml({ step, code, inEvents } = {}) {
 /// server, so without space the same button (`action`) tries again and adds it once.
 export function addSourceProblem(error, action) {
   const failed = I18n.t('project_studio.source_create_failed');
-  const text = String(error?.message ?? '').replace(/^protocol error \w+:\s*/, '');
-  if (NO_SPACE.test(text)) return `${failed}. ${t('problem_space')} ${t('hint_space_add', { action })}`;
-  return `${failed}: ${withoutIds(text)}`;
+  if (NO_SPACE.test(serverText(error))) return `${failed}. ${t('problem_space')} ${t('hint_space_add', { action })}`;
+  return `${failed}: ${withoutIds(sentenceOf(serverText(error), error?.code))}`;
 }
 
 // Lines of the live log, in the order they have to be tried: the text of an error
@@ -147,7 +147,7 @@ export const isOutOfReach = (error) => ['PolicyDenied', 'NotFound', 'AuthRequire
 
 /// Why the original of a file is not shown or not downloaded, and whether asking again may help.
 export function originalProblem(error) {
-  const text = String(error?.message ?? '');
+  const text = serverText(error);
   if (text === 'attachment_stream_reload') return { text: t('original_reload'), again: false };
   if (text === 'attachment_stream_unavailable') return { text: I18n.t(`project_studio.${text}`), again: false };
   if (isOutOfReach(error) || /access denied|(?:file|project) not found/i.test(text)) return { text: t('index_denied'), again: false };
@@ -160,8 +160,8 @@ export function originalProblem(error) {
 }
 
 export function previewProblem(error) {
-  const text = String(error?.message ?? '');
+  const text = serverText(error);
   if (/no stored content/i.test(text)) return t('preview_no_content');
   if (/no such file|file not found/i.test(text)) return t('problem_content');
-  return `${I18n.t('project_studio.preview_failed')}: ${withoutIds(text)}`;
+  return `${I18n.t('project_studio.preview_failed')}: ${withoutIds(sentenceOf(text, error?.code))}`;
 }

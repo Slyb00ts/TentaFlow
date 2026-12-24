@@ -42,6 +42,7 @@ members = [
     "tentaflow-desktop/macos",
     "tentaflow-desktop/windows",
     "tentaflow-hardware",
+    "tentaflow-health",
     "tentaflow-infer/crates/forge-cli",
     "tentaflow-infer/crates/forge-engine",
     "tentaflow-infer/crates/forge-formats",
@@ -202,6 +203,9 @@ js-sys = "0.3.102"
 jsonwebtoken = "10.4.0"
 junction = "2.0.0"
 lapin = {version = "=4.12.3", default-features = false, features = ["tokio", "rustls--ring", "rustls-native-certs"]}
+# Letters to the administrators (tentaflow-core/src/services/mail). TLS as everywhere
+# else: rustls with `ring` and the certificates the system trusts.
+lettre = {version = "0.11.26", default-features = false, features = ["builder", "smtp-transport", "tokio1-rustls", "ring", "rustls-native-certs"]}
 libc = "0.2.189"
 libfuzzer-sys = "0.4"
 libloading = "0.9.0"
@@ -301,6 +305,7 @@ tentaflow-bus = {path = "tentaflow-bus"}
 tentaflow-core = {path = "tentaflow-core", default-features = false}
 tentaflow-desktop-core = {path = "tentaflow-desktop/core"}
 tentaflow-hardware = {path = "tentaflow-hardware", default-features = false}
+tentaflow-health = {path = "tentaflow-health"}
 tentaflow-macros = {path = "tentaflow-macros"}
 tentaflow-codec-core = {path = "tentaflow-codec-core"}
 tentaflow-privacy = {path = "tentaflow-privacy"}

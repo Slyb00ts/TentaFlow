@@ -8,6 +8,7 @@
 
 import { I18n } from '/js/i18n.js';
 import { getNodeName, getPortName } from '/js/modules/flows-builder/node-i18n.js';
+import { sentenceOf, serverText } from '/js/protocol/server-words.js';
 
 const STATES = new Set(['running', 'waiting', 'refused', 'halted']);
 
@@ -43,17 +44,20 @@ export function busConsumerChipStatus(state) {
   return { running: 'ok', waiting: 'info', refused: 'warn', halted: 'err' }[state] || 'info';
 }
 
+// Blocks which say themselves what is wrong with their settings.
+const BLOCK_ERRORS = { external_service: 'service_call.error', hl7_message: 'hl7_message.error', send_email: 'send_email.error' };
+
 /**
  * The text of a refused flow save. The server's English message ends with
  * `[sa:<kind> <json>]` when it is a service-account refusal; this swaps it for
  * the localised `flows_config.sa_error.<kind>` string (node by its label, key by
- * its name; a block that calls a service gives a code of its own) and drops the transport prefix. Anything else comes back as it was,
+ * its name; a block that checks its own settings gives a code of its own) and drops the transport prefix. Anything else comes back as it was,
  * minus the prefix.
  */
 export function explainServiceAccountError(message) {
-  const text = String(message ?? '').replace(/^protocol error \w+: /, '');
+  const text = serverText(message).replace(/^protocol error \w+: /, '');
   const m = text.match(/^([\s\S]*?) \[sa:(\w+) (\{[\s\S]*\})\]\s*$/);
-  if (!m) return text;
+  if (!m) return sentenceOf(text, message?.code);
   const [, english, kind, json] = m;
   let params = {};
   try {
@@ -64,7 +68,8 @@ export function explainServiceAccountError(message) {
   // A block nobody named is cited by its type.
   for (const key of ['node', 'input', 'to']) if (params[key]) params[key] = getNodeName(params[key], params[key]);
   for (const key of ['from_type', 'to_type']) if (params[key]) params[key] = getPortName(params[key]);
-  const key = kind === 'external_service' ? `service_call.error.${params.code}` : `flows_config.sa_error.${kind}`;
+  const own = BLOCK_ERRORS[kind];
+  const key = own ? `${own}.${params.code}` : `flows_config.sa_error.${kind}`;
   const localised = I18n.t(key, params);
   return localised && localised !== key ? localised : english;
 }

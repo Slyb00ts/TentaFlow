@@ -18,7 +18,7 @@ use std::collections::{BTreeMap, HashMap};
 use bytes::Bytes;
 use serde_json::{Map, Value};
 
-use crate::bus::{correlation, FetchedRecordMeta, PublishRecord};
+use crate::bus::{correlation, FetchedRecordMeta, PublishRecord, CONTENT_TYPE_HEADER};
 use crate::flow_engine::envelope::FlowValue;
 use crate::flow_engine::expr;
 
@@ -459,7 +459,7 @@ pub fn map_out(
     let content_type = mapping
         .fixed_content_type
         .clone()
-        .or_else(|| header_text(all_headers, "tf.content_type").map(str::to_string));
+        .or_else(|| header_text(all_headers, CONTENT_TYPE_HEADER).map(str::to_string));
     Ok(OutMessage {
         destination,
         key,

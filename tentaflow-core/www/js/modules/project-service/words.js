@@ -123,7 +123,7 @@ export const REFUSALS = [
   'service_comment_text', 'service_contractor_only', 'service_copy', 'service_customer_decides',
   'service_customer_only', 'service_day_off_reason', 'service_description_missing', 'service_element_missing',
   'service_hours', 'service_off', 'service_owner_only', 'service_reject_text', 'service_repair_text',
-  'service_report_missing', 'service_side_missing', 'service_step_passed', 'service_text_long',
+  'service_report_missing', 'service_reporter_email', 'service_reporter_email_missing', 'service_side_missing', 'service_step_passed', 'service_text_long',
   'service_time_range', 'service_wait_text', 'service_withdraw_text', 'service_workaround_text',
 ];
 

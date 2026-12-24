@@ -41,6 +41,7 @@ use crate::flow_engine::dispatchers::SafeFailure;
 use crate::flow_engine::envelope::{FlowEnvelope, FlowValue, NodeInput};
 use crate::flow_engine::expr::{evaluate, flow_value_to_json, ExprScope};
 use crate::flow_engine::node_adapter::{ExecutionContext, NodeAdapter, PortFailure, PortSpec};
+use crate::flow_engine::node_adapters::settings::{require, SettingsError};
 use crate::flow_engine::types::{FlowDataType, FlowNode};
 use crate::services::org::DEFAULT_ORG_ID;
 
@@ -139,38 +140,13 @@ impl Default for Settings {
     }
 }
 
-/// Why a block cannot be saved: `code` for the editor, which words it in the
-/// author's language, and a text for a run. `name` is the part it is about.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("{text}")]
-pub struct SettingsError {
-    pub code: &'static str,
-    pub name: String,
-    text: String,
-}
-
-fn wrong(code: &'static str, text: impl Into<String>) -> SettingsError {
-    SettingsError {
-        code,
-        name: String::new(),
-        text: text.into(),
-    }
-}
-
-fn require(ok: bool, code: &'static str, text: impl Into<String>) -> Result<(), SettingsError> {
-    if ok {
-        Ok(())
-    } else {
-        Err(wrong(code, text))
-    }
-}
-
 impl Settings {
     /// Reads and checks the configuration. What passes here can run, apart from
     /// what the message decides.
     pub fn parse(config: &Value) -> Result<Self, SettingsError> {
-        let settings: Settings = serde_json::from_value(config.clone())
-            .map_err(|error| wrong("value", format!("a setting has a wrong value: {error}")))?;
+        let settings: Settings = serde_json::from_value(config.clone()).map_err(|e| {
+            SettingsError::new("value", format!("a setting has a wrong value: {e}"))
+        })?;
         settings.check()?;
         Ok(settings)
     }
@@ -190,12 +166,11 @@ impl Settings {
         )?;
         check_path(&self.path, |name| self.path_params.contains_key(name)).map_err(|name| {
             match name {
-                Some(name) => SettingsError {
-                    text: format!("the path part {{{name}}} has no value"),
-                    code: "path_part",
-                    name,
-                },
-                None => wrong("path", "the path must start with / and hold no ? or #"),
+                Some(name) => {
+                    let text = format!("the path part {{{name}}} has no value");
+                    SettingsError::about(name, "path_part", text)
+                }
+                None => SettingsError::new("path", "the path must start with / and hold no ? or #"),
             }
         })?;
         for values in [
@@ -205,11 +180,8 @@ impl Settings {
             &self.body_fields,
         ] {
             if let Some((name, _)) = values.iter().find(|(_, value)| value.trim().is_empty()) {
-                return Err(SettingsError {
-                    text: format!("\"{name}\" has no value"),
-                    code: "empty",
-                    name: name.clone(),
-                });
+                let text = format!("\"{name}\" has no value");
+                return Err(SettingsError::about(name, "empty", text));
             }
         }
         require(
@@ -255,7 +227,12 @@ impl Settings {
             "PUT" => Method::PUT,
             "PATCH" => Method::PATCH,
             "DELETE" => Method::DELETE,
-            _ => return Err(wrong("method", "choose the method of the call")),
+            _ => {
+                return Err(SettingsError::new(
+                    "method",
+                    "choose the method of the call",
+                ))
+            }
         })
     }
 
@@ -310,7 +287,7 @@ fn as_text(value: Value) -> Option<String> {
 /// The message as the call reads it. A text that holds a JSON document (typed
 /// into a trial, written by a model) is that document: its fields have names,
 /// and it goes out as itself, not as a quoted text.
-fn document(payload: &FlowValue) -> Cow<'_, FlowValue> {
+pub(super) fn document(payload: &FlowValue) -> Cow<'_, FlowValue> {
     match payload {
         FlowValue::Text(text) if text.trim_start().starts_with(['{', '[']) => {
             serde_json::from_str(text).map_or(Cow::Borrowed(payload), |value| {

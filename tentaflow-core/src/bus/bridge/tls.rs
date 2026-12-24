@@ -1,5 +1,5 @@
 // =============================================================================
-// File: bus/bridge/tls.rs - the TLS client configuration of a bridge
+// File: bus/bridge/tls.rs - the TLS configuration of a bridge
 // =============================================================================
 // PLAN-M5-MOSTKI sections 3.4 and 12.2: every `ClientConfig` is built with
 // `builder_with_provider(ring)` (rustls 0.23 has both `ring` and `aws-lc-rs`
@@ -11,6 +11,10 @@
 // mode with neither trusts the system roots (`rustls-native-certs`, read once
 // and kept for ten minutes); a system store that holds no usable root is
 // refused rather than silently trusting nothing.
+//
+// A bridge that waits for others to connect (MLLP) is the server: the certificate
+// and the key of the bridge are then its own, and `mutual` lets in only those whose
+// certificate the custom CA signed.
 // =============================================================================
 
 use std::sync::Arc;
@@ -19,8 +23,9 @@ use std::time::{Duration, Instant};
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::client::WebPkiServerVerifier;
 use rustls::crypto::{ring, CryptoProvider};
-use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
-use rustls::{ClientConfig, DigitallySignedStruct, RootCertStore, SignatureScheme};
+use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName, UnixTime};
+use rustls::server::WebPkiClientVerifier;
+use rustls::{ClientConfig, DigitallySignedStruct, RootCertStore, ServerConfig, SignatureScheme};
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 
@@ -360,22 +365,11 @@ fn build_with_system_roots(
         return Ok(None);
     }
     let provider = provider();
-    let mut earliest: Option<i64> = None;
-    let mut note_expiry = |not_after: i64| {
-        earliest = Some(earliest.map_or(not_after, |e| e.min(not_after)));
-    };
+    let mut expiry = Expiry::default();
 
     let chain = match &settings.ca_pem {
         Some(ca_pem) => {
-            let mut roots = RootCertStore::empty();
-            for cert in parse_certs(ca_pem, "ca_pem")? {
-                if let Ok(not_after) = not_after_ms(&cert) {
-                    note_expiry(not_after);
-                }
-                roots
-                    .add(cert)
-                    .map_err(|e| invalid(format!("ca_pem: {e}")))?;
-            }
+            let roots = custom_roots(ca_pem, &mut expiry)?;
             Some(
                 WebPkiServerVerifier::builder_with_provider(Arc::new(roots), provider.clone())
                     .build()
@@ -403,42 +397,17 @@ fn build_with_system_roots(
         provider: provider.clone(),
     });
 
-    let versions: &[&'static rustls::SupportedProtocolVersion] = if settings.tls13_only {
-        &[&rustls::version::TLS13]
-    } else {
-        &[&rustls::version::TLS12, &rustls::version::TLS13]
-    };
     let builder = ClientConfig::builder_with_provider(provider)
-        .with_protocol_versions(versions)
+        .with_protocol_versions(versions(settings))
         .map_err(|e| invalid(format!("protocol versions: {e}")))?
         .dangerous()
         .with_custom_certificate_verifier(verifier.clone());
 
     let config = if settings.mode == TlsMode::Mutual {
-        let cert_pem = settings
-            .client_cert_pem
-            .as_deref()
-            .ok_or_else(|| invalid("mutual TLS needs client_cert_pem"))?;
-        let key =
-            client_key.ok_or_else(|| invalid("mutual TLS needs the client_key_pem secret"))?;
-        let chain = parse_certs(cert_pem, "client_cert_pem")?;
-        if let Some(leaf) = chain.first() {
-            if let Ok(not_after) = not_after_ms(leaf) {
-                note_expiry(not_after);
-            }
-        }
-        if key.expose().contains("BEGIN ENCRYPTED PRIVATE KEY") {
-            return Err(invalid(
-                "the client key is encrypted; encrypted keys are not supported, \
-                 store it decrypted (openssl pkcs8 -topk8 -nocrypt)",
-            ));
-        }
-        let key = rustls_pemfile::private_key(&mut key.expose().as_bytes())
-            .map_err(|_| invalid("the client key is not valid PEM"))?
-            .ok_or_else(|| invalid("the client key holds no private key"))?;
+        let (chain, key) = own_certificate(settings, client_key, &mut expiry)?;
         builder
             .with_client_auth_cert(chain, key)
-            .map_err(|e| invalid(format!("client certificate: {e}")))?
+            .map_err(|e| invalid(format!("certificate: {e}")))?
     } else {
         builder.with_no_client_auth()
     };
@@ -446,15 +415,160 @@ fn build_with_system_roots(
     Ok(Some(TlsBuilt {
         config: Arc::new(config),
         server_name: settings.server_name.clone(),
-        earliest_not_after_ms: earliest,
+        earliest_not_after_ms: expiry.0,
         verifier,
     }))
+}
+
+/// The earliest `notAfter` of the certificates a configuration was made of.
+#[derive(Default)]
+struct Expiry(Option<i64>);
+
+impl Expiry {
+    fn note(&mut self, cert: &CertificateDer<'_>) {
+        if let Ok(not_after) = not_after_ms(cert) {
+            self.0 = Some(self.0.map_or(not_after, |earliest| earliest.min(not_after)));
+        }
+    }
+}
+
+fn custom_roots(ca_pem: &str, expiry: &mut Expiry) -> Result<RootCertStore, TlsError> {
+    let mut roots = RootCertStore::empty();
+    for cert in parse_certs(ca_pem, "ca_pem")? {
+        expiry.note(&cert);
+        roots
+            .add(cert)
+            .map_err(|e| invalid(format!("ca_pem: {e}")))?;
+    }
+    Ok(roots)
+}
+
+type Versions = &'static [&'static rustls::SupportedProtocolVersion];
+static TLS_1_3: Versions = &[&rustls::version::TLS13];
+static TLS_1_2_AND_1_3: Versions = &[&rustls::version::TLS12, &rustls::version::TLS13];
+
+fn versions(settings: &TlsSettings) -> Versions {
+    if settings.tls13_only {
+        TLS_1_3
+    } else {
+        TLS_1_2_AND_1_3
+    }
+}
+
+/// The certificate the bridge shows with its private key (a secret).
+fn own_certificate(
+    settings: &TlsSettings,
+    key: Option<&BridgeSecret>,
+    expiry: &mut Expiry,
+) -> Result<(Vec<CertificateDer<'static>>, PrivateKeyDer<'static>), TlsError> {
+    let cert_pem = settings
+        .client_cert_pem
+        .as_deref()
+        .ok_or_else(|| invalid("this mode needs client_cert_pem"))?;
+    let key = key.ok_or_else(|| invalid("this mode needs the client_key_pem secret"))?;
+    let chain = parse_certs(cert_pem, "client_cert_pem")?;
+    if let Some(leaf) = chain.first() {
+        expiry.note(leaf);
+    }
+    if key.expose().contains("BEGIN ENCRYPTED PRIVATE KEY") {
+        return Err(invalid(
+            "the key is encrypted; encrypted keys are not supported, \
+             store it decrypted (openssl pkcs8 -topk8 -nocrypt)",
+        ));
+    }
+    let key = rustls_pemfile::private_key(&mut key.expose().as_bytes())
+        .map_err(|_| invalid("the key is not valid PEM"))?
+        .ok_or_else(|| invalid("the key holds no private key"))?;
+    Ok((chain, key))
+}
+
+/// What `build_server_config` makes.
+#[derive(Clone)]
+pub struct ServerTls {
+    pub config: Arc<ServerConfig>,
+    /// Earliest `notAfter` of the certificate and the custom CAs.
+    pub earliest_not_after_ms: Option<i64>,
+}
+
+/// Builds the configuration of a bridge others connect to, or `None` for `mode = off`.
+/// In `mutual` only a certificate signed by `ca_pem` gets in.
+pub fn build_server_config(
+    settings: &TlsSettings,
+    key: Option<&BridgeSecret>,
+) -> Result<Option<ServerTls>, TlsError> {
+    if settings.mode == TlsMode::Off {
+        return Ok(None);
+    }
+    let provider = provider();
+    let mut expiry = Expiry::default();
+    let builder = ServerConfig::builder_with_provider(provider.clone())
+        .with_protocol_versions(versions(settings))
+        .map_err(|e| invalid(format!("protocol versions: {e}")))?;
+    let builder = if settings.mode == TlsMode::Mutual {
+        let ca_pem = settings
+            .ca_pem
+            .as_deref()
+            .ok_or_else(|| invalid("mutual TLS needs ca_pem to know the others by"))?;
+        let roots = Arc::new(custom_roots(ca_pem, &mut expiry)?);
+        let verifier = WebPkiClientVerifier::builder_with_provider(roots, provider)
+            .build()
+            .map_err(|e| invalid(format!("ca_pem: {e}")))?;
+        builder.with_client_cert_verifier(verifier)
+    } else {
+        builder.with_no_client_auth()
+    };
+    let (chain, key) = own_certificate(settings, key, &mut expiry)?;
+    let config = builder
+        .with_single_cert(chain, key)
+        .map_err(|e| invalid(format!("certificate: {e}")))?;
+    Ok(Some(ServerTls {
+        config: Arc::new(config),
+        earliest_not_after_ms: expiry.0,
+    }))
+}
+
+/// The TLS of a bridge on its side of the connection.
+#[derive(Default)]
+pub struct OwnSide {
+    pub client: Option<TlsBuilt>,
+    pub server: Option<ServerTls>,
+}
+
+impl OwnSide {
+    pub fn build(
+        settings: &TlsSettings,
+        key: Option<&BridgeSecret>,
+        listens: bool,
+    ) -> Result<Self, TlsError> {
+        Ok(if listens {
+            Self {
+                client: None,
+                server: build_server_config(settings, key)?,
+            }
+        } else {
+            Self {
+                client: build_client_config(settings, key)?,
+                server: None,
+            }
+        })
+    }
+
+    pub fn is_off(&self) -> bool {
+        self.client.is_none() && self.server.is_none()
+    }
+
+    pub fn earliest_not_after_ms(&self) -> Option<i64> {
+        let client = self
+            .client
+            .as_ref()
+            .and_then(|tls| tls.earliest_not_after_ms);
+        client.or_else(|| self.server.as_ref()?.earliest_not_after_ms)
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rustls::pki_types::PrivateKeyDer;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::{TcpListener, TcpStream};
 

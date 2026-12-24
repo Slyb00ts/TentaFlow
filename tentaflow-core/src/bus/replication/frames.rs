@@ -148,6 +148,11 @@ pub const BUS_FEATURE_SET_CHANGE: u32 = 1 << 9;
 /// organization is not deleted while one is in the mesh.
 pub const BUS_FEATURE_ERASURE_STATUS: u32 = 1 << 10;
 
+/// `bus_features` bit: this build accepts a bridge of the kind `mllp` (HL7 messages of
+/// hospital systems, migration 268). As with `BUS_FEATURE_MESSAGE_LOG`, a node without
+/// it would refuse the row, so such a bridge waits until every node advertises it.
+pub const BUS_FEATURE_MLLP: u32 = 1 << 11;
+
 /// Removes what only a node with `BUS_FEATURE_STREAM_SEQ` understands from a
 /// forwarded write: the producer and the numbers of the records.
 /// Only a write that carries numbered records is a stream; an ordinary
@@ -187,7 +192,8 @@ pub const LOCAL_BUS_FEATURES: u32 = BUS_FEATURES_FORWARDING
     | BUS_FEATURE_STATS_QUERY
     | BUS_FEATURE_JOURNAL_BROWSE
     | BUS_FEATURE_SET_CHANGE
-    | BUS_FEATURE_ERASURE_STATUS;
+    | BUS_FEATURE_ERASURE_STATUS
+    | BUS_FEATURE_MLLP;
 
 /// First frame on a new leader->follower replication stream (PLAN-M2 §1b).
 /// Carries both fencing checks a stream establishment needs (PLAN-M2 §1b

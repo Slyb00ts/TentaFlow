@@ -39,7 +39,7 @@ export function readInstanceModel(instanceId, version) {
 
 // A transport or server error is never shown as it came: only a known sentence, else a generic one.
 function errorNotice(error) {
-  const plain = processPlainError(error?.message);
+  const plain = processPlainError(error);
   if (plain) return text('request_error', { error: plain });
   console.error('process diagram request failed', error);
   return text('diagram_error_generic');

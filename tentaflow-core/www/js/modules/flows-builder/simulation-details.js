@@ -22,6 +22,7 @@ import '/js/components/tf-code-editor.js';
 import '/js/components/tf-disclosure.js';
 import '/js/components/tf-input.js';
 import '/js/components/tf-select.js';
+import { sentenceOf, serverText } from '/js/protocol/server-words.js';
 
 const SIMULATION_EVENTS_SHOWN = 50;
 const text = (key, values) => I18n.t(`bpmn.${key}`, values);
@@ -66,7 +67,7 @@ export function simulationIncidentText(incident) {
 
 // The refusals of a run that moved on while the window was open, then the model-aware ones.
 export function simulationErrorText(message, model, context = {}) {
-  const raw = String(message ?? '');
+  const raw = serverText(message);
   if (/SIMULATION_HORIZON_REACHED/.test(raw)) {
     return text('simulation_error_horizon', { horizon: context.horizonMs == null ? '' : clockText(context.horizonMs) });
   }
@@ -75,7 +76,7 @@ export function simulationErrorText(message, model, context = {}) {
   if (/revision conflict or closed instance/.test(raw)) return text('simulation_error_closed');
   if (/simulation task is assigned to another actor|simulation user task was not found/.test(raw)) return text('simulation_error_task_unavailable');
   if (/process resource not found/.test(raw)) return text('simulation_error_gone');
-  const explained = model ? processExplainError(raw, model) : raw;
+  const explained = model ? processExplainError(message, model) : sentenceOf(raw, message?.code);
   // A limit refusal rolls the step back, so the run is as it was; at Start there is no run yet,
   // and mid-run the same step would hit the same limit again.
   if (model && /SIMULATION_(?:SCOPE|REPETITION|CALL)_LIMIT/.test(raw)) {

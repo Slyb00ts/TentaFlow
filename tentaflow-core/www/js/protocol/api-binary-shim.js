@@ -14,6 +14,7 @@ import {
   SESSION_STORAGE_KEY, dropSessionToken, followStoredToken, keepSessionToken, sessionToken, tokenExpired, tokenSubject,
 } from './session-token.js';
 import { inWords } from './missing-right.js';
+import { worded } from './server-words.js';
 import { holdPresence } from '../lib/idle/presence.js';
 import { I18n } from '../i18n.js';
 
@@ -212,11 +213,17 @@ async function openClient() {
   }
 }
 
+/** A refusal in the language of the page. The screens of data protection word their own by its English text. */
+function told(err, kind) {
+  const named = inWords(err, I18n.t, kind);
+  return kind === 'governanceRequest' ? named : worded(named);
+}
+
 function dispatch(kind, ...args) {
   const timeoutMs = requestedTimeout(args);
   const call = (async () => {
     const client = await getClient();
-    const result = await client.request(kind, ...args).catch((err) => { throw inWords(err, I18n.t, kind); });
+    const result = await client.request(kind, ...args);
     if (result.envelope.isError || result.body._variant === 'Error') {
       const err = new Error(result.body.message ?? `protocol error in ${kind}`);
       err.code = result.body.code;
@@ -224,7 +231,7 @@ function dispatch(kind, ...args) {
     }
     return result.body;
   })();
-  return withDeadline(call, timeoutMs, kind);
+  return withDeadline(call, timeoutMs, kind).catch((err) => { throw told(err, kind); });
 }
 
 export const ApiBinary = {
@@ -276,7 +283,7 @@ export const ApiBinary = {
     const removeListener = client.subscribe(correlationId, ({ envelope, body }) => {
       if (envelope.isError) {
         answered();
-        onError?.(inWords(body, I18n.t, kind));
+        onError?.(told(body, kind));
       } else if (envelope.isStreamEnd) {
         answered();
         onEnd?.(body);

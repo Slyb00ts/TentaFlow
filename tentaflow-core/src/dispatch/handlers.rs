@@ -182,6 +182,10 @@ pub(super) fn validate_flow_json_str(
         crate::api::flow_service::check(service)
             .map_err(|e| ProtocolError::bad_request(format!("flow rest service: {e}")))?;
     }
+    if let Some(app) = &parsed.app {
+        super::flow_apps::check(app)
+            .map_err(|e| ProtocolError::bad_request(format!("flow application: {e}")))?;
+    }
     dispatcher.validate_flow(&parsed).map_err(|e| {
         use crate::flow_engine::dispatcher::FlowSaveValidationError;
         if let FlowSaveValidationError::BusConsumeConfig { node_id, detail } = &e {
@@ -216,9 +220,9 @@ pub(super) fn validate_flow_json_str(
                 );
             }
         }
-        if let FlowSaveValidationError::ExternalServiceConfig { node_id, error } = &e {
+        if let FlowSaveValidationError::BlockSettings { node_id, error } = &e {
             if let Some(node) = parsed.nodes.iter().find(|n| &n.id == node_id) {
-                return external_service_refusal(
+                return block_refusal(
                     ProtocolErrorCode::BadRequest,
                     node,
                     error.code,
@@ -257,7 +261,7 @@ fn require_external_services(
     })?;
     for node in calls {
         let refused = |code: &str, name: &str, detail: &str| {
-            external_service_refusal(ProtocolErrorCode::BadRequest, node, code, name, detail)
+            block_refusal(ProtocolErrorCode::BadRequest, node, code, name, detail)
         };
         let settings = Settings::parse(&node.config)
             .map_err(|error| refused(error.code, &error.name, &error.to_string()))?;
@@ -265,7 +269,7 @@ fn require_external_services(
             Ok(service) => service,
             Err(OpenError::Denied | OpenError::NotFound) => {
                 let denied = OpenError::Denied.to_string();
-                return Err(external_service_refusal(
+                return Err(block_refusal(
                     ProtocolErrorCode::PolicyDenied, node, "denied", "", &denied,
                 ));
             }
@@ -282,9 +286,9 @@ fn require_external_services(
     Ok(())
 }
 
-/// A "call a service" block refused at save. `code` says why in the words of the
-/// editor (`service_call.error.<code>`).
-fn external_service_refusal(
+/// A block whose settings are refused at save. `code` says why; the editor words it in
+/// the author's language, by the type of the block.
+fn block_refusal(
     kind: ProtocolErrorCode,
     node: &crate::flow_engine::types::FlowNode,
     code: &str,
@@ -294,7 +298,7 @@ fn external_service_refusal(
     let label = node_label(node);
     sa_error(
         kind,
-        "external_service",
+        &node.node_type,
         serde_json::json!({"node": label, "code": code, "name": name}),
         format!("flow validation failed: node '{label}': {detail}"),
     )
@@ -4278,6 +4282,8 @@ pub fn settings_list(
         .filter(|s| platform_admin || s.key != crate::tentanas::forward::ALLOWLIST_SETTING)
         // Of the accounts, not of the server: `auth::second_factor`.
         .filter(|s| repository::second_factor_account(&s.key).is_none())
+        // A web address in it is often a secret; `dispatch::alerts` shows the rest.
+        .filter(|s| s.key != crate::services::alerts::recipients::KEY)
         .map(|s| {
             let is_secret = crate::crypto::SettingsCipher::should_encrypt(&s.key);
             let value = if is_secret && !s.value.is_empty() {
@@ -4394,10 +4400,17 @@ pub fn settings_update(
         }
     }
 
-    // The lists of sites and addresses and how the requests to the API are kept have requests
-    // of their own, which check them and write what changed to the log.
+    // These have requests of their own, which check them and write what changed to the log.
     if let Some(entry) = payload.entries.iter().find(|entry| {
-        [crate::api::sites::KEY, crate::api::addresses::KEY].contains(&entry.key.as_str())
+        [
+            crate::api::sites::KEY,
+            crate::api::addresses::KEY,
+            crate::services::mail::SERVER_KEY,
+            crate::services::mail::PASSWORD_KEY,
+            crate::services::alerts::recipients::KEY,
+            crate::audit::data::KEY,
+        ]
+        .contains(&entry.key.as_str())
             || crate::api::request_log::settings::KEYS.contains(&entry.key.as_str())
     }) {
         return Err(ProtocolError::bad_request(format!(
@@ -11984,6 +11997,7 @@ pub fn addon_ui_dispatch(
                 });
             }
             apps.extend(super::image_apps::tiles(ctx, &user_id)?);
+            apps.extend(super::flow_apps::tiles(ctx, &user_id)?);
             apps.sort_by(|a, b| {
                 a.sort_order
                     .cmp(&b.sort_order)

@@ -16,6 +16,7 @@
 // (NumericInput/CurrencyInput).
 // =============================================================================
 
+import { I18n } from '../i18n.js';
 import {
   registerComponentRenderer,
   lookupComponentRenderer,
@@ -504,8 +505,8 @@ function renderRangeSlider(component, ctx) {
     const applyAria = () => {
       const v = resolveBindRef(component.a11y.label, ctx.store);
       if (typeof v === 'string' && v.trim().length > 0) {
-        minInput.setAttribute('aria-label', `${v} (min)`);
-        maxInput.setAttribute('aria-label', `${v} (max)`);
+        minInput.setAttribute('aria-label', I18n.t('sdk_runtime.range_min', { label: v }));
+        maxInput.setAttribute('aria-label', I18n.t('sdk_runtime.range_max', { label: v }));
       } else {
         minInput.removeAttribute('aria-label');
         maxInput.removeAttribute('aria-label');

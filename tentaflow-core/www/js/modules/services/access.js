@@ -126,7 +126,7 @@ function formatWhen(c) {
   // values must be scaled. Optimistic updates write ISO strings, left as-is.
   const d = typeof raw === 'number' ? new Date(raw * 1000) : new Date(raw);
   if (Number.isNaN(d.getTime())) return String(raw);
-  return d.toLocaleString();
+  return d.toLocaleString(I18n.getLanguage());
 }
 
 // ---- Visibility segmented -------------------------------------------------

@@ -19,6 +19,7 @@ import '/js/components/tf-button.js';
 import '/js/components/tf-checkbox.js';
 import '/js/components/tf-chip.js';
 import '/js/components/tf-empty-state.js';
+import { serverText } from '/js/protocol/server-words.js';
 
 let root = null;
 let pullId = '';
@@ -46,7 +47,7 @@ const ConfigImportScreen = {
   },
 };
 
-const isExpired = (error) => /unknown pull_id/.test(String(error?.message));
+const isExpired = (error) => /unknown pull_id/.test(serverText(error));
 
 async function load() {
   const here = root;

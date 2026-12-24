@@ -450,7 +450,7 @@ function settingButton({ subject, permission, mode, locked, next, keep, echo, sa
 function lastChangeText() {
   if (!(lastChangeAtEpoch > 0)) return '';
   const author = lastChangeBy && (usersCatalog?.find((u) => u.login === lastChangeBy)?.label ?? lastChangeBy);
-  const when = new Date(lastChangeAtEpoch * 1000).toLocaleString();
+  const when = new Date(lastChangeAtEpoch * 1000).toLocaleString(I18n.getLanguage());
   return I18n.t('addon_permissions.last_change', { details: [author, when].filter(Boolean).join(' · ') });
 }
 

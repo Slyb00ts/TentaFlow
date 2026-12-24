@@ -18,7 +18,9 @@ use crate::db::DbPool;
 use crate::project_studio::service::clock::Clock;
 use crate::project_studio::service::steps::{self, Move, NewReport};
 use crate::project_studio::service::store::{self, Entry, Listed, Mark, Report};
-use crate::project_studio::service::{is_open_to, notices, settings, watch, Refusal, Side};
+use crate::project_studio::service::{
+    confirmation, is_open_to, notices, settings, watch, Refusal, Side,
+};
 
 const MAX_LIST: u32 = 200;
 const EXPORT_PAGE: u32 = 200;
@@ -356,11 +358,13 @@ pub(super) fn dispatch(ctx: &HandlerContext, payload: &S) -> Result<MessageBody,
             description,
             source,
             reporter,
+            reporter_email,
             arrived_ms,
             category,
             attachments_json,
         } => {
             let seat = writing_seat(ctx, project_id)?;
+            confirmation::check_address(*source, reporter_email).map_err(refused)?;
             let new = NewReport {
                 description,
                 source: *source,
@@ -374,7 +378,9 @@ pub(super) fn dispatch(ctx: &HandlerContext, payload: &S) -> Result<MessageBody,
                     attachments_json,
                 )?,
             };
-            create(&seat, &new).map_err(failed).and_then(answer)
+            create(&ctx.state.db, &seat, &new, reporter_email)
+                .map_err(failed)
+                .and_then(answer)
         }
         S::ReportStepRequest {
             project_id,
@@ -507,7 +513,12 @@ fn one(seat: &Seat, report_id: &str) -> anyhow::Result<(ServiceReportDetail, i64
     Ok((view.detail(found, true)?, now_ms))
 }
 
-fn create(seat: &Seat, new: &NewReport<'_>) -> anyhow::Result<S> {
+fn create(
+    core_db: &DbPool,
+    seat: &Seat,
+    new: &NewReport<'_>,
+    reporter_email: &str,
+) -> anyhow::Result<S> {
     let project_id = &seat.record.project_id;
     let now_ms = now_ms();
     let report = steps::create(
@@ -520,6 +531,15 @@ fn create(seat: &Seat, new: &NewReport<'_>) -> anyhow::Result<S> {
         now_ms,
     )?;
     notices::announce_new(&seat.record, &report, seat.side, &seat.user_id, now_ms);
+    confirmation::send(
+        core_db,
+        &seat.record,
+        &seat.pool,
+        &seat.timezone,
+        &report,
+        reporter_email,
+        now_ms,
+    );
     Ok(S::ReportCreateResponse {
         report_id: report.report_id,
         report_no: report.report_no,
@@ -728,6 +748,7 @@ mod tests {
             description: "Raport miesięczny nie otwiera się.".into(),
             source: ServiceSource::Program,
             reporter: String::new(),
+            reporter_email: String::new(),
             arrived_ms: None,
             category: None,
             attachments_json: String::new(),
@@ -866,6 +887,111 @@ mod tests {
         };
         assert_eq!((reports.len(), total), (1, 1));
         assert!(reports[0].entries.is_empty());
+    }
+
+    /// Every report is confirmed by a letter to whoever reported it, or says why not.
+    #[test]
+    fn a_new_report_is_confirmed_by_e_mail_to_whoever_reported_it() {
+        let (state, id) = project("[\"service\"]");
+        let account = "INSERT INTO user_accounts(id, username, password_hash, display_name, email, \
+                       preferred_language) VALUES ('anna', 'anna', '', 'Anna', 'anna@szpital.pl', 'pl')";
+        state.db.write().unwrap().execute(account, []).unwrap();
+        let told = |email: &str| {
+            let mut request = new_report(&id);
+            if let S::ReportCreateRequest {
+                source,
+                reporter_email,
+                ..
+            } = &mut request
+            {
+                *source = ServiceSource::Email;
+                *reporter_email = email.into();
+            }
+            request
+        };
+        // The last thing the history says, and to whom letters wait.
+        let created = |user: &str, request: S| {
+            let S::ReportCreateResponse { report_id, .. } = ask(&state, user, request).unwrap()
+            else {
+                panic!("not created")
+            };
+            let request = S::ReportGetRequest {
+                project_id: id.clone(),
+                report_id,
+            };
+            let S::ReportGetResponse { report, .. } = ask(&state, user, request).unwrap() else {
+                panic!("not read")
+            };
+            let last = report.entries.last().unwrap();
+            (last.kind.clone(), last.text.clone())
+        };
+        let said = |kind: &str, text: &str| (kind.to_string(), text.to_string());
+
+        assert_eq!(
+            created("anna", new_report(&id)),
+            said("no_confirmation_server", "")
+        );
+        let server = crate::services::mail::Server {
+            host: "poczta.szpital.pl".into(),
+            port: 587,
+            protection: crate::services::mail::Protection::StartTls,
+            login: String::new(),
+            from: "tentaflow@szpital.pl".into(),
+            authority: String::new(),
+            flows_to: vec!["szpital.pl".into()],
+        };
+        crate::db::repository::set_setting(
+            &state.db,
+            crate::services::mail::SERVER_KEY,
+            &serde_json::to_string(&server).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            created("anna", new_report(&id)),
+            said("confirmation", "anna@szpital.pl")
+        );
+        assert_eq!(
+            created("jan", told(" ewa@szpital.pl")),
+            said("confirmation", "ewa@szpital.pl")
+        );
+        assert_eq!(
+            created("jan", told("ewa@obcy.pl")),
+            said("no_confirmation_domain", "ewa@obcy.pl")
+        );
+        // The account of the developer has no address.
+        assert_eq!(
+            created("jan", new_report(&id)),
+            said("no_confirmation_address", "")
+        );
+        for (email, code) in [
+            ("", "service_reporter_email_missing"),
+            ("ewa", "service_reporter_email"),
+        ] {
+            assert_eq!(refusal(ask(&state, "jan", told(email))).1, code);
+        }
+
+        let conn = state.db.read().unwrap();
+        let sql = "SELECT recipient, subject, text, origin FROM mail_outbox ORDER BY id";
+        let mut stmt = conn.prepare(sql).unwrap();
+        let letters: Vec<[String; 4]> = stmt
+            .query_map([], |row| {
+                Ok([row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?])
+            })
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(letters.len(), 2);
+        let [to, subject, text, origin] = &letters[0];
+        assert_eq!((to.as_str(), origin), ("anna@szpital.pl", &id));
+        assert_eq!(
+            subject,
+            "Zgłoszenie nr 2 przyjęte: Raport miesięczny nie otwiera się"
+        );
+        assert!(text.contains("Kategoria: jeszcze nie wybrana"), "{text}");
+        assert!(
+            text.contains("Termin naprawy: ") && !text.contains('{'),
+            "{text}"
+        );
     }
 
     #[test]

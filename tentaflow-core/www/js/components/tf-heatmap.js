@@ -6,6 +6,8 @@
 // callback `onCellClick`. Legendę (niska→wysoka) wlacza `showLegend`.
 // =============================================================================
 
+import { I18n } from '/js/i18n.js';
+
 class TfHeatmap extends HTMLElement {
   constructor() {
     super();
@@ -124,7 +126,7 @@ class TfHeatmap extends HTMLElement {
     legend.className = 'tf-heatmap-legend';
     const lo = document.createElement('span');
     lo.className = 'tf-heatmap-legend-label';
-    lo.textContent = 'niska';
+    lo.textContent = I18n.t('components.heatmap_low');
     legend.appendChild(lo);
     for (let i = 1; i <= 4; i++) {
       const sw = document.createElement('span');
@@ -134,7 +136,7 @@ class TfHeatmap extends HTMLElement {
     }
     const hi = document.createElement('span');
     hi.className = 'tf-heatmap-legend-label';
-    hi.textContent = 'wysoka';
+    hi.textContent = I18n.t('components.heatmap_high');
     legend.appendChild(hi);
     return legend;
   }

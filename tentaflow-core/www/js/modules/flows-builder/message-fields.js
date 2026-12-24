@@ -10,7 +10,7 @@
 import { ApiBinary } from '/js/protocol/api-binary-shim.js';
 
 // Blocks that hand the message on as they got it.
-const PASS_ON = new Set(['condition', 'bus_publish', 'platform_switch', 'document_router']);
+const PASS_ON = new Set(['condition', 'bus_publish', 'send_email', 'platform_switch', 'document_router']);
 const SAMPLE_MESSAGES = 5;
 const MAX_FIELDS = 200;
 const MAX_DEPTH = 6;
@@ -37,12 +37,20 @@ export function messageOrigin(nodeId, nodes, edges) {
 
 const isBatch = (consume) => Number(consume.config?.batch_size ?? 1) > 1;
 
+/** What a block read from an HL7 message, under the author's names; variables when the message itself goes on. */
+function readFromMessage({ action = 'read', pass, fields = [], lists = [] } = {}) {
+  if (action !== 'read') return [];
+  const from = pass === 'message' ? 'vars' : 'payload';
+  return [...fields, ...lists].filter(({ name }) => name).map(({ name }) => ({ path: [from, name], note: from === 'vars' ? 'variable' : '' }));
+}
+
 /**
  * The fields to suggest: `[{ path, note }]`, `note` being a
  * `flows_config.message_fields.note_*` suffix. `known` holds what the topic's
  * messages are known to carry (`knownFields`); `variables` the names of the
  * flow's declared variables. A service call that was picked from the description
- * of the service knows the fields of its answer, one document the names of its own.
+ * of the service knows the fields of its answer, one document the names of its own,
+ * a block that reads HL7 messages the names of what it reads.
  */
 export function messageFields({ shaper, entry }, known = null, variables = []) {
   if (!shaper) return [];
@@ -56,6 +64,7 @@ export function messageFields({ shaper, entry }, known = null, variables = []) {
         : shaper.type === 'combine' && shaper.config?.result === 'fields' ? (shaper.config.fields ?? []).filter(({ name }) => name).map(({ name }) => [name])
           : (shaper.config?.operation?.answer ?? []).map(({ name }) => name.split('.'));
     fields.push(...inside.map((path) => ({ path: ['payload', ...path], note: '' })));
+    if (shaper.type === 'hl7_message') fields.push(...readFromMessage(shaper.config));
   }
   if (entry?.type === 'bus_consume') {
     if (isBatch(entry)) {

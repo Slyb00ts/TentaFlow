@@ -15,6 +15,7 @@
 // inline.rs (TimelineItem, AvatarRef).
 // =============================================================================
 
+import { I18n } from '../i18n.js';
 import {
   registerComponentRenderer,
   lookupComponentRenderer,
@@ -285,7 +286,7 @@ function renderAvatarGroup(component, ctx) {
     more.classList.add('tf-avatar-block');
     more.classList.add(`tf-avatar--size-${size}`);
     more.classList.add('tf-avatar--shape-circle');
-    more.setAttribute('aria-label', `${overflow} more`);
+    more.setAttribute('aria-label', I18n.t('sdk_runtime.more_count', { count: overflow }));
     more.textContent = `+${overflow}`;
     wrapper.appendChild(more);
   }

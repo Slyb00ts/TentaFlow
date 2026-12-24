@@ -165,6 +165,12 @@
 .toast-error   { border-left-color: var(--danger); }
 .toast-info    { border-left-color: var(--info); }
 
+/* --- What the server said in its own words, under a sentence of the page -- */
+.technical-details { margin-top: 6px; font-size: 12px; color: var(--text-2); }
+.technical-details > summary { width: fit-content; cursor: pointer; }
+.technical-details > summary:focus-visible { outline: 2px solid var(--accent-1); outline-offset: 2px; }
+.technical-details__text { margin-top: 4px; font-family: var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+
 /* --- Modal overlay fullscreen ------------------------------------------- */
 /* Mockup ma .modal-wrap dla bloku kompozycyjnego (padding: 32px) - my uzywamy
    go tez jako fullscreen overlay przez inline style.cssText = 'position: fixed;

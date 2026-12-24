@@ -3,7 +3,7 @@
 // Opis: Testy Tree + EmptyCell - chunk 3.3d-4.
 // =============================================================================
 
-import './_dom-test-harness.js';
+import { speakPolish } from './_dom-test-harness.js';
 import '../components/tf-tree.js';
 import '../components/tf-button.js';
 import '../components/tf-menu.js';
@@ -16,6 +16,8 @@ import { bootstrapSdkRuntime } from './bootstrap.js';
 import {
   TREE_TAG, EMPTY_CELL_TAG,
 } from './data-tree-empty-renderer.js';
+
+await speakPolish();
 
 const results = [];
 // tf-menu adopts controls.css in its shadow root when the tree is mounted.
@@ -505,12 +507,11 @@ test('EmptyCell variant=em_dash renderuje "-"', () => {
   assertEq(el.textContent, '-');
 });
 
-test('EmptyCell variant=n_a renderuje "N/A" z aria-label', () => {
+test('EmptyCell variant=n_a says it is not available', () => {
   setup();
   const engine = makeEngine();
   const el = engine.render(comp(EMPTY_CELL_TAG, [[0, 'n_a']]));
-  assertEq(el.textContent, 'N/A');
-  assertEq(el.getAttribute('aria-label'), 'Not available');
+  assertEq(el.textContent, 'niedostępne');
 });
 
 test('EmptyCell variant=none jest aria-hidden+blank', () => {
@@ -526,7 +527,7 @@ test('EmptyCell variant=loading ma role=status', () => {
   const engine = makeEngine();
   const el = engine.render(comp(EMPTY_CELL_TAG, [[0, 'loading']]));
   assertEq(el.getAttribute('role'), 'status');
-  assertEq(el.getAttribute('aria-label'), 'Loading');
+  assertEq(el.getAttribute('aria-label'), 'Ładowanie...');
 });
 
 test('EmptyCell invalid variant throws', () => {

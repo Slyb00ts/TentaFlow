@@ -205,7 +205,7 @@ class TfTab extends HTMLElement {
       btn.type = 'button';
       btn.className = 'tf-tab-close';
       btn.tabIndex = -1;
-      btn.setAttribute('aria-label', this.getAttribute('close-label') || 'Close');
+      btn.setAttribute('aria-label', this.getAttribute('close-label') || I18n.t('common.close'));
       btn.textContent = '×';
       btn.addEventListener('click', this._onCloseClick);
       this.appendChild(btn);

@@ -162,6 +162,24 @@ impl PayloadFormat {
         }
     }
 
+    /// A record as text. An HL7 message says itself in which letters it is written.
+    pub fn text(self, payload: &[u8]) -> Result<String, FormatError> {
+        match self {
+            PayloadFormat::Hl7V2 => hl7v2::text(payload),
+            PayloadFormat::Json | PayloadFormat::Xml => std::str::from_utf8(payload)
+                .map(str::to_string)
+                .map_err(|e| FormatError(format!("{}: not valid utf-8: {e}", self.as_str()))),
+        }
+    }
+
+    /// The other way: the record a text becomes in a topic of this format.
+    pub fn bytes(self, text: String) -> Result<Bytes, FormatError> {
+        match self {
+            PayloadFormat::Hl7V2 => hl7v2::bytes(text),
+            PayloadFormat::Json | PayloadFormat::Xml => Ok(Bytes::from(text)),
+        }
+    }
+
     pub fn codec(self) -> &'static dyn PayloadFieldFormat {
         match self {
             PayloadFormat::Json => &json::JSON_FORMAT,

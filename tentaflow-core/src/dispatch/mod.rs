@@ -28,6 +28,7 @@ pub mod addon_files;
 mod addon_client;
 pub mod addon_perm_broadcast;
 pub mod app_gate;
+pub mod alerts;
 pub mod api_addresses;
 pub mod api_sites;
 pub mod app_route;
@@ -45,6 +46,7 @@ pub mod compliance_admin;
 pub mod environment;
 pub mod events_browser;
 pub mod external_services;
+pub mod flow_apps;
 pub mod flow_trial;
 pub mod handlers;
 pub mod legal_admin;
@@ -280,10 +282,24 @@ pub(crate) fn ask_owner(message: impl Into<String>) -> ProtocolError {
         .because("ask_owner", [("", ""); 0])
 }
 
-/// Writes in the audit log that this session was refused `operation`. An answer
-/// that is no refusal of a right is left out, also the one that only sends the
-/// person to change their password first.
-pub(crate) fn record_refusal(ctx: &HandlerContext, operation: &str, error: &ProtocolError) {
+/// What a request is for, as the audit log names it, where the request says so.
+fn asked_about(body: &MessageBody) -> Option<String> {
+    match body {
+        #[cfg(not(any(target_os = "ios", target_os = "android")))]
+        MessageBody::S3Body(request) => s3::asked_about(request),
+        _ => None,
+    }
+}
+
+/// Writes in the audit log that this session was refused `operation` on
+/// `about`. An answer that is no refusal of a right is left out, also the one
+/// that only sends the person to change their password first.
+pub(crate) fn record_refusal(
+    ctx: &HandlerContext,
+    operation: &str,
+    about: Option<String>,
+    error: &ProtocolError,
+) {
     if error.code != ProtocolErrorCode::PolicyDenied || error.message == PASSWORD_CHANGE_REQUIRED {
         return;
     }
@@ -301,7 +317,8 @@ pub(crate) fn record_refusal(ctx: &HandlerContext, operation: &str, error: &Prot
     crate::audit::access::refused(
         &ctx.state.db,
         user.as_deref(),
-        format!("operation:{operation}"),
+        operation,
+        about,
         reason,
         &error.message,
     );
@@ -435,7 +452,7 @@ pub async fn dispatch(body: &MessageBody, ctx: &HandlerContext) -> (MessageBody,
             "{} requires {:?} session",
             variant_name, handler.required_auth
         ));
-        record_refusal(ctx, variant_name, &error);
+        record_refusal(ctx, variant_name, asked_about(body), &error);
         return (MessageBody::Error(error), true);
     }
 
@@ -475,7 +492,7 @@ pub async fn dispatch(body: &MessageBody, ctx: &HandlerContext) -> (MessageBody,
     };
     timer.finish(result.1);
     if let MessageBody::Error(error) = &result.0 {
-        record_refusal(ctx, variant_name, error);
+        record_refusal(ctx, variant_name, asked_about(body), error);
     }
 
     if let Some(rec) = recorder::global() {
@@ -581,6 +598,17 @@ fn is_sensitive_variant(body: &MessageBody) -> bool {
         MessageBody::ExternalServiceBody(
             tentaflow_protocol::ExternalServicePayload::SaveRequest { .. }
                 | tentaflow_protocol::ExternalServicePayload::CheckRequest { .. }
+        )
+    ) {
+        return true;
+    }
+    // The password of the mail server, on its way in, and web addresses with a secret in them.
+    if matches!(
+        body,
+        MessageBody::AlertsBody(
+            tentaflow_protocol::alerts::AlertsPayload::ServerSetRequest { .. }
+                | tentaflow_protocol::alerts::AlertsPayload::RecipientSetRequest { .. }
+                | tentaflow_protocol::alerts::AlertsPayload::TrialRequest { .. }
         )
     ) {
         return true;
@@ -1394,6 +1422,21 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
             tentaflow_protocol::PromptsPayload::DeleteRequest { .. } => "PromptsDeleteRequest",
             tentaflow_protocol::PromptsPayload::DeleteResponse { .. } => "PromptsDeleteResponse",
         },
+        MessageBody::FlowAppsBody(p) => {
+            use tentaflow_protocol::flow_apps::FlowAppsPayload as P;
+            match p {
+                P::GetRequest { .. } => "FlowAppsGetRequest",
+                P::GetResponse { .. } => "FlowAppsGetResponse",
+                P::StartRequest { .. } => "FlowAppsStartRequest",
+                P::StartResponse { .. } => "FlowAppsStartResponse",
+                P::RunsRequest { .. } => "FlowAppsRunsRequest",
+                P::RunsResponse { .. } => "FlowAppsRunsResponse",
+                P::ResultRequest { .. } => "FlowAppsResultRequest",
+                P::ResultResponse { .. } => "FlowAppsResultResponse",
+                P::StopRequest { .. } => "FlowAppsStopRequest",
+                P::StopResponse { .. } => "FlowAppsStopResponse",
+            }
+        }
         MessageBody::ImageAppsBody(p) => match p {
             tentaflow_protocol::image_apps::ImageAppsPayload::ModelsRequest { .. } => "ImageAppsModelsRequest",
             tentaflow_protocol::image_apps::ImageAppsPayload::ModelsResponse { .. } => "ImageAppsModelsResponse",
@@ -3643,6 +3686,19 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
                 T::MissedResponse { .. } => "TakeoutMissedResponse",
             }
         }
+        MessageBody::AlertsBody(p) => {
+            use tentaflow_protocol::alerts::AlertsPayload as A;
+            match p {
+                A::StateRequest { .. } => "AlertsStateRequest",
+                A::StateResponse { .. } => "AlertsStateResponse",
+                A::ServerSetRequest { .. } => "AlertsServerSetRequest",
+                A::RecipientSetRequest { .. } => "AlertsRecipientSetRequest",
+                A::RecipientRemoveRequest { .. } => "AlertsRecipientRemoveRequest",
+                A::ChangedResponse {} => "AlertsChangedResponse",
+                A::TrialRequest { .. } => "AlertsTrialRequest",
+                A::TrialResponse { .. } => "AlertsTrialResponse",
+            }
+        }
         MessageBody::RequestLogBody(p) => {
             use tentaflow_protocol::request_log::RequestLogPayload as R;
             match p {
@@ -3653,6 +3709,9 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
                 R::StoreRequest { .. } => "RequestLogStoreRequest",
                 R::StoreSetRequest { .. } => "RequestLogStoreSetRequest",
                 R::StoreResponse { .. } => "RequestLogStoreResponse",
+                R::DataActionsRequest { .. } => "RequestLogDataActionsRequest",
+                R::DataActionsSetRequest { .. } => "RequestLogDataActionsSetRequest",
+                R::DataActionsResponse { .. } => "RequestLogDataActionsResponse",
             }
         }
         MessageBody::TablesBody(p) => {

@@ -6,6 +6,7 @@
 
 import { I18n } from '/js/i18n.js';
 import { buildField } from '/js/lib/actions/fields.js';
+import { serverText } from '/js/protocol/server-words.js';
 import '/js/components/tf-disclosure.js';
 import '/js/components/tf-input.js';
 import '/js/components/tf-toggle.js';
@@ -37,7 +38,7 @@ export function withRestService(flowJson, service) {
 }
 
 /** What the server found wrong with the data description, or `null` for another refusal. */
-export const schemaRefusal = (err) => /flow rest service: (?:invalid schema: )?(.+)/is.exec(String(err?.message ?? ''))?.[1] ?? null;
+export const schemaRefusal = (err) => /flow rest service: (?:invalid schema: )?(.+)/is.exec(serverText(err))?.[1] ?? null;
 
 /** A JSON text: `{ value }` (`null` when empty) or `{ problem }`. */
 function readSchema(text) {
@@ -76,6 +77,8 @@ export function buildRestServiceSection(current) {
   toggleField.append(toggle, note);
 
   const call = readonlyAddress(T('address'));
+  const job = readonlyAddress(T('job'));
+  job.input.setAttribute('hint', T('job_hint'));
   const description = readonlyAddress(T('description'));
   description.input.setAttribute('hint', T('description_hint'));
   const schema = buildField({
@@ -84,13 +87,13 @@ export function buildRestServiceSection(current) {
     value: current?.input_schema ? JSON.stringify(current.input_schema, null, 2) : '',
   });
 
-  // Only a developer needs these two.
+  // Only a developer needs these.
   const more = document.createElement('tf-disclosure');
   more.setAttribute('label', T('more'));
   more.className = 'tf-act__field--wide';
   const inside = document.createElement('div');
   inside.className = 'tf-act__content';
-  inside.append(description.el, schema.el);
+  inside.append(job.el, description.el, schema.el);
   more.append(inside);
 
   let name = '';
@@ -100,6 +103,7 @@ export function buildRestServiceSection(current) {
     note.textContent = T(name ? 'access' : 'needs_name');
     for (const el of [call.el, more]) el.hidden = !enabled();
     call.input.setAttribute('value', name ? `POST ${serviceAddress(name)}` : '');
+    job.input.setAttribute('value', name ? `POST ${serviceAddress(name)}/jobs` : '');
     description.input.setAttribute('value', name ? `GET ${serviceAddress(name)}/openapi.json` : '');
   };
   toggle.addEventListener('change', refresh);

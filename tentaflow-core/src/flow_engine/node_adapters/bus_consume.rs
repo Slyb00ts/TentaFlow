@@ -272,7 +272,8 @@ impl NodeAdapter for BusConsumeNodeAdapter {
 
     fn output_ports(&self) -> Vec<PortSpec> {
         vec![
-            PortSpec::new("message", FlowDataType::Json),
+            // JSON, or the text of an XML document or an HL7 message: the topic says.
+            PortSpec::new("message", FlowDataType::Any),
             PortSpec::new("batch", FlowDataType::Json),
             PortSpec::new("meta", FlowDataType::Json),
         ]
@@ -295,7 +296,7 @@ impl NodeAdapter for BusConsumeNodeAdapter {
 
     /// "meta" is always live (delivery metadata is always available once
     /// this node runs at all); exactly one of "message" (`batch_size == 1`,
-    /// a JSON object payload) / "batch" (a JSON array payload) is live,
+    /// one record) / "batch" (a JSON array payload) is live,
     /// determined by the SEEDED payload's own shape rather than re-reading
     /// the node's static config - self-consistent even if the reactor and
     /// this adapter ever parsed a default differently.
@@ -305,9 +306,11 @@ impl NodeAdapter for BusConsumeNodeAdapter {
         result: &FlowEnvelope,
     ) -> Option<HashSet<String>> {
         let mut ports = HashSet::from(["meta".to_string()]);
-        if let FlowValue::Json(v) = &result.payload {
-            ports.insert(if v.is_array() { "batch" } else { "message" }.to_string());
-        }
+        let port = match &result.payload {
+            FlowValue::Json(value) if value.is_array() => "batch",
+            _ => "message",
+        };
+        ports.insert(port.to_string());
         Some(ports)
     }
 }

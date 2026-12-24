@@ -478,7 +478,7 @@ export function bridgeTableRow(row) {
   return {
     who: `<span class="tf-table__cell-title">${escapeHtml(row.bridge.name)}</span> <span class="tf-chip tf-chip--outline neutral">${escapeHtml(TBB('integ.access.locked'))}</span><div class="tf-table__cell-sub">${escapeHtml(TBB('integ.access.managed'))}</div>`,
     rights: rights.map((n) => `<span class="tf-chip tf-chip--outline ok">${escapeHtml(n)}</span>`).join(' '),
-    routes: row.routes.length ? row.routes.map((r) => `<div class="mono">${escapeHtml(routeLine(r))}</div>`).join('') : '<span class="muted">-</span>',
+    routes: row.routes.length ? row.routes.map((r) => `<div class="mono">${escapeHtml(routeLine(r, row.bridge.kind))}</div>`).join('') : '<span class="muted">-</span>',
     state: `<span class="tf-chip tf-chip--outline ${stateTone(row.bridge.state)}">${escapeHtml(stateLabel(row.bridge.state))}</span>`,
     _key: row.bridge.bridgeId,
     _name: row.bridge.name,

@@ -7,11 +7,7 @@
 
 import { I18n } from '/js/i18n.js';
 
-// Krotki helper i18n z fallbackiem.
-function ti(key, vars, fallback) {
-  const v = I18n.t(key, vars || null);
-  return v === key && fallback != null ? fallback : v;
-}
+const ti = (key, vars) => I18n.t(key, vars);
 
 // ---- Compact-series expander ------------------------------------------------
 //
@@ -740,8 +736,8 @@ export function buildQuickFindings(events, devices, durationNs, names) {
       const cpuTop = computeKpiCpu(events, names);
       findings.push({
         kind: 'warn',
-        title: ti('profiling.report.finding_gpu_idle_title', { id: d.device_id, pct: pct.toFixed(0) }, `GPU ${d.device_id} idle ${pct.toFixed(0)}% of session - possible CPU bottleneck`),
-        detail: ti('profiling.report.finding_gpu_idle_detail', { sym: cpuTop.topSymbol, pct: cpuTop.topPct.toFixed(1) }, `${cpuTop.topSymbol} (${cpuTop.topPct.toFixed(1)}%) saturates host while GPU stream waits. Consider pipelining or moving hot path to GPU.`),
+        title: ti('profiling.report.finding_gpu_idle_title', { id: d.device_id, pct: pct.toFixed(0) }),
+        detail: ti('profiling.report.finding_gpu_idle_detail', { sym: cpuTop.topSymbol, pct: cpuTop.topPct.toFixed(1) }),
       });
       break;
     }
@@ -764,8 +760,8 @@ export function buildQuickFindings(events, devices, durationNs, names) {
       const time = `${mins}:${String(secs).padStart(2, '0')}`;
       findings.push({
         kind: 'info',
-        title: ti('profiling.report.finding_disk_spike_title', { time, device: deviceLabel }, `Disk write spike at ${time} on ${deviceLabel}`),
-        detail: ti('profiling.report.finding_disk_spike_detail', { val: formatBytesPerSec(max.p.write_bps) }, `${formatBytesPerSec(max.p.write_bps)} burst - likely correlates with checkpoint save NVTX range.`),
+        title: ti('profiling.report.finding_disk_spike_title', { time, device: deviceLabel }),
+        detail: ti('profiling.report.finding_disk_spike_detail', { val: formatBytesPerSec(max.p.write_bps) }),
       });
     }
   }
@@ -781,8 +777,8 @@ export function buildQuickFindings(events, devices, durationNs, names) {
       const pct = (saturated / bw.length) * 100;
       findings.push({
         kind: 'warn',
-        title: ti('profiling.report.finding_ram_bw_title', { pct: pct.toFixed(0) }, `RAM bandwidth saturated ${pct.toFixed(0)}% of time`),
-        detail: ti('profiling.report.finding_ram_bw_detail', null, 'Read+write peaked above 85% of the DDR5-6000 ceiling. Memory-bound kernels likely.'),
+        title: ti('profiling.report.finding_ram_bw_title', { pct: pct.toFixed(0) }),
+        detail: ti('profiling.report.finding_ram_bw_detail'),
       });
     }
   }
@@ -791,8 +787,8 @@ export function buildQuickFindings(events, devices, durationNs, names) {
   if (devices.length >= 2) {
     findings.push({
       kind: 'bad',
-      title: ti('profiling.report.finding_cross_vendor_title', null, 'Cross-vendor dispatch is sequential, not concurrent'),
-      detail: ti('profiling.report.finding_cross_vendor_detail', { va: devices[0].vendor, vb: devices[1].vendor }, `GPU 0 (${devices[0].vendor}) and GPU 1 (${devices[1].vendor}) appear to alternate rather than overlap. Parallelize via separate streams for potential speedup.`),
+      title: ti('profiling.report.finding_cross_vendor_title'),
+      detail: ti('profiling.report.finding_cross_vendor_detail', { va: devices[0].vendor, vb: devices[1].vendor }),
     });
   }
 
@@ -836,7 +832,7 @@ export function renderLineChart(points, opts = {}) {
   const color = opts.color ?? '#a78bfa';
   const strokeWidth = opts.strokeWidth ?? 1.6;
   if (!points || points.length < 2) {
-    return `<svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" role="img" aria-label="${opts.ariaLabel || 'line chart'}"><text x="${w / 2}" y="${h / 2}" text-anchor="middle" font-size="9" fill="#6a7196">no data</text></svg>`;
+    return `<svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" role="img" aria-label="${escape(opts.ariaLabel || ti('profiling.report.chart_line_aria'))}"><text x="${w / 2}" y="${h / 2}" text-anchor="middle" font-size="9" fill="#6a7196">${escape(ti('common.no_data'))}</text></svg>`;
   }
   const ds = downsamplePoints(points, opts.maxPoints ?? 200);
   let minX = Infinity; let maxX = -Infinity; let minY = Infinity; let maxY = -Infinity;
@@ -853,7 +849,7 @@ export function renderLineChart(points, opts = {}) {
   const sx = (x) => ((x - minX) / dx) * w;
   const sy = (y) => h - ((y - minY) / dy) * h;
   const d = ds.map(([x, y], i) => `${i === 0 ? 'M' : 'L'} ${sx(x).toFixed(1)} ${sy(y).toFixed(1)}`).join(' ');
-  return `<svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" role="img" aria-label="${opts.ariaLabel || 'line chart'}"><path d="${d}" stroke="${color}" stroke-width="${strokeWidth}" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+  return `<svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" role="img" aria-label="${escape(opts.ariaLabel || ti('profiling.report.chart_line_aria'))}"><path d="${d}" stroke="${color}" stroke-width="${strokeWidth}" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 }
 
 export function renderAreaChart(points, opts = {}) {
@@ -862,7 +858,7 @@ export function renderAreaChart(points, opts = {}) {
   const stroke = opts.color ?? '#a78bfa';
   const fill = opts.fill ?? 'rgba(167,139,250,0.25)';
   if (!points || points.length < 2) {
-    return `<svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" role="img" aria-label="${opts.ariaLabel || 'area chart'}"><text x="${w / 2}" y="${h / 2}" text-anchor="middle" font-size="9" fill="#6a7196">no data</text></svg>`;
+    return `<svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" role="img" aria-label="${escape(opts.ariaLabel || ti('profiling.report.chart_area_aria'))}"><text x="${w / 2}" y="${h / 2}" text-anchor="middle" font-size="9" fill="#6a7196">${escape(ti('common.no_data'))}</text></svg>`;
   }
   const ds = downsamplePoints(points, opts.maxPoints ?? 200);
   let minX = Infinity; let maxX = -Infinity; let minY = Infinity; let maxY = -Infinity;
@@ -880,7 +876,7 @@ export function renderAreaChart(points, opts = {}) {
   const sy = (y) => h - ((y - minY) / dy) * h;
   const line = ds.map(([x, y], i) => `${i === 0 ? 'M' : 'L'} ${sx(x).toFixed(1)} ${sy(y).toFixed(1)}`).join(' ');
   const area = `${line} L ${sx(ds[ds.length - 1][0]).toFixed(1)} ${h} L ${sx(ds[0][0]).toFixed(1)} ${h} Z`;
-  return `<svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" role="img" aria-label="${opts.ariaLabel || 'area chart'}"><path d="${area}" fill="${fill}" stroke="none"/><path d="${line}" stroke="${stroke}" stroke-width="${opts.strokeWidth ?? 1.5}" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+  return `<svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" role="img" aria-label="${escape(opts.ariaLabel || ti('profiling.report.chart_area_aria'))}"><path d="${area}" fill="${fill}" stroke="none"/><path d="${line}" stroke="${stroke}" stroke-width="${opts.strokeWidth ?? 1.5}" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 }
 
 // Stacked area chart - series is an array of [t, value] arrays sharing a
@@ -891,7 +887,7 @@ export function renderStackedArea(seriesList, opts = {}) {
   const h = opts.height ?? 200;
   const colors = opts.colors || ['#a78bfa', '#60a5fa', '#76b900', '#ed1c24', '#0071c5', '#d4d4d8'];
   if (!seriesList || seriesList.length === 0 || !seriesList[0] || seriesList[0].length < 2) {
-    return `<svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" role="img" aria-label="stacked area"><text x="${w / 2}" y="${h / 2}" text-anchor="middle" font-size="11" fill="#6a7196">no data</text></svg>`;
+    return `<svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" role="img" aria-label="${escape(ti('profiling.report.chart_area_aria'))}"><text x="${w / 2}" y="${h / 2}" text-anchor="middle" font-size="11" fill="#6a7196">${escape(ti('common.no_data'))}</text></svg>`;
   }
   const tickCount = seriesList[0].length;
   // Sum at each tick to find max for y-scale.
@@ -929,7 +925,7 @@ export function renderStackedArea(seriesList, opts = {}) {
 
   // Y-axis labels.
   const yAxis = `<line x1="40" y1="${h - 0.5}" x2="${w}" y2="${h - 0.5}" stroke="#1f2548"/><line x1="40" y1="0" x2="40" y2="${h}" stroke="#1f2548"/><text x="36" y="14" font-family="JetBrains Mono" font-size="9" fill="#6a7196" text-anchor="end">${maxY.toFixed(0)}W</text><text x="36" y="${h / 2}" font-family="JetBrains Mono" font-size="9" fill="#6a7196" text-anchor="end">${(maxY / 2).toFixed(0)}W</text><text x="36" y="${h - 4}" font-family="JetBrains Mono" font-size="9" fill="#6a7196" text-anchor="end">0</text>`;
-  return `<svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" role="img" aria-label="stacked power">${yAxis}${parts}</svg>`;
+  return `<svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" role="img" aria-label="${escape(ti('profiling.report.chart_power_aria'))}">${yAxis}${parts}</svg>`;
 }
 
 // Mini ridgeline / sparkline preview combining several series in stacked lanes.
@@ -937,7 +933,7 @@ export function renderRidgelinePreview(lanes, opts = {}) {
   const w = opts.width ?? 920;
   const h = opts.height ?? 140;
   const laneH = Math.floor((h - 16) / Math.max(1, lanes.length));
-  let svg = `<svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" role="img" aria-label="timeline preview" style="width:100%;height:${h}px;">`;
+  let svg = `<svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" role="img" aria-label="${escape(ti('profiling.report.chart_preview_aria'))}" style="width:100%;height:${h}px;">`;
   for (let li = 0; li < lanes.length; li++) {
     const lane = lanes[li];
     const yTop = li * laneH;
@@ -1005,7 +1001,7 @@ export function formatPct(p, decimals = 1) {
 
 export function formatInt(n) {
   if (!Number.isFinite(n)) return '-';
-  return Math.round(n).toLocaleString('en-US');
+  return Math.round(n).toLocaleString(I18n.getLanguage());
 }
 
 export function formatDateTime(unixNs) {
