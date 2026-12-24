@@ -86,7 +86,9 @@ impl Kind {
                  'addon_permission_default_set', 'addon_visibility_set', \
                  'addon_admin_only_set', 'tentaquant.share', 'tentavm.host.grant', \
                  'camera.share', 'api.site.add', 'api.site.remove', 'api.address.allow', \
-                 'api.address.forbid', 'api.address.remove', 'api.requests.keep'))"
+                 'api.address.forbid', 'api.address.remove', 'api.requests.keep', \
+                 'alerts.recipient.set', 'alerts.recipient.remove', 'mail.server.set', \
+                 'mail.server.remove'))"
             }
         };
         one_of.to_string()

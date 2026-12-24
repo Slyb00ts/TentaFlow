@@ -4278,6 +4278,8 @@ pub fn settings_list(
         .filter(|s| platform_admin || s.key != crate::tentanas::forward::ALLOWLIST_SETTING)
         // Of the accounts, not of the server: `auth::second_factor`.
         .filter(|s| repository::second_factor_account(&s.key).is_none())
+        // A web address in it is often a secret; `dispatch::alerts` shows the rest.
+        .filter(|s| s.key != crate::services::alerts::recipients::KEY)
         .map(|s| {
             let is_secret = crate::crypto::SettingsCipher::should_encrypt(&s.key);
             let value = if is_secret && !s.value.is_empty() {
@@ -4394,10 +4396,16 @@ pub fn settings_update(
         }
     }
 
-    // The lists of sites and addresses and how the requests to the API are kept have requests
-    // of their own, which check them and write what changed to the log.
+    // These have requests of their own, which check them and write what changed to the log.
     if let Some(entry) = payload.entries.iter().find(|entry| {
-        [crate::api::sites::KEY, crate::api::addresses::KEY].contains(&entry.key.as_str())
+        [
+            crate::api::sites::KEY,
+            crate::api::addresses::KEY,
+            crate::services::mail::SERVER_KEY,
+            crate::services::mail::PASSWORD_KEY,
+            crate::services::alerts::recipients::KEY,
+        ]
+        .contains(&entry.key.as_str())
             || crate::api::request_log::settings::KEYS.contains(&entry.key.as_str())
     }) {
         return Err(ProtocolError::bad_request(format!(

@@ -1176,6 +1176,7 @@ pub const SHARED_SECRET_SETTING_KEYS: &[&str] = &[
     "ngc_api_key",
     "api_key_pepper",
     API_KEY_PEPPER_RETIRED_KEY,
+    crate::services::mail::PASSWORD_KEY,
 ];
 
 /// Followed by the id of an account: what its codes from a phone are checked by
@@ -1280,6 +1281,10 @@ pub const SHARED_SETTING_KEYS: &[&str] = &[
     crate::api::request_log::settings::KEEP_DAYS_KEY,
     crate::api::request_log::settings::STORAGE_KEY,
     crate::api::request_log::settings::PG_BRIDGE_KEY,
+    // The mail server the letters go through, and who is told when something
+    // goes wrong.
+    crate::services::mail::SERVER_KEY,
+    crate::services::alerts::recipients::KEY,
 ];
 
 /// Prefixes of per-instance non-secret keys that replicate fleet-wide: a key

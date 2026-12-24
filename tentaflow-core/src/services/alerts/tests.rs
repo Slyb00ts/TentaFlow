@@ -1,0 +1,546 @@
+// ===== File: services/alerts/tests.rs - from what breaks to the letter about it =====
+
+use std::collections::BTreeSet;
+
+use super::recipients::Recipient;
+use super::*;
+use crate::audit::access;
+use crate::db::repository;
+use crate::services::mail::tests::{MailHouse, Rules};
+use crate::services::mail::{self, Server};
+use crate::services_repo::services::{self, NewService, ServiceStatus};
+
+const NODE: &str = "node-b";
+const START: i64 = 1_766_500_000_000;
+
+struct Fixture {
+    db: DbPool,
+    watcher: Watcher,
+    boss: String,
+}
+
+fn fixture() -> Fixture {
+    let db = crate::db::init(std::path::Path::new(":memory:")).unwrap();
+    let boss = repository::create_user_account(&db, "szefowa", "h", "Szefowa", "").unwrap();
+    let watcher = Watcher::new(
+        db.clone(),
+        Arc::new(SettingsCipher::new(&[7; 32])),
+        NODE.into(),
+        MeshPeerStore::new(),
+    );
+    Fixture { db, watcher, boss }
+}
+
+impl Fixture {
+    fn tell(&self, address: &str, about: &[About], language: &str) {
+        let recipient = Recipient {
+            address: address.into(),
+            about: about.to_vec(),
+            language: language.into(),
+        };
+        recipients::put(&self.db, recipient, None, &self.boss, NODE).unwrap();
+    }
+
+    fn mail_through(&self, server: Server) {
+        mail::put(
+            &self.db,
+            &self.watcher.cipher,
+            Some(server),
+            None,
+            &self.boss,
+            NODE,
+        )
+        .unwrap();
+    }
+
+    fn service(&self, name: &str) -> i64 {
+        use crate::services_repo::services::{DeployMethod, Transport};
+        let mut service = NewService::minimal("vllm", DeployMethod::Docker, Transport::Http);
+        service.display_name = name.into();
+        service.status = ServiceStatus::Running;
+        services::insert(&self.db.write().unwrap(), &service).unwrap()
+    }
+
+    fn becomes(&self, service: i64, status: ServiceStatus, said: Option<&str>) {
+        let conn = self.db.write().unwrap();
+        services::set_status(&conn, service, status).unwrap();
+        services::update_health(&conn, service, said.is_none(), said).unwrap();
+    }
+
+    fn log(&self, action: &str, details: serde_json::Value) {
+        let details = details.to_string();
+        let who = Some(self.boss.as_str());
+        repository::log_audit(
+            &self.db,
+            who,
+            None,
+            action,
+            None,
+            Some(&details),
+            None,
+            None,
+        )
+        .unwrap();
+    }
+
+    /// Looks at the node `minute` minutes after the start and sends what waits.
+    async fn minute(&mut self, minute: i64) {
+        self.watcher.look(START + minute * MINUTE_MS).unwrap();
+        post::deliver(&self.db, &self.watcher.cipher, "serwerownia")
+            .await
+            .unwrap();
+    }
+
+    /// What is known, as sentences, with who was told.
+    fn known(&self) -> Vec<(String, Vec<String>, bool)> {
+        let clock = words::Clock::of(&self.db);
+        let history = store::history(&self.db, 50).unwrap();
+        // The computer of the tests may have a full disk of its own.
+        let history = history
+            .into_iter()
+            .filter(|told| told.kind != Kind::DiskFull);
+        history
+            .map(|told| {
+                let text = words::sentence("pl", told.kind, &told.params, false, clock);
+                (text, told.sent_to, told.ended_at_ms.is_none())
+            })
+            .collect()
+    }
+}
+
+const ALL: &[About] = &About::ALL;
+
+#[tokio::test]
+async fn a_service_that_breaks_down_is_told_once_and_again_when_it_works() {
+    let house = MailHouse::open(Rules::default()).await;
+    let mut node = fixture();
+    node.mail_through(house.server());
+    node.tell("anna@szpital.pl", &[About::Services], "pl");
+    node.tell("john@szpital.pl", &[About::Services], "en");
+    node.tell("dyski@szpital.pl", &[About::Security], "pl");
+    let service = node.service("Opisy badań");
+    node.minute(0).await;
+    assert!(house.letters().is_empty());
+
+    // A service that is only being started again is nobody's news.
+    node.becomes(
+        service,
+        ServiceStatus::Failed,
+        Some("CUDA out of memory\nstack"),
+    );
+    node.minute(1).await;
+    assert!(house.letters().is_empty(), "not for a minute yet");
+    node.minute(2).await;
+    node.minute(3).await;
+    let mut letters = house.letters();
+    letters.sort_by(|a, b| a.to.cmp(&b.to));
+    assert_eq!(letters.len(), 2, "one each, not one a minute");
+    let (anna, john) = (&letters[0], &letters[1]);
+    assert_eq!(
+        anna.subject,
+        "TentaFlow, serwerownia: Usługa „Opisy badań” nie działa"
+    );
+    assert!(
+        anna.text.contains("Szczegóły: CUDA out of memory\n"),
+        "{}",
+        anna.text
+    );
+    assert_eq!(john.to, "john@szpital.pl");
+    assert_eq!(
+        john.subject,
+        "TentaFlow, serwerownia: The service “Opisy badań” is not working"
+    );
+    let [(text, told, lasts)] = &node.known()[..] else {
+        panic!("one thing went wrong: {:?}", node.known())
+    };
+    assert_eq!(text, "Usługa „Opisy badań” nie działa.");
+    assert_eq!((told.len(), *lasts), (2, true));
+
+    node.becomes(service, ServiceStatus::Running, None);
+    node.minute(4).await;
+    let letters = house.letters();
+    assert_eq!(letters.len(), 4);
+    let anna: Vec<_> = letters
+        .iter()
+        .filter(|got| got.to == "anna@szpital.pl")
+        .collect();
+    assert!(
+        anna[1].subject.ends_with("znowu działa"),
+        "{}",
+        anna[1].subject
+    );
+    assert!(!anna[1].text.contains("CUDA"));
+    assert!(!node.known()[0].2);
+
+    // It breaks again at once: the letter waits until the hour is over, and is
+    // not needed when the service works again before that.
+    node.becomes(service, ServiceStatus::Failed, None);
+    for minute in [5, 6, 7] {
+        node.minute(minute).await;
+    }
+    node.becomes(service, ServiceStatus::Running, None);
+    node.minute(8).await;
+    assert_eq!(house.letters().len(), 4);
+    node.becomes(service, ServiceStatus::Failed, None);
+    for minute in [9, 10, 61, 63] {
+        node.minute(minute).await;
+    }
+    assert_eq!(house.letters().len(), 6);
+}
+
+#[tokio::test]
+async fn a_paused_service_is_no_trouble() {
+    let mut node = fixture();
+    let service = node.service("Mowa");
+    node.becomes(service, ServiceStatus::Failed, None);
+    node.db
+        .write()
+        .unwrap()
+        .execute("UPDATE services SET paused = 1 WHERE id = ?1", [service])
+        .unwrap();
+    for minute in 0..3 {
+        node.minute(minute).await;
+    }
+    assert_eq!(node.known(), []);
+}
+
+#[tokio::test]
+async fn what_did_not_go_is_tried_again_and_goes_in_one_letter() {
+    let house = MailHouse::open(Rules::default()).await;
+    let mut node = fixture();
+    node.tell("anna@szpital.pl", ALL, "pl");
+    for name in ["Mowa", "Opisy"] {
+        let service = node.service(name);
+        node.becomes(service, ServiceStatus::Failed, None);
+    }
+    node.minute(0).await;
+    node.minute(1).await;
+    let history = store::history(&node.db, 10).unwrap();
+    let service = history
+        .iter()
+        .find(|told| told.kind == Kind::ServiceDown)
+        .unwrap();
+    assert_eq!(
+        service.not_sent_to,
+        [("anna@szpital.pl".into(), "no_server".into())]
+    );
+
+    // A new server: everything that waits goes at once.
+    node.mail_through(house.server());
+    store::try_again(&node.db, START + 2 * MINUTE_MS).unwrap();
+    node.minute(2).await;
+    let letters = house.letters();
+    let [letter] = &letters[..] else {
+        panic!("one letter: {letters:?}")
+    };
+    assert!(
+        letter.subject.contains("liczba nowych powiadomień"),
+        "{}",
+        letter.subject
+    );
+    assert!(
+        letter.text.contains("„Mowa” nie działa") && letter.text.contains("„Opisy” nie działa")
+    );
+    let history = store::history(&node.db, 10).unwrap();
+    assert!(history
+        .iter()
+        .all(|told| told.not_sent_to.is_empty() && told.sent_to.len() == 1));
+}
+
+#[test]
+fn a_letter_is_tried_later_and_later_and_at_last_given_up() {
+    let node = fixture();
+    node.tell("anna@szpital.pl", ALL, "pl");
+    let list = recipients::list(&node.db).unwrap();
+    let found = Found::new(Kind::ServiceDown, "1", &[("name", "Mowa".into())]);
+    let changes = store::Changes {
+        begins: vec![store::Begins {
+            found,
+            at_ms: START,
+        }],
+        ..Default::default()
+    };
+    store::write(&node.db, &changes, &list, START).unwrap();
+    let mut tried = Vec::new();
+    for minute in 0..5 * 24 * 60 {
+        let now = START + minute * MINUTE_MS;
+        for (to, lines) in store::waiting(&node.db, now).unwrap() {
+            store::tried(&node.db, &to, &lines, Some("unreachable"), now).unwrap();
+            tried.push(minute);
+        }
+    }
+    assert_eq!(tried[..8], [0, 1, 3, 8, 23, 53, 113, 173]);
+    let last = tried.last().unwrap();
+    assert!(
+        (3 * 24 * 60..3 * 24 * 60 + 61).contains(last),
+        "given up after three days: {last}"
+    );
+}
+
+#[tokio::test]
+async fn a_flow_that_nobody_watches_is_told_of() {
+    let mut node = fixture();
+    let flow = |name: &str| {
+        let id = uuid::Uuid::new_v4().to_string();
+        let sql = "INSERT INTO flows(id, name, flow_json) VALUES(?1, ?2, '{}')";
+        node.db.write().unwrap().execute(sql, [&id, name]).unwrap();
+        id
+    };
+    let (nightly, talk) = (flow("Nocny eksport"), flow("Rozmowa"));
+    let db = node.db.clone();
+    let runs = |flow: &str, status: &str, origin: &str| {
+        db.write()
+            .unwrap()
+            .execute(
+                "INSERT INTO flow_executions(flow_id, status, origin, started_at) \
+                 VALUES(?1, ?2, ?3, datetime('now'))",
+                [flow, status, origin],
+            )
+            .unwrap();
+    };
+    runs(&nightly, "error", "schedule");
+    runs(&talk, "error", "chat");
+    node.minute(0).await;
+    assert_eq!(
+        node.known().len(),
+        1,
+        "who talks sees the error: {:?}",
+        node.known()
+    );
+    assert_eq!(
+        node.known()[0].0,
+        "Przepływ „Nocny eksport” zakończył się błędem."
+    );
+    // Still running is not a word that it works again.
+    runs(&nightly, "running", "schedule");
+    node.minute(1).await;
+    assert!(node.known()[0].2);
+    runs(&nightly, "success", "schedule");
+    node.minute(2).await;
+    assert!(!node.known()[0].2);
+}
+
+#[tokio::test]
+async fn who_guesses_passwords_is_told_of_until_they_stop() {
+    let mut node = fixture();
+    let account = repository::get_user_account_by_id(&node.db, &node.boss)
+        .unwrap()
+        .unwrap();
+    let from = |ip: &'static str, account: Option<crate::db::models::UserAccount>| {
+        let db = node.db.clone();
+        crate::audit::client::with_ip(ip.into(), async move {
+            access::login_failed(&db, "szefowa", account.as_ref(), "wrong_password");
+        })
+    };
+    from("203.0.113.9", Some(account)).await;
+    from("203.0.113.10", None).await;
+    let db = node.db.clone();
+    // Many alike are one entry with their number.
+    let set = |ip: &str, count: i64| {
+        let sql = "UPDATE audit_log SET details = json_set(details, '$.count', ?2) \
+                   WHERE ip_address = ?1 AND action = 'user.login_failed'";
+        db.write()
+            .unwrap()
+            .execute(sql, rusqlite::params![ip, count])
+            .unwrap();
+    };
+    set("203.0.113.9", 9);
+    set("203.0.113.10", 9);
+    node.minute(0).await;
+    assert_eq!(node.known(), [], "a few mistakes are nothing");
+
+    set("203.0.113.9", 40);
+    set("203.0.113.10", 25);
+    node.minute(1).await;
+    let said: BTreeSet<_> = node.known().into_iter().map(|(text, ..)| text).collect();
+    let expected = [
+        "Ktoś próbuje się zalogować z adresu 203.0.113.10. Nieudanych prób w ciągu 20 minut: 25.",
+        "Ktoś próbuje wejść na konto „szefowa”. Nieudanych prób w ciągu 20 minut: 40.",
+    ];
+    assert_eq!(said, expected.map(String::from).into());
+
+    // Fewer attempts are still attempts.
+    set("203.0.113.9", 1);
+    node.minute(2).await;
+    assert!(node
+        .known()
+        .iter()
+        .any(|(text, _, lasts)| text.contains("szefowa") && *lasts));
+    db.write()
+        .unwrap()
+        .execute(
+            "UPDATE audit_log SET timestamp = datetime('now', '-21 minutes')",
+            [],
+        )
+        .unwrap();
+    node.minute(3).await;
+    assert!(node.known().iter().all(|(_, _, lasts)| !lasts));
+}
+
+#[tokio::test]
+async fn what_an_administrator_should_know_of_comes_from_the_log_once() {
+    let mut node = fixture();
+    let admin = crate::auth::ready_roles::ADMINISTRATOR.key;
+    node.log(
+        "iam.user.create",
+        serde_json::json!({ "username": "ada", "role": admin }),
+    );
+    node.log(
+        "iam.user.create",
+        serde_json::json!({ "username": "jan", "role": "user" }),
+    );
+    node.log(
+        "iam.user.role",
+        serde_json::json!({ "username": "ewa", "role": { "from": "user", "to": admin } }),
+    );
+    node.log(
+        "iam.user.second_factor_clear",
+        serde_json::json!({ "username": "ola" }),
+    );
+    node.log(
+        "takeout.start",
+        serde_json::json!({ "folder": "/dane/wszystko" }),
+    );
+    node.minute(0).await;
+    node.minute(1).await;
+    let said: BTreeSet<_> = node.known().into_iter().map(|(text, ..)| text).collect();
+    let expected = [
+        "Konto „ada” dostało uprawnienia administratora. Nadano je z konta „szefowa”.",
+        "Konto „ewa” dostało uprawnienia administratora. Nadano je z konta „szefowa”.",
+        "Z konta „ola” zdjęto kod z telefonu. Zrobiono to z konta „szefowa”.",
+        "Z konta „szefowa” uruchomiono zabranie wszystkich danych do katalogu „/dane/wszystko”.",
+    ];
+    assert_eq!(said, expected.map(String::from).into());
+    assert_eq!(node.known().len(), 4);
+}
+
+#[tokio::test]
+async fn one_node_tells_of_the_one_that_is_gone() {
+    let mut node = fixture();
+    let trust = |id: &str, name: &str| {
+        repository::add_trusted_node(&node.db, id, "ab", name, "test", None).unwrap();
+    };
+    trust("node-c", "opisowy");
+    for minute in 0..5 {
+        node.watcher.look(START + minute * MINUTE_MS).unwrap();
+    }
+    assert_eq!(node.known(), [], "it may be starting again");
+    node.minute(5).await;
+    assert_eq!(node.known()[0].0, "Nie ma łączności z serwerem „opisowy”.");
+}
+
+#[test]
+fn a_part_that_could_not_be_looked_at_keeps_what_is_known() {
+    let mut node = fixture();
+    let open: HashSet<String> = ["service_down:1", "node_lost:x", "of_the_future:1"]
+        .map(String::from)
+        .into();
+    let seen = watch::Seen {
+        unknown: HashSet::from([Kind::ServiceDown]),
+        ..Default::default()
+    };
+    let changes = node.watcher.settle(seen, open, START);
+    let ends: BTreeSet<_> = changes.ends.into_iter().collect();
+    assert_eq!(
+        ends,
+        ["node_lost:x", "of_the_future:1"].map(String::from).into()
+    );
+}
+
+#[test]
+fn the_list_of_who_is_told_is_checked_and_hides_the_addresses_of_programs() {
+    let node = fixture();
+    let put = |address: &str, about: &[About], instead_of: Option<&str>| {
+        let recipient = Recipient {
+            address: address.into(),
+            about: about.to_vec(),
+            language: "xx".into(),
+        };
+        recipients::put(&node.db, recipient, instead_of, &node.boss, NODE)
+            .map_err(|e| e.to_string())
+    };
+    assert_eq!(put("anna", ALL, None), Err("alerts_address".into()));
+    assert_eq!(
+        put("http://example.com/x", ALL, None),
+        Err("alerts_web_address".into())
+    );
+    assert_eq!(
+        put("https://10.0.0.5/x", ALL, None),
+        Err("alerts_web_address".into())
+    );
+    assert_eq!(
+        put("anna@szpital.pl", &[], None),
+        Err("alerts_nothing_chosen".into())
+    );
+
+    put(" anna@szpital.pl ", &[About::Flows, About::Flows], None).unwrap();
+    put("https://dyzur.example.com/hook/tajne-1", ALL, None).unwrap();
+    let list = recipients::list(&node.db).unwrap();
+    assert_eq!(list[0].about, [About::Flows]);
+    assert_eq!(list[0].language, "en");
+    let shown = recipients::shown(&list[1].address);
+    assert_eq!(shown, "https://dyzur.example.com/…");
+
+    // The screen knows only what is shown: the rest of the address stays.
+    put(&shown, &[About::Nodes], Some(&shown)).unwrap();
+    let list = recipients::list(&node.db).unwrap();
+    assert_eq!(
+        (list.len(), list[1].address.as_str()),
+        (2, "https://dyzur.example.com/hook/tajne-1")
+    );
+    assert_eq!(list[1].about, [About::Nodes]);
+    put("ewa@szpital.pl", ALL, Some("anna@szpital.pl")).unwrap();
+    recipients::remove(&node.db, &shown, &node.boss, NODE).unwrap();
+    let list = recipients::list(&node.db).unwrap();
+    assert_eq!(
+        (list.len(), list[0].address.as_str()),
+        (1, "ewa@szpital.pl")
+    );
+
+    let secrets: i64 = node
+        .db
+        .read()
+        .unwrap()
+        .query_row(
+            "SELECT COUNT(*) FROM audit_log WHERE resource LIKE '%tajne-1%' OR details LIKE '%tajne-1%'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(secrets, 0);
+}
+
+#[test]
+fn every_language_says_everything_with_the_same_names() {
+    let names = |text: &str| -> BTreeSet<String> {
+        text.split('{')
+            .skip(1)
+            .filter_map(|part| part.split_once('}'))
+            .map(|(n, _)| n.into())
+            .collect()
+    };
+    let texts = words::all_texts();
+    let polish = &texts["pl"];
+    for kind in Kind::ALL {
+        let both = polish[kind.as_str()].as_array().unwrap();
+        assert_eq!(both.len(), if kind.is_event() { 1 } else { 2 }, "{kind:?}");
+        assert_eq!(Kind::parse(kind.as_str()), Some(kind));
+    }
+    for (language, said) in texts {
+        let keys: BTreeSet<_> = said.keys().collect();
+        assert_eq!(keys, polish.keys().collect(), "{language}");
+        for (key, text) in said {
+            let all = |text: &serde_json::Value| -> Vec<BTreeSet<String>> {
+                match text.as_array() {
+                    Some(both) => both
+                        .iter()
+                        .map(|one| names(one.as_str().unwrap()))
+                        .collect(),
+                    None => vec![names(text.as_str().unwrap())],
+                }
+            };
+            assert_eq!(all(text), all(&polish[key]), "{language}: {key}");
+        }
+    }
+    assert_eq!(texts.len(), repository::SUPPORTED_USER_LANGUAGES.len());
+}

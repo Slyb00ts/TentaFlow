@@ -206,6 +206,7 @@ pub(super) const MAIN: Database = Database {
                 .csv(),
                 take("sla_samples", "Load of services over time"),
                 take("sla_breaches", "Exceeded limits of services").csv(),
+                take("system_alerts", "What went wrong on this server, and when").csv(),
             ],
         ),
         (
@@ -499,6 +500,8 @@ pub(super) const MAIN: Database = Database {
                 "session_assertion_jti",
                 "skill_curator_snapshot_rows",
                 "skill_curator_snapshots",
+                "system_alert_letters",
+                "system_alert_watch",
                 "token_lease",
             ],
         ),

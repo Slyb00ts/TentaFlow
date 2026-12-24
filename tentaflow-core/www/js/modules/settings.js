@@ -6,7 +6,8 @@
 //       3) OAuth        - oauth_redirect_base_url
 //       4) TLS          - https certificate of the server (settings-tls.js)
 //       5) External services - the systems flows may call (settings-services.js)
-//       6) Dostępy zewnętrzne - hf_token, ngc_api_key, rejestry kontenerów
+//       6) Notifications - who is told of trouble, the mail server (settings-alerts.js)
+//       7) Dostępy zewnętrzne - hf_token, ngc_api_key, rejestry kontenerów
 //      Wszystkie klucze bazy danych sa snake_case (tabela settings). Sekcja
 //      "Ogólne" filtruje klucze obslugiwane w dedykowanych zakladkach oraz
 //      klucze flow_*/speaker_*/voice_*/enrollment_* aby uniknac duplikacji.
@@ -27,6 +28,7 @@ import { renderMeshTab, bindMeshTab } from '/js/modules/settings-network.js';
 import { renderAlertCollectorsCard, bindAlertCollectorsCard, ALLOWLIST_SETTING } from '/js/modules/settings-alert-collectors.js';
 import { renderZabbixCard, bindZabbixCard, ZABBIX_ENABLED, ZABBIX_KEY } from '/js/modules/settings-zabbix.js';
 import { loadServicesTab, renderServicesTab, bindServicesTab } from '/js/modules/settings-services.js';
+import { showAlertsTab } from '/js/modules/settings-alerts.js';
 import { loadTlsTab, renderTlsTab, bindTlsTab } from '/js/modules/settings-tls.js';
 import {
   loadEnvironmentTab,
@@ -52,6 +54,8 @@ const DEDICATED_KEYS = new Set([
   'node_environment',
   'api.allowed_sites',
   'api.allowed_addresses',
+  'mail.server',
+  'mail.server_password',
   ZABBIX_ENABLED,
   ZABBIX_KEY,
 ]);
@@ -115,6 +119,7 @@ const SettingsScreen = {
         <tf-tab id="oauth" icon="share">${escapeHtml(I18n.t('settings.tab_oauth'))}</tf-tab>
         <tf-tab id="tls" icon="lock">${escapeHtml(I18n.t('settings.tab_tls'))}</tf-tab>
         <tf-tab id="services" icon="globe">${escapeHtml(I18n.t('settings.tab_services'))}</tf-tab>
+        <tf-tab id="alerts" icon="bell">${escapeHtml(I18n.t('settings.tab_alerts'))}</tf-tab>
         <tf-tab id="mesh" icon="network">${escapeHtml(I18n.t('settings.tab_mesh'))}</tf-tab>
         <tf-tab id="sync" icon="refresh">${escapeHtml(I18n.t('settings.sync_conflicts.tab'))}</tf-tab>
         <tf-tab id="speech-capture" icon="mic">ML Studio · Audio</tf-tab>
@@ -222,6 +227,7 @@ function renderTab() {
     case 'oauth': host.innerHTML = renderOauthTab(); bindOauthTab(); break;
     case 'tls': void showTlsTab(host); break;
     case 'services': void showServicesTab(host); break;
+    case 'alerts': void showAlertsTab(host); break;
     case 'mesh':
       host.innerHTML = `<div class="empty-big" style="padding:24px;">${escapeHtml(I18n.t('common.loading'))}</div>`;
       renderMeshTab().then((html) => {

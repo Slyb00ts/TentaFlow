@@ -7833,6 +7833,42 @@ export const encode = {
     const body = requests.encodeTakeoutMissedRequest();
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
+  // What goes wrong on the server, who is told and the mail server.
+  alertsStateRequest(correlationId, { language }, sequence = 1) {
+    assertReady();
+    const body = requests.encodeAlertsStateRequest(String(language));
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+  alertsServerSetRequest(correlationId, { server, password }, sequence = 1) {
+    assertReady();
+    const wire = server && {
+      host: String(server.host),
+      port: Number(server.port),
+      protection: String(server.protection),
+      login: String(server.login ?? ''),
+      from: String(server.from),
+      authority: String(server.authority ?? ''),
+      has_password: false,
+    };
+    const body = requests.encodeAlertsServerSetRequest(wire ?? null, password || null);
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+  alertsRecipientSetRequest(correlationId, { recipient, insteadOf }, sequence = 1) {
+    assertReady();
+    const wire = { address: String(recipient.address), about: recipient.about.map(String), language: String(recipient.language) };
+    const body = requests.encodeAlertsRecipientSetRequest(wire, insteadOf ?? null);
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+  alertsRecipientRemoveRequest(correlationId, { address }, sequence = 1) {
+    assertReady();
+    const body = requests.encodeAlertsRecipientRemoveRequest(String(address));
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+  alertsTrialRequest(correlationId, { address, language }, sequence = 1) {
+    assertReady();
+    const body = requests.encodeAlertsTrialRequest(String(address), String(language));
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
   iamListPermsForSubjectRequest(correlationId, p, sequence = 1) {
     assertReady();
     const body = requests.encodeIamListPermsForSubjectRequest(String(p.subjectType), String(p.subjectId));

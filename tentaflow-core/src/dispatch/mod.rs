@@ -28,6 +28,7 @@ pub mod addon_files;
 mod addon_client;
 pub mod addon_perm_broadcast;
 pub mod app_gate;
+pub mod alerts;
 pub mod api_addresses;
 pub mod api_sites;
 pub mod app_route;
@@ -565,6 +566,17 @@ fn is_sensitive_variant(body: &MessageBody) -> bool {
         MessageBody::ExternalServiceBody(
             tentaflow_protocol::ExternalServicePayload::SaveRequest { .. }
                 | tentaflow_protocol::ExternalServicePayload::CheckRequest { .. }
+        )
+    ) {
+        return true;
+    }
+    // The password of the mail server, on its way in, and web addresses with a secret in them.
+    if matches!(
+        body,
+        MessageBody::AlertsBody(
+            tentaflow_protocol::alerts::AlertsPayload::ServerSetRequest { .. }
+                | tentaflow_protocol::alerts::AlertsPayload::RecipientSetRequest { .. }
+                | tentaflow_protocol::alerts::AlertsPayload::TrialRequest { .. }
         )
     ) {
         return true;
@@ -3625,6 +3637,19 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
                 T::ResumeRequest {} => "TakeoutResumeRequest",
                 T::MissedRequest {} => "TakeoutMissedRequest",
                 T::MissedResponse { .. } => "TakeoutMissedResponse",
+            }
+        }
+        MessageBody::AlertsBody(p) => {
+            use tentaflow_protocol::alerts::AlertsPayload as A;
+            match p {
+                A::StateRequest { .. } => "AlertsStateRequest",
+                A::StateResponse { .. } => "AlertsStateResponse",
+                A::ServerSetRequest { .. } => "AlertsServerSetRequest",
+                A::RecipientSetRequest { .. } => "AlertsRecipientSetRequest",
+                A::RecipientRemoveRequest { .. } => "AlertsRecipientRemoveRequest",
+                A::ChangedResponse {} => "AlertsChangedResponse",
+                A::TrialRequest { .. } => "AlertsTrialRequest",
+                A::TrialResponse { .. } => "AlertsTrialResponse",
             }
         }
         MessageBody::RequestLogBody(p) => {

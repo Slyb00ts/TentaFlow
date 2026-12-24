@@ -16,6 +16,7 @@
 // ============================================================================
 
 pub mod account_ref;
+pub mod alerts;
 pub mod benchmark;
 pub mod bus;
 pub mod camera;

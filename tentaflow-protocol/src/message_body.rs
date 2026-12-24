@@ -9793,6 +9793,8 @@ pub enum MessageBody {
     RequestLogBody(crate::request_log::RequestLogPayload),
     /// All data of the server taken out into one folder.
     TakeoutBody(crate::takeout::TakeoutPayload),
+    /// What goes wrong on the node, and who is told.
+    AlertsBody(crate::alerts::AlertsPayload),
 }
 
 /// Most bytes one `MessageBody::AddonClientModuleChunk` carries.

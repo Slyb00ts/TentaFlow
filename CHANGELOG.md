@@ -168,6 +168,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   początku nie ma. Jeśli projekt miał już własną funkcję o tym identyfikatorze,
   zostaje ona z tą samą nazwą i osobami pod identyfikatorem `customer-2`. Baza
   projektów i baza każdego projektu mają nowe tabele na zgłoszenia serwisowe.
+- Migracja v270 (`system_alerts`) dodaje listę tego, co się zepsuło, i kolejkę
+  wiadomości o tym. Dopóki nikt nie jest wpisany w „Ustawieniach” na karcie
+  „Powiadomienia”, nic nie wychodzi z serwera.
 
 ### Sieć i certyfikat
 
@@ -587,6 +590,17 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
 
 ### Bezpieczeństwo
 
+- Karta „Powiadomienia” w „Ustawieniach”: serwer sam wysyła e-mail, gdy coś się
+  zepsuje, i drugi, gdy wszystko wróci do normy. Mówi o usłudze, która przestała
+  działać albo odpowiada za wolno, serwerze bez łączności, kończącym się
+  certyfikacie, pełnym dysku, magazynie danych, który nie działa, przepływie
+  z błędem, procesie, który stanął, zgadywaniu haseł, nowym administratorze,
+  zdjęciu kodu z telefonu i zabieraniu danych. Każda osoba wybiera, o czym chce
+  wiedzieć i w jakim języku. Zamiast osoby można wpisać adres https programu,
+  który dostanie to samo jako JSON. Wiadomość, która nie wyszła, jest ponawiana
+  przez trzy dni, a karta pokazuje, dlaczego nie wyszła.
+- Serwer poczty ustawia się raz dla wszystkich węzłów. Hasło idzie tylko przez
+  szyfrowane połączenie i tylko do serwera, do którego je wpisano.
 - Administrator zakłada konto i wybiera gotową rolę: administrator, analityk,
   badacz, operator biobanku albo audytor. Każda ma jedno zdanie opisu
   i najmniejsze potrzebne prawa. Konto bez roli nie może nic i widać to na

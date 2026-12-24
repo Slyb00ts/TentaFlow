@@ -1037,6 +1037,17 @@ impl CoreNode {
             self.router.service_manager().shutdown_rx.clone(),
         );
 
+        // Tells people when something breaks on this node.
+        crate::services::alerts::spawn(
+            crate::services::alerts::Watcher::new(
+                self.db.clone(),
+                self.settings_cipher.clone(),
+                self.local_node_id.clone(),
+                self.peer_store.clone(),
+            ),
+            self.router.service_manager().shutdown_rx.clone(),
+        );
+
         // Without a running mesh nothing refreshes the local node's live
         // metrics: the heartbeat sender does it only while broadcasting.
         if mesh.and_then(|m| m.quic_mesh.as_ref()).is_none() {

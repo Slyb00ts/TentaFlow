@@ -5104,6 +5104,25 @@ tf-screen {
 .zabbix-copy { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: end; }
 .zabbix-key-set { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
 
+/* Settings -> Notifications (modules/settings-alerts.js). */
+.alerts-tab { display: flex; flex-direction: column; gap: 16px; max-width: 860px; }
+.alerts-body { display: flex; flex-direction: column; gap: 12px; }
+.alerts-body .form-hint { margin: 0; padding: 0; font-size: 13px; }
+.alerts-none { margin: 0; color: var(--text-2); }
+.alerts-list { list-style: none; margin: 0; padding: 0; }
+.alerts-list .alerts-row + .alerts-row { border-top: 1px solid var(--border); }
+.alerts-row { display: flex; align-items: flex-start; gap: 12px; padding: 12px 0; }
+.alerts-row__text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; overflow-wrap: anywhere; }
+.alerts-row__text > span { font-size: 13px; color: var(--text-2); }
+.alerts-row__text > .alerts-failed { color: var(--danger); }
+.alerts-row__actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; }
+.alerts-about { display: flex; flex-direction: column; gap: 10px; margin: 0; padding: 0; border: 0; }
+.alerts-about legend { margin-bottom: 8px; padding: 0; font-size: 13px; }
+@media (max-width: 720px) {
+  .alerts-row { flex-wrap: wrap; }
+  .alerts-row__actions { width: 100%; justify-content: flex-start; }
+}
+
 /* Settings -> External services (modules/settings-services.js). */
 .settings-services { display: flex; flex-direction: column; gap: 16px; max-width: 860px; }
 .settings-services .form-hint { margin: 0; padding: 0; }

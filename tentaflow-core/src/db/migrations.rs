@@ -1587,6 +1587,11 @@ fn get_migrations() -> Vec<(i64, &'static str, MigrationStep)> {
             "bridge_secret_place",
             MigrationStep::Rust(crate::bus::bridge::store::keep_secret_places),
         ),
+        (
+            270,
+            "system_alerts",
+            MigrationStep::Sql(crate::services::alerts::store::TABLES),
+        ),
     ]
 }
 
