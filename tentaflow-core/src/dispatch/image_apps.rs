@@ -71,8 +71,8 @@ fn graph(settings: Value) -> Value {
     json!({
         "nodes": [
             {"id": "picture", "type": "trigger", "position": {"x": 0, "y": 0}, "config": {}},
-            {"id": "model", "type": "vision_llm", "position": {"x": 300, "y": 0}, "config": settings},
-            {"id": "answer", "type": "output", "position": {"x": 600, "y": 0}, "config": {}},
+            {"id": "model", "type": "vision_llm", "position": {"x": 360, "y": 0}, "config": settings},
+            {"id": "answer", "type": "output", "position": {"x": 720, "y": 0}, "config": {}},
         ],
         "edges": [
             {"from_node": "picture", "to_node": "model", "from_port": "image", "to_port": "in", "data_type": "image"},

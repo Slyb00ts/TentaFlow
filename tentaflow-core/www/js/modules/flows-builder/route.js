@@ -168,6 +168,26 @@ function straightRoute(edge, world) {
   return best;
 }
 
+// Two steps side by side with less room between them than an arrow needs to leave one and
+// point at the other: one bend halfway, not a way around both. The same for two that touch.
+function narrowRoute(edge, world) {
+  let best = null;
+  for (const a of edge.a) for (const z of edge.z) {
+    const [dx, dy] = DIRECTION[a.d];
+    if (DIRECTION[z.d][0] !== -dx || DIRECTION[z.d][1] !== -dy) continue;
+    const room = dx ? (z.x - a.x) * dx : (z.y - a.y) * dy;
+    if (room >= STUB + HEAD || room < -HEAD) continue;
+    const middle = dx ? Math.round((a.x + z.x) / 2) : Math.round((a.y + z.y) / 2);
+    const points = withoutRepeats(dx
+      ? [[a.x, a.y], [middle, a.y], [middle, z.y], [z.x, z.y]]
+      : [[a.x, a.y], [a.x, middle], [z.x, middle], [z.x, z.y]]);
+    const cost = routePieces(points, '').reduce((sum, s) => sum + pieceCost(s, world, [edge.from, edge.to]), (points.length - 2) * TURN)
+      + portCost(a, false, world) + portCost(z, true, world) + (a.c || 0) + (z.c || 0);
+    if (cost < FORBIDDEN && (!best || cost < best.cost)) best = { cost, points };
+  }
+  return best;
+}
+
 // A small sidestep in a long line is taken out by moving one of its two halves,
 // along the side of a step when it has to be.
 function withoutSidesteps(points, edge, world) {
@@ -352,7 +372,10 @@ function findRoute(edge, world) {
   world.now = edge;
   const straight = straightRoute(edge, world);
   const net = withoutSidesteps(netRoute(edge, world), edge, world);
-  const chosen = straight && straight.cost <= routeCost(net, edge, world) + 40 ? straight.points : net;
+  const around = routeCost(net, edge, world);
+  const narrow = narrowRoute(edge, world);
+  const chosen = straight && straight.cost <= around + 40 ? straight.points
+    : narrow && narrow.cost <= around ? narrow.points : net;
   world.now = null;
   return chosen;
 }
