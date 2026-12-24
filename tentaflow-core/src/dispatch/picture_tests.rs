@@ -16,6 +16,8 @@ use tentaflow_protocol::{ChatMessage, ChatStreamRequest, MessageBody};
 use wiremock::matchers::method;
 use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
+use crate::addon::AddonManager;
+use crate::agents::AgentService;
 use crate::db::repository::resource_permissions;
 use crate::db::seed::DEFAULT_CHAT_FLOW_ID;
 use crate::dispatch::state::AppState;
@@ -33,6 +35,17 @@ const READER: &str = "reads-pictures";
 const ANSWER: &str = "Na etykiecie jest numer 7.";
 
 // ---- a server with models ----
+
+/// A server whose chat works: its usual flow answers through the agent service.
+fn server() -> Arc<AppState> {
+    let state = AppState::for_test();
+    let addons = AddonManager::new(state.db.clone(), state.settings_cipher.clone());
+    let addons = Arc::new(addons.expect("addon manager"));
+    let agents = Arc::new(AgentService::new(state.db.clone(), addons));
+    let dispatcher = state.router.flow_dispatcher().unwrap();
+    dispatcher.set_agent_service(agents);
+    state
+}
 
 /// An engine that answers every question, or fails with `status`.
 async fn engine(status: u16, delay: Duration) -> MockServer {
@@ -226,6 +239,7 @@ async fn staged(ctx: &HandlerContext, bytes: &[u8]) -> String {
 // ---- a question ----
 
 struct Asked<'a> {
+    model: &'a str,
     question: &'a str,
     picture: Option<String>,
     flow: Option<&'a str>,
@@ -234,7 +248,7 @@ struct Asked<'a> {
 
 fn request(asked: Asked<'_>) -> MessageBody {
     MessageBody::ChatStreamRequestBody(ChatStreamRequest {
-        model_id: READER.into(),
+        model_id: asked.model.into(),
         messages: vec![ChatMessage {
             role: "user".into(),
             content: asked.question.into(),
@@ -367,7 +381,7 @@ fn assert_no_trace_of(state: &AppState, picture: &[u8]) -> Vec<u8> {
 #[tokio::test(flavor = "multi_thread")]
 async fn the_model_gets_the_picture_with_the_question_and_nothing_keeps_it() {
     classifier().await;
-    let state = AppState::for_test();
+    let state = server();
     let engine = engine(200, Duration::ZERO).await;
     deploy(&state, &engine.uri(), &[LOCAL]);
     let ctx = person(&state, "ola", &[READER]);
@@ -381,6 +395,7 @@ async fn the_model_gets_the_picture_with_the_question_and_nothing_keeps_it() {
     let said = answer(
         &ctx,
         Asked {
+            model: READER,
             question: "Co jest na etykiecie?",
             picture: Some(upload.clone()),
             flow: Some(DEFAULT_CHAT_FLOW_ID),
@@ -405,6 +420,7 @@ async fn the_model_gets_the_picture_with_the_question_and_nothing_keeps_it() {
     let said = answer(
         &ctx,
         Asked {
+            model: READER,
             question: "A jaki ma kolor?",
             picture: None,
             flow: Some(DEFAULT_CHAT_FLOW_ID),
@@ -426,6 +442,7 @@ async fn the_model_gets_the_picture_with_the_question_and_nothing_keeps_it() {
     let said = answer(
         &ctx,
         Asked {
+            model: READER,
             question: "Jeszcze raz",
             picture: Some(upload),
             flow: Some(DEFAULT_CHAT_FLOW_ID),
@@ -445,6 +462,7 @@ async fn a_model_asked_without_a_flow_leaves_no_picture_in_the_log() {
     let ctx = person(&state, "ola", &[READER]);
     let picture = png(64, 48);
     let asked = Asked {
+        model: READER,
         question: "Co jest na etykiecie?",
         picture: Some(staged(&ctx, &picture).await),
         flow: None,
@@ -465,6 +483,7 @@ async fn a_published_application_asks_what_its_author_tried_out() {
     let mut author = person(&state, "autor", &[READER]);
     let picture = png(64, 48);
     let tried = Asked {
+        model: READER,
         question: instruction,
         picture: Some(staged(&author, &picture).await),
         flow: None,
@@ -494,8 +513,9 @@ async fn a_published_application_asks_what_its_author_tried_out() {
         other => panic!("{other:?}"),
     };
 
-    // Somebody of the group, without a right to the model itself.
+    // Somebody of the group, without a right to the model itself. The console names none.
     let asked = Asked {
+        model: "",
         question: "",
         picture: Some(staged(&ola, &picture).await),
         flow: Some(&id),
@@ -507,18 +527,32 @@ async fn a_published_application_asks_what_its_author_tried_out() {
     for name in temporary_names(&stored) {
         assert!(!is_held(&state, &name).await, "{name} stays in memory");
     }
+
+    // The application lends its model only to its own question.
+    let calls = engine.received_requests().await.unwrap().len();
+    let asked = Asked {
+        model: READER,
+        question: "",
+        picture: Some(staged(&ola, &picture).await),
+        flow: Some(&id),
+        session: None,
+    };
+    let said = answer(&ola, asked).await;
+    assert_eq!(said, format!("[routing error] no right to use '{READER}'"));
+    assert_eq!(engine.received_requests().await.unwrap().len(), calls);
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_failed_and_a_stopped_answer_free_the_picture_too() {
     classifier().await;
     for (status, delay) in [(500, 0), (200, 30)] {
-        let state = AppState::for_test();
+        let state = server();
         let engine = engine(status, Duration::from_secs(delay)).await;
         deploy(&state, &engine.uri(), &[LOCAL]);
         let ctx = person(&state, "ola", &[READER]);
         let picture = png(64, 48);
         let asked = request(Asked {
+            model: READER,
             question: "Co jest na etykiecie?",
             picture: Some(staged(&ctx, &picture).await),
             flow: Some(DEFAULT_CHAT_FLOW_ID),
@@ -587,6 +621,7 @@ async fn a_picture_stays_on_this_server_and_the_person_learns_why() {
             let found = readers(&ctx, flow, READER).await.unwrap();
             assert_eq!(found, Readers::refused(why.clone()), "{mode} {flow:?}");
             let asked = Asked {
+                model: READER,
                 question: "Co jest na etykiecie?",
                 picture: Some(staged(&ctx, &png(8, 8)).await),
                 flow,

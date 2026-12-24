@@ -123,15 +123,25 @@ pub struct Answer {
 /// the base address. A value is encoded whole, so it stays one part of the path.
 pub fn join(base: &str, template: &str, values: &[(String, String)]) -> Result<Url, Fault> {
     let base = Url::parse(base).map_err(|_| Fault::Path)?;
+    if template.is_empty() {
+        return Ok(base);
+    }
     let path = expand(template, values)?;
     let wanted = format!("{}{path}", base.path().trim_end_matches('/'));
     let mut url = base.clone();
     url.set_path(&wanted);
     // `..`, plain or encoded, would have been resolved here into another path.
-    if url.path() != if wanted.is_empty() { "/" } else { &wanted } || !below(&url, &base) {
+    if url.path() != wanted || !below(&url, &base) {
         return Err(Fault::Path);
     }
     Ok(url)
+}
+
+/// The encoding a content type names.
+pub(super) fn charset(content_type: &str) -> Option<&str> {
+    let (_, after) = content_type.split_once("charset=")?;
+    let name = after.split(';').next()?.trim().trim_matches(['"', '\'']);
+    (!name.is_empty()).then_some(name)
 }
 
 /// Names of the `{name}` parts of a path.
@@ -389,12 +399,16 @@ async fn sign(
     tokens: &Tokens,
     request: reqwest::RequestBuilder,
 ) -> Result<(reqwest::RequestBuilder, Option<Secret>), CallError> {
-    if service.form.login == ExternalServiceLogin::None {
+    // A password inside a SOAP message is put there with the message.
+    if matches!(
+        service.form.login,
+        ExternalServiceLogin::None | ExternalServiceLogin::MessagePassword { .. }
+    ) {
         return Ok((request, None));
     }
     let secret = service.secret.as_ref().ok_or(Fault::Login)?;
     let signed = match &service.form.login {
-        ExternalServiceLogin::None => request,
+        ExternalServiceLogin::None | ExternalServiceLogin::MessagePassword { .. } => request,
         ExternalServiceLogin::HeaderKey { header } => {
             let mut value = HeaderValue::from_str(secret.expose()).map_err(|_| Fault::Login)?;
             value.set_sensitive(true);
@@ -467,13 +481,16 @@ async fn read(
 }
 
 /// How the login of a request may stand in the answer: as it is, inside a JSON
-/// text and as the user name and password of a header.
+/// text or an XML one and as the user name and password of a header.
 fn login_texts(service: &Service, login: Option<&Secret>) -> Vec<Zeroizing<String>> {
     let mut texts = Vec::new();
     for secret in login.into_iter().chain(service.secret.as_ref()) {
         let secret = secret.expose();
         let quoted = Zeroizing::new(Value::from(secret).to_string());
         texts.push(Zeroizing::new(quoted[1..quoted.len() - 1].to_string()));
+        texts.push(Zeroizing::new(
+            quick_xml::escape::escape(secret).into_owned(),
+        ));
         texts.push(Zeroizing::new(secret.to_string()));
         if let ExternalServiceLogin::Password { username } = &service.form.login {
             let pair = Zeroizing::new(format!("{username}:{secret}"));

@@ -7,15 +7,21 @@
 //   model.rs   rules of the configuration
 //   client.rs  one checked HTTP exchange
 //   oauth.rs   client credentials tokens, in memory
+//   load.rs    what lies at an address or in a file, for a new service
 //   openapi.rs the calls a service offers, from its OpenAPI description
+//   soap.rs    a SOAP service: its description, questions and answers
 //   release.rs the consent under which anonymized content may go to a service
 //   waits.rs   answers a service sends later to a one-time address
 
 pub mod client;
+pub mod load;
 pub mod model;
 mod oauth;
 pub mod openapi;
 pub(crate) mod release;
+pub mod soap;
+#[cfg(test)]
+mod soap_tests;
 #[cfg(test)]
 pub(crate) mod testing;
 #[cfg(test)]
@@ -39,9 +45,10 @@ use self::client::{Answer, Call, CallError, Fault};
 use self::model::{FormError, Secret, SecretBinding};
 use crate::auth::acl::Principal;
 use crate::auth::actor::ActorKind;
+use crate::code_studio::redact::redact_url;
 use crate::crypto::SettingsCipher;
 use crate::db::repository::external_services::{
-    self as repo, Actor, DbExternalService, SecretChange, RESOURCE_TYPE,
+    self as repo, Actor, DbExternalService, SecretChange, ServiceWithFiles, RESOURCE_TYPE,
 };
 use crate::db::repository::{self, resource_permissions};
 use crate::db::DbPool;
@@ -159,6 +166,7 @@ pub struct ExternalServices {
     cipher: Arc<SettingsCipher>,
     node_id: String,
     tokens: oauth::Tokens,
+    descriptions: soap::Descriptions,
     pub callbacks: waits::Callbacks,
     pub holds: waits::Holds,
 }
@@ -170,6 +178,7 @@ impl ExternalServices {
             cipher,
             node_id,
             tokens: oauth::Tokens::default(),
+            descriptions: soap::Descriptions::default(),
             callbacks: waits::Callbacks::default(),
             holds: waits::Holds::default(),
         }
@@ -327,6 +336,7 @@ impl ExternalServices {
                 description: form.description,
                 enabled: form.enabled,
                 has_openapi: !form.openapi_url.is_empty(),
+                soap: form.soap.is_some(),
             });
         }
         services.sort_by_key(|service| service.name.to_lowercase());
@@ -412,20 +422,25 @@ impl ExternalServices {
             }
             (Some(_), None) => SecretChange::Keep,
         };
+        let files = match &form.soap {
+            Some(soap) => Some(self.files_to_save(&id, soap)?),
+            None => None,
+        };
         let expected = service_id.map(|_| expected_updated_at_ms);
-        self.write(org_id, &id, expected, form, change, user_id)?;
+        self.write(org_id, &id, expected, form, files, change, user_id)?;
         Ok(id)
     }
 
-    /// Writes a service that comes from another server, under the id it has
-    /// there: flows name it by that id. A new one is switched off and has no
+    /// Writes a service that comes from another server with its files, under the
+    /// id it has there: flows name it by that id. A new one is switched off and has no
     /// secret. One that is here keeps its switch, the address it is answered at
     /// and its secret, which works only for the place it was stored for.
     pub fn bring(
         &self,
         org_id: &str,
         service_id: &str,
-        form: ExternalServiceForm,
+        mut form: ExternalServiceForm,
+        files: Option<String>,
         user_id: &str,
     ) -> Result<(), SaveError> {
         let row = repo::get(&self.db, org_id, service_id)?;
@@ -433,25 +448,46 @@ impl ExternalServices {
             Some(row) => form_of(row).ok_or(SaveError::IdTaken)?,
             None => ExternalServiceForm::default(),
         };
+        // It came without the key that is part of this address here.
+        let keep = |address: &mut String, own: String| {
+            if *address == redact_url(&own) {
+                *address = own;
+            }
+        };
+        keep(&mut form.openapi_url, here.openapi_url);
+        if let (Some(soap), Some(own)) = (&mut form.soap, here.soap) {
+            keep(&mut soap.wsdl_url, own.wsdl_url);
+        }
         let form = model::check(ExternalServiceForm {
             enabled: row.is_some() && here.enabled,
             callback_base_url: here.callback_base_url,
             ..form
         })?;
+        let files = match (&form.soap, files) {
+            (None, _) => None,
+            (Some(soap), Some(files))
+                if soap::checked(&soap.description, &soap.port, &files).is_some() =>
+            {
+                Some(files)
+            }
+            (Some(_), _) => return Err(FormError("soap_description").into()),
+        };
         let change = match model::secret_name(&form.login) {
             Some(_) => SecretChange::Keep,
             None => SecretChange::Clear,
         };
         let expected = row.map(|row| row.updated_at_ms);
-        self.write(org_id, service_id, expected, form, change, user_id)
+        self.write(org_id, service_id, expected, form, files, change, user_id)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn write(
         &self,
         org_id: &str,
         id: &str,
         expected_updated_at_ms: Option<i64>,
         form: ExternalServiceForm,
+        files: Option<String>,
         change: SecretChange,
         user_id: &str,
     ) -> Result<(), SaveError> {
@@ -464,10 +500,14 @@ impl ExternalServices {
             "enabled": form.enabled,
             "secret_changed": matches!(change, SecretChange::Set { .. }),
         });
-        let row = DbExternalService {
+        let kind = match form.soap {
+            Some(_) => model::KIND_SOAP,
+            None => model::KIND_REST,
+        };
+        let service = DbExternalService {
             service_id: id.to_string(),
             org_id: org_id.to_string(),
-            kind: model::KIND_REST.to_string(),
+            kind: kind.to_string(),
             config_json: serde_json::to_string(&form).map_err(anyhow::Error::from)?,
             created_by: None,
             created_at_ms: 0,
@@ -476,7 +516,7 @@ impl ExternalServices {
         let name = form.name.to_lowercase();
         repo::save(
             &self.db,
-            row,
+            ServiceWithFiles { service, files },
             expected_updated_at_ms,
             change,
             &details.to_string(),
@@ -490,19 +530,18 @@ impl ExternalServices {
         repo::delete(&self.db, org_id, service_id, &self.actor(user_id))
     }
 
-    /// Tries the form as it stands on the screen. A stored secret is lent only
-    /// to the place it was stored for.
-    pub async fn check(
+    /// A form that is not saved, as a service to connect to. A stored secret is
+    /// lent only to the place it was stored for.
+    async fn unsaved(
         self: &Arc<Self>,
         org_id: &str,
         service_id: Option<String>,
         form: ExternalServiceForm,
         secret: Option<String>,
-    ) -> Result<ExternalServiceCheck, SaveError> {
-        let form = model::check(form)?;
+    ) -> Result<Service, SaveError> {
         let this = self.clone();
         let org = org_id.to_string();
-        let service = tokio::task::spawn_blocking(move || -> Result<Service, SaveError> {
+        tokio::task::spawn_blocking(move || -> Result<Service, SaveError> {
             let secret = match (model::secret_name(&form.login), secret) {
                 (None, _) => None,
                 (Some(_), Some(value)) => {
@@ -524,7 +563,20 @@ impl ExternalServices {
             Ok(this.service(id, org, form, secret, 0))
         })
         .await
-        .map_err(|error| SaveError::Db(error.into()))??;
+        .map_err(|error| SaveError::Db(error.into()))?
+    }
+
+    /// Tries the form as it stands on the screen.
+    pub async fn check(
+        self: &Arc<Self>,
+        org_id: &str,
+        service_id: Option<String>,
+        form: ExternalServiceForm,
+        secret: Option<String>,
+    ) -> Result<ExternalServiceCheck, SaveError> {
+        let form = model::check(form)?;
+        let is_soap = form.soap.is_some();
+        let service = self.unsaved(org_id, service_id, form, secret).await?;
         let tokens = oauth::Tokens::default();
         let call =
             client::join(&service.form.base_url, &service.form.check_path, &[]).map(|url| Call {
@@ -542,6 +594,8 @@ impl ExternalServices {
             Ok(answer) => ExternalServiceCheck {
                 outcome: match answer.status.as_u16() {
                     401 | 403 => Fault::Login.code(),
+                    // A SOAP service that is there wants a message, not a visit.
+                    400 | 405 | 411 | 415 | 500 if is_soap => "ok",
                     status if status >= 400 => "status",
                     _ => "ok",
                 }
@@ -694,7 +748,7 @@ fn person_name(user: crate::db::models::UserAccount) -> String {
 }
 
 pub(crate) fn form_of(row: &DbExternalService) -> Option<ExternalServiceForm> {
-    if row.kind != model::KIND_REST {
+    if ![model::KIND_REST, model::KIND_SOAP].contains(&row.kind.as_str()) {
         return None;
     }
     serde_json::from_str(&row.config_json).ok()

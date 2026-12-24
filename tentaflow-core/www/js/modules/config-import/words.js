@@ -94,6 +94,8 @@ function valueText(field, value) {
   if (value === 'true' || value === 'false') return I18n.t(value === 'true' ? 'common.yes' : 'common.no').toLowerCase();
   if (MILLISECONDS.has(field)) return durationText(Number(value));
   if (BYTES.has(field)) return formatBytes(Number(value));
+  // A description is known by the hash of its files; its beginning tells two apart.
+  if (field === 'soap.description') return `WSDL ${value.slice(0, 8)}`;
   if (field === 'max_runtime_seconds') return durationText(Number(value) * 1000);
   if (field === 'schedule_expr') return scheduleText(value);
   if (field === 'compression') return I18n.t(`tentabus.settings.write.compression_${value === 'none' ? 'off' : 'on'}`);

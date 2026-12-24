@@ -16153,6 +16153,7 @@ dependencies = [
  "tentaflow-s3",
  "tentaflow-sdk-spec",
  "tentaflow-slam",
+ "tentaflow-soap",
  "tentaflow-tables",
  "tentaflow-transport",
  "tentaflow-ui-validate-wasm",

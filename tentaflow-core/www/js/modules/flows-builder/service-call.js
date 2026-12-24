@@ -1,16 +1,20 @@
 // ===== File: flows-builder/service-call.js - The form of the "call a service" block, the same in a flow and in a process step. =====
 //
 // The author picks a service an administrator added and says what to ask it for;
-// the address and the password are not here. What is typed as a value is an
-// expression over the message. The form follows the path (one field for every
-// `{part}`), the method (a read sends nothing) and the way the result comes. A
-// call picked from the description of the service (service-openapi.js) shows a
-// field for each value the description names instead.
+// the address and the password are not here. The form follows the path (one
+// value for every `{part}`), the method (a read sends nothing) and the way the
+// result comes. A call picked from the description of the service
+// (service-openapi.js) shows each value the description names instead. A SOAP
+// service has operations in place of paths, and one is always picked
+// (service-soap.js). A value is chosen from what the message holds
+// (service-fields.js); only the lists of names and values take expressions.
 
 import { I18n } from '/js/i18n.js';
 import { escapeAttr, escapeHtml, fmtDuration } from '/js/utils.js';
 import { loadedOptions, pickerRows, refreshOptions } from './references.js';
+import { fieldWords, mountValue } from './service-fields.js';
 import { DESCRIBED, chooseOperation, operationPatch } from './service-openapi.js';
+import { NO_OPERATION, chooseSoapOperation, soapPatch } from './service-soap.js';
 import '/js/components/tf-alert.js';
 import '/js/components/tf-button.js';
 import '/js/components/tf-disclosure.js';
@@ -26,7 +30,7 @@ const SOURCE = 'external_services';
 const METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD'];
 // What the server assumes for a setting nobody touched (node_adapters/external_service.rs).
 const DEFAULTS = {
-  service_id: '', method: 'GET', path: '', path_params: {}, query: {}, headers: {}, body_mode: 'none', body_format: 'json',
+  service_id: '', soap_operation: '', only_reads: false, method: 'GET', path: '', path_params: {}, query: {}, headers: {}, body_mode: 'none', body_format: 'json',
   body_fields: {}, timeout_secs: 30, retries: 2, wait: 'none', wait_limit_secs: 600, poll_path: '', poll_every_secs: 10,
   poll_field: 'status', poll_done: 'done', poll_failed: 'failed', error_as_result: false,
 };
@@ -40,15 +44,22 @@ export function pathParts(path) {
   return [...new Set([...String(path ?? '').matchAll(/\{([^{}]+)\}/g)].map(([, name]) => name))];
 }
 
+const serviceOption = (id) => loadedOptions(SOURCE)?.options?.find((option) => option.value === id);
+
+/** Whether the block calls a SOAP service. The list of services says it before an operation is chosen. */
+const callsSoap = (call) => !!call.soap_operation || !!serviceOption(call.service_id)?.soap;
+
 /**
  * The change of `config` that `patch` stands for: a read keeps no body, and a
  * path part that is gone keeps no value, because the server would work it out
- * on every run.
+ * on every run. Another service may have the paths of the last one, for example
+ * a test copy of it, but an operation belongs to its own description.
  */
 export function serviceCallPatch(config, patch) {
-  const next = { ...DEFAULTS, ...config, ...patch };
-  const changed = { ...patch };
-  if (reads(next.method) && next.body_mode !== 'none') changed.body_mode = 'none';
+  const other = 'service_id' in patch && patch.service_id !== config.service_id;
+  const changed = other && (callsSoap({ ...DEFAULTS, ...config }) || callsSoap(patch)) ? { ...NO_OPERATION, ...patch } : { ...patch };
+  const next = { ...DEFAULTS, ...config, ...changed };
+  if (!next.soap_operation && reads(next.method) && next.body_mode !== 'none') changed.body_mode = 'none';
   const parts = pathParts(next.path);
   if (Object.keys(next.path_params).some((name) => !parts.includes(name))) {
     changed.path_params = Object.fromEntries(parts.filter((name) => next.path_params[name]).map((name) => [name, next.path_params[name]]));
@@ -71,7 +82,8 @@ const pairs = (key, label, hint = '') => `
 
 const note = (text) => `<div class="fb-field-hint">${escapeHtml(text)}</div>`;
 
-function servicePicker(id, readOnly) {
+function servicePicker(call, soap, readOnly) {
+  const id = call.service_id;
   const known = loadedOptions(SOURCE);
   if (known?.options && !known.options.length && !id) {
     return `<div class="fb-field"><tf-alert tone="info" title="${escapeAttr(t('no_services'))}" message="${escapeAttr(t('no_services_hint'))}"></tf-alert></div>`;
@@ -79,18 +91,15 @@ function servicePicker(id, readOnly) {
   const rows = known?.options ? pickerRows(SOURCE, known.options, id ? [id] : [])
     : [{ value: id, label: known?.failed ? I18n.t('references.list_not_loaded') : I18n.t('common.loading') }];
   if (!id && known?.options) rows.unshift({ value: '', label: I18n.t('flows_config.select_placeholder') });
-  const address = known?.options?.find((option) => option.value === id)?.address;
+  const { address } = serviceOption(id) ?? {};
+  const pick = soap ? t(call.soap_operation ? 'soap.change' : 'soap.choose') : t('openapi.open');
   return select('service_id', `${t('service')} *`, id, rows.map(({ value, label }) => [value, label]))
     + (address ? note(t('service_address', { address })) : '')
-    + (id && !readOnly ? `<div class="fb-field"><tf-button variant="secondary" size="sm" icon="search" data-act="openapi">${escapeHtml(t('openapi.open'))}</tf-button></div>` : '');
+    + (id && !readOnly ? `<div class="fb-field"><tf-button variant="secondary" size="sm" icon="search" data-act="pick">${escapeHtml(pick)}</tf-button></div>` : '');
 }
 
-/** A field the description names: its own input, with what the description says about it. */
-function describedField(setting, { name, kind, required, description }, value) {
-  return field(`${setting}.${name}`, required ? `${name} *` : name, value, {
-    hint: [kind, description].filter(Boolean).join(' · '), attrs: `placeholder="${escapeAttr(t('pair_value'))}"`,
-  });
-}
+/** The place of one value; `mountValue` fills it. */
+const valueSlot = (setting, name) => `<div class="fb-field" data-value="${escapeAttr(`${setting}.${name}`)}"></div>`;
 
 /** The call as the description gives it, its values and what comes back. */
 function operationFields(call, parts) {
@@ -99,18 +108,17 @@ function operationFields(call, parts) {
     .filter(({ name }) => setting !== 'path_params' || parts.includes(name))
     .map((described) => ({ setting, described, value: call[setting][described.name] })));
   const shown = ({ described, value }) => described.required || value !== undefined;
-  const draw = (list) => list.map(({ setting, described, value }) => describedField(setting, described, value)).join('');
+  const draw = (list) => list.map(({ setting, described }) => valueSlot(setting, described.name)).join('');
   const optional = rows.filter((row) => !shown(row));
-  return `<div class="fb-field"><div class="fb-service-path">${escapeHtml(`${call.method} ${call.path}`)}</div>
+  return `<div class="fb-field"><div class="fb-service-path">${escapeHtml(call.soap_operation || `${call.method} ${call.path}`)}</div>
       ${operation.summary ? note(operation.summary) : ''}
-      <tf-button variant="ghost" size="sm" icon="edit" data-act="by-hand">${escapeHtml(t('openapi.by_hand'))}</tf-button></div>
+      ${call.soap_operation ? '' : `<tf-button variant="ghost" size="sm" icon="edit" data-act="by-hand">${escapeHtml(t('openapi.by_hand'))}</tf-button>`}</div>
     ${draw(rows.filter(shown))}
     ${call.body_mode === 'payload' ? note(t('openapi.whole')) : ''}
-    ${rows.length ? note(t('value_hint')) : ''}
+    ${operation.cut ? note(t('fields_cut')) : ''}
     ${optional.length ? `<tf-disclosure data-role="service-optional" label="${escapeAttr(t('openapi.optional', { count: optional.length }))}">${draw(optional)}</tf-disclosure>` : ''}
     ${operation.answer?.length ? `<tf-disclosure data-role="service-answer" label="${escapeAttr(t('openapi.answer'))}">
-      <ul class="fb-service-answer">${operation.answer.map(({ name, kind, description }) => `<li><code>payload.${escapeHtml(name)}</code>
-        ${escapeHtml([kind, description].filter(Boolean).join(' · '))}</li>`).join('')}</ul></tf-disclosure>` : ''}`;
+      <ul class="fb-service-answer">${operation.answer.map(fieldWords).map(({ label, hint }) => `<li><strong>${escapeHtml(label)}</strong>${hint ? ` · ${escapeHtml(hint)}` : ''}</li>`).join('')}</ul></tf-disclosure>` : ''}`;
 }
 
 /** The values of a setting the description does not name. */
@@ -131,33 +139,39 @@ function resultFields(call, process) {
       + field('poll_failed', t('poll_failed'), call.poll_failed)
       + field('poll_every_secs', t('poll_every'), call.poll_every_secs, { type: 'number', attrs: 'min="1" max="3600"' }) + limit;
   }
-  return call.wait === 'callback' ? note(t('callback_hint')) + limit : '';
+  return call.wait === 'callback' ? note(t(call.soap_operation ? 'soap.callback_hint' : 'callback_hint')) + limit : '';
 }
+
+const switchField = (key, label, hint, on) => `<div class="fb-field fb-field-row"><div><label class="fb-label">${escapeHtml(label)}</label>
+  ${note(hint)}</div><tf-toggle data-call="${key}" aria-label="${escapeAttr(label)}" ${on ? 'checked' : ''}></tf-toggle></div>`;
 
 function render(config, process, readOnly) {
   const call = { ...DEFAULTS, ...config };
+  const soap = callsSoap(call);
+  const service = servicePicker(call, soap, readOnly);
+  if (soap && !call.soap_operation) return service;
   const parts = pathParts(call.path);
-  const writes = !reads(call.method);
+  const writes = soap || !reads(call.method);
   const byHand = () => `${select('method', t('method'), call.method, METHODS.map((method) => [method, t(`method_${method.toLowerCase()}`)]))}
     ${field('path', t('path'), call.path, { hint: t('path_hint'), attrs: 'placeholder="/"' })}
-    ${parts.map((name) => field(`path_params.${name}`, `{${name}} *`, call.path_params[name], { attrs: 'placeholder="payload.id"' })).join('')}
+    ${parts.map((name) => valueSlot('path_params', name)).join('')}
     ${writes ? select('body_mode', t('body_mode'), call.body_mode, ['none', 'payload', 'fields'].map((mode) => [mode, t(`body_${mode}`)])) : ''}
-    ${writes && call.body_mode === 'fields' ? pairs('body_fields', t('body_fields')) : ''}
-    ${note(t('value_hint'))}`;
-  return `${servicePicker(call.service_id, readOnly)}
-    ${call.operation ? operationFields(call, parts) : byHand()}
+    ${writes && call.body_mode === 'fields' ? pairs('body_fields', t('body_fields'), t('value_hint')) : ''}`;
+  // An operation that came with an imported flow has no description beside it.
+  const described = call.operation ?? (soap ? { summary: '', answer: [] } : null);
+  return `${service}
+    ${described ? operationFields({ ...call, operation: described }, parts) : byHand()}
     ${process ? note(t('process_hint')) : ''}
-    ${select('wait', t('wait'), call.wait, ['none', 'poll', 'callback'].map((way) => [way, t(`wait_${way}`)]))}
+    ${select('wait', t('wait'), call.wait, ['none', ...(soap ? [] : ['poll']), 'callback'].map((way) => [way, t(`wait_${way}`)]))}
     ${resultFields(call, process)}
-    ${process ? `<div class="fb-field fb-field-row"><div><label class="fb-label">${escapeHtml(t('error_as_result'))}</label>
-      ${note(t('error_as_result_hint'))}</div><tf-toggle data-call="error_as_result" aria-label="${escapeAttr(t('error_as_result'))}" ${call.error_as_result ? 'checked' : ''}></tf-toggle></div>` : ''}
+    ${process ? switchField('error_as_result', t('error_as_result'), t('error_as_result_hint'), call.error_as_result) : ''}
     <tf-disclosure data-role="service-more" label="${escapeAttr(t('more'))}">
-      ${pairs('query', t('query'))}
-      ${pairs('headers', t('headers'), t('headers_hint'))}
-      ${call.operation && call.body_mode === 'fields' ? pairs('body_fields', t('body_fields')) : ''}
-      ${writes && call.body_mode !== 'none' ? select('body_format', t('body_format'), call.body_format, ['json', 'form'].map((format) => [format, t(`format_${format}`)])) : ''}
+      ${soap ? switchField('only_reads', t('only_reads'), t('only_reads_hint'), call.only_reads) : pairs('query', t('query'), t('value_hint'))}
+      ${soap ? '' : pairs('headers', t('headers'), t('headers_hint'))}
+      ${described && call.body_mode === 'fields' ? pairs('body_fields', t(soap ? 'soap.other_fields' : 'body_fields'), t('value_hint')) : ''}
+      ${!soap && writes && call.body_mode !== 'none' ? select('body_format', t('body_format'), call.body_format, ['json', 'form'].map((format) => [format, t(`format_${format}`)])) : ''}
       ${field('timeout_secs', t('timeout'), call.timeout_secs, { type: 'number', attrs: 'min="1" max="600"' })}
-      ${field('retries', t('retries'), call.retries, { type: 'number', hint: t('retries_hint'), attrs: 'min="0" max="5"' })}
+      ${field('retries', t('retries'), call.retries, { type: 'number', hint: t(soap ? 'soap.retries_hint' : 'retries_hint'), attrs: 'min="0" max="5"' })}
     </tf-disclosure>`;
 }
 
@@ -168,6 +182,9 @@ function describedValues(config, setting) {
   return Object.fromEntries(Object.entries(call[setting]).filter(([name]) => !(name in left)));
 }
 
+/** `query.limit`: one value of a setting that holds many; the name may hold dots of its own. */
+const valueAt = (key) => /^(\w+)\.(.+)$/s.exec(key).slice(1);
+
 /** A setting with one value changed. An emptied one goes, unless the call cannot do without it: then the save asks for it. */
 function withValue(config, setting, name, value) {
   const next = { ...config[setting], [name]: value };
@@ -176,21 +193,33 @@ function withValue(config, setting, name, value) {
   return next;
 }
 
+/** A value under its setting. An empty body field would go as `null`, so one that may be left out is named to the server. */
+function valuePatch(config, setting, name, value, skip) {
+  const patch = { [setting]: withValue(config, setting, name, value) };
+  if (setting !== 'body_fields') return patch;
+  const names = (config.skip_empty ?? []).filter((other) => other !== name);
+  if (skip) names.push(name);
+  return { ...patch, skip_empty: names.length ? names : undefined };
+}
+
 /**
  * Puts the form into `host` and keeps it in step with the configuration.
  * `config()` gives it as it is now, `change(patch)` stores a change and
- * `messagePaths()` lists the fields the message has here. In a process a failed
- * call may be a result, because a step has no second output.
+ * `messageFields()` lists what the message has here (message-fields.js). In a
+ * process a failed call may be a result, because a step has no second output.
+ * The returned function offers the message fields anew.
  */
-export function mountServiceCall(host, { config, change, messagePaths = () => [], process = false, readOnly = false }) {
+export function mountServiceCall(host, { config, change, messageFields = () => [], process = false, readOnly = false }) {
   host.classList.add('fb-service-call');
+  let offers = [];
   const draw = () => {
     const focused = host.contains(document.activeElement) ? document.activeElement.closest('[data-call]')?.dataset.call : null;
     const unfolded = [...host.querySelectorAll('tf-disclosure')].filter((el) => el.open).map((el) => el.dataset.role);
     host.innerHTML = render(config(), process, readOnly);
     host.querySelectorAll('tf-disclosure').forEach((el) => { if (unfolded.includes(el.dataset.role)) el.open = true; });
     host.querySelectorAll('[data-call]').forEach(bind);
-    host.querySelector('[data-act="openapi"]')?.addEventListener('click', pick);
+    offers = [...host.querySelectorAll('[data-value]')].map(mount);
+    host.querySelector('[data-act="pick"]')?.addEventListener('click', pick);
     host.querySelector('[data-act="by-hand"]')?.addEventListener('click', () => {
       change({ operation: undefined });
       draw();
@@ -199,30 +228,44 @@ export function mountServiceCall(host, { config, change, messagePaths = () => []
   };
   const pick = async () => {
     const serviceId = config().service_id;
-    const hasOpenapi = !!loadedOptions(SOURCE)?.options?.find((option) => option.value === serviceId)?.hasOpenapi;
-    const operation = await chooseOperation({ serviceId, hasOpenapi });
+    const { hasOpenapi = false, label = '' } = serviceOption(serviceId) ?? {};
+    const soap = callsSoap({ ...DEFAULTS, ...config() });
+    const operation = await (soap ? chooseSoapOperation({ serviceId, serviceName: label }) : chooseOperation({ serviceId, hasOpenapi }));
     if (!operation || !host.isConnected || config().service_id !== serviceId) return;
-    change(serviceCallPatch(config(), operationPatch(operation, messagePaths())));
+    const patch = soap ? soapPatch : operationPatch;
+    change(serviceCallPatch(config(), patch(operation, messageFields().map(({ path }) => path))));
     draw();
+  };
+  const mount = (el) => {
+    const [setting, name] = valueAt(el.dataset.value);
+    const call = { ...DEFAULTS, ...config() };
+    const described = call.operation?.[setting]?.find((other) => other.name === name);
+    const words = described ? fieldWords(described) : { label: `{${name}}`, hint: '' };
+    const required = described ? described.required : setting === 'path_params';
+    return mountValue(el, {
+      field: { ...words, label: required ? `${words.label} *` : words.label, kind: described?.kind, choices: described?.choices, optional: !required },
+      value: call[setting][name],
+      messageFields,
+      later: call.wait === 'callback' && !call.soap_operation,
+      readOnly,
+      change: (value, skip) => change(valuePatch(config(), setting, name, value, skip)),
+    });
   };
   const bind = (el) => {
     const key = el.dataset.call;
-    // `query.limit`: one value of a setting that holds many; the name may hold dots of its own.
-    const [setting, name] = /^(path_params|query|headers|body_fields)\.(.+)$/.exec(key)?.slice(1) ?? [key];
     if (readOnly) el.setAttribute('disabled', '');
     if (el.tagName === 'TF-KEYVALUE-EDITOR') el.value = others({ ...DEFAULTS, ...config() }, key);
     el.addEventListener('change', (event) => {
       if (event.target !== el) return;
       let value = el.value;
-      if (name) value = withValue(config(), setting, name, value.trim());
-      else if (el.tagName === 'TF-KEYVALUE-EDITOR') value = { ...describedValues(config(), key), ...value };
+      if (el.tagName === 'TF-KEYVALUE-EDITOR') value = { ...describedValues(config(), key), ...value };
       else if (el.tagName === 'TF-TOGGLE') value = event.detail?.checked ?? el.checked;
       else if (el.getAttribute('type') === 'number') {
         // An emptied number goes back to what the server assumes.
         if (value === '' || !Number.isFinite(Number(value))) value = undefined;
         else value = key === 'wait_limit_secs' ? Number(value) * 60 : Math.round(Number(value));
       } else if (typeof value === 'string') value = value.trim();
-      change(serviceCallPatch(config(), { [setting]: value }));
+      change(serviceCallPatch(config(), { [key]: value }));
       if (SHAPING.has(key) || key === 'service_id' || key === 'wait_limit_secs') draw();
     });
   };
@@ -231,4 +274,5 @@ export function mountServiceCall(host, { config, change, messagePaths = () => []
   refreshOptions(SOURCE).catch(() => {}).then(() => {
     if (host.isConnected && JSON.stringify(loadedOptions(SOURCE)?.options) !== before) draw();
   });
+  return () => offers.forEach((offer) => offer());
 }

@@ -220,10 +220,18 @@ fn services_after_start(fixture: &Fixture) -> Arc<ExternalServices> {
 }
 
 fn service_task(fixture: &Fixture, address: &str, settings: Value) -> ProcessModel {
-    let mut form = testing::form(address);
-    form.callback_base_url = "https://flow.example.com".into();
     let services = services_after_start(fixture);
-    let id = testing::add(&services, form, None, Some(&fixture.owner.user_id));
+    task_calling(fixture, &services, testing::form(address), settings)
+}
+
+fn task_calling(
+    fixture: &Fixture,
+    services: &ExternalServices,
+    mut form: tentaflow_protocol::ExternalServiceForm,
+    settings: Value,
+) -> ProcessModel {
+    form.callback_base_url = "https://flow.example.com".into();
+    let id = testing::add(services, form, None, Some(&fixture.owner.user_id));
     let mut config = json!({"service_id": id, "method": "POST"});
     config.as_object_mut().unwrap().extend(settings.as_object().unwrap().clone());
     block_model(block("external_service", config), "\"x\"", None)
@@ -286,6 +294,60 @@ async fn a_step_keeps_waiting_for_its_service_across_a_restart() {
     let current = instance(&fixture, &started.instance_id);
     assert_eq!(current.variables["answer"], json!({"result": 8}));
     assert!(super::external_step::reclaim_answered(&fixture.db, job_id, now).unwrap().is_none());
+}
+
+/// The envelope is kept as it came and read when the step is finished, also by
+/// a node that has just started.
+#[tokio::test]
+async fn a_step_reads_the_late_answer_of_a_soap_service() {
+    for (related, expected) in [(true, "12"), (false, "another question")] {
+        let server = MockServer::start().await;
+        let asked = Arc::new(parking_lot::Mutex::new(String::new()));
+        let seen = asked.clone();
+        Mock::given(method("POST"))
+            .respond_with(move |request: &Request| {
+                *seen.lock() = String::from_utf8(request.body.clone()).unwrap();
+                ResponseTemplate::new(202)
+            })
+            .expect(1)
+            .mount(&server)
+            .await;
+        let fixture = Fixture::new();
+        let services = services_after_start(&fixture);
+        let form = testing::soap_form(&services, &server.uri(), "wcf/service.wsdl");
+        let settings = json!({
+            "method": "GET", "soap_operation": "Zlec", "wait": "callback", "wait_limit_secs": 60,
+            "body_mode": "fields", "body_fields": {"zlecenie.Pilne": "true"}
+        });
+        let model = task_calling(&fixture, &services, form, settings);
+        let started = start_model(&fixture, &model);
+        let claimed = run(&fixture, "worker").await;
+        assert!(instance(&fixture, &started.instance_id).incidents.is_empty());
+
+        let services = services_after_start(&fixture);
+        let asked = asked.lock().clone();
+        let inside = |name: &str| {
+            let after = asked.split_once(&format!("<wsa:{name}>")).unwrap().1;
+            after.split_once("</").unwrap().0.to_string()
+        };
+        let reply_to = asked.split_once("<wsa:ReplyTo>").unwrap().1;
+        let token = reply_to.split_once("</").unwrap().0.rsplit('/').next().unwrap();
+        let id = if related { inside("MessageID") } else { "urn:uuid:0".into() };
+        let late = format!(
+            "<s:Envelope xmlns:s=\"http://www.w3.org/2003/05/soap-envelope\"><s:Header>\
+             <RelatesTo xmlns=\"http://www.w3.org/2005/08/addressing\">{id}</RelatesTo></s:Header>\
+             <s:Body><ZlecResponse xmlns=\"http://lab.example/badania\"><ZlecResult>12</ZlecResult>\
+             </ZlecResponse></s:Body></s:Envelope>"
+        );
+        assert!(services.accept_callback(token, late.as_bytes(), "text/xml").unwrap());
+        finish_answered(&fixture, &claimed.job.job_id).await;
+        let current = instance(&fixture, &started.instance_id);
+        if related {
+            assert_eq!(current.variables["answer"]["ZlecResult"].to_string(), expected);
+        } else {
+            assert!(current.incidents[0].message.contains(expected));
+        }
+    }
 }
 
 #[tokio::test]

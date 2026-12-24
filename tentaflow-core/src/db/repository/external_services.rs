@@ -1,7 +1,9 @@
 // ===== File: db/repository/external_services.rs - rows of the external service list =====
 //
 // `external_services` is replicated configuration (`core.external_service`,
-// the whole row as JSON) without a secret anywhere on it.
+// the whole row as JSON) without a secret anywhere on it. The files a SOAP
+// service is called by lie apart, in `external_service_files`: they may be
+// megabytes and hardly anybody reads them. They travel with the row.
 // `external_service_secrets` never goes through the ledger: it travels sealed
 // for each recipient over `SharedSecretsSync`.
 
@@ -33,13 +35,23 @@ pub enum ExternalServiceRepoError {
 pub struct DbExternalService {
     pub service_id: String,
     pub org_id: String,
-    /// `rest`; another kind of service gets its own value.
+    /// `rest` or `soap`; another kind of service gets its own value.
     pub kind: String,
     pub config_json: String,
     #[serde(default)]
     pub created_by: Option<String>,
     pub created_at_ms: i64,
     pub updated_at_ms: i64,
+}
+
+/// A service with its files, as it is written and as it travels to another
+/// node. `None` means it has none, not that they are unknown.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct ServiceWithFiles {
+    #[serde(flatten)]
+    pub service: DbExternalService,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub files: Option<String>,
 }
 
 const COLUMNS: &str =
@@ -88,7 +100,7 @@ pub struct Actor<'a> {
 
 fn capture_tx(
     tx: &rusqlite::Transaction<'_>,
-    row: &DbExternalService,
+    row: &ServiceWithFiles,
     action: crate::sync::runtime::SqlWriteAction,
 ) -> Result<()> {
     let mut fields = BTreeMap::new();
@@ -99,8 +111,8 @@ fn capture_tx(
     record_core_capture_for_org_tx(
         tx,
         crate::sync::core_registry::CoreSyncResourceKind::ExternalService,
-        &row.org_id,
-        row.service_id.clone(),
+        &row.service.org_id,
+        row.service.service_id.clone(),
         action,
         fields,
         None,
@@ -119,10 +131,15 @@ pub(super) fn reseed_tx(tx: &rusqlite::Transaction<'_>) -> Result<usize> {
             .collect::<rusqlite::Result<Vec<_>>>()?;
         rows
     };
-    for row in &rows {
-        capture_tx(tx, row, crate::sync::runtime::SqlWriteAction::Insert)?;
+    let count = rows.len();
+    for service in rows {
+        let row = ServiceWithFiles {
+            files: files_conn(tx, &service.service_id)?,
+            service,
+        };
+        capture_tx(tx, &row, crate::sync::runtime::SqlWriteAction::Insert)?;
     }
-    Ok(rows.len())
+    Ok(count)
 }
 
 pub fn list(pool: &DbPool, org_id: &str) -> Result<Vec<DbExternalService>> {
@@ -157,14 +174,31 @@ pub(crate) fn get_conn(
         .optional()?)
 }
 
+/// The packed files that describe a SOAP service.
+pub fn files(pool: &DbPool, service_id: &str) -> Result<Option<String>> {
+    files_conn(&*acquire_read(pool)?, service_id)
+}
+
+fn files_conn(conn: &rusqlite::Connection, service_id: &str) -> Result<Option<String>> {
+    Ok(conn
+        .query_row(
+            "SELECT files FROM external_service_files WHERE service_id = ?1",
+            [service_id],
+            |row| row.get(0),
+        )
+        .optional()?)
+}
+
 /// In any organization. An id brought from another server may be one of them.
 fn id_exists(conn: &rusqlite::Connection, service_id: &str) -> Result<bool> {
     let mut stmt = conn.prepare("SELECT 1 FROM external_services WHERE service_id = ?1")?;
     Ok(stmt.exists([service_id])?)
 }
 
-/// Writes the row as it is given (a save and the ledger materializer).
-pub(crate) fn upsert_tx(tx: &rusqlite::Transaction<'_>, row: &DbExternalService) -> Result<()> {
+/// Writes the service as it is given, with its files (a save and the ledger
+/// materializer).
+pub(crate) fn upsert_tx(tx: &rusqlite::Transaction<'_>, given: &ServiceWithFiles) -> Result<()> {
+    let row = &given.service;
     tx.execute(
         &format!(
             "INSERT INTO external_services ({COLUMNS}) VALUES (?1,?2,?3,?4,?5,?6,?7) \
@@ -181,6 +215,17 @@ pub(crate) fn upsert_tx(tx: &rusqlite::Transaction<'_>, row: &DbExternalService)
             row.updated_at_ms,
         ],
     )?;
+    match &given.files {
+        Some(files) => tx.execute(
+            "INSERT INTO external_service_files (service_id, files) VALUES (?1,?2) \
+             ON CONFLICT(service_id) DO UPDATE SET files = excluded.files",
+            [&row.service_id, files],
+        )?,
+        None => tx.execute(
+            "DELETE FROM external_service_files WHERE service_id = ?1",
+            [&row.service_id],
+        )?,
+    };
     Ok(())
 }
 
@@ -189,7 +234,7 @@ pub(crate) fn upsert_tx(tx: &rusqlite::Transaction<'_>, row: &DbExternalService)
 /// `name_taken` looks at the other services of the organization.
 pub fn save(
     pool: &DbPool,
-    mut row: DbExternalService,
+    mut given: ServiceWithFiles,
     expected_updated_at_ms: Option<i64>,
     secret: SecretChange,
     audit_details: &str,
@@ -197,6 +242,7 @@ pub fn save(
     name_taken: impl Fn(&DbExternalService) -> bool,
 ) -> Result<DbExternalService> {
     with_writer_tx(pool, |tx| {
+        let row = &mut given.service;
         erasures::refuse_if_deleted_tx(tx, &row.org_id)?;
         let now = crate::bus::now_ms();
         let stored = get_conn(tx, &row.org_id, &row.service_id)?;
@@ -231,8 +277,9 @@ pub fn save(
         if taken {
             return Err(ExternalServiceRepoError::NameTaken.into());
         }
-        upsert_tx(tx, &row)?;
-        capture_tx(tx, &row, crate::sync::runtime::SqlWriteAction::Update)?;
+        upsert_tx(tx, &given)?;
+        capture_tx(tx, &given, crate::sync::runtime::SqlWriteAction::Update)?;
+        let row = &given.service;
         match &secret {
             SecretChange::Keep => {}
             SecretChange::Set {
@@ -426,8 +473,12 @@ pub fn secrets_all(pool: &DbPool) -> Result<Vec<DbExternalServiceSecret>> {
 /// Deletes the row, its secrets and the grants for it.
 pub fn delete(pool: &DbPool, org_id: &str, service_id: &str, actor: &Actor<'_>) -> Result<bool> {
     with_writer_tx(pool, |tx| {
-        let Some(row) = get_conn(tx, org_id, service_id)? else {
+        let Some(service) = get_conn(tx, org_id, service_id)? else {
             return Ok(false);
+        };
+        let row = ServiceWithFiles {
+            service,
+            files: None,
         };
         remove_tx(tx, service_id)?;
         resource_permissions::delete_resource_tx(tx, RESOURCE_TYPE, service_id)?;
@@ -447,7 +498,7 @@ pub fn delete(pool: &DbPool, org_id: &str, service_id: &str, actor: &Actor<'_>) 
 }
 
 /// Removes the row with its secrets, without a capture (the materializer and
-/// the deletion of an organization).
+/// the deletion of an organization). Its files go with it, by their key.
 pub(crate) fn remove_tx(tx: &rusqlite::Transaction<'_>, service_id: &str) -> Result<()> {
     tx.execute(
         "DELETE FROM external_service_secrets WHERE service_id = ?1",

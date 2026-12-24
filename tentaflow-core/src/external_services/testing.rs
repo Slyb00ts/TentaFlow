@@ -38,6 +38,15 @@ pub fn form(address: &str) -> ExternalServiceForm {
     }
 }
 
+/// A SOAP service at `address`, described by `start` of the crate that reads
+/// descriptions. It is loaded, as before every save.
+pub fn soap_form(services: &ExternalServices, address: &str, start: &str) -> ExternalServiceForm {
+    ExternalServiceForm {
+        soap: Some(super::soap::tests::loaded(services, start)),
+        ..form(address)
+    }
+}
+
 /// Adds a service `user_id` may use, or nobody but an administrator.
 pub fn add(
     services: &ExternalServices,

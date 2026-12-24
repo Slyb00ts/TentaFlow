@@ -12,7 +12,7 @@ use reqwest::Method;
 use tentaflow_protocol::{ExternalServiceField, ExternalServiceLogin, ExternalServiceOperation};
 use url::Url;
 
-use super::client::{self, Call, Fault};
+use super::client::{self, Answer, Call, CallError, Fault};
 use super::model::MAX_RESPONSE_KIB;
 use super::{ExternalServices, OpenError, Service};
 use crate::auth::acl::Principal;
@@ -37,10 +37,14 @@ pub enum OperationsError {
     Status,
     #[error("external_service.openapi_invalid")]
     Invalid,
+    /// The files of a SOAP service are gone; an administrator loads them again.
+    #[error("external_service.soap_description")]
+    NoFiles,
 }
 
 impl ExternalServices {
-    /// Title of the description and its calls, in the order of their paths.
+    /// Title of the description and its calls, in the order of their paths. A
+    /// SOAP service has one description, the one in its settings.
     pub async fn operations(
         self: &Arc<Self>,
         org_id: &str,
@@ -61,6 +65,16 @@ impl ExternalServices {
                 OpenError::Denied | OpenError::NotFound => OperationsError::Denied,
                 _ => OperationsError::Closed,
             })?;
+        if service.form.soap.is_some() {
+            let this = self.clone();
+            let title = service.form.name.clone();
+            return tokio::task::spawn_blocking(move || this.soap_operations(&service))
+                .await
+                .ok()
+                .flatten()
+                .map(|operations| (title, operations))
+                .ok_or(OperationsError::NoFiles);
+        }
         let document = match file {
             Some(text) => text.into_bytes(),
             None => self.fetch_description(&service).await?,
@@ -85,10 +99,23 @@ impl ExternalServices {
         if service.form.openapi_url.is_empty() {
             return Err(OperationsError::Missing);
         }
-        let bad = |_| OperationsError::Fetch(Fault::Path);
-        let url = Url::parse(&service.form.openapi_url).map_err(bad)?;
-        let base = Url::parse(&service.form.base_url).map_err(bad)?;
-        // The same rules as for any call, only from the root of its own server.
+        let url = Url::parse(&service.form.openapi_url)
+            .map_err(|_| OperationsError::Fetch(Fault::Path))?;
+        let answer = self
+            .fetch(service, url)
+            .await
+            .map_err(|error| OperationsError::Fetch(error.fault))?;
+        match answer.status.as_u16() {
+            401 | 403 => Err(OperationsError::Fetch(Fault::Login)),
+            _ if answer.status.is_success() => Ok(answer.body),
+            _ => Err(OperationsError::Status),
+        }
+    }
+
+    /// Gets a file that describes the service, under the same rules as any call,
+    /// only from the root of its own server. Another server gets no login.
+    pub(super) async fn fetch(&self, service: &Service, url: Url) -> Result<Answer, CallError> {
+        let base = Url::parse(&service.form.base_url).map_err(|_| Fault::Path)?;
         let mut source = service.clone();
         if url.origin() != base.origin() {
             source.form.login = ExternalServiceLogin::None;
@@ -103,14 +130,7 @@ impl ExternalServices {
             body: None,
             timeout: FETCH_TIMEOUT,
         };
-        let answer = client::exchange(&source, &self.tokens, &call)
-            .await
-            .map_err(|error| OperationsError::Fetch(error.fault))?;
-        match answer.status.as_u16() {
-            401 | 403 => Err(OperationsError::Fetch(Fault::Login)),
-            _ if answer.status.is_success() => Ok(answer.body),
-            _ => Err(OperationsError::Status),
-        }
+        client::exchange(&source, &self.tokens, &call).await
     }
 }
 
@@ -149,6 +169,7 @@ fn wire(
                 kind: field.kind,
                 required: field.required,
                 description: field.description,
+                choices: Vec::new(),
             })
             .collect()
     };
@@ -169,6 +190,7 @@ fn wire(
         .into(),
         body_fields: fields(call.body_fields),
         answer: fields(call.answer),
+        operation: String::new(),
     }
 }
 

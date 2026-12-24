@@ -5926,9 +5926,10 @@ fn apply_external_service(
     tx: &rusqlite::Transaction<'_>,
     operation: &SyncOperation,
 ) -> LedgerResult<usize> {
-    use crate::db::repository::external_services::{remove_tx, upsert_tx, DbExternalService};
-    let row: DbExternalService = serde_json::from_str(&field_string(operation, "row_json")?)
+    use crate::db::repository::external_services::{remove_tx, upsert_tx, ServiceWithFiles};
+    let given: ServiceWithFiles = serde_json::from_str(&field_string(operation, "row_json")?)
         .map_err(|e| SyncLedgerError::Runtime(format!("invalid external_service payload: {e}")))?;
+    let row = &given.service;
     if row.service_id != operation.body.resource_id {
         return Err(SyncLedgerError::Runtime("external_service id mismatch".to_string()));
     }
@@ -5938,7 +5939,7 @@ fn apply_external_service(
         return Ok(0);
     }
     match operation.body.action {
-        ActionType::Insert | ActionType::Update => upsert_tx(tx, &row),
+        ActionType::Insert | ActionType::Update => upsert_tx(tx, &given),
         ActionType::Delete => remove_tx(tx, &row.service_id),
     }
     .map(|()| 1)
