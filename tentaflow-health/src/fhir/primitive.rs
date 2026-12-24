@@ -2,9 +2,10 @@
 
 use std::cmp::Ordering;
 
-use super::definitions::Structure;
+use super::definitions::{Definitions, Structure};
 use super::json::is_a_number;
 use super::narrative;
+use super::references::is_absolute;
 
 /// Whether a text is a value of a primitive type.
 pub(super) fn is_written_well(kind: &Structure, text: &str) -> bool {
@@ -29,7 +30,28 @@ pub(super) fn is_written_well(kind: &Structure, text: &str) -> bool {
         "date" | "dateTime" | "instant" => is_a_day(text),
         // Resources limit a text to a megabyte.
         "string" | "markdown" => text.len() <= 1024 * 1024,
+        // A canonical address names the same thing everywhere, so it cannot depend on
+        // where it stands, unless it leads inside the resource.
+        "canonical" => (is_absolute(text) || text.starts_with('#')) && is_a_whole_name(text),
+        "uri" | "url" => is_a_whole_name(text),
         _ => true,
+    }
+}
+
+/// An address that says it is a UUID or an OID is written as those types say.
+fn is_a_whole_name(text: &str) -> bool {
+    let as_type = |name: &str| {
+        let form = Definitions::r4()
+            .of(name)
+            .and_then(|kind| kind.form.as_ref());
+        form.is_none_or(|form| form.is_match(text))
+    };
+    if text.starts_with("urn:uuid:") {
+        as_type("uuid")
+    } else if text.starts_with("urn:oid:") {
+        as_type("oid")
+    } else {
+        true
     }
 }
 

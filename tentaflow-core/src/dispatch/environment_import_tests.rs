@@ -762,3 +762,50 @@ async fn a_password_typed_into_a_block_or_a_step_stays_on_its_server() {
         .iter()
         .all(|need| need.0 != "typed"));
 }
+
+/// A flow whose block writes to a bucket the importing person may not use is not
+/// written, and the entry says why; the flow of this server stays as it was. Who chose
+/// the bucket where the bundle was made counts for nothing here.
+#[tokio::test]
+async fn a_flow_with_a_bucket_its_importer_may_not_use_stays_out() {
+    let (_guard, db) = bus_fixture();
+    let server = Server::new(db.clone()).await;
+    let here = repository::get_flow(&db, &server.flow).unwrap().unwrap();
+    let with_bucket = json!({
+        "nodes": [
+            { "id": "t", "type": "trigger", "config": {} },
+            { "id": "f", "type": "file", "label": "Wynik do bucketu",
+              "config": { "action": "write", "name": "wynik-{payload.numer}.json",
+                          "place": { "kind": "bucket", "instance": "s3-ktorego-nie-ma",
+                                     "bucket": "wyniki" },
+                          "granted_by": "konto-z-innego-serwera" } },
+        ],
+        "edges": [{ "from": "t", "to": "f", "from_port": "text", "to_port": "in" }]
+    })
+    .to_string();
+    let params = server.flow_params("Wynik do bucketu", &with_bucket);
+    repository::update_flow(&db, &server.flow, here.version, &params).unwrap();
+    let archive = server.export().await;
+    let now = repository::get_flow(&db, &server.flow).unwrap().unwrap();
+    let params = server.flow_params(&here.name, &here.flow_json);
+    repository::update_flow(&db, &server.flow, now.version, &params).unwrap();
+
+    let pull = server.upload(archive).await;
+    let preview = server.preview(&pull).await;
+    let changed = server.own(&preview.changed);
+    let flows: Vec<_> = changed
+        .iter()
+        .copied()
+        .filter(|entry| entry.table == "flows")
+        .collect();
+    assert_eq!(flows.len(), 1, "{changed:?}");
+    let done = server.import(&pull, &flows).await;
+    assert_eq!(done.imported, []);
+    let [failed] = &done.failed[..] else {
+        panic!("{:?}", done.failed)
+    };
+    let says = "block 'Wynik do bucketu': you may not write files to the bucket 'wyniki'";
+    assert!(failed.reason.contains(says), "{}", failed.reason);
+    let kept = repository::get_flow(&db, &server.flow).unwrap().unwrap();
+    assert_eq!(kept.flow_json, here.flow_json);
+}

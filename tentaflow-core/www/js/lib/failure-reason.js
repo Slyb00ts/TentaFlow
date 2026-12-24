@@ -29,23 +29,30 @@ export function serviceStop(text) {
 
 const FILE_IN_DOCUMENT = /\bcombine\.file_input ("(?:[^"\\]|\\.)*")/;
 
-// The places and the rules come beside the code (`health.rs`); a value of the message never does.
-const HL7 = /\bhl7_message\.([a-z_]+) (\[.*?\]): /;
-const HL7_STOPS = new Set(['settings', 'unreadable', 'no_message', 'several', 'not_valid', 'value', 'no_list', 'not_written']);
+// The places and the rules come beside the code (`health.rs`); a value of the document never does.
+const HEALTH = /\b(hl7_message|fhir_resource|file)\.([a-z_]+) (\[.*?\]): /;
+const HEALTH_STOPS = {
+  hl7_message: new Set(['settings', 'unreadable', 'no_message', 'several', 'not_valid', 'value', 'no_list', 'not_written']),
+  fhir_resource: new Set(['settings', 'unreadable', 'no_resource', 'not_valid', 'not_whole', 'value', 'not_written', 'dictionary', 'unfinished']),
+  file: new Set(['settings', 'folder', 'name', 'missing', 'too_large', 'not_running', 'no_bucket', 'grantor', 'failed', 'no_file']),
+};
+const HEALTH_WORDS = { hl7_message: 'hl7_message', fhir_resource: 'fhir_resource', file: 'file_block' };
 
 /** What is wrong and where: `PID-7: the value is written wrongly`. A line without a name is told by its number. */
-function hl7Problem({ place, rule }) {
-  const says = I18n.t(`hl7_message.rule.${rule}`);
-  const where = place.startsWith('#') ? I18n.t('hl7_message.stop.line', { number: place.slice(1) }) : place;
-  return where ? I18n.t('hl7_message.stop.at', { place: where, rule: says }) : says;
+function healthProblem(words, { place, rule }) {
+  const says = I18n.t(`${words}.rule.${rule}`);
+  const where = place.startsWith('#') ? I18n.t(`${words}.stop.line`, { number: place.slice(1) }) : place;
+  return where ? I18n.t(`${words}.stop.at`, { place: where, rule: says }) : says;
 }
 
-function hl7Stop(text) {
-  const found = HL7.exec(text);
+function healthStop(text) {
+  const found = HEALTH.exec(text);
   if (!found) return '';
-  const problems = JSON.parse(found[2]);
-  const list = problems.filter(({ rule }) => rule).map(hl7Problem).join('; ');
-  return I18n.t(`hl7_message.stop.${HL7_STOPS.has(found[1]) ? found[1] : 'other'}`, {
+  const [, block, code, named] = found;
+  const words = HEALTH_WORDS[block];
+  const problems = JSON.parse(named);
+  const list = problems.filter(({ rule }) => rule).map((problem) => healthProblem(words, problem)).join('; ');
+  return I18n.t(`${words}.stop.${HEALTH_STOPS[block].has(code) ? code : 'other'}`, {
     place: problems[0]?.place ?? '', problems: list ? `${list[0].toUpperCase()}${list.slice(1)}.` : '',
   }).trim();
 }
@@ -62,7 +69,7 @@ function emailStop(text) {
 /** The sentence for a block that stopped with a code of its own or of a service; '' for any other text. */
 export function blockStop(text) {
   const file = FILE_IN_DOCUMENT.exec(text);
-  return file ? I18n.t('flows_config.combine_file_input', { name: JSON.parse(file[1]) }) : hl7Stop(text) || emailStop(text) || serviceStop(text);
+  return file ? I18n.t('flows_config.combine_file_input', { name: JSON.parse(file[1]) }) : healthStop(text) || emailStop(text) || serviceStop(text);
 }
 
 /** The sentence for a recorded failure whose reason has a code; '' for any other text. */

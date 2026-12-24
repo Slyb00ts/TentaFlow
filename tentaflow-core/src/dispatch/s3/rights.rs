@@ -401,6 +401,70 @@ impl Who {
     }
 }
 
+/// Whether the caller may read, or write, the files of a bucket of this node under
+/// `prefix`, by the check every S3 request of theirs goes through: what the console
+/// lets them do there. The save of a flow asks it of a block that reads or writes there;
+/// a bucket of another organization or another node is not theirs to name.
+pub(crate) fn person_may(
+    ctx: &HandlerContext,
+    instance_id: &str,
+    bucket: &str,
+    prefix: &str,
+    write: bool,
+) -> Result<bool, ProtocolError> {
+    if require_files(ctx, instance_id).is_err() {
+        return Ok(false);
+    }
+    may_as(ctx, user_id(ctx)?, instance_id, bucket, prefix, write)
+}
+
+/// Whether the person who chose a bucket for a block, account `user`, may still read, or
+/// write, its files under `prefix`: what a run of the flow will ask for them. A closed
+/// account may not. The save of a flow asks it to know whether the block needs another
+/// person to choose the bucket.
+pub(crate) fn grantor_may(
+    ctx: &HandlerContext,
+    user: &str,
+    instance_id: &str,
+    bucket: &str,
+    prefix: &str,
+    write: bool,
+) -> Result<bool, ProtocolError> {
+    let account = repository::get_user_account_by_id(&ctx.state.db, user).map_err(db_err)?;
+    if !account.is_some_and(|account| account.is_active) {
+        return Ok(false);
+    }
+    may_as(ctx, user, instance_id, bucket, prefix, write)
+}
+
+/// What the S3 check lets a person of the caller's organization do with the files of a
+/// bucket of this node under `prefix`.
+fn may_as(
+    ctx: &HandlerContext,
+    user: &str,
+    instance_id: &str,
+    bucket: &str,
+    prefix: &str,
+    write: bool,
+) -> Result<bool, ProtocolError> {
+    let run = app::running(instance_id).ok_or_else(|| not_running(instance_id))?;
+    let org = org_of(ctx)?;
+    let Some(row) = repo::s3_bucket_get(&ctx.state.db, instance_id, bucket)
+        .map_err(db_err)?
+        .filter(|b| b.org_id == org && b.home_node == app::local_node_id())
+    else {
+        return Ok(false);
+    };
+    let who = Who::person(&run, instance_id, org, user)?;
+    let operation = if write { "PutObject" } else { "GetObject" };
+    let key = format!("{prefix}{ANY}");
+    let may = about(&row, async {
+        let asked = Asked::new(ctx, &run, instance_id, &row, &who).await?;
+        Ok(asked.ask(operation, Some(&key), None, None).await?.0)
+    })?;
+    Ok(may.unwrap_or(false))
+}
+
 /// The caller's own row of the question, before anything about it is said.
 pub(super) fn require_bucket_rights(
     ctx: &HandlerContext,

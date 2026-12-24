@@ -522,6 +522,7 @@ async fn execute_blocking_inner(
     // 25-iteration loop never spams `flow_executions`.
     let execution_id = create_execution_record(&db, &compiled.flow_id, &ctx).await?;
     ctx.execution_id = execution_id;
+    ctx.flow_id = compiled.flow_id.clone();
 
     let continue_on_error = compiled.continue_on_error();
     let n = compiled.execution_order.len();
@@ -2285,6 +2286,7 @@ async fn execute_streaming_inner(
     let started = Instant::now();
     ctx.initial_envelope = Arc::new(initial);
     ctx.execution_id = create_execution_record(&db, &compiled.flow_id, &ctx).await?;
+    ctx.flow_id = compiled.flow_id.clone();
 
     let mut pass = StreamPass::new(compiled.execution_order.len());
     // An inline loop region wired as the stream producer (its exit emits a

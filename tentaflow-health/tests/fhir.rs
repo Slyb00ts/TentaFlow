@@ -1,8 +1,11 @@
 // ===== File: tests/fhir.rs - FHIR R4 resources read, checked, written and made =====
 
+use std::time::Duration;
+
 use serde_json::{json, Value};
 use tentaflow_health::fhir::{
-    read, schemas, Codes, Draft, Expression, Level, NotADictionary, Problem, Rule, Schema,
+    kinds, parts, read, schemas, Codes, Draft, Expression, Level, NotADictionary, Problem, Rule,
+    Schema, Unfinished,
 };
 use tentaflow_health::LARGEST;
 
@@ -152,6 +155,26 @@ fn every_kind_of_mistake_is_found_at_its_place() {
             "Patient.managingOrganization",
             Rule::ReferenceTarget,
         ),
+        (
+            json!({ "identifier": [{ "system": "urn:ietf:rfc:3986", "value": "2.16.840.1" }] }),
+            "Patient.identifier[0].value",
+            Rule::Format,
+        ),
+        (
+            json!({ "identifier": [{ "system": "urn:oid:2.16.0840" }] }),
+            "Patient.identifier[0].system",
+            Rule::Format,
+        ),
+        (
+            json!({ "implicitRules": "urn:uuid:68D043B5-9ECF-4559-A57A-396E0D452311" }),
+            "Patient.implicitRules",
+            Rule::Format,
+        ),
+        (
+            json!({ "meta": { "profile": ["StructureDefinition/pacjent"] } }),
+            "Patient.meta.profile[0]",
+            Rule::Format,
+        ),
     ] {
         let found = errors(&with(patient(), changes));
         assert!(
@@ -159,6 +182,75 @@ fn every_kind_of_mistake_is_found_at_its_place() {
             "{place} {rule:?}: {found:?}"
         );
     }
+}
+
+#[test]
+fn a_code_of_a_quantity_is_checked_like_a_code_of_a_coding() {
+    let unit = json!({ "valueQuantity": {
+        "value": 72, "system": "http://hl7.org/fhir/administrative-gender", "code": "zzz",
+    } });
+    let found = errors(&with(pulse(), unit));
+    let is_the_code = |(place, rule): &(String, Rule)| {
+        place.starts_with("Observation.value") && place.ends_with(".code") && *rule == Rule::Code
+    };
+    assert!(found.iter().any(is_the_code), "{found:?}");
+}
+
+/// R4 says an observation with a code of vital signs follows their profile, whether it
+/// names the profile or not, as `validator_cli` checks it.
+#[test]
+fn an_observation_with_a_code_of_vital_signs_follows_its_profile_unnamed() {
+    let unnamed = with(pulse(), json!({ "meta": null }));
+    assert_eq!(errors(&unnamed), []);
+    let per_hour = json!({ "valueQuantity": {
+        "value": 72, "unit": "/h", "system": "http://unitsofmeasure.org", "code": "/h",
+    } });
+    let found = errors(&with(unnamed.clone(), per_hour.clone()));
+    let is_the_unit = |(place, rule): &(String, Rule)| {
+        place.starts_with("Observation.value") && place.ends_with(".code") && *rule == Rule::Value
+    };
+    assert!(found.iter().any(is_the_unit), "{found:?}");
+
+    let glucose =
+        json!({ "code": { "coding": [{ "system": "http://loinc.org", "code": "2339-0" }] } });
+    assert_eq!(errors(&with(with(unnamed.clone(), per_hour), glucose)), []);
+
+    let temperature = json!({
+        "code": { "coding": [{ "system": "http://snomed.info/sct", "code": "386725007" }] },
+        "effectiveDateTime": null,
+        "valueQuantity": {
+            "value": 36.6, "unit": "Cel", "system": "http://unitsofmeasure.org", "code": "Cel",
+        },
+    });
+    let found = errors(&with(unnamed, temperature));
+    let is_the_time = |(place, rule): &(String, Rule)| {
+        place.starts_with("Observation.effective") && *rule == Rule::Missing
+    };
+    assert!(found.iter().any(is_the_time), "{found:?}");
+}
+
+/// A program that cannot wait gets no answer rather than half of one.
+#[test]
+fn a_check_that_runs_out_of_time_gives_no_answer() {
+    let codes = Codes::default();
+    let reading = read(patient().to_string().as_bytes()).unwrap();
+    let ample = Duration::from_secs(600);
+    assert_eq!(
+        reading.check_within(&codes, ample),
+        Ok(reading.check(&codes))
+    );
+    assert_eq!(
+        reading.check_within(&codes, Duration::ZERO),
+        Err(Unfinished(Duration::ZERO))
+    );
+
+    let names: Vec<Value> = (0..20_000)
+        .map(|n| json!({ "family": format!("Testowa{n}") }))
+        .collect();
+    let long = with(patient(), json!({ "name": names })).to_string();
+    let long = read(long.as_bytes()).unwrap();
+    let short = Duration::from_millis(1);
+    assert_eq!(long.check_within(&codes, short), Err(Unfinished(short)));
 }
 
 #[test]
@@ -431,6 +523,17 @@ fn whole_documents_fit_into_a_bundle() {
         .collect();
     assert_eq!(kinds, ["Patient", "Observation"]);
     assert_eq!(made.problems, []);
+
+    // Entries are named by their address; only a server asked to keep them names them.
+    let unnamed = |kind: &str| {
+        let mut bundle: Value = serde_json::from_str(&made.root.to_json()).unwrap();
+        bundle["type"] = json!(kind);
+        let place = ("Bundle.entry[0].fullUrl".to_owned(), Rule::Missing);
+        errors(&bundle).contains(&place)
+    };
+    assert!(unnamed("collection"));
+    assert!(!unnamed("transaction"));
+    assert!(!unnamed("batch-response"));
 }
 
 #[test]
@@ -455,6 +558,78 @@ fn values_are_found_by_expressions() {
     assert_eq!(find("birthDate < @2000-01-01"), ["true"]);
     assert!(Expression::read("name.nieznane()").is_err());
     assert!(Expression::read("name.").is_err());
+}
+
+#[test]
+fn values_keep_their_types_and_a_resource_stays_a_document() {
+    let mut draft = Draft::of("Bundle").unwrap();
+    draft.put("type", &json!("collection")).unwrap();
+    draft.put("entry[0].resource", &patient()).unwrap();
+    draft.put("entry[1].resource", &pulse()).unwrap();
+    let bundle = draft.done();
+    let find = |text: &str| bundle.values(&Expression::read(text).unwrap()).unwrap();
+    assert_eq!(
+        find("Bundle.entry.resource.birthDate"),
+        [json!("1980-03-14")]
+    );
+    let documents = find("entry.resource");
+    let kinds: Vec<String> = documents
+        .iter()
+        .map(|document| {
+            let read = read(document.as_str().unwrap().as_bytes()).unwrap();
+            read.root.kind().to_string()
+        })
+        .collect();
+    assert_eq!(kinds, ["Patient", "Observation"]);
+
+    let pulse = read(
+        with(
+            pulse(),
+            json!({
+                "valueQuantity": { "value": 72.5, "unit": "1/min" },
+                "effectiveDateTime": null,
+                "_issued": { "extension": [{ "url": "http://example.org/brak", "valueBoolean": true }] },
+            }),
+        )
+        .to_string()
+        .as_bytes(),
+    )
+    .unwrap();
+    let find = |text: &str| pulse.values(&Expression::read(text).unwrap()).unwrap();
+    assert_eq!(find("value"), [json!({ "value": 72.5, "unit": "1/min" })]);
+    assert_eq!(find("value.value"), [json!(72.5)]);
+    assert_eq!(find("value.value.toString()"), [json!("72.5")]);
+    assert_eq!(find("value.exists()"), [json!(true)]);
+    assert_eq!(find("issued"), [Value::Null]);
+    assert_eq!(find("effective"), [] as [Value; 0]);
+}
+
+/// What the console offers must be what the program then takes.
+#[test]
+fn every_part_of_every_resource_can_be_written_and_read() {
+    let all = kinds();
+    assert_eq!(all.len(), 146, "{all:?}");
+    for kind in all {
+        let parts = parts(kind).unwrap();
+        assert!(parts.len() < 2_000, "{kind} has {}", parts.len());
+        let mut draft = Draft::of(kind).unwrap();
+        for part in &parts {
+            draft.put(&part.place, &Value::Null).unwrap();
+            Expression::read(&part.expression).unwrap();
+        }
+    }
+    let of_the_result = parts("Observation").unwrap();
+    let place = |place: &str| of_the_result.iter().find(|part| part.place == place);
+    let quantity = place("valueQuantity.value").unwrap();
+    assert_eq!(
+        (quantity.expression.as_str(), quantity.kind),
+        ("value.value", "decimal")
+    );
+    assert!(place("status").unwrap().is_required);
+    assert!(!place("code.text").unwrap().is_required);
+    assert!(place("category.coding.code").is_some());
+    assert!(place("subject.reference").is_some());
+    assert!(parts("Pacjent").is_none());
 }
 
 #[test]
