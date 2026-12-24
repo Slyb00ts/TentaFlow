@@ -10,7 +10,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
 
 - Trzeba zaktualizować wszystkie węzły. Węzeł z inną wersją protokołu
   jest teraz odrzucany przy każdym połączeniu między węzłami, także przy
-  parowaniu (`SCHEMA_VERSION` 37). Zmiany dla niego czekają w kolejce do jego
+  parowaniu (`SCHEMA_VERSION` 38). Zmiany dla niego czekają w kolejce do jego
   aktualizacji.
 - Migracje v238 (`bus_topic_ack_guarantee`), v239 (`erasure_jobs`) i v240
   (`s3_cluster`). Bazę testową, która przeszła przez roboczą migrację 238

@@ -353,7 +353,12 @@ mod serde_array64 {
 // `core.org_person_photo`, a resource kind a v36 node does not know and would
 // keep as a permanent conflict in its inbox; publishing a process requires a
 // `note`, which a v36 client does not send.
-pub const SCHEMA_VERSION: u16 = 37;
+//
+// v38: the S3 store is turned on and off on another node with
+// `S3Payload::NodeCheckRequest` and `S3Payload::HostSwitchRequest`, which a v37
+// node cannot read, and `TlsStatusResponse` tells the certificate in use
+// instead of `has_cert` and `has_key`.
+pub const SCHEMA_VERSION: u16 = 38;
 
 // =============================================================================
 // Message kind discriminants
