@@ -1,6 +1,6 @@
 # Usługi zewnętrzne i blok „Wywołaj usługę”
 
-Przepływ albo proces wywołuje cudzy system REST i dostaje jego odpowiedź.
+Przepływ albo proces wywołuje cudzy system REST lub SOAP i dostaje jego odpowiedź.
 Administrator dodaje system jeden raz, a autor przepływu tylko wybiera go z listy.
 Adresu ani hasła nie ma w przepływie, w jego podglądzie ani w dzienniku.
 Audytor widzi ustawienia usług bez haseł i niczego w nich nie zmienia.
@@ -9,6 +9,10 @@ Audytor widzi ustawienia usług bez haseł i niczego w nich nie zmienia.
 
 „Ustawienia”, zakładka „Usługi zewnętrzne”. Na początku lista jest pusta i przepływy
 nie łączą się z niczym.
+
+„Dodaj usługę” zaczyna się od jednego pola: adresu usługi albo jej opisu. Po
+„Wczytaj” program sam rozpoznaje, czy to SOAP, czy REST, i wypełnia resztę. Można też
+podać plik z opisem albo wybrać „Dodaj bez opisu”. Szczegóły dla SOAP są niżej.
 
 1. **Nazwa i adres.** Poza siecią wewnętrzną adres zaczyna się od `https://`.
    Adres z sieci wewnętrznej wymaga włączenia „To system w sieci wewnętrznej”,
@@ -25,7 +29,6 @@ nie łączą się z niczym.
 5. **Kto może używać:** osoby, grupy i konta usługowe. Bez wpisu usługi używa tylko
    administrator. Prawo jest sprawdzane przy zapisie przepływu, przy publikacji
    procesu i przy każdym uruchomieniu.
-
 6. **Adres opisu OpenAPI** („Więcej ustawień”, niekonieczny): z tego opisu autorzy
    wybierają gotowe wywołania. Opis z tego samego serwera co usługa jest pobierany
    z jej logowaniem, z innego bez logowania.
@@ -36,13 +39,46 @@ hasła mostków TentaBus. Każde hasło należy do serwera, dla którego je wpis
 nowy adres dotrze na inny węzeł przed nowym hasłem, usługa pokazuje tam brak hasła,
 a stare nigdzie nie jest wysyłane.
 
+Klucz będący częścią adresu opisu (np. `…?wsdl&token=…`) nie wychodzi w paczce
+konfiguracji ani w komunikatach: zostaje po nim `[redacted]`. Na serwerze, który już
+ma ten adres z własnym kluczem, wczytanie paczki niczego w nim nie zmienia. Na nowym
+trzeba wczytać opis jeszcze raz, z kluczem. Program rozpoznaje takie parametry po
+nazwie i po wyglądzie wartości, więc klucza lepiej nie wpisywać do adresu.
+
+### Usługa SOAP
+
+- **Skąd opis.** Adres WSDL, adres samej usługi (program sprawdza też adres
+  z dopisanym `?wsdl`), plik WSDL albo ZIP z WSDL i plikami XSD, najwyżej 1,4 MB
+  z pliku. Pliki, na które opis wskazuje, program pobiera sam, także zagnieżdżone:
+  najwyżej 50 plików i 8 MB razem. Czytany jest WSDL 1.1, SOAP 1.1 i 1.2.
+- **Opis za logowaniem.** Gdy serwer odmówi, na tym samym ekranie pojawia się
+  logowanie i „Wczytaj jeszcze raz”. Hasło dostaje tylko serwer z podanego adresu.
+- **Opis jest zapisany z usługą** i przechodzi z nią na inne węzły oraz do paczki
+  konfiguracji. Zmiana u dostawcy niczego sama nie zmienia: nowy opis wczytuje
+  administrator przez „Wczytaj inny opis”.
+- **Adres wywołań** bierze się z opisu, ale obowiązuje ten z ustawień („Więcej
+  ustawień”). Adresu ze znakiem `?` nie da się użyć.
+- **Logowanie w wiadomości** (WS-Security UsernameToken): użytkownik i hasło jawnie,
+  wtedy tylko przez `https://`, albo skrót hasła z jednorazową wartością i czasem.
+  Działają też wszystkie zwykłe sposoby logowania.
+- **„Zabezpieczenia wiadomości”:** czas wysłania i ważności (Timestamp) oraz numer
+  wiadomości i adresy (WS-Addressing 1.0). Program włącza je sam, gdy żąda ich opis.
+  Gdy opis wymaga podpisu albo szyfrowania, ekran o tym mówi: tego program jeszcze
+  nie robi.
+- Plików z DTD i zewnętrznymi encjami program nie czyta. Opis zbyt duży albo zbyt
+  złożony odrzuca przy wczytaniu, a nie w trakcie pracy.
+
 ## Co ustawia autor przepływu
 
+- **Wartości.** Przy każdym polu wybiera się pole wiadomości z listy, stały tekst albo
+  wpisuje nazwę pola spoza listy. Wzory zostały tylko w listach nazw i wartości.
 - **Co zrobić i ścieżka.** Zmienne części ścieżki w nawiasach klamrowych, np.
-  `/pacjenci/{id}`; każda ma swoje pole z wartością, np. `payload.id`.
-- **Pole, którego może nie być.** Gdy wiadomość nie ma pola z wyrażenia, blok zgłasza
-  błąd i o nic nie pyta cudzej usługi. Dla pola nieobowiązkowego wpisz, co wysłać
-  zamiast niego: `has(payload.oddzial) ? payload.oddzial : 'brak'`.
+  `/pacjenci/{id}`; każda ma swoje pole z wartością.
+- **Pole, którego może nie być.** Gdy wiadomość nie ma wybranego pola, blok zgłasza błąd
+  i o nic nie pyta cudzej usługi. Przy polu, które opis usługi nazywa nieobowiązkowym,
+  jest przełącznik „Pomiń, gdy wiadomość go nie ma”: wtedy pole w ogóle nie jest
+  wysyłane. W listach nazw i wartości można wpisać, co wysłać zamiast niego:
+  `has(payload.oddzial) ? payload.oddzial : 'brak'`.
 - **Co wysłać:** nic, całą wiadomość albo wybrane pola. Parametry i nagłówki są
   w „Więcej ustawień”. Nagłówków `Host`, `Authorization`, nagłówków połączenia
   i nagłówka z kluczem usługi wiadomość nie ustawi.
@@ -87,14 +123,30 @@ wymagane trzeba uzupełnić przed zapisem. Kolejne bloki podpowiadają pola odpo
 - Wywołania, które wysyłają plik albo XML, są na liście, ale nie da się ich wybrać.
 - „Zmień ręcznie” zamienia gotowe wywołanie na zwykłe pola, wartości zostają.
 
+### Czynność usługi SOAP
+
+„Wybierz czynność” pokazuje czynności z ich opisami. Po wyborze blok ma pola tej
+czynności, a pola wiadomości o tych samych nazwach są już wybrane.
+
+- Przed wysłaniem wiadomość jest sprawdzana ze wzorem XSD z opisu. Gdy coś nie pasuje,
+  wywołanie nie wychodzi, a błąd podaje nazwę pola, nigdy jego wartość.
+- Odpowiedź jest zamieniana na JSON o nazwach pól z opisu. Nie jest sprawdzana ze
+  wzorem tak ściśle jak pytanie: dodatkowe pole u dostawcy nie zatrzymuje przepływu.
+- Błąd usługi (Fault) wychodzi portem „błąd”: `error` ma wartość `soap_fault`,
+  a `body` zawiera `code`, `reason` i `detail` od usługi.
+- Czynność jest powtarzana tylko z włączonym „Ta czynność tylko odczytuje dane”. Każda
+  próba to nowa wiadomość z nową wartością jednorazową, ale o tym samym numerze.
+- Wynik może przyjść od razu albo później: program sam podaje usłudze adres zwrotny
+  i przyjmuje tylko odpowiedź na swoje pytanie (WS-Addressing `RelatesTo`).
+
 ### Wynik, który przychodzi później
 
 - **Blok pyta o wynik:** po pierwszym wywołaniu blok pyta co kilka sekund o ścieżkę
   wyniku, np. `/zadania/{id}`, aż pole stanu będzie miało wartość „koniec” albo
   „niepowodzenie”.
-- **Usługa sama odsyła wynik:** blok daje usłudze jednorazowy adres pod nazwą
-  `callback_url`. Wpisz ją jako wartość pola albo nagłówka, w którym usługa
-  oczekuje adresu zwrotnego.
+- **Usługa sama odsyła wynik:** blok daje usłudze jednorazowy adres. Wybierz „Adres,
+  na który usługa odeśle wynik” przy polu, w którym usługa go oczekuje, albo wpisz
+  `callback_url` jako wartość nagłówka.
 
 W przepływie czekanie trwa najdłużej tyle, ile sam przebieg, i kończy się
 z restartem serwera. W procesie BPMN krok czeka do ustawionego limitu, najwyżej
@@ -102,13 +154,13 @@ z restartem serwera. W procesie BPMN krok czeka do ustawionego limitu, najwyżej
 
 ## Adres zwrotny
 
-`POST /v1/callbacks/<token>`, treść JSON albo tekst, najwyżej 1 MB.
+`POST /v1/callbacks/<token>`, treść JSON, XML albo tekst, najwyżej 1 MB.
 
 - Token ma 256 losowych bitów, działa raz i tylko do końca czekania. W bazie jest
   tylko jego skrót SHA-256. W dzienniku serwera adres ma postać `/v1/callbacks/***`.
 - Token zły, zużyty i przeterminowany dostają tę samą odpowiedź 404. Po serii złych
   prób z jednego adresu serwer odpowiada 429.
-- Odpowiedzi: `200` przyjęto, `404` nieznany adres, `413` za duża treść, `429` za
+- Odpowiedzi: `200` przyjęto (`202` bez treści, gdy przyszedł XML), `404` nieznany adres, `413` za duża treść, `429` za
   dużo prób, `503` spróbuj później.
 - Adres serwera bierze się z pola „Adres TentaFlow dla tej usługi”, a gdy jest
   puste, z adresu logowania OAuth w „Ustawieniach”. Musi prowadzić do węzła, na
@@ -155,4 +207,6 @@ pozwala zgoda. Usługa zewnętrzna jest takim miejscem obok tematu TentaBus i tr
 
 ## Czego jeszcze nie ma
 
-- Certyfikat klienta (mTLS), SOAP i WSDL.
+- Certyfikat klienta (mTLS).
+- SOAP: podpis i szyfrowanie wiadomości, załączniki (MTOM), logowanie we własnym
+  nagłówku usługi innym niż WS-Security, WSDL 2.0.

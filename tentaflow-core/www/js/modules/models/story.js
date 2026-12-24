@@ -108,6 +108,9 @@ function sentences(event, answer) {
   }
 }
 
+/** A setting kept as a 32-bit number reads 0.0003000000142492354. */
+const plain = (value) => (/^-?\d+\.\d{8,}(e-?\d+)?$/.test(value) ? number(Number(value), { maximumSignificantDigits: 6 }) : value);
+
 // Settings our own trainings write down. Those of a service somebody else made keep their own names.
 const SETTINGS = new Set(['target', 'task', 'engine', 'feature_count', 'train_rows', 'class_labels', 'attribute', 'source_class',
   'variant', 'epochs', 'batch_size', 'grad_accum', 'learning_rate', 'image_size', 'early_stopping', 'freeze_backbone', 'real_repeat',
@@ -118,9 +121,9 @@ const SETTING_VALUES = { true: 'on', false: 'off', classification: 'task_classif
 
 function setting([name, value]) {
   const known = SAME_SETTING[name] || name;
-  if (!SETTINGS.has(known)) return { key: name, value };
+  if (!SETTINGS.has(known)) return { key: name, value: plain(value) };
   const says = ['task', 'early_stopping', 'freeze_backbone', 'merge_adapter', 'multi_rig'].includes(known) && SETTING_VALUES[value];
-  return { key: T(`setting_${known}`), value: says ? T(`setting_${says}`) : value };
+  return { key: T(`setting_${known}`), value: says ? T(`setting_${says}`) : plain(value) };
 }
 
 /** Everything a step has beside its sentence, for whoever looks closer. */

@@ -11,6 +11,7 @@ const { ApiBinary } = await import('/js/protocol/api-binary-shim.js');
 const { FlowConfig } = await import('/js/modules/flows-builder/config.js');
 const { mountServiceCall, pathParts, serviceCallPatch } = await import('/js/modules/flows-builder/service-call.js');
 const { findOperations, openapiErrorText, operationPatch } = await import('/js/modules/flows-builder/service-openapi.js');
+const { soapPatch } = await import('/js/modules/flows-builder/service-soap.js');
 const { resetReferences } = await import('/js/modules/flows-builder/references.js');
 const { explainServiceAccountError } = await import('/js/modules/flows-builder/bus-consumer.js');
 
@@ -37,7 +38,7 @@ async function form(config, options = {}) {
   const block = { config };
   mountServiceCall(host, { config: () => block.config, change: (patch) => { block.config = { ...block.config, ...patch }; }, ...options });
   await settle();
-  return { host, block, field: (key) => host.querySelector(`[data-call="${key}"]`) };
+  return { host, block, field: (key) => host.querySelector(`[data-call="${key}"]`), value: (key) => host.querySelector(`[data-value="${key}"]`) };
 }
 
 const change = (el, value) => {
@@ -45,6 +46,12 @@ const change = (el, value) => {
   el._onLightMutation?.();
   el.value = value;
   el.dispatchEvent(new CustomEvent('change', { bubbles: true, detail: { value } }));
+};
+
+/** Chooses what goes into a value: an option of its list and, when the option asks for one, a text. */
+const fill = (el, option, text) => {
+  change(el.querySelector('tf-select'), option);
+  if (text !== undefined) change(el.querySelector('[data-role="value-text"] > *'), text);
 };
 
 test('a path asks for every part that changes, and a read keeps no body', () => {
@@ -56,14 +63,14 @@ test('a path asks for every part that changes, and a read keeps no body', () => 
 });
 
 test('the form offers the services by name and grows with the choices', async () => {
-  const { host, block, field } = await form({});
+  const { host, block, field, value } = await form({});
   assert.deepEqual([...field('service_id').querySelectorAll('select option')].map((option) => option.textContent), ['- wybierz -', 'Rejestr pacjentów']);
   change(field('service_id'), 'svc-1');
   assert.match(host.textContent, /https:\/\/rejestr\.example\/api/);
 
   assert.equal(field('body_mode'), null, 'a read sends nothing');
   change(field('path'), '/pacjenci/{id}');
-  change(field('path_params.id'), ' payload.id ');
+  fill(value('path_params.id'), 'field', ' id ');
   change(field('method'), 'POST');
   change(field('body_mode'), 'fields');
   assert.ok(field('body_fields'));
@@ -102,6 +109,7 @@ test('the block panel of a flow keeps what the form changes', async () => {
   await settle();
   assert.equal(root.querySelector('[data-bind="service_id"]'), null, 'one form, not two');
   assert.equal(root.querySelector('[data-call="error_as_result"]'), null, 'a flow has the error port');
+  assert.doesNotMatch(root.textContent, /Pola w tym miejscu przepływu/, 'the fields are in the lists');
   change(root.querySelector('[data-call="path"]'), '/stan');
   assert.equal(node.config.path, '/stan');
 });
@@ -128,20 +136,20 @@ test('a chosen call takes the message fields of the same names and leaves the re
   const patch = operationPatch(ADD, [['payload'], ['payload', 'PESEL'], ['headers', 'opis']]);
   assert.deepEqual({ ...patch, operation: null }, {
     method: 'POST', path: '/wyniki', body_mode: 'fields', body_format: 'json', operation: null,
-    path_params: {}, query: {}, headers: {}, body_fields: { pesel: 'payload.PESEL', pilne: '' },
+    path_params: {}, query: {}, headers: {}, body_fields: { pesel: 'payload.PESEL', pilne: '' }, skip_empty: undefined,
   });
   assert.equal(operationPatch({ ...ADD, body: 'json_whole', bodyFields: [] }).body_mode, 'payload');
   assert.deepEqual(findOperations([READ, ADD], ' post WYNIK').map((operation) => operation.path), ['/wyniki']);
 });
 
 test('a call picked from the description fills the block in and explains its fields', async (t) => {
-  const { host, block, field: at } = await form({ service_id: 'svc-1', retries: 1 }, { messagePaths: () => [['payload', 'id']] });
+  const { host, block, field: at, value } = await form({ service_id: 'svc-1', retries: 1 }, { messageFields: () => [{ path: ['payload', 'id'], note: '' }] });
   const asked = [];
   t.mock.method(ApiBinary, 'action', async (kind, { action, fields }) => {
     asked.push([kind, action, fields]);
     return { title: 'Rejestr', operations: [READ, ADD, { ...ADD, path: '/skany', body: 'other' }] };
   });
-  host.querySelector('[data-act="openapi"]').click();
+  host.querySelector('[data-act="pick"]').click();
   await settle();
   const file = document.querySelector('tf-window [data-role="file"]');
   file.dispatchEvent(new CustomEvent('change', { detail: { files: [{ size: 20, text: async () => 'openapi: 3.0.0' }] } }));
@@ -165,8 +173,91 @@ test('a call picked from the description fills the block in and explains its fie
   assert.equal(at('path'), null, 'the call is ready, only its values are asked for');
   host.querySelector('[data-act="by-hand"]').click();
   assert.equal(block.config.operation, undefined);
-  assert.equal(at('path_params.id').getAttribute('value'), 'payload.id', 'the values stay');
+  assert.equal(value('path_params.id').querySelector('tf-select').value, 'path:payload.id', 'the values stay');
   assert.equal(at('path').getAttribute('value'), '/pacjenci/{id}');
+});
+
+test('a field the description calls optional may be left out, and only that one is named to the server', async () => {
+  const messageFields = () => [{ path: ['payload', 'x'], note: '' }];
+  const missing = 'has(payload.x) ? payload.x : null';
+  const skip = (el, checked) => el.querySelector('[data-role="value-skip"] tf-toggle').dispatchEvent(new CustomEvent('change', { bubbles: true, detail: { checked } }));
+  const picked = (patch) => form({ service_id: 'svc-1', ...patch }, { messageFields });
+
+  const add = await picked(operationPatch(ADD));
+  fill(add.value('body_fields.pesel'), 'path:payload.x');
+  assert.equal(add.value('body_fields.pesel').querySelector('[data-role="value-skip"]').hidden, true);
+  fill(add.value('body_fields.opis'), 'path:payload.x');
+  assert.equal(add.block.config.skip_empty, undefined, 'nothing is left out unasked');
+  skip(add.value('body_fields.opis'), true);
+  assert.deepEqual([add.block.config.body_fields.opis, add.block.config.skip_empty], [missing, ['opis']]);
+  skip(add.value('body_fields.opis'), false);
+  assert.deepEqual([add.block.config.body_fields.opis, add.block.config.skip_empty], ['payload.x', undefined]);
+
+  const read = await picked(operationPatch(READ));
+  fill(read.value('query.jezyk'), 'path:payload.x');
+  skip(read.value('query.jezyk'), true);
+  assert.deepEqual([read.block.config.query, read.block.config.skip_empty], [{ jezyk: missing }, undefined], 'an empty parameter never goes');
+
+  services = [{ ...REGISTRY, soap: true }];
+  resetReferences();
+  const find = await picked(soapPatch(FIND));
+  fill(find.value('body_fields.kryteria.typ'), 'path:payload.x');
+  skip(find.value('body_fields.kryteria.typ'), true);
+  assert.deepEqual([find.block.config.body_fields['kryteria.typ'], find.block.config.skip_empty], [missing, ['kryteria.typ']]);
+  fill(find.value('body_fields.kryteria.typ'), '');
+  assert.deepEqual([find.block.config.body_fields, find.block.config.skip_empty], [{ 'kryteria.pesel': '' }, undefined]);
+});
+
+const FIND = {
+  method: 'POST', path: '', summary: 'Szuka pacjenta po numerze PESEL.', pathParams: [], query: [], headers: [], body: 'soap', operation: 'ZnajdzPacjenta',
+  bodyFields: [
+    field('kryteria', true, 'object'), { ...field('kryteria.pesel', true, 'string', 'Numer PESEL'), choices: [] },
+    { ...field('kryteria.typ', false, 'string', 'Rodzaj wizyty'), choices: ['PILNA', 'ZWYKŁA'] },
+  ],
+  answer: [field('nazwisko')],
+};
+
+test('a SOAP service is called by an operation, and nothing else is asked for before one is chosen', async (t) => {
+  services = [{ ...REGISTRY, soap: true }, { ...REGISTRY, serviceId: 'svc-2', name: 'Laboratorium' }];
+  const { host, block, field: at, value } = await form({ service_id: 'svc-1' }, { messageFields: () => [{ path: ['payload'], note: 'whole' }, { path: ['payload', 'pesel'], note: '' }] });
+  assert.equal(host.querySelector('[data-act="pick"]').textContent.trim(), 'Wybierz czynność');
+  assert.deepEqual([at('path'), at('wait')], [null, null]);
+  t.mock.method(ApiBinary, 'action', async (kind, { action }) => (action === 'List' ? { services } : { title: '', operations: [FIND] }));
+  host.querySelector('[data-act="pick"]').click();
+  await settle();
+  assert.match(document.querySelector('tf-window').textContent, /Rejestr pacjentów: 1 czynność/);
+  const table = document.querySelector('tf-window [data-role="calls"]');
+  assert.match(table.rows[0].name, /ZnajdzPacjenta.*Szuka pacjenta po numerze PESEL/);
+  table.dispatchEvent(new CustomEvent('row-click', { detail: { row: table.rows[0] } }));
+  while (document.querySelector('tf-window')) await settle();
+  await settle();
+
+  assert.deepEqual([block.config.soap_operation, block.config.method, block.config.path, block.config.body_mode], ['ZnajdzPacjenta', 'POST', '', 'fields']);
+  assert.equal(value('body_fields.kryteria'), null, 'an object is filled in field by field');
+  fill(value('body_fields.kryteria.pesel'), 'path:payload.pesel');
+  assert.match(value('body_fields.kryteria.pesel').textContent, /Numer PESEL \*.*kryteria\.pesel · tekst/s);
+  fill(value('body_fields.kryteria.typ'), 'text', 'PILNA');
+  assert.deepEqual(block.config.body_fields, { 'kryteria.pesel': 'payload.pesel', 'kryteria.typ': "'PILNA'" });
+  assert.deepEqual([...at('wait').querySelectorAll('select option')].map((option) => option.value), ['none', 'callback']);
+  change(at('wait'), 'callback');
+  assert.match(host.textContent, /Program sam poda usłudze adres/);
+  assert.equal([...value('body_fields.kryteria.pesel').querySelectorAll('option')].some((option) => option.value === 'address'), false);
+  at('only_reads').dispatchEvent(new CustomEvent('change', { bubbles: true, detail: { checked: true } }));
+  assert.equal(block.config.only_reads, true);
+
+  change(at('service_id'), 'svc-2');
+  assert.deepEqual(JSON.parse(JSON.stringify(block.config)), {
+    service_id: 'svc-2', method: 'GET', path: '', path_params: {}, query: {}, headers: {}, body_format: 'json', body_mode: 'none', body_fields: {}, wait: 'none',
+  });
+});
+
+test('an operation without fields sends nothing, and a description is kept only as far as it fits', () => {
+  assert.equal(soapPatch({ ...FIND, bodyFields: [] }).body_mode, 'none');
+  const many = (count, required) => Array.from({ length: count }, (_, i) => field(`pole${i}`, required, 'string', 'Opis pola '.repeat(10)));
+  const { operation, body_fields: values } = soapPatch({ ...FIND, bodyFields: [...many(900, false), field('wymagane', true)], answer: many(900, false) });
+  assert.ok(JSON.stringify(operation).length <= 32 * 1024);
+  assert.deepEqual([operation.answer.length, operation.cut, operation.body_fields[0].name], [0, true, 'wymagane']);
+  assert.deepEqual(values, { wymagane: '' }, 'the save still asks for it');
 });
 
 test('a description that cannot be read says why', () => {

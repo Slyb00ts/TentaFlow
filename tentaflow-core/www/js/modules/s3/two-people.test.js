@@ -811,7 +811,7 @@ test('the bucket of the journal is not a place for files, and two keys of one na
 });
 
 test('a silent node sends who runs the platform to Mesh, and a store administrator without Mesh to them', async () => {
-  for (const [directory, advice, not] of [[true, /Sprawdź węzeł na ekranie „Serwery”\./, /Zgłoś to administratorowi platformy/], [false, /Zgłoś to administratorowi platformy\./, /Mesh/]]) {
+  for (const [directory, advice, not] of [[true, /Sprawdź węzeł w Mesh\./, /Zgłoś to administratorowi platformy/], [false, /Zgłoś to administratorowi platformy\./, /Mesh/]]) {
     store = createStore({ directory, nodes: [{ nodeId: 'n1', name: 'vm-s3-1', online: false }] });
     store.bucket('b');
     await openScreen({});

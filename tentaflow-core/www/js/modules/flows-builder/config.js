@@ -2157,10 +2157,10 @@ export class FlowConfig {
     }
     const call = body.querySelector('[data-role="service-call"]');
     if (call) {
-      mountServiceCall(call, {
+      this._offerCallFields = mountServiceCall(call, {
         config: () => node.config ?? {},
         change: (patch) => this.opts.onConfigChange?.(node.id, patch),
-        messagePaths: () => this._messageFieldsAt(this.opts.getCanvas()).fields.map(({ path }) => path),
+        messageFields: () => this._messageFieldsAt(this.opts.getCanvas()).fields,
       });
     }
     const message = body.querySelector('[data-role="hl7-message"]');
@@ -2339,11 +2339,11 @@ export class FlowConfig {
     if (placeholder) this.root.querySelector('[data-bind="expression"]')?.setAttribute('placeholder', placeholder);
 
     const names = fields.slice(0, FIELDS_IN_LINE).map(({ path }) => celPath(path)).join(', ');
-    const lines = [
-      fields.length ? I18n.t('flows_config.message_fields.available', { fields: fields.length > FIELDS_IN_LINE ? `${names}…` : names })
-        : I18n.t('flows_config.message_fields.connect'),
-      host.dataset.status,
-    ].filter(Boolean);
+    // A call to a service offers the fields in the lists of its values instead.
+    const inLists = this.node.type === SERVICE_CALL;
+    if (inLists) this._offerCallFields?.();
+    const available = () => (inLists ? '' : I18n.t('flows_config.message_fields.available', { fields: fields.length > FIELDS_IN_LINE ? `${names}…` : names }));
+    const lines = [fields.length ? available() : I18n.t('flows_config.message_fields.connect'), host.dataset.status].filter(Boolean);
     host.innerHTML = `${lines.map((line) => `<div class="fb-field-hint">${escapeHtml(line)}</div>`).join('')}
       ${readable ? `<div><tf-button variant="ghost" size="sm" icon="eye" data-action="read-fields" title="${escapeAttr(I18n.t('flows_config.message_fields.read_audit'))}">${escapeHtml(I18n.t('flows_config.message_fields.read'))}</tf-button></div>` : ''}`;
     host.querySelector('[data-action="read-fields"]')?.addEventListener('click', (event) => this._readMessageFields(host, event.currentTarget, shaper));

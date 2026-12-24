@@ -20,6 +20,7 @@ use super::handlers::user_id_to_uuid;
 use super::{read_rights, HandlerContext, SessionAuthKind};
 use crate::auth::acl::Principal;
 use crate::auth::ready_roles::right;
+use crate::external_services::load::{Access, LoadError, Source};
 use crate::external_services::{ExternalServices, SaveError};
 
 fn services(ctx: &HandlerContext) -> Result<Arc<ExternalServices>, ProtocolError> {
@@ -41,8 +42,10 @@ pub(super) async fn bring(
     })?;
     let form = serde_json::from_value(item.data.clone())
         .map_err(|error| ProtocolError::bad_request(format!("import.unreadable: {error}")))?;
+    let files = item.data[crate::services::config_bundle::items::SERVICE_FILES].as_str();
+    let files = files.map(str::to_string);
     let (services, id, user_id) = (services(ctx)?, item.key.clone(), user_id.to_string());
-    blocking(move || services.bring(&org, &id, form, &user_id)).await
+    blocking(move || services.bring(&org, &id, form, files, &user_id)).await
 }
 
 /// Whoever is signed in, as the rights to a service see them.
@@ -72,6 +75,13 @@ fn refusal(error: SaveError) -> ProtocolError {
         }
     };
     ProtocolError::new(code, error.to_string())
+}
+
+fn not_loaded(error: LoadError) -> ProtocolError {
+    match error {
+        LoadError::Settings(error) => refusal(error),
+        other => ProtocolError::bad_request(other.to_string()),
+    }
 }
 
 /// Runs database work off the async worker.
@@ -214,6 +224,34 @@ pub async fn external_services_dispatch(
                 .map_err(|error| ProtocolError::bad_request(error.to_string()))?;
             P::OperationsResponse { title, operations }
         }
+        P::LoadRequest {
+            service_id,
+            address,
+            file,
+            internal_network,
+            login,
+            secret,
+            ca_pem,
+        } => {
+            let source = match file {
+                Some(file) => Source::File {
+                    name: file.name,
+                    content_base64: file.content_base64,
+                },
+                None => Source::Address(address),
+            };
+            let access = Access {
+                service_id,
+                internal_network,
+                login,
+                secret: secret.map(|secret| secret.0),
+                ca_pem,
+            };
+            let loaded = services.load_description(&org, source, access).await;
+            P::LoadResponse {
+                description: loaded.map_err(not_loaded)?,
+            }
+        }
         P::ListResponse { .. }
         | P::GetResponse { .. }
         | P::SaveResponse { .. }
@@ -221,7 +259,8 @@ pub async fn external_services_dispatch(
         | P::CheckResponse { .. }
         | P::AccessSetResponse { .. }
         | P::SubjectSearchResponse { .. }
-        | P::OperationsResponse { .. } => {
+        | P::OperationsResponse { .. }
+        | P::LoadResponse { .. } => {
             return Err(ProtocolError::bad_request(
                 "response variant cannot be sent as a request",
             ));
@@ -290,3 +329,12 @@ register!(
     UserSession,
     "tentaflow_ws_handler_external_service_operations"
 );
+register!(
+    "ExternalServiceLoadRequest",
+    Admin,
+    "tentaflow_ws_handler_external_service_load"
+);
+
+#[cfg(test)]
+#[path = "external_services_tests.rs"]
+mod tests;

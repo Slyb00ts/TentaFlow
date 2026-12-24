@@ -1103,7 +1103,11 @@ mod tests {
         assert!(services::secret(&receiver.db, &id, "token").unwrap().is_none(), "unknown service");
 
         let row = services::get(&sender.db, org, &id).unwrap().unwrap();
-        repository::with_writer_tx(&receiver.db, |tx| services::upsert_tx(tx, &row)).unwrap();
+        let receive_row = |service: services::DbExternalService| {
+            let row = services::ServiceWithFiles { service, files: None };
+            repository::with_writer_tx(&receiver.db, |tx| services::upsert_tx(tx, &row)).unwrap();
+        };
+        receive_row(row);
         assert_eq!(ingest(&receiver, &sender_id, frame(), now_ms()).unwrap(), 1);
         assert!(!of(&receiver, &receiver_id).detail(org, &id).unwrap().unwrap().secret_missing);
         assert!(of(&receiver, &receiver_id).load(org, &id).is_ok(), "opens with the node's own key");
@@ -1117,16 +1121,13 @@ mod tests {
             of(&sender, &sender_id).save(org, Some(&id), stamp, form, Some(secret), "admin").unwrap();
             services::get(&sender.db, org, &id).unwrap().unwrap()
         };
-        let receive_row = |row: &services::DbExternalService| {
-            repository::with_writer_tx(&receiver.db, |tx| services::upsert_tx(tx, row)).unwrap();
-        };
         let refused = |when: &str| {
             let node = of(&receiver, &receiver_id);
             assert_eq!(node.load(org, &id).unwrap_err(), OpenError::SecretMissing, "{when}");
             assert!(node.list(org, None).unwrap()[0].secret_missing, "{when}");
         };
         let row = moved("https://second.example.com/api", "password-of-the-second");
-        receive_row(&row);
+        receive_row(row);
         refused("the row came first");
         assert_eq!(ingest(&receiver, &sender_id, frame(), now_ms()).unwrap(), 1);
         assert!(of(&receiver, &receiver_id).load(org, &id).is_ok());
@@ -1134,7 +1135,7 @@ mod tests {
         let row = moved("https://third.example.com/api", "password-of-the-third");
         assert_eq!(ingest(&receiver, &sender_id, frame(), now_ms()).unwrap(), 1);
         refused("the password came first");
-        receive_row(&row);
+        receive_row(row);
         assert!(of(&receiver, &receiver_id).load(org, &id).is_ok());
     }
 

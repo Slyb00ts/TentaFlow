@@ -20,6 +20,7 @@ use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
+use tentaflow_soap::read::MESSAGE;
 use tokio::sync::oneshot;
 
 use super::client::{self, Answer, Call, Fault};
@@ -102,13 +103,16 @@ pub enum Handover {
 #[derive(Default)]
 pub struct Hold {
     pub callback_url: Option<String>,
+    /// The number of a SOAP question, by which the step knows its answer.
+    pub message_id: Option<String>,
     told: parking_lot::Mutex<Option<Handover>>,
 }
 
 impl Hold {
-    pub fn new(callback_url: Option<String>) -> Self {
+    pub fn new(callback_url: Option<String>, message_id: Option<String>) -> Self {
         Self {
             callback_url,
+            message_id,
             ..Default::default()
         }
     }
@@ -321,15 +325,25 @@ pub fn answer_value(answer: &Answer) -> Value {
 }
 
 /// A body as the flow sees it: JSON as it is, text under `text`, anything else
-/// only by its size.
+/// only by its size. XML says itself how it is written, so it is a text in
+/// every encoding.
 fn value_of(body: &[u8], content_type: &str) -> Value {
     if body.iter().all(u8::is_ascii_whitespace) {
         return json!({});
     }
+    let xml = || {
+        let kind = content_type.to_ascii_lowercase();
+        let charset = client::charset(content_type);
+        let text = tentaflow_soap::read::decode(body, charset, &MESSAGE).ok();
+        text.filter(|_| kind.contains("xml"))
+    };
     match (serde_json::from_slice(body), std::str::from_utf8(body)) {
         (Ok(value), _) => value,
         (_, Ok(text)) => json!({ "text": text }),
-        _ => json!({ "size_bytes": body.len(), "content_type": content_type }),
+        _ => match xml() {
+            Some(text) => json!({ "text": text }),
+            None => json!({ "size_bytes": body.len(), "content_type": content_type }),
+        },
     }
 }
 
@@ -621,6 +635,11 @@ mod tests {
         assert_eq!(
             value_of(&[0xff, 0xfe, 0x00], "image/png"),
             json!({"size_bytes": 3, "content_type": "image/png"})
+        );
+        let polish = b"<?xml version='1.0' encoding='iso-8859-2'?><a>\xb6</a>";
+        assert_eq!(
+            value_of(polish, "text/xml")["text"],
+            "<?xml version='1.0' encoding='iso-8859-2'?><a>ś</a>"
         );
         assert_eq!(field(&json!({"a": [{"b": 2}]}), "a.0.b"), Some(&json!(2)));
     }

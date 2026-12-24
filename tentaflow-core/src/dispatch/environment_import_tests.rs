@@ -23,6 +23,7 @@ use crate::db::models::FlowParams;
 use crate::db::{repository, DbPool};
 use crate::dispatch::bus::tests::{bridge_session, bridge_wire, bus_fixture, fixture_instance_id};
 use crate::dispatch::{dispatch, seed_session_account, HandlerContext};
+use crate::external_services::testing::{form, soap_form};
 use crate::external_services::ExternalServices;
 use crate::processes::repository as processes;
 use crate::processes::runtime::test_support::service_model;
@@ -32,6 +33,7 @@ use crate::scheduler::{Scheduler, UpsertJobRequest};
 
 const BRIDGE_PASSWORD: &str = "haslo-mostu-7731";
 const SERVICE_KEY: &str = "klucz-uslugi-4412";
+const ADDRESS_KEY: &str = "klucz-w-adresie-7730";
 
 /// An organization with one thing of every kind a bundle carries. The flow uses
 /// a model nobody has and holds on to the first of two versions of a prompt.
@@ -138,13 +140,14 @@ impl Server {
                 value: BusBridgeSecretValue::new(BRIDGE_PASSWORD.to_string()),
             })
             .await;
-        let form = ExternalServiceForm {
+        let mut form = ExternalServiceForm {
             name: format!("Rejestr {tag}"),
-            base_url: "https://rejestr.example".into(),
             enabled: true,
             login: ExternalServiceLogin::Bearer,
-            ..Default::default()
+            ..soap_form(&services, "https://rejestr.example", "pacjenci.wsdl")
         };
+        form.soap.as_mut().unwrap().wsdl_url =
+            format!("https://rejestr.example/a?wsdl&token={ADDRESS_KEY}");
         server.service = services
             .save(&server.org, None, 0, form, Some(SERVICE_KEY), &server.user)
             .unwrap();
@@ -248,7 +251,7 @@ impl Server {
                               "library_prompt_id": self.prompt,
                               "library_prompt_version": self.first_version } },
                 { "id": "s", "type": "external_service", "label": "Zapisz w rejestrze",
-                  "config": { "service_id": self.service, "path": "/wyniki", "method": "POST" } },
+                  "config": { "service_id": self.service, "soap_operation": "Wersja" } },
                 { "id": "b", "type": "bus_publish",
                   "config": { "instance_id": bus.as_str(), "topic": self.topic } },
             ],
@@ -419,12 +422,36 @@ fn own_need(kind: &str, name: &str, block: &str) -> (String, String, String) {
 }
 
 #[tokio::test]
+async fn the_address_of_a_description_leaves_the_server_without_its_key() {
+    let (_guard, db) = bus_fixture();
+    let server = Server::new(db).await;
+    let described = ExternalServiceForm {
+        name: format!("Laboratorium {}", server.topic),
+        openapi_url: format!("https://lab.example/opis.json?token={ADDRESS_KEY}"),
+        ..form("https://lab.example")
+    };
+    server
+        .ctx
+        .state
+        .router
+        .flow_dispatcher()
+        .unwrap()
+        .external_services()
+        .unwrap()
+        .save(&server.org, None, 0, described, None, &server.user)
+        .unwrap();
+    let text = String::from_utf8(server.export().await).unwrap();
+    assert!(text.contains("lab.example/opis.json?token=[redacted]"));
+    assert!(!text.contains(ADDRESS_KEY), "a key left the server");
+}
+
+#[tokio::test]
 async fn a_bundle_brings_everything_back_without_secrets_and_switched_off() {
     let (_guard, db) = bus_fixture();
     let server = Server::new(db.clone()).await;
     let archive = server.export().await;
     let text = String::from_utf8(archive.clone()).unwrap();
-    for secret in [BRIDGE_PASSWORD, SERVICE_KEY] {
+    for secret in [BRIDGE_PASSWORD, SERVICE_KEY, ADDRESS_KEY] {
         assert!(!text.contains(secret), "a secret left the server");
     }
 
@@ -515,6 +542,8 @@ async fn a_bundle_brings_everything_back_without_secrets_and_switched_off() {
         .unwrap()
         .expect("the service");
     assert!(!service.form.enabled && service.secret_missing);
+    let files = repository::external_services::files(&db, &server.service).unwrap();
+    assert!(files.is_some(), "a SOAP service comes with its description");
     let BusPayload::BridgeListResponse { bridges, .. } =
         server.bus(BusPayload::BridgeListRequest {}).await
     else {

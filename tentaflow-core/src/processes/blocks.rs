@@ -41,6 +41,8 @@ enum ConfigValue {
         max_len: usize,
     },
     Choice(&'static [&'static str]),
+    /// What the editor remembers to explain the form. Nothing here reads it.
+    Note,
 }
 
 struct ConfigKey {
@@ -186,6 +188,9 @@ const ALLOWED: &[AllowedBlock] = &[
                 value: EXTERNAL_TEXT,
                 required: true,
             },
+            optional("operation", ConfigValue::Note),
+            optional("soap_operation", EXTERNAL_TEXT),
+            optional("only_reads", ConfigValue::Flag),
             optional("method", EXTERNAL_TEXT),
             optional("path", EXTERNAL_TEXT),
             optional("path_params", EXTERNAL_FIELDS),
@@ -194,6 +199,13 @@ const ALLOWED: &[AllowedBlock] = &[
             optional("body_mode", EXTERNAL_TEXT),
             optional("body_format", EXTERNAL_TEXT),
             optional("body_fields", EXTERNAL_FIELDS),
+            optional(
+                "skip_empty",
+                ConfigValue::TextList {
+                    max_items: 64,
+                    max_len: 4096,
+                },
+            ),
             optional("timeout_secs", EXTERNAL_COUNT),
             optional("retries", EXTERNAL_COUNT),
             optional("wait", EXTERNAL_TEXT),
@@ -335,6 +347,7 @@ fn validate_value(node_type: &str, key: &ConfigKey, value: &Value) -> Result<()>
                     .all(|item| item.as_str().is_some_and(|text| text.len() <= max_len))
         }),
         ConfigValue::Choice(choices) => value.as_str().is_some_and(|text| choices.contains(&text)),
+        ConfigValue::Note => value.is_object(),
     };
     ensure!(valid, "block {node_type} setting {name} is invalid");
     Ok(())
@@ -632,13 +645,15 @@ mod tests {
         assert!(validate_block("pii_filter", &json!({"model": "m"})).is_err());
 
         let call = json!({"service_id": "s", "method": "POST", "body_mode": "fields",
-            "body_fields": {"pesel": "payload.pesel"}});
+            "body_fields": {"pesel": "payload.pesel"}, "skip_empty": ["pesel"], "operation": {"summary": "Karta"}});
         assert!(validate_block("external_service", &call).is_ok());
         for refused in [
             json!({}),
             json!({"service_id": "s", "address": "https://example.com"}),
             json!({"service_id": "s", "headers": {"X-A": 1}}),
             json!({"service_id": "s", "path": "/{name}"}),
+            json!({"service_id": "s", "operation": "Karta"}),
+            json!({"service_id": "s", "skip_empty": "pesel"}),
         ] {
             assert!(
                 validate_block("external_service", &refused).is_err(),
