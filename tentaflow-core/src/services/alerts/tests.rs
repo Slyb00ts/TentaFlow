@@ -86,8 +86,9 @@ impl Fixture {
 
     /// Looks at the node `minute` minutes after the start and sends what waits.
     async fn minute(&mut self, minute: i64) {
-        self.watcher.look(START + minute * MINUTE_MS).unwrap();
-        post::deliver(&self.db, &self.watcher.cipher, "serwerownia")
+        let now = START + minute * MINUTE_MS;
+        self.watcher.look(now).unwrap();
+        post::deliver(&self.db, &self.watcher.cipher, "serwerownia", now)
             .await
             .unwrap();
     }

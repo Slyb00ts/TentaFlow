@@ -123,8 +123,15 @@ export function unprocessedRecord(topic, r) {
   };
 }
 
-// The sentences of the HL7 checks (hl7v2_profile.rs `validate`, payload_format/hl7v2.rs).
+// The sentences of the HL7 checks (tentaflow-health hl7v2/problem.rs `Rule::says`), and
+// below them those a message refused by an earlier version still carries.
 const HL7_PHRASES = [
+  [/^hl7: the message does not begin with MSH$/, 'hl7_not_msh'],
+  [/^hl7: a segment does not begin with three letters or digits and a separator\b/, 'hl7_bad_segment_id'],
+  [/^hl7: the separators of the message are not five different signs\b/, 'hl7_separators'],
+  [/^hl7: the character set is not one this program reads\b/, 'hl7_character_set'],
+  [/^hl7: a letter does not belong to the character set of the message\b/, 'hl7_letters'],
+  [/^hl7: the message is larger than the limit$/, 'hl7_too_large'],
   [/^hl7: message does not start with an MSH segment$/, 'hl7_not_msh'],
   [/^hl7: MSH segment has no field separator$/, 'hl7_msh_separator'],
   [/^hl7: segment id is not valid$/, 'hl7_bad_segment_id'],
@@ -305,7 +312,7 @@ function pathSentence(path, message) {
 
 /**
  * The checker's sentence for one message in plain words - the HL7 profile's
- * and message parser's sentences (hl7v2_profile.rs, payload_format/hl7v2.rs)
+ * and message parser's sentences (hl7v2_profile.rs, tentaflow-health hl7v2/problem.rs)
  * and the XSD checker's (xsd.rs) and Avro, Protobuf and Thrift checkers' (avro.rs, protobuf.rs, thrift/walker.rs), the latter four
  * after their element or field path - or `''`
  * for any other text, which the caller then shows as the server wrote it.
