@@ -1,8 +1,8 @@
 [addon]
 id = "mcp"
-name = "MCP Client"
+name = "Klient MCP"
 version = "1.0.3"
-description = "Klient Model Context Protocol - podłącza zewnętrzne serwery MCP (Streamable HTTP) i udostępnia ich narzędzia jako narzędzia AI. Serwer w LAN wymaga jawnej reguły sieciowej z dokładnym adresem (zakładka Network)."
+description = "Klient Model Context Protocol: podłącza zewnętrzne serwery MCP (Streamable HTTP) i udostępnia ich narzędzia jako narzędzia AI. Serwer w sieci lokalnej wymaga jawnej reguły sieciowej z dokładnym adresem (zakładka Sieć)."
 category = "ai"
 keywords = ["mcp", "model context protocol", "tools", "integracja", "json-rpc", "agent"]
 author = "TentaFlow"
@@ -48,7 +48,7 @@ id = "mcp-https"
 protocol = "tcp"
 host = "*"
 port = 443
-description = "HTTPS do dowolnego publicznego serwera MCP - host podaje admin przy dodawaniu serwera."
+description = "HTTPS do dowolnego publicznego serwera MCP. Adres podaje administrator przy dodawaniu serwera."
 required = true
 
 [[network_rule]]
@@ -88,7 +88,7 @@ required = true
 [[tool.parameter]]
 name = "url"
 param_type = "string"
-description = "Pełny URL endpointu MCP, np. https://host/mcp."
+description = "Pełny adres URL serwera MCP, np. https://host/mcp."
 required = true
 
 [[tool.parameter]]

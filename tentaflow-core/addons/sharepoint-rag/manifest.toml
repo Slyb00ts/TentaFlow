@@ -2,7 +2,7 @@
 id = "sharepoint-rag"
 name = "SharePoint RAG"
 version = "0.1.4"
-description = "Index and search SharePoint files for Retrieval-Augmented Generation (RAG)."
+description = "Wczytuje i przeszukuje pliki z SharePointa, żeby asystent odpowiadał na ich podstawie (RAG)."
 category = "files"
 keywords = ["sharepoint", "files", "documents", "RAG", "search", "index", "knowledge", "retrieval"]
 author = "TentaFlow"
@@ -15,79 +15,79 @@ wasm_file = "addon.wasm"
 
 [[permission]]
 id = "storage.read"
-display_name = "Read addon storage"
-description = "Read cached file metadata and vectors."
+display_name = "Odczyt danych dodatku"
+description = "Czyta zapamiętane dane plików i ich wektory."
 risk = "low"
 
 [[permission]]
 id = "storage.write"
-display_name = "Write addon storage"
-description = "Persist the file index and vectors."
+display_name = "Zapis danych dodatku"
+description = "Zapisuje spis plików i ich wektory."
 risk = "medium"
 
 [[permission]]
 id = "http.request"
-display_name = "Perform HTTP requests"
-description = "Talk to Microsoft Graph and the identity platform."
+display_name = "Połączenia HTTP"
+description = "Łączy się z Microsoft Graph i usługą logowania Microsoft."
 risk = "high"
 
 [[permission]]
 id = "secrets.read"
-display_name = "Read OAuth tokens"
-description = "Read the OAuth access token bound to the signed-in user."
+display_name = "Odczyt tokenów logowania"
+description = "Czyta token dostępu zalogowanej osoby."
 risk = "high"
 
 [[permission]]
 id = "secrets.write"
-display_name = "Store OAuth tokens"
-description = "Persist refreshed OAuth tokens after sign-in."
+display_name = "Zapis tokenów logowania"
+description = "Zapisuje odświeżone tokeny po zalogowaniu."
 risk = "high"
 
 [[permission]]
 id = "events.publish"
-display_name = "Publish events"
-description = "Emit index progress and completion events."
+display_name = "Wysyłanie zdarzeń"
+description = "Informuje o postępie i końcu wczytywania."
 risk = "low"
 
 [[permission]]
 id = "events.subscribe"
-display_name = "Subscribe to events"
-description = "React to ingestion requests from other addons."
+display_name = "Odbieranie zdarzeń"
+description = "Reaguje na prośby innych dodatków o wczytanie danych."
 risk = "low"
 
 [[permission]]
 id = "llm.generate"
-display_name = "Generate with LLM"
-description = "Embed files to vectors via an embedding model."
+display_name = "Praca z modelem językowym"
+description = "Liczy wektory plików modelem wektorów."
 risk = "medium"
 
 [[permission]]
 id = "oauth.access"
-display_name = "Use OAuth sign-in"
-description = "Sign the user in with Microsoft to access SharePoint."
+display_name = "Logowanie kontem Microsoft"
+description = "Loguje kontem Microsoft, żeby dostać się do SharePointa."
 risk = "medium"
 
 [[permission]]
 id = "sharepoint.read_sites"
-display_name = "Browse SharePoint sites"
-description = "List SharePoint sites available to the user."
+display_name = "Przeglądanie witryn SharePoint"
+description = "Pokazuje witryny SharePoint dostępne dla użytkownika."
 risk = "low"
 
 [[permission]]
 id = "sharepoint.read_files"
-display_name = "Read SharePoint files"
-description = "Read file content and metadata from SharePoint."
+display_name = "Odczyt plików SharePoint"
+description = "Czyta treść i dane plików z SharePointa."
 risk = "medium"
 
 [[permission]]
 id = "sharepoint.index_content"
-display_name = "Manage search index"
-description = "Trigger and configure SharePoint content indexing."
+display_name = "Zarządzanie spisem plików"
+description = "Uruchamia i ustawia wczytywanie plików z SharePointa."
 risk = "high"
 
 [[oauth_provider]]
 id = "microsoft"
-display_name = "Microsoft Identity Platform"
+display_name = "Logowanie Microsoft"
 authorize_url = "https://login.microsoftonline.com/common/oauth2/v2.0/authorize"
 token_url = "https://login.microsoftonline.com/common/oauth2/v2.0/token"
 revoke_url = ""
@@ -108,7 +108,7 @@ id = "login"
 protocol = "tcp"
 host = "login.microsoftonline.com"
 port = 443
-description = "Microsoft identity platform for OAuth."
+description = "Usługa logowania Microsoft (OAuth)."
 required = true
 
 [visibility]
@@ -127,128 +127,128 @@ background = true
 auto_start = true
 
 [config.schema]
-tenant_id = { type = "string", label = "Azure Tenant ID", required = true }
-site_urls = { type = "text", label = "SharePoint site URLs (one per line)", required = true }
-file_extensions = { type = "string", label = "File extensions to index", default = "pdf,docx,xlsx,pptx,txt,md,csv" }
-max_file_size_mb = { type = "number", label = "Max file size (MB)", default = 50 }
-sync_interval_minutes = { type = "number", label = "Sync interval (minutes, 0 = manual)", default = 0 }
+tenant_id = { type = "string", label = "Identyfikator dzierżawy Azure (Tenant ID)", required = true }
+site_urls = { type = "text", label = "Adresy witryn SharePoint (jeden w wierszu)", required = true }
+file_extensions = { type = "string", label = "Rozszerzenia plików do wczytania", default = "pdf,docx,xlsx,pptx,txt,md,csv" }
+max_file_size_mb = { type = "number", label = "Największy plik (MB)", default = 50 }
+sync_interval_minutes = { type = "number", label = "Co ile minut odświeżać (0 = ręcznie)", default = 0 }
 
 [[tool]]
 id = "list_sites"
-display_name = "List SharePoint sites"
-description = "List SharePoint sites available to TentaFlow."
+display_name = "Lista witryn SharePoint"
+description = "Witryny SharePoint dostępne dla TentaFlow."
 keywords = ["sites", "SharePoint", "list", "available", "browse"]
 
 [[tool]]
 id = "list_files"
-display_name = "List files"
-description = "List files in a SharePoint site or folder."
+display_name = "Lista plików"
+description = "Pliki w witrynie albo folderze SharePoint."
 keywords = ["files", "folder", "documents", "list", "browse", "directory"]
 
 [[tool.parameter]]
 name = "site_url"
 param_type = "string"
-description = "SharePoint site URL."
+description = "Adres witryny SharePoint."
 required = false
 
 [[tool.parameter]]
 name = "path"
 param_type = "string"
-description = "Folder path (default: root)."
+description = "Ścieżka folderu (domyślnie główny)."
 required = false
 
 [[tool.parameter]]
 name = "recursive"
 param_type = "boolean"
-description = "List recursively (default: false)."
+description = "Razem z podfolderami (domyślnie false)."
 required = false
 
 [[tool]]
 id = "search_files"
-display_name = "Search files"
-description = "Search files in SharePoint by name or content."
+display_name = "Szukaj plików"
+description = "Szuka plików w SharePoincie po nazwie albo treści."
 keywords = ["search", "find", "query", "lookup", "filter"]
 
 [[tool.parameter]]
 name = "query"
 param_type = "string"
-description = "Search phrase."
+description = "Szukana fraza."
 required = true
 
 [[tool.parameter]]
 name = "site_url"
 param_type = "string"
-description = "Limit to a specific site (optional)."
+description = "Tylko w tej witrynie (nieobowiązkowe)."
 required = false
 
 [[tool.parameter]]
 name = "file_type"
 param_type = "string"
-description = "Filter by extension (e.g. pdf, docx)."
+description = "Tylko to rozszerzenie (np. pdf, docx)."
 required = false
 
 [[tool]]
 id = "get_file_content"
-display_name = "Get file content"
-description = "Get file content from SharePoint (text or metadata)."
+display_name = "Pobierz treść pliku"
+description = "Pobiera treść pliku z SharePointa (tekst albo dane pliku)."
 keywords = ["content", "get", "read", "text", "download", "extract"]
 
 [[tool.parameter]]
 name = "file_id"
 param_type = "string"
-description = "SharePoint file ID (from list_files or search_files)."
+description = "Identyfikator pliku SharePoint (z list_files albo search_files)."
 required = true
 
 [[tool.parameter]]
 name = "format"
 param_type = "string"
-description = "Output format: text, metadata, raw (default: text)."
+description = "Postać wyniku: text, metadata, raw (domyślnie text)."
 required = false
 
 [[tool]]
 id = "get_file_info"
-display_name = "Get file info"
-description = "Get file metadata (size, modification date, author)."
+display_name = "Dane pliku"
+description = "Podaje dane pliku (wielkość, datę zmiany, autora)."
 keywords = ["metadata", "info", "size", "author", "details", "properties"]
 
 [[tool.parameter]]
 name = "file_id"
 param_type = "string"
-description = "SharePoint file ID."
+description = "Identyfikator pliku SharePoint."
 required = true
 
 [[tool]]
 id = "list_recent_changes"
-display_name = "List recent changes"
-description = "List recently changed files in SharePoint."
+display_name = "Ostatnie zmiany"
+description = "Pliki zmienione ostatnio w SharePoincie."
 keywords = ["changes", "recent", "history", "modified", "updated", "new"]
 
 [[tool.parameter]]
 name = "site_url"
 param_type = "string"
-description = "Limit to a specific site (optional)."
+description = "Tylko w tej witrynie (nieobowiązkowe)."
 required = false
 
 [[tool.parameter]]
 name = "days"
 param_type = "number"
-description = "Number of days back (default: 7)."
+description = "Ile dni wstecz (domyślnie 7)."
 required = false
 
 [[tool]]
 id = "sync_index"
-display_name = "Sync index"
-description = "Trigger SharePoint file index synchronization."
+display_name = "Odśwież spis plików"
+description = "Odświeża spis plików z SharePointa."
 keywords = ["sync", "index", "reindex", "refresh", "update"]
 
 [[tool.parameter]]
 name = "site_url"
 param_type = "string"
-description = "Limit to a specific site (optional)."
+description = "Tylko w tej witrynie (nieobowiązkowe)."
 required = false
 
 [[tool.parameter]]
 name = "force"
 param_type = "boolean"
-description = "Force full reindex (default: false - incremental only)."
+description = "Wczytaj wszystko od nowa (domyślnie false, tylko zmiany)."
 required = false

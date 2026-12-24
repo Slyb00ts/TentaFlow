@@ -93,19 +93,19 @@ risk = "low"
 [[permission]]
 id = "state.read"
 display_name = "Odczyt stanu współdzielonego"
-description = "Odczyt live statusu urządzenia (które czujniki aktywne)."
+description = "Odczyt bieżącego stanu urządzenia (które czujniki są włączone)."
 risk = "low"
 
 [[permission]]
 id = "state.write"
 display_name = "Zapis stanu współdzielonego"
-description = "Zapis live statusu urządzenia (aktywne czujniki, online)."
+description = "Zapis bieżącego stanu urządzenia (włączone czujniki, połączenie)."
 risk = "low"
 
 [[permission]]
 id = "events"
 display_name = "Zdarzenia"
-description = "Publikacja zdarzeń urządzenia (online/offline)."
+description = "Publikacja zdarzeń urządzenia (połączone, rozłączone)."
 risk = "low"
 
 [visibility]

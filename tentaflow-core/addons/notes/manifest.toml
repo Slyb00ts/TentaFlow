@@ -27,7 +27,7 @@ risk = "low"
 [[permission]]
 id = "sql.read"
 display_name = "Odczyt notatek"
-description = "Czyta notatki, tagi, udostępnienia i powiązania z bazy addonu."
+description = "Czyta notatki, tagi, udostępnienia i powiązania z bazy dodatku."
 risk = "medium"
 
 [[permission]]
@@ -132,7 +132,7 @@ risk = "high"
 [[permission]]
 id = "flow_blocks"
 display_name = "Bloki Flow Buildera"
-description = "Udostępnia wyszukiwanie, tworzenie, dopisywanie i powiązania notatek jako bloki flow (z ACL użytkownika flow)."
+description = "Udostępnia wyszukiwanie, tworzenie, dopisywanie i powiązania notatek jako bloki przepływów (z prawami osoby, która uruchomiła przepływ)."
 risk = "medium"
 
 [[alias]]

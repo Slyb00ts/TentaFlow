@@ -3,8 +3,8 @@
     {
       "type": "lookup_by_nip",
       "category": "Business",
-      "label": "Company Lookup: NIP",
-      "description": "Pobiera online dane firmy z oficjalnego Wykazu VAT MF po NIP. Bez cache.",
+      "label": "Firma po NIP",
+      "description": "Pobiera przez internet dane firmy z oficjalnego Wykazu VAT MF po NIP. Niczego nie przechowuje.",
       "icon": "building",
       "inputs": [
         { "name": "in", "type": "any" }
@@ -17,8 +17,8 @@
     {
       "type": "lookup_by_regon",
       "category": "Business",
-      "label": "Company Lookup: REGON",
-      "description": "Pobiera online dane firmy z oficjalnego Wykazu VAT MF po REGON. Bez cache.",
+      "label": "Firma po REGON",
+      "description": "Pobiera przez internet dane firmy z oficjalnego Wykazu VAT MF po REGON. Niczego nie przechowuje.",
       "icon": "building",
       "inputs": [
         { "name": "in", "type": "any" }

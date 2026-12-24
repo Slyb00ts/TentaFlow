@@ -22,7 +22,7 @@ risk = "medium"
 [[permission]]
 id = "alias.read"
 display_name = "Lista przydzielonych modeli"
-description = "Odczytuje modele przydzielone temu addonowi, aby pokazać je do wyboru w ustawieniach."
+description = "Odczytuje modele przydzielone temu dodatkowi, aby pokazać je do wyboru w ustawieniach."
 risk = "low"
 
 [[permission]]
@@ -52,7 +52,7 @@ risk = "low"
 [[permission]]
 id = "storage.write"
 display_name = "Zapis ustawień"
-description = "Zapisuje ustawienia addonu i bufor bieżącego tłumaczenia."
+description = "Zapisuje ustawienia dodatku i bufor bieżącego tłumaczenia."
 risk = "low"
 
 [[permission]]

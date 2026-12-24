@@ -1,8 +1,8 @@
 [addon]
 id = "contacts"
-name = "Contacts"
+name = "Kontakty"
 version = "0.2.1"
-description = "Centralna baza firm, osób, zatrudnień i relacji dla CRM, Calendar, Billing, Activity i narzędzi AI."
+description = "Centralna baza firm, osób, zatrudnień i relacji dla CRM, kalendarza, rozliczeń, aktywności i narzędzi AI."
 category = "crm"
 keywords = ["contacts", "crm", "firmy", "osoby", "relacje", "nip"]
 author = "TentaFlow"
@@ -16,18 +16,18 @@ wasm_file = "addon.wasm"
 [[permission]]
 id = "sql.read"
 display_name = "Odczyt kontaktów"
-description = "Czyta firmy, osoby, zatrudnienia, tagi i relacje z bazy Contacts."
+description = "Czyta firmy, osoby, zatrudnienia, tagi i relacje z bazy kontaktów."
 risk = "medium"
 
 [[permission]]
 id = "sql.write"
 display_name = "Zapis kontaktów"
-description = "Tworzy i aktualizuje firmy, osoby, zatrudnienia i relacje w bazie Contacts."
+description = "Tworzy i aktualizuje firmy, osoby, zatrudnienia i relacje w bazie kontaktów."
 risk = "medium"
 
 [[permission]]
 id = "http.request"
-display_name = "Wyszukiwanie firm online"
+display_name = "Wyszukiwanie firm w Wykazie VAT"
 description = "Pobiera aktualne dane firm z oficjalnego Wykazu VAT Ministerstwa Finansów."
 risk = "high"
 
@@ -39,8 +39,8 @@ risk = "medium"
 
 [[permission]]
 id = "ui"
-display_name = "Interfejs Contacts"
-description = "Renderuje pełne widoki aplikacji Contacts w launcherze TentaFlow."
+display_name = "Ekrany Kontaktów"
+description = "Pokazuje pełne widoki aplikacji Kontakty na stronie aplikacji TentaFlow."
 risk = "low"
 
 [[network_rule]]
@@ -58,7 +58,7 @@ show_in_catalog = true
 
 [application]
 entry_panel = "main"
-title = "Contacts"
+title = "Kontakty"
 icon = "users"
 description = "Firmy, osoby, relacje i mapy kont dla CRM."
 sort_order = 20
@@ -150,7 +150,7 @@ required = true
 [[tool]]
 id = "create_company"
 display_name = "Utwórz firmę"
-description = "Tworzy firmę ręcznie albo po lookup online po NIP/REGON."
+description = "Tworzy firmę ręcznie albo z danych Wykazu VAT pobranych po NIP lub REGON."
 keywords = ["contacts", "company", "create", "nip"]
 
 [[tool.parameter]]
@@ -174,7 +174,7 @@ required = false
 [[tool.parameter]]
 name = "online_lookup"
 param_type = "boolean"
-description = "Czy pobrać dane online z MF przed zapisem."
+description = "Czy przed zapisem pobrać dane z Wykazu VAT MF."
 required = false
 
 [[tool]]
@@ -281,8 +281,8 @@ required = false
 
 [[tool]]
 id = "lookup_company_online"
-display_name = "Firma online po NIP/REGON"
-description = "Pobiera aktualne dane firmy z oficjalnego Wykazu VAT MF bez cache."
+display_name = "Firma z Wykazu VAT po NIP lub REGON"
+description = "Pobiera aktualne dane firmy z oficjalnego Wykazu VAT MF, za każdym razem na nowo."
 keywords = ["contacts", "company", "lookup", "nip", "regon"]
 
 [[tool.parameter]]
@@ -312,7 +312,7 @@ required = true
 [[tool]]
 id = "compute_person_insights"
 display_name = "Wnioski AI o osobie"
-description = "Generuje krótkie wnioski o osobie na podstawie danych Contacts. Bez danych Activity/CRM wynik jest ograniczony."
+description = "Generuje krótkie wnioski o osobie na podstawie danych z Kontaktów. Bez danych o aktywności i z CRM wynik jest ograniczony."
 keywords = ["contacts", "ai", "insights"]
 
 [[tool.parameter]]
