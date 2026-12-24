@@ -40,7 +40,7 @@ test('a version tells its whole way, from its data to the version that replaced 
   assert.deepEqual(steps.map(({ icon }) => icon), ['database', 'cpu', 'check-circle', 'play', 'ban']);
   assert.deepEqual(steps.map(({ warning }) => !!warning), [true, false, false, false, false]);
   assert.match(steps[1].says.join(' '), /LightGBM.*14/);
-  assert.deepEqual(steps[1].more.slice(-2), [{ key: 'num_leaves', value: '31' }, { key: 'learning_rate', value: '0,0003' }]);
+  assert.deepEqual(steps[1].more.slice(-2), [{ key: 'num_leaves', value: '31' }, { key: 'Tempo nauki', value: '0,0003' }]);
   assert.match(steps.at(-1).says[0], /2/);
 });
 
