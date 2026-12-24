@@ -7,8 +7,8 @@
 
 use std::borrow::Cow;
 
-use crate::data::Tone;
-use crate::node::{boxed, icon, text, Kind, Node, On, Str};
+use crate::data::{Right, Tone, Value};
+use crate::node::{boxed, icon, text, Kind, Node, On, Place, Str};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Weight {
@@ -18,6 +18,8 @@ pub enum Weight {
     /// Without a frame until the pointer is on it.
     Quiet,
     Danger,
+    /// The last word in a question about something that cannot be taken back.
+    Final,
 }
 
 pub struct Button {
@@ -29,11 +31,15 @@ pub struct Button {
     pub on: bool,
     pub off: bool,
     pub small: bool,
+    /// A picture after the words: an arrow to the next step, a menu.
+    pub after: Option<&'static str>,
+    /// Works on it; it cannot be pressed again.
+    pub busy: bool,
 }
 
 impl Button {
     pub fn new(label: impl Into<Str>) -> Button {
-        Button { label: label.into(), icon: None, weight: Weight::Plain, bare: false, on: false, off: false, small: false }
+        Button { label: label.into(), icon: None, weight: Weight::Plain, bare: false, on: false, off: false, small: false, after: None, busy: false }
     }
 
     pub fn icon(mut self, icon: &'static str) -> Button {
@@ -62,6 +68,16 @@ impl Button {
         self
     }
 
+    pub fn after(mut self, icon: &'static str) -> Button {
+        self.after = Some(icon);
+        self
+    }
+
+    pub fn busy(mut self, busy: bool) -> Button {
+        self.busy = busy;
+        self
+    }
+
     pub fn off(mut self, off: bool) -> Button {
         self.off = off;
         self
@@ -79,18 +95,21 @@ impl Button {
                 Weight::Plain => "plain",
                 Weight::Quiet => "quiet",
                 Weight::Danger => "danger",
+                Weight::Final => "final",
             },
             if self.bare { " is-bare" } else { "" },
             if self.small { " is-small" } else { "" },
             if self.on { " is-on" } else { "" },
         );
         let node = Node::new(Kind::Button, class)
-            .maybe(self.icon.map(icon))
+            .maybe(if self.busy { Some(spinner()) } else { self.icon.map(icon) })
+            .attr_if(self.busy, "aria-busy", "true")
             .attr_if(self.bare, "aria-label", self.label.clone())
             .attr_if(self.bare, "title", self.label.clone())
             .attr_if(self.off, "disabled", "");
         let node = if self.bare { node } else { node.child(text("tv-btn__label", self.label)) };
-        if self.off {
+        let node = node.maybe(self.after.map(icon));
+        if self.off || self.busy {
             node
         } else {
             node.on(On::Press, move |_| Some(message()))
@@ -158,6 +177,98 @@ pub fn item<M: 'static>(glyph: Option<&'static str>, label: impl Into<Str>, clas
 
 pub fn spinner<M: 'static>() -> Node<M> {
     boxed("tv-spin").attr("aria-hidden", "true")
+}
+
+/// Something to know about the screen: a picture of its tone, a sentence, and
+/// maybe what can be done about it.
+pub fn note<M: 'static>(tone: Tone, title: Str, says: Str, does: Option<Node<M>>) -> Node<M> {
+    let glyph = match tone {
+        Tone::Good => "check-circle",
+        Tone::Warn => "warning",
+        Tone::Bad => "alert",
+        _ => "info",
+    };
+    boxed("tv-notice")
+        .attr("data-tone", tone.name())
+        .attr("role", if tone == Tone::Bad { "alert" } else { "status" })
+        .child(icon(glyph))
+        .child(boxed("tv-words").child(text("tv-notice__title", title)).maybe((!says.is_empty()).then(|| text("tv-notice__says", says))))
+        .maybe(does)
+}
+
+/// Names on the left, values on the right.
+pub fn pairs<M: 'static>(rows: impl IntoIterator<Item = (Str, Node<M>)>) -> Node<M> {
+    boxed("tv-pairs").all(rows.into_iter().map(|(name, value)| boxed("tv-pair").child(text("tv-pair__name", name)).child(boxed("tv-pair__value").child(value))))
+}
+
+/// The sign of a right: a tick or a cross, or R, W and D. A right that is not set
+/// here has a dashed frame.
+pub fn right<M: 'static>(kind: Right, value: &Value, says: Str) -> Node<M> {
+    let own = value.from().is_none() && *value != Value::Missing;
+    let right = value.text();
+    let node = match (kind, right) {
+        (_, None) => boxed("tv-right is-none").child(icon("minus")),
+        (_, Some("none" | "deny")) => boxed("tv-right is-no").child(icon("x")),
+        (Right::Has, _) => boxed("tv-right is-yes").child(icon("check")),
+        (Right::Level, Some(level)) => {
+            let many = match level {
+                "read" => 1,
+                "write" => 2,
+                _ => 3,
+            };
+            boxed("tv-right is-level").all(["R", "W", "D"].into_iter().enumerate().map(|(at, letter)| text(if at >= many { "" } else if at == 2 { "is-on is-most" } else { "is-on" }, letter)))
+        }
+    };
+    let node = node.attr("data-kind", if kind == Right::Has { "has" } else { "level" }).attr_if(!own, "data-from", "above");
+    if says.is_empty() { node } else { node.attr("title", says) }
+}
+
+/// Switches between a few views of one thing. Each says its name or shows its picture.
+pub fn switcher<M: Clone + 'static>(label: Str, items: impl IntoIterator<Item = (Option<&'static str>, Str, bool, M)>) -> Node<M> {
+    boxed("tv-switcher").attr("role", "group").attr("aria-label", label).all(items.into_iter().map(|(glyph, says, on, message)| {
+        let node = Node::new(Kind::Button, if on { "tv-switcher__one is-on" } else { "tv-switcher__one" }).attr("aria-pressed", if on { "true" } else { "false" }).maybe(glyph.map(icon));
+        (if says.is_empty() { node } else { node.child(text("", says)) }).sends(On::Press, message)
+    }))
+}
+
+/// How much of something is done, 0 to 1.
+pub fn progress<M: 'static>(share: f64, tone: Tone, label: Str) -> Node<M> {
+    boxed("tv-progress")
+        .attr("role", "progressbar")
+        .attr("aria-label", label)
+        .attr("aria-valuenow", format!("{:.0}", share.clamp(0.0, 1.0) * 100.0))
+        .attr("data-tone", tone.name())
+        .child(boxed("tv-progress__fill").place(Place::Var("--share", format!("{:.2}%", share.clamp(0.0, 1.0) * 100.0))))
+}
+
+/// A place where nothing is yet, and what to do about it.
+pub fn nothing<M: 'static>(glyph: &'static str, title: Str, says: Str, does: Option<Node<M>>) -> Node<M> {
+    boxed("tv-nothing")
+        .attr("role", "status")
+        .child(boxed("tv-nothing__mark").child(icon(glyph)))
+        .child(text("tv-nothing__title", title))
+        .maybe((!says.is_empty()).then(|| text("tv-nothing__says", says)))
+        .maybe(does)
+}
+
+/// Things under each other.
+pub fn stack<M: 'static>(children: impl IntoIterator<Item = Node<M>>) -> Node<M> {
+    boxed("tv-stack").all(children)
+}
+
+/// Small things in a line; what does not fit goes under it.
+pub fn line<M: 'static>(children: impl IntoIterator<Item = Node<M>>) -> Node<M> {
+    boxed("tv-line").all(children)
+}
+
+/// As many next to each other as fit when each has at least `least` pixels.
+pub fn beside<M: 'static>(least: u32, children: impl IntoIterator<Item = Node<M>>) -> Node<M> {
+    boxed("tv-beside").place(Place::Var("--least", format!("{least}px"))).all(children)
+}
+
+/// A framed part of a screen with its name.
+pub fn card<M: 'static>(title: Str, does: Option<Node<M>>) -> Node<M> {
+    boxed("tv-card-frame").child(boxed("tv-card-frame__head").child(text("tv-card-frame__title", title)).maybe(does))
 }
 
 pub struct Field {

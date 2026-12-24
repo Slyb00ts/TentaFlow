@@ -7,6 +7,7 @@
 mod demo;
 mod host;
 mod screen;
+mod shelf;
 mod stage;
 
 pub use host::{mount, Mounted};

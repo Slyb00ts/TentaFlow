@@ -1,6 +1,6 @@
 // =============================================================================
 // File: mockups_unified/lib/single.mjs
-// Purpose: Packs grid.html with its fonts, script and wasm into one file that
+// Purpose: Packs rust.html with its fonts, script and wasm into one file that
 //          opens from a disk, with no server.
 // Usage:   bash mockups_unified/lib/view.sh && node mockups_unified/lib/single.mjs <out.html>
 // =============================================================================
@@ -26,9 +26,9 @@ const script = (await read('mockups_unified/view/view.js', 'utf8'))
   .replaceAll('</script', '<\\/script');
 const wasm = await read('mockups_unified/view/view_bg.wasm', 'base64');
 
-let page = await read('mockups_unified/grid.html', 'utf8');
+let page = await read('mockups_unified/rust.html', 'utf8');
 const put = (was, now) => {
-  if (!page.includes(was)) throw new Error(`grid.html has no: ${was}`);
+  if (!page.includes(was)) throw new Error(`rust.html has no: ${was}`);
   page = page.replace(was, () => now);
 };
 put('<link rel="stylesheet" href="/fonts/fonts.css">', `<style>${fonts}</style>`);

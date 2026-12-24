@@ -4,19 +4,19 @@
 //          a tree of names.
 // =============================================================================
 
-use crate::data::{Line, Record};
-use crate::node::{boxed, text, Node, On, Place};
+use crate::data::{FieldKind, Line, Record};
+use crate::node::{boxed, icon, text, Node, On, Place};
 use crate::parts;
 
 use super::cells::share_of;
 use super::window::Holder;
-use super::{Column, Grid, Msg, OpenPopup, Role, Select, View, TILE_GAP};
+use super::{Column, Grid, Look, Msg, OpenPopup, Role, Select, View, TILE_GAP};
 
 impl Grid {
     pub(super) fn card(&self, line: &Line, full: f64) -> Node<Msg> {
         let at = line.at;
         let holder = line.record.as_ref().map_or(Holder::Blank(at), |record| Holder::Row(record.id.clone()));
-        let row_height = self.row_height();
+        let row_height = if self.is_section(line) { self.section_height() } else { self.row_height() };
         let mut card = boxed("tv-card").key(self.slots.of(&holder)).attr("role", "option").attr("aria-rowindex", (at + 1).to_string()).place(Place::Y(self.row_place(at, full)));
         card = match self.view {
             View::Tiles => {
@@ -30,12 +30,17 @@ impl Grid {
         let Some(record) = &line.record else {
             return card.attr("aria-busy", "true").child(boxed("tv-wait").place(share_of("--share", 0.5)));
         };
+        if self.is_section(line) {
+            card.class = "tv-card is-section".into();
+            return card.child(self.found_in(self.title(record), "tv-section"));
+        }
         let picked = self.options.select != Select::None && self.picked.has(&record.id);
         let mut class = String::from("tv-card");
         for (on, name) in [
             (picked, " is-picked"),
             (self.active.is_some_and(|(line, _)| line == at), " is-here"),
             (record.only_path, " is-path"),
+            (record.fixed, " is-fixed"),
             (self.fresh.as_ref() == Some(&record.id), " is-new"),
         ] {
             if on {
@@ -80,12 +85,17 @@ impl Grid {
 
     /// The line under the title: the note, and on a phone the first facts with it.
     fn note(&self, record: &Record, facts: usize) -> Option<Node<Msg>> {
-        let says: Vec<_> = self
-            .by_role(Role::Note)
-            .chain(self.by_role(Role::Fact).take(facts))
-            .filter_map(|column| {
-                let field = self.feed.field(&column.field)?;
-                let says = self.locale.brief(field, &self.value(record, &column.field));
+        // What stands under the title in a table stands under it here too.
+        let under = self.by_role(Role::Title).filter_map(|column| match &column.look {
+            Look::Over { note } => Some(note),
+            _ => None,
+        });
+        let says: Vec<_> = under
+            .chain(self.by_role(Role::Note).map(|column| &column.field))
+            .chain(self.by_role(Role::Fact).map(|column| &column.field).filter(|name| !self.feed.field(name).is_some_and(|field| matches!(field.kind, FieldKind::Right(_)))).take(facts))
+            .filter_map(|name| {
+                let field = self.feed.field(name)?;
+                let says = self.locale.brief(field, &self.value(record, name));
                 (!says.is_empty()).then_some(says)
             })
             .collect();
@@ -93,19 +103,45 @@ impl Grid {
     }
 
     fn states(&self, line: &Line, record: &Record) -> impl Iterator<Item = Node<Msg>> + '_ {
-        let nodes: Vec<_> = self.by_role(Role::State).filter_map(|column| self.value_of(line, record, column)).collect();
+        let mut nodes: Vec<_> = self.by_role(Role::State).filter_map(|column| self.value_of(line, record, column)).collect();
+        nodes.extend(self.rights_of(record));
+        if record.fixed {
+            nodes.push(boxed("tv-lock").child(icon("lock")));
+        }
         nodes.into_iter()
+    }
+
+    /// How many of the rights the row has: there is no room for a sign of each.
+    fn rights_of(&self, record: &Record) -> Option<Node<Msg>> {
+        let rights: Vec<_> = self.feed.fields.iter().filter(|field| matches!(field.kind, FieldKind::Right(_))).map(|field| self.value(record, &field.id)).collect();
+        let has = rights.iter().filter(|value| !matches!(value.text(), None | Some("none" | "deny"))).count();
+        (!rights.is_empty()).then(|| text("tv-quiet", self.locale.with("right.many", &[&has.to_string(), &rights.len().to_string()])))
     }
 
     fn picture_of(&self, record: &Record) -> Option<Node<Msg>> {
         self.options.icon.as_ref().and_then(|name| self.row_icon(record, name, ""))
     }
 
+    /// The facts that stand beside the title of a list with their widths: as many
+    /// as leave enough room for the title.
+    fn facts(&self) -> Vec<(&Column, f64)> {
+        let around = 120.0 + self.by_role(Role::State).map(|column| column.width).sum::<f64>();
+        let mut left = self.body_width() - around - 240.0;
+        self.by_role(Role::Fact)
+            .take(4)
+            .map(|column| (column, column.width.clamp(88.0, 170.0)))
+            .take_while(|(_, wide)| {
+                left -= wide + 18.0;
+                left >= 0.0
+            })
+            .collect()
+    }
+
     fn listed(&self, card: Node<Msg>, line: &Line, record: &Record) -> Node<Msg> {
         let narrow = self.narrow();
-        let facts = boxed("tv-facts").all(self.by_role(Role::Fact).take(if narrow { 0 } else { 4 }).map(|column| {
+        let facts = boxed("tv-facts").all(self.facts().into_iter().map(|(column, wide)| {
             let label = self.feed.field(&column.field).map_or_else(|| "".into(), |field| field.label.clone());
-            boxed("tv-fact").attr("title", label).place(Place::W(column.width.clamp(88.0, 170.0))).maybe(self.value_of(line, record, column))
+            boxed("tv-fact").attr("title", label).place(Place::W(wide)).maybe(self.value_of(line, record, column))
         }));
         card.maybe(self.pick_box(line, record).filter(|_| !narrow || self.picked.count(1) > 0))
             .all(if self.draws_branches() { self.branch(line, record) } else { Vec::new() })

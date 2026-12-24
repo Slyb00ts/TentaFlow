@@ -8,6 +8,8 @@
 // =============================================================================
 
 pub mod data;
+pub mod days;
+pub mod form;
 pub mod grid;
 pub mod icons;
 pub mod live;
@@ -17,11 +19,16 @@ pub mod node;
 mod paper;
 pub mod parts;
 pub mod run;
+#[cfg(test)]
+mod tests;
+pub mod windows;
+pub mod wizard;
 
+pub use data::Tone;
 pub use live::{Live, Surface};
 pub use locale::Locale;
 pub use node::{Event, Key, Kind, Node, On, Phase, Place, Str};
-pub use run::{Control, Cx, Effect};
+pub use run::{Control, Cx, Effect, Nested, Told};
 
 /// Looks of everything in this crate, for a surface that understands CSS.
 pub const STYLE: &str = concat!(include_str!("../style/tokens.css"), include_str!("../style/parts.css"), include_str!("../style/grid.css"));

@@ -136,7 +136,7 @@ impl Locale {
             left /= 1000.0;
             unit += 1;
         }
-        let decimals = usize::from(unit > 0 && left < 100.0);
+        let decimals = usize::from(unit > 0 && left < 100.0 && (left * 10.0).round() % 10.0 != 0.0);
         format!("{}\u{a0}{}", self.number(left, decimals), ["B", "kB", "MB", "GB", "TB", "PB"][unit])
     }
 
@@ -244,10 +244,24 @@ impl Locale {
         text.parse::<f64>().ok().filter(|number| number.is_finite())
     }
 
+    /// `allow` and its brothers in words.
+    pub fn right(&self, right: &str) -> &'static str {
+        self.t(match right {
+            "allow" => "right.allow",
+            "deny" => "right.deny",
+            "read" => "right.read",
+            "write" => "right.write",
+            "delete" => "right.delete",
+            _ => "right.none",
+        })
+    }
+
     /// The value as it stands in a row.
     pub fn show(&self, field: &Field, value: &Value) -> Str {
-        match (value, &field.kind) {
-            (Value::Missing, _) => "".into(),
+        match (value.real(), &field.kind) {
+            (Value::Missing | Value::Inherited { .. }, _) => "".into(),
+            (_, FieldKind::Secret) => "\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}".into(),
+            (Value::Text(right), FieldKind::Right(_)) => self.right(right).into(),
             (Value::Bool(yes), _) => self.t(if *yes { "yes" } else { "no" }).into(),
             (Value::Number(n), FieldKind::Length) => self.length(*n).into(),
             (Value::Number(n), FieldKind::Bytes) => self.bytes(*n).into(),
@@ -307,29 +321,141 @@ impl Locale {
             (Value::Number(n), FieldKind::Number { decimals, .. }) => {
                 format!("{:.*}", usize::from(*decimals), n).replace('.', if self.language == "en" { "." } else { "," })
             }
+            (Value::Number(n), FieldKind::Bytes) => self.in_units(*n, &BYTES, &["B", "kB", "MB", "GB", "TB", "PB"]),
+            (Value::Number(n), FieldKind::Length) => self.in_parts(*n),
             (Value::Number(n), _) => n.to_string(),
             (Value::Text(text), _) => text.to_string(),
             _ => self.show(field, value).to_string(),
         }
     }
 
-    /// The other way round. `Err` is the key of the sentence that says what is wrong.
+    /// A length of time the way it is said: `1 h 30 min`, not `1,5 h`.
+    fn in_parts(&self, ms: f64) -> String {
+        if ms < 1000.0 {
+            return format!("{ms} ms");
+        }
+        let mut left = ms;
+        let mut says = Vec::new();
+        for (name, size) in [("d", 86.4e6), ("h", 3.6e6), ("min", 60e3)] {
+            let many = (left / size).floor();
+            if many > 0.0 {
+                says.push(format!("{many} {name}"));
+                left -= many * size;
+            }
+        }
+        if left > 0.0 {
+            let seconds = (left / 1000.0).to_string();
+            says.push(format!("{} s", if self.language == "en" { seconds } else { seconds.replace('.', ",") }));
+        }
+        says.join(" ")
+    }
+
+    /// The number in the biggest unit that keeps it whole, so typing it back gives
+    /// the same.
+    fn in_units(&self, number: f64, units: &[(&str, f64)], names: &[&str]) -> String {
+        let fits = |size: f64| number >= size && (number / size * 1000.0).fract() == 0.0;
+        let best = units.iter().zip(names).filter(|((_, size), _)| fits(*size)).max_by(|a, b| a.0 .1.total_cmp(&b.0 .1));
+        let ((_, size), name) = best.unwrap_or_else(|| {
+            let least = units.iter().zip(names).min_by(|a, b| a.0 .1.total_cmp(&b.0 .1));
+            least.expect("a unit")
+        });
+        let says = (number / size).to_string();
+        format!("{} {name}", if self.language == "en" { says } else { says.replace('.', ",") })
+    }
+
+    /// The other way round. `Err` says why not, as `refused` takes it.
     pub fn read(&self, field: &Field, text: &str) -> Result<Value, &'static str> {
         let text = text.trim();
         if text.is_empty() {
-            return if field.required { Err("refused.required") } else { Ok(Value::Missing) };
+            return if field.required { Err("required") } else { Ok(Value::Missing) };
         }
-        match &field.kind {
-            FieldKind::Number { .. } | FieldKind::Length | FieldKind::Bytes => {
-                self.read_number(text).map(Value::Number).ok_or("refused.number")
-            }
-            FieldKind::Time { .. } => self.read_time(text).map(Value::Time).ok_or("refused.time"),
-            FieldKind::Bool => Ok(Value::Bool(matches!(text, "1" | "true") || text == self.t("yes"))),
-            FieldKind::Tags => Ok(Value::Many(text.split(',').map(|tag| Str::from(tag.trim())).filter(|tag| !tag.is_empty()).collect())),
-            _ => Ok(Value::Text(text.into())),
+        let value = match &field.kind {
+            FieldKind::Number { .. } => Value::Number(self.read_number(text).ok_or("number")?),
+            FieldKind::Bytes => Value::Number(self.read_units(text, &BYTES).ok_or("bytes")?),
+            FieldKind::Length => Value::Number(self.read_units(text, &LENGTHS).ok_or("length")?),
+            FieldKind::Time { .. } => Value::Time(self.read_time(text).ok_or("time")?),
+            FieldKind::Bool => Value::Bool(matches!(text, "1" | "true") || text == self.t("yes")),
+            FieldKind::Tags => Value::Many(text.split(',').map(|tag| Str::from(tag.trim())).filter(|tag| !tag.is_empty()).collect()),
+            _ => Value::Text(text.into()),
+        };
+        self.fits(field, &value).map(|()| value)
+    }
+
+    /// Whether the field takes the value, before anybody else is asked.
+    pub fn fits(&self, field: &Field, value: &Value) -> Result<(), &'static str> {
+        if value.is_missing() {
+            return if field.required { Err("required") } else { Ok(()) };
+        }
+        match (field.range, value.number()) {
+            (Some((from, to)), Some(number)) if number < from || number > to => Err("range"),
+            _ => Ok(()),
         }
     }
+
+    /// Why a value or a change was refused. A sentence of a server stays as it is.
+    pub fn refused(&self, field: Option<&Field>, why: &str) -> Str {
+        let says = match why {
+            "required" => "refused.required",
+            "number" => "refused.number",
+            "bytes" => "refused.bytes",
+            "length" => "refused.length",
+            "time" => "refused.time",
+            "gone" => "refused.gone",
+            "fixed" => "refused.fixed",
+            "range" => {
+                let ends = field.and_then(|field| field.range.map(|(from, to)| (self.said(field, from, false), self.said(field, to, true))));
+                return ends.map_or_else(|| why.into(), |(from, to)| self.with("refused.range", &[&from, &to]).into());
+            }
+            _ => return why.into(),
+        };
+        self.t(says).into()
+    }
+
+    /// `2 TB`, `1 min 30 s`: numbers with their units, added up. A number alone
+    /// is in the first unit.
+    fn read_units(&self, text: &str, units: &[(&str, f64)]) -> Option<f64> {
+        let mut sum = 0.0;
+        let mut rest = text.trim();
+        while !rest.is_empty() {
+            let unit_at = rest.find(char::is_alphabetic).unwrap_or(rest.len());
+            let number = self.read_number(&rest[..unit_at])?;
+            let after = &rest[unit_at..];
+            let end = after.find(|c: char| !c.is_alphabetic()).unwrap_or(after.len());
+            let name = after[..end].to_lowercase();
+            let size = if name.is_empty() { units[0].1 } else { units.iter().find(|(own, _)| *own == name)?.1 };
+            sum += number * size;
+            rest = after[end..].trim_start();
+        }
+        Some(sum)
+    }
+
+    /// The days a calendar shows for a month (counted from the year 0): six weeks
+    /// from a Monday, each as days since 1970, and whether it is in the month.
+    pub fn weeks(&self, month: i64) -> Vec<(i64, bool)> {
+        let first = days_of(month.div_euclid(12), month.rem_euclid(12) + 1, 1);
+        // The first of January 1970 was a Thursday.
+        let from = first - (first + 3).rem_euclid(7);
+        (from..from + 42).map(|day| (day, { let (year, own, _) = civil(day); year * 12 + own - 1 == month })).collect()
+    }
+
+    /// The day of the month, and the whole date as it is typed.
+    pub fn date(&self, day: i64) -> (i64, String) {
+        let (year, month, date) = civil(day);
+        (date, format!("{year:04}-{month:02}-{date:02}"))
+    }
+
+    /// Days since 1970 in the time of the person.
+    pub fn day_of(&self, ms: i64) -> i64 {
+        (ms + i64::from((self.clock)(ms)) * 60_000).div_euclid(86_400_000)
+    }
+
+    pub fn present(&self) -> Option<i64> {
+        self.now.as_ref().map(|now| now())
+    }
 }
+
+const BYTES: [(&str, f64); 6] = [("b", 1.0), ("kb", 1e3), ("mb", 1e6), ("gb", 1e9), ("tb", 1e12), ("pb", 1e15)];
+const LENGTHS: [(&str, f64); 5] = [("s", 1e3), ("ms", 1.0), ("min", 60e3), ("h", 3.6e6), ("d", 86.4e6)];
 
 /// Days since 1970 to a date and back (Howard Hinnant's algorithms).
 fn civil(days: i64) -> (i64, i64, i64) {

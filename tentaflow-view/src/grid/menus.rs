@@ -8,13 +8,14 @@ use std::collections::HashSet;
 use std::ops::Range;
 use std::rc::Rc;
 
-use crate::data::{Facets, Field, FieldKind, Filter, Test, Value};
+use crate::data::{Facets, Field, FieldKind, Filter, Test, Tone, Value};
 use crate::node::{boxed, icon, text, Event, Kind, Node, On, Phase, Str};
 use crate::parts::{self, Button, Weight};
+use crate::windows::Window;
 
 use super::cells::{field_icon, share_of};
 use super::view::brushed;
-use super::{heights, key_of, Asking, Form, Grid, Msg, Op, OpenPopup, Part, Popup};
+use super::{heights, key_of, Asking, Grid, Msg, Op, OpenPopup, Part, Popup};
 
 /// Rows of the list drawn at once; the field above finds the others.
 const LISTED: usize = 400;
@@ -603,20 +604,21 @@ impl Grid {
         if self.options.select == super::Select::Many && self.view != super::View::Table {
             nodes.push(parts::item(Some("check-square"), t("pick.one"), "").sends(On::Press, Msg::Check { line, shift: false }));
         }
-        if self.may_edit() {
+        if self.may_edit() && !record.fixed {
             nodes.push(parts::item(Some("edit"), t("edit"), "").sends(On::Press, Msg::EditRow(line)));
         }
         if self.may_add() && self.feed.can().tree {
             nodes.push(parts::item(Some("plus"), t("add.under"), "").sends(On::Press, Msg::NewRow { under: Some(record.id.clone()) }));
         }
         let danger: Vec<_> = self.options.actions.iter().filter(|action| action.danger).collect();
-        if !nodes.is_empty() && (self.may_remove() || !danger.is_empty()) {
+        let removes = self.may_remove() && !record.fixed;
+        if !nodes.is_empty() && (removes || !danger.is_empty()) {
             nodes.push(boxed("tv-pop__line"));
         }
         for action in danger {
             nodes.push(parts::item(Some(action.icon), action.label.clone(), "is-danger").sends(On::Press, Msg::Act { action: action.id.clone(), line }));
         }
-        if self.may_remove() {
+        if removes {
             nodes.push(parts::item(Some("trash"), t("remove"), "is-danger").sends(On::Press, Msg::Remove(vec![record.id.clone()])));
         }
         nodes
@@ -625,73 +627,28 @@ impl Grid {
     // ---- form -----------------------------------------------------------------
 
     pub(super) fn form_window(&self) -> Option<Node<Msg>> {
-        let form = self.form.as_ref()?;
+        let own = self.form.as_ref()?;
         let t = |key| self.locale.t(key);
-        let title = if form.id.is_some() { Str::from(t("form.edit")) } else { self.options.add_says.clone().unwrap_or_else(|| t("form.new").into()) };
-        let fields: Vec<&Field> = self.feed.fields.iter().filter(|field| field.editable).collect();
+        let is_new = own.id.is_none();
+        let title = match (is_new, own.name.is_empty()) {
+            (true, _) => self.options.add_says.clone().unwrap_or_else(|| t("form.new").into()),
+            (_, true) => t("form.edit").into(),
+            _ => own.name.clone(),
+        };
+        let window = match own.refused.clone() {
+            Some(says) => Window::new("form", title).child(parts::note(Tone::Bad, says, "".into(), None)),
+            None => Window::new("form", title),
+        };
         Some(
-            Node::new(Kind::Overlay, "tv-window")
-                .key("form")
-                .leaves(160)
-                .attr("role", "dialog")
-                .attr("aria-modal", "true")
-                .attr("aria-label", title.clone())
-                .sends(On::Dismiss, Msg::FormClose)
-                .on(On::Key, |event| (event.text == "Enter" && !event.shift).then_some(Msg::FormSave))
-                .child(boxed("tv-window__head").child(text("tv-window__title", title)).child(Button::new(t("close")).icon("x").bare().small().weight(Weight::Quiet).sends(Msg::FormClose)))
-                .child(
-                    boxed("tv-window__body")
-                        .maybe(form.refused.clone().map(|says| boxed("tv-note-bad").attr("role", "alert").child(icon("alert")).child(text("", says))))
-                        .all(fields.iter().enumerate().map(|(at, field)| self.form_row(form, field, at == 0))),
-                )
-                .child(
-                    boxed("tv-window__foot").child(Button::new(t("cancel")).weight(Weight::Quiet).sends(Msg::FormClose)).child(
-                        Button::new(t(if form.id.is_some() { "save" } else { "add" })).weight(Weight::Main).off(form.saving).sends(Msg::FormSave),
-                    ),
-                ),
+            window
+                .child(own.form.view(None).map(Msg::Form))
+                .foot([
+                    Button::new(t("cancel")).weight(Weight::Quiet).sends(Msg::FormClose),
+                    Button::new(t(if is_new { "add" } else { "save" })).weight(Weight::Main).busy(own.saving).sends(Msg::FormSave),
+                ])
+                .keeps(own.form.touched())
+                .enter(Msg::FormSave)
+                .node(&self.locale, Msg::FormClose),
         )
     }
-
-    fn form_row(&self, form: &Form, field: &Field, first: bool) -> Node<Msg> {
-        let value = form.texts.get(&field.id).cloned().unwrap_or_default();
-        let wrong = form.wrong.get(&field.id).cloned();
-        let name = field.id.clone();
-        let control = match &field.kind {
-            FieldKind::Choice(choices) => boxed("tv-options").attr("role", "radiogroup").attr("aria-label", field.label.clone()).all(choices.iter().map(|choice| {
-                let on = value == *choice.value;
-                Node::new(Kind::Button, if on { "tv-option is-on" } else { "tv-option" })
-                    .attr("role", "radio")
-                    .attr("aria-checked", if on { "true" } else { "false" })
-                    .child(parts::mark(choice.tone, choice.label.clone()))
-                    .sends(On::Press, Msg::FormText { field: name.clone(), text: if on && !field.required { String::new() } else { choice.value.to_string() } })
-            })),
-            FieldKind::Bool => {
-                let on = value == self.locale.t("yes");
-                Node::new(Kind::Button, "tv-switch-row")
-                    .child(parts::switch(on, field.label.clone()))
-                    .child(text("", self.locale.t(if on { "yes" } else { "no" })))
-                    .sends(On::Press, Msg::FormText { field: name, text: self.locale.t(if on { "no" } else { "yes" }).to_owned() })
-            }
-            kind => {
-                let unit = match kind {
-                    FieldKind::Number { unit, .. } => unit.clone(),
-                    _ => "".into(),
-                };
-                let hint = if matches!(kind, FieldKind::Time { .. }) { "2026-12-24 13:58" } else { "" };
-                parts::Field::new(field.label.clone(), value)
-                    .hint(hint)
-                    .numeric(kind.is_number())
-                    .wrong(wrong.is_some())
-                    .node(first.then_some("form-first"), move |words| Msg::FormText { field: name.clone(), text: words.to_owned() }, None)
-                    .maybe((!unit.is_empty()).then(|| text("tv-field__unit", unit)))
-            }
-        };
-        let wide = matches!(field.kind, FieldKind::Choice(_) | FieldKind::Text | FieldKind::Tags);
-        boxed(if wide { "tv-form-row is-wide" } else { "tv-form-row" })
-            .key(key_of("row", &field.id))
-            .child(boxed("tv-label").child(text("", field.label.clone())).maybe((!field.required).then(|| text("tv-label__may", self.locale.t("optional")))))
-            .child(control)
-            .maybe(wrong.map(|says| boxed("tv-hint is-wrong").attr("role", "alert").child(text("", says))))
-    }
 }
-

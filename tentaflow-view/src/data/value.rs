@@ -34,11 +34,29 @@ pub enum Value {
     Time(i64),
     Text(Str),
     Many(Rc<[Str]>),
+    /// Not set here: it comes from above (a group, the settings of the whole
+    /// place), and `from` says from where in words of a person.
+    Inherited { value: Rc<Value>, from: Str },
 }
 
 impl Value {
-    pub fn number(&self) -> Option<f64> {
+    /// What counts, wherever it was set.
+    pub fn real(&self) -> &Value {
         match self {
+            Value::Inherited { value, .. } => value.real(),
+            own => own,
+        }
+    }
+
+    pub fn from(&self) -> Option<&Str> {
+        match self {
+            Value::Inherited { from, .. } => Some(from),
+            _ => None,
+        }
+    }
+
+    pub fn number(&self) -> Option<f64> {
+        match self.real() {
             Value::Number(n) => Some(*n),
             Value::Time(ms) => Some(*ms as f64),
             _ => None,
@@ -46,14 +64,19 @@ impl Value {
     }
 
     pub fn text(&self) -> Option<&str> {
-        match self {
+        match self.real() {
             Value::Text(text) => Some(text),
             _ => None,
         }
     }
 
     pub fn is_missing(&self) -> bool {
-        matches!(self, Value::Missing) || matches!(self, Value::Text(text) if text.is_empty())
+        match self.real() {
+            Value::Missing => true,
+            Value::Text(text) => text.is_empty(),
+            Value::Many(texts) => texts.is_empty(),
+            _ => false,
+        }
     }
 }
 
@@ -111,11 +134,25 @@ pub struct Choice {
     pub label: Str,
     pub tone: Tone,
     pub icon: Option<&'static str>,
+    /// A sentence that helps to choose.
+    pub about: Str,
+    /// Why it cannot be chosen now; the choice stays visible.
+    pub off: Option<Str>,
 }
 
 impl Choice {
     pub fn new(value: &str, label: &str, tone: Tone) -> Choice {
-        Choice { value: value.into(), label: label.into(), tone, icon: None }
+        Choice { value: value.into(), label: label.into(), tone, icon: None, about: "".into(), off: None }
+    }
+
+    pub fn about(mut self, about: &str) -> Choice {
+        self.about = about.into();
+        self
+    }
+
+    pub fn off(mut self, why: &str) -> Choice {
+        self.off = Some(why.into());
+        self
     }
 
     pub fn icon(mut self, icon: &'static str) -> Choice {
@@ -127,6 +164,10 @@ impl Choice {
 #[derive(Clone, Debug, PartialEq)]
 pub enum FieldKind {
     Text,
+    /// More than one line.
+    Long,
+    /// Typed, never shown again.
+    Secret,
     Number { decimals: u8, unit: Str },
     /// `clock` false shows the day alone.
     Time { clock: bool },
@@ -137,6 +178,25 @@ pub enum FieldKind {
     Choice(Rc<[Choice]>),
     Person,
     Tags,
+    /// What somebody may do; a right that is not set here is inherited.
+    Right(Right),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Right {
+    /// Has it or not: `allow`, `deny`.
+    Has,
+    /// How much: `none`, `read`, `write`, `delete`; each has what is before it.
+    Level,
+}
+
+impl Right {
+    pub fn values(self) -> &'static [&'static str] {
+        match self {
+            Right::Has => &["allow", "deny"],
+            Right::Level => &["read", "write", "delete", "none"],
+        }
+    }
 }
 
 impl FieldKind {
@@ -154,11 +214,19 @@ pub struct Field {
     pub editable: bool,
     /// A row without it is refused.
     pub required: bool,
+    /// The sentence under the field of a form.
+    pub about: Str,
+    /// What stands in the empty field.
+    pub hint: Str,
+    /// Its text is short, so half of a form is enough for it.
+    pub short: bool,
+    /// Numbers outside are refused before they are sent.
+    pub range: Option<(f64, f64)>,
 }
 
 impl Field {
     pub fn new(id: &str, label: &str, kind: FieldKind) -> Field {
-        Field { id: id.into(), label: label.into(), kind, editable: true, required: false }
+        Field { id: id.into(), label: label.into(), kind, editable: true, required: false, about: "".into(), hint: "".into(), short: false, range: None }
     }
 
     pub fn fixed(mut self) -> Field {
@@ -168,6 +236,26 @@ impl Field {
 
     pub fn required(mut self) -> Field {
         self.required = true;
+        self
+    }
+
+    pub fn about(mut self, about: &str) -> Field {
+        self.about = about.into();
+        self
+    }
+
+    pub fn short(mut self) -> Field {
+        self.short = true;
+        self
+    }
+
+    pub fn hint(mut self, hint: &str) -> Field {
+        self.hint = hint.into();
+        self
+    }
+
+    pub fn range(mut self, from: f64, to: f64) -> Field {
+        self.range = Some((from, to));
         self
     }
 
@@ -187,4 +275,12 @@ pub struct Record {
     pub has_children: bool,
     /// Under a filter: the row itself does not match, a row below it does.
     pub only_path: bool,
+    /// Nobody may change this row here.
+    pub fixed: bool,
+}
+
+impl Record {
+    pub fn new(id: Id, values: Vec<Value>) -> Record {
+        Record { id, values, has_children: false, only_path: false, fixed: false }
+    }
 }

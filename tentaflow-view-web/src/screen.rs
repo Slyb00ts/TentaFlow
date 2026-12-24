@@ -26,6 +26,8 @@ struct Spot {
     anchor: Option<String>,
     at: Option<(f64, f64)>,
     side_end: bool,
+    /// At least as wide as its anchor.
+    fits: bool,
 }
 
 pub struct Screen {
@@ -80,6 +82,17 @@ impl Screen {
         self.spots.get(id as usize)?.as_ref()?.anchor.as_deref()
     }
 
+    /// Whether what opens is a sheet from the bottom, with everything else in
+    /// the shade.
+    pub fn sheets(&self) -> bool {
+        web_sys::window().and_then(|window| window.inner_width().ok()?.as_f64()).is_some_and(|wide| wide <= PHONE)
+    }
+
+    /// Hangs on something, unlike a window that stands over everything.
+    pub fn hangs(&self, id: u32) -> bool {
+        self.spots.get(id as usize).and_then(Option::as_ref).is_some_and(|spot| spot.anchor.is_some() || spot.at.is_some())
+    }
+
     /// Puts an overlay next to its anchor and inside the window. On a phone the
     /// stylesheet makes a sheet of it.
     pub fn stand(&self, id: u32, anchor: Option<&Element>) {
@@ -90,8 +103,12 @@ impl Screen {
         if wide <= PHONE || (spot.anchor.is_none() && spot.at.is_none()) {
             return;
         }
+        let anchor = anchor.map(Element::get_bounding_client_rect);
+        if let (true, Some(rect)) = (spot.fits, &anchor) {
+            self.style(id, "min-width", &format!("{}px", rect.width()));
+        }
         let own = spot.element.get_bounding_client_rect();
-        let (left, top, bottom) = match (spot.at, anchor.map(Element::get_bounding_client_rect)) {
+        let (left, top, bottom) = match (spot.at, anchor) {
             (Some((x, y)), _) => (x, y, y),
             (None, Some(rect)) => (if spot.side_end { rect.right() - own.width() } else { rect.left() }, rect.top() - 6.0, rect.bottom() + 6.0),
             _ => return,
@@ -150,7 +167,7 @@ impl Surface for Screen {
         if self.spots.len() <= id as usize {
             self.spots.resize_with(id as usize + 1, || None);
         }
-        self.spots[id as usize] = Some(Spot { element, kind, x: 0.0, y: 0.0, anchor: None, at: None, side_end: false });
+        self.spots[id as usize] = Some(Spot { element, kind, x: 0.0, y: 0.0, anchor: None, at: None, side_end: false, fits: false });
     }
 
     fn text(&mut self, id: u32, text: &str) {
@@ -181,6 +198,7 @@ impl Surface for Screen {
             "anchor" => spot.anchor = value.filter(|value| !value.is_empty()).map(str::to_owned),
             "at" => spot.at = value.and_then(|value| value.split_once(',')).and_then(|(x, y)| Some((x.parse().ok()?, y.parse().ok()?))),
             "side" => spot.side_end = value == Some("end"),
+            "fit" => spot.fits = value == Some("anchor"),
             _ => {
                 let name = if name == "slot" { "data-slot" } else { name };
                 let _ = match value {

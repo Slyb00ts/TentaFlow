@@ -65,6 +65,7 @@ pub struct Feed {
     open: HashSet<Id>,
     /// Branches closed by hand while a filter opens everything it found.
     shut: HashSet<Id>,
+    all_open: bool,
     asked: HashMap<Ticket, Asked>,
     facets: HashMap<Str, Facets>,
     next: Cell<u64>,
@@ -81,6 +82,7 @@ impl Feed {
             levels: HashMap::new(),
             open: HashSet::new(),
             shut: HashSet::new(),
+            all_open: false,
             asked: HashMap::new(),
             facets: HashMap::new(),
             next: Cell::new(1),
@@ -172,7 +174,7 @@ impl Feed {
     }
 
     fn is_open(&self, record: &Record) -> bool {
-        record.has_children && (self.open.contains(&record.id) || (self.narrowed() && record.only_path && !self.shut.contains(&record.id)))
+        record.has_children && (self.all_open || self.open.contains(&record.id) || (self.narrowed() && record.only_path && !self.shut.contains(&record.id)))
     }
 
     /// Every row that fits, when they are all at hand and none lies under another.
@@ -385,6 +387,12 @@ impl Feed {
     }
 
     /// Keeps the named branches open from the start.
+    /// Every branch stays open: the top rows are names of parts, not folders.
+    pub fn keep_open(&mut self) {
+        self.all_open = true;
+        self.again(false);
+    }
+
     pub fn open_at_first(&mut self, ids: impl IntoIterator<Item = Id>) {
         self.open.extend(ids);
         self.again(false);

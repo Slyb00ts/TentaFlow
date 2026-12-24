@@ -16,6 +16,7 @@ use wasm_bindgen::JsCast;
 use web_sys::Element;
 
 use crate::host::{mount, Mounted};
+use crate::shelf::{self, Shelf};
 use crate::stage::stage;
 
 fn minutes(ms: i64) -> i32 {
@@ -461,4 +462,26 @@ fn view_of(name: &str) -> Option<View> {
         "tree" => Some(View::Tree),
         _ => None,
     }
+}
+
+#[wasm_bindgen]
+pub struct ShownShelf {
+    shelf: Mounted<Shelf>,
+}
+
+#[wasm_bindgen]
+impl ShownShelf {
+    #[wasm_bindgen(js_name = onTell)]
+    pub fn on_tell(&self, tell: Option<Function>) {
+        self.shelf.on_tell(tell);
+    }
+}
+
+/// `what`: `buttons`, `fields`, `windows`, `steps` or `rights`.
+#[wasm_bindgen(js_name = showControls)]
+pub fn show_controls(host: Element, what: &str, language: &str) -> Result<ShownShelf, JsValue> {
+    let page = shelf::Page::named(what).ok_or("no such page")?;
+    let root = stage(&host)?;
+    let locale = Locale::new(language).clock(minutes).now(|| NOW);
+    Ok(ShownShelf { shelf: mount(Shelf::new(page, bucket_grid(locale.clone()), locale, NOW), root) })
 }

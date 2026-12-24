@@ -88,6 +88,10 @@ impl Paper {
         all
     }
 
+    pub fn attr(&self, id: u32, name: &str) -> &str {
+        self.nodes[&id].attrs.get(name).map_or("", String::as_str)
+    }
+
     pub fn place(&self, id: u32, slot: &str) -> f64 {
         self.nodes[&id].places.get(slot).and_then(|place| place.parse().ok()).unwrap_or(0.0)
     }
@@ -154,11 +158,13 @@ pub struct Desk<C: Control> {
     pub later: Vec<C::Msg>,
     pub told: Vec<&'static str>,
     pub copied: Vec<String>,
+    /// Where the keyboard was put last.
+    pub keyboard: Option<Key>,
 }
 
 impl<C: Control> Desk<C> {
     pub fn new(control: C) -> Desk<C> {
-        let mut desk = Desk { control, live: Live::default(), paper: Paper::default(), later: Vec::new(), told: Vec::new(), copied: Vec::new() };
+        let mut desk = Desk { control, live: Live::default(), paper: Paper::default(), later: Vec::new(), told: Vec::new(), copied: Vec::new(), keyboard: None };
         desk.draw();
         desk
     }
@@ -181,7 +187,8 @@ impl<C: Control> Desk<C> {
                 Effect::After { message, .. } => self.later.push(message),
                 Effect::Emit { name, .. } => self.told.push(name),
                 Effect::Copy(text) => self.copied.push(text),
-                _ => {}
+                Effect::Focus { key, .. } => self.keyboard = Some(key),
+                Effect::Scroll { .. } => {}
             }
         }
     }

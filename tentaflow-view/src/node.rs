@@ -134,6 +134,9 @@ pub struct Event {
     pub height: f64,
 }
 
+/// Attributes that name another node, or this one for another.
+const NAMES: [&str; 5] = ["anchor", "id", "aria-activedescendant", "aria-controls", "aria-labelledby"];
+
 pub type Handler<M> = Rc<dyn Fn(&Event) -> Option<M>>;
 
 pub struct Node<M> {
@@ -225,6 +228,27 @@ impl<M: 'static> Node<M> {
     pub fn leaves(mut self, ms: u16) -> Self {
         self.leave_ms = ms;
         self
+    }
+
+    /// Puts `name` before everything in the tree that is looked for by name, so
+    /// two controls of one kind can live in one tree.
+    pub fn named(mut self, name: &str) -> Self {
+        self.name_all(name);
+        self
+    }
+
+    fn name_all(&mut self, name: &str) {
+        if let Some(Key::Name(own)) = &self.key {
+            self.key = Some(Key::Name(format!("{name}/{own}").into()));
+        }
+        for (attr, value) in &mut self.attrs {
+            if NAMES.contains(attr) && !value.is_empty() {
+                *value = format!("{name}/{value}").into();
+            }
+        }
+        for child in &mut self.children {
+            child.name_all(name);
+        }
     }
 
     /// Puts a control into another one: its messages are wrapped on the way out.

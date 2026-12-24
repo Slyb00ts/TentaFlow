@@ -39,6 +39,10 @@ struct Running<C: Control> {
     root: Element,
     tell: RefCell<Option<Function>>,
     pointer: RefCell<Option<Pointer>>,
+    /// A press that closed a sheet does nothing else, wherever it was.
+    spent: Cell<bool>,
+    /// Where the last press began.
+    began: Cell<Option<u32>>,
     /// The click that ends a drag, or closes a sheet, is not a click.
     swallow: Cell<bool>,
     listeners: RefCell<Vec<Listener>>,
@@ -82,6 +86,8 @@ pub fn mount<C: Control + 'static>(control: C, root: Element) -> Mounted<C> {
         root,
         tell: RefCell::new(None),
         pointer: RefCell::new(None),
+        spent: Cell::new(false),
+        began: Cell::new(None),
         swallow: Cell::new(false),
         listeners: RefCell::new(Vec::new()),
         ended: Cell::new(false),
@@ -142,7 +148,9 @@ impl<C: Control + 'static> Running<C> {
         ] {
             self.catch(root.clone(), name, capture);
         }
-        self.catch(document.into(), "pointerdown", true);
+        let document: web_sys::EventTarget = document.into();
+        self.catch(document.clone(), "pointerdown", true);
+        self.catch(document, "click", true);
         if let Some(window) = web_sys::window() {
             self.catch(window.into(), "resize", false);
         }
@@ -155,6 +163,12 @@ impl<C: Control + 'static> Running<C> {
             if let Some(running) = running.upgrade() {
                 match (name, outside) {
                     ("pointerdown", true) => running.pressed_outside(&event),
+                    ("click", true) => {
+                        if running.spent.take() {
+                            event.prevent_default();
+                            event.stop_propagation();
+                        }
+                    }
                     ("resize", _) => running.stand(),
                     _ => running.caught(name, &event),
                 }
@@ -192,6 +206,12 @@ impl<C: Control + 'static> Running<C> {
                     event.prevent_default();
                     return;
                 }
+                // Text marked in a window until past its edge ends as a click on
+                // the shade; it did not begin there.
+                let shade = self.inside.borrow().live.kind(node) == Some(Kind::Overlay);
+                if shade && self.began.take() != Some(node) {
+                    return;
+                }
                 self.answer(node, On::Press, mouse(event, &element));
             }
             "dblclick" => {
@@ -227,10 +247,34 @@ impl<C: Control + 'static> Running<C> {
             return;
         }
         let pressed = Event { text: key.key(), shift: key.shift_key(), command: key.ctrl_key() || key.meta_key(), alt: key.alt_key(), ..Event::default() };
-        // A pressed button answers Enter and space itself.
-        let button = self.inside.borrow().live.kind(node) == Some(Kind::Button);
-        if button && matches!(pressed.text.as_str(), "Enter" | " ") {
-            return;
+        let kind = self.inside.borrow().live.kind(node);
+        if let Some(own) = Self::target(event).filter(|own| own.get_attribute("role").as_deref() == Some("radio")) {
+            let step = match pressed.text.as_str() {
+                "ArrowDown" | "ArrowRight" => 1,
+                "ArrowUp" | "ArrowLeft" => -1,
+                _ => 0,
+            };
+            if step != 0 {
+                choose_beside(&own, step);
+                event.prevent_default();
+                event.stop_propagation();
+                return;
+            }
+            // Space chooses; Enter is for the window, when it wants it.
+            if pressed.text == "Enter" {
+                if self.answer(node, On::Key, pressed) {
+                    event.prevent_default();
+                    event.stop_propagation();
+                }
+                return;
+            }
+        }
+        // A pressed button answers Enter and space itself; Enter in a long text
+        // is a new line, with the command key it is what the window is for.
+        match (kind, pressed.text.as_str()) {
+            (Some(Kind::Button), "Enter" | " ") => return,
+            (Some(Kind::Area), "Enter") if !pressed.command => return,
+            _ => {}
         }
         if self.answer(node, On::Key, pressed.clone()) {
             event.prevent_default();
@@ -242,11 +286,13 @@ impl<C: Control + 'static> Running<C> {
             "Escape" => {
                 self.answer(overlay, On::Dismiss, Event::default());
             }
-            "ArrowDown" | "ArrowUp" | "Tab" => {
-                if pressed.text == "Tab" || self.inside.borrow().live.kind(node) != Some(Kind::Field) {
-                    self.walk(overlay, pressed.text == "ArrowUp" || (pressed.text == "Tab" && pressed.shift));
-                } else if pressed.text == "ArrowDown" {
-                    self.walk(overlay, false);
+            "Tab" => self.walk(overlay, pressed.shift),
+            // Only what hangs on something is walked with arrows; in a window
+            // they belong to its fields.
+            "ArrowDown" | "ArrowUp" if self.inside.borrow().screen.hangs(overlay) => {
+                let up = pressed.text == "ArrowUp";
+                if !(up && kind == Some(Kind::Field)) {
+                    self.walk(overlay, up);
                 }
             }
             _ => return,
@@ -278,6 +324,7 @@ impl<C: Control + 'static> Running<C> {
         let (x, y) = (f64::from(pointer.client_x()), f64::from(pointer.client_y()));
         if name == "pointerdown" {
             self.swallow.set(false);
+            self.began.set(Some(node));
             if pointer.button() != 0 {
                 return;
             }
@@ -326,6 +373,7 @@ impl<C: Control + 'static> Running<C> {
     }
 
     fn pressed_outside(self: &Rc<Self>, event: &web_sys::Event) {
+        self.spent.set(false);
         if self.busy() || self.ended.get() {
             return;
         }
@@ -345,6 +393,7 @@ impl<C: Control + 'static> Running<C> {
                 })
                 .collect()
         };
+        self.spent.set(!shut.is_empty() && self.inside.borrow().screen.sheets());
         for id in shut {
             self.answer(id, On::Dismiss, Event::default());
         }
@@ -511,6 +560,18 @@ impl<C: Control + 'static> Running<C> {
     }
 }
 
+/// The next choice of a group, or the one before it, chosen right away.
+fn choose_beside(own: &Element, step: i32) {
+    let Some(group) = own.closest("[role=radiogroup]").ok().flatten() else { return };
+    let Ok(list) = group.query_selector_all("[role=radio]:not([disabled])") else { return };
+    let all: Vec<HtmlElement> = (0..list.length()).filter_map(|at| list.get(at)?.dyn_into().ok()).collect();
+    if let Some(at) = all.iter().position(|one| one.is_same_node(Some(own))) {
+        let next = &all[(at as i32 + step).rem_euclid(all.len() as i32) as usize];
+        let _ = next.focus();
+        next.click();
+    }
+}
+
 /// A finger opening a menu does not want the keyboard of the phone.
 fn first_focus(overlay: &Element) -> Option<HtmlElement> {
     let coarse = web_sys::window()?.match_media("(pointer: coarse)").ok().flatten().is_some_and(|query| query.matches());
@@ -546,8 +607,8 @@ fn text_of(element: &Element) -> String {
 }
 
 pub fn to_js(value: &Value) -> JsValue {
-    match value {
-        Value::Missing => JsValue::NULL,
+    match value.real() {
+        Value::Missing | Value::Inherited { .. } => JsValue::NULL,
         Value::Bool(yes) => (*yes).into(),
         Value::Number(number) => (*number).into(),
         Value::Time(ms) => JsValue::from_f64(*ms as f64),

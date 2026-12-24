@@ -3,10 +3,10 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>TentaFlow: grid</title>
+<title>TentaFlow: kontrolki w Ruście</title>
 <link rel="stylesheet" href="/fonts/fonts.css">
 <style>
-  /* Only the page around the control; the grid brings its own looks. */
+  /* Only the page around the controls; they bring their own looks. */
   :root { color-scheme: dark; }
   * { box-sizing: border-box; }
   body { display: flex; flex-direction: column; height: 100dvh; margin: 0; padding: 18px 28px 22px; background: radial-gradient(900px 420px at 78% -8%, rgba(20, 184, 166, 0.13), transparent 70%), radial-gradient(700px 380px at 100% 0, rgba(59, 130, 246, 0.14), transparent 70%), #050818; color: #e8ebf5; font: 500 13px/20px Manrope, system-ui, sans-serif; }
@@ -18,6 +18,9 @@
   nav a:hover { color: #e8ebf5; }
   nav a[aria-current] { border-color: #7c7ff5; color: #e8ebf5; }
   #grid { flex: 1 1 0; min-height: 0; }
+  /* The grid scrolls by itself; other controls are as high as they are. */
+  body.is-long { height: auto; min-height: 100dvh; }
+  body.is-long #grid { flex: none; }
   #tell { position: fixed; right: 28px; bottom: 18px; max-width: 60vw; padding: 8px 12px; border: 1px solid #2f3668; border-radius: 9px; background: #0f1333; color: #a9b0cf; font-size: 12px; transition: opacity 240ms; pointer-events: none; }
   #tell:empty { opacity: 0; }
   @media (max-width: 640px) {
@@ -29,20 +32,25 @@
 </style>
 </head>
 <body>
-<header><h1>Grid</h1><span id="about"></span></header>
-<nav id="links" aria-label="Rodzaje gridu"></nav>
+<header><h1>Kontrolki</h1><span id="about"></span></header>
+<nav id="links" aria-label="Kontrolki"></nav>
 <div id="grid"></div>
 <div id="tell" role="status"></div>
 <script type="module">
-import init, { showGrid } from './view/view.js';
+import init, { showControls, showGrid } from './view/view.js';
 
 const KINDS = [
-  ['scans', 'Duża tabela', 'pół miliona wierszy w przeglądarce, wszystkie funkcje włączone', 500000],
-  ['slow', 'Z serwera', 'te same dane, ale każda odpowiedź przychodzi po 0,65 s', 200000],
+  ['buttons', 'Przyciski i znaki', 'przyciski, stany, etykiety, wiadomości'],
+  ['fields', 'Pola', 'jedno pole na każdy rodzaj danych'],
+  ['windows', 'Okna', 'pytania, okna i panel z boku'],
+  ['steps', 'Kreator', 'nowa rzecz krok po kroku'],
+  ['rights', 'Uprawnienia', 'jedna matryca: ma, nie ma, dziedziczy oraz odczyt, zapis, usuwanie'],
+  ['scans', 'Grid', 'pół miliona wierszy w przeglądarce, wszystkie funkcje włączone', 500000],
+  ['slow', 'Grid z serwera', 'te same dane, ale każda odpowiedź przychodzi po 0,65 s', 200000],
   ['events', 'Drzewo', 'rozmowy, pytania i kroki, jak w Zdarzeniach', 0],
   ['buckets', 'Lista i kafle', 'mały zbiór, dodawanie i zmiana w okienku', 0],
   ['detail', 'Ze szczegółami', 'wiersz się rozwija, w środku jest własny kontener', 20000],
-  ['plain', 'Najprostsza', 'bez paska, filtrów i zmian, sama tabela', 40],
+  ['plain', 'Najprostszy', 'bez paska, filtrów i zmian, sama tabela', 40],
 ];
 const asked = new URLSearchParams(location.search);
 const [what, , about, rows] = KINDS.find(([id]) => id === asked.get('co')) || KINDS[0];
@@ -53,18 +61,21 @@ await init();
 const host = document.getElementById('grid');
 if (asked.get('widok')) host.dataset.view = asked.get('widok');
 const began = performance.now();
-const grid = showGrid(host, what, asked.get('jezyk') || 'pl', Number(asked.get('wiersze')) || rows);
+const language = asked.get('jezyk') || 'pl';
+const long = rows === undefined;
+document.body.classList.toggle('is-long', long);
+const grid = long ? showControls(host, what, language) : showGrid(host, what, language, Number(asked.get('wiersze')) || rows);
 window.tookMs = Math.round(performance.now() - began);
 const tell = document.getElementById('tell');
 let hide;
 grid.onTell((name, data) => {
   (window.told ||= []).push([name, data]);
   if (name !== 'act') return;
-  tell.textContent = `Ekran dostał: ${JSON.stringify(data)}`;
+  tell.textContent = data.co ?? `Ekran dostał: ${JSON.stringify(data)}`;
   clearTimeout(hide);
   hide = setTimeout(() => { tell.textContent = ''; }, 3000);
 });
-grid.onHost((place, slot, row) => {
+grid.onHost?.((place, slot, row) => {
   if (slot !== 'detail') return;
   place.innerHTML = `<div style="display:flex;flex-wrap:wrap;gap:10px 34px;padding:14px 18px 16px 52px"><div><div style="color:#7d85ab;font-size:12px">Wiersz</div>${row}</div><div><div style="color:#7d85ab;font-size:12px">Zlecenie</div>Tomografia klatki piersiowej z kontrastem</div><div><div style="color:#7d85ab;font-size:12px">Uwagi</div>Pacjent zgłosił uczulenie na jod, podano inny środek</div></div>`;
 });

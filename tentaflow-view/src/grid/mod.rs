@@ -18,6 +18,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use crate::data::{Answer, Change, Done, Facets, Feed, Field, FieldKind, Filter, Id, Record, Sort, Source, Test, Ticket, Tone, Value};
+use crate::form::{Form, FormMsg};
 use crate::locale::Locale;
 use crate::node::{Event, Key, Node, Phase, Str};
 use crate::run::{Control, Cx, Effect};
@@ -58,6 +59,8 @@ pub enum Look {
     /// When it began and how long it took, inside the time of its top row.
     /// `from` names the field with the beginning.
     Span { from: Str },
+    /// The value with another field, small, under it.
+    Over { note: Str },
     /// The owner draws the cell.
     Own,
 }
@@ -160,6 +163,12 @@ pub struct Options {
     pub icon: Option<Str>,
     /// What the button that adds a row says, `Nowy bucket`; the window has it as its title.
     pub add_says: Option<Str>,
+    /// Without a frame of its own: it stands in a card or a window.
+    pub bare: bool,
+    /// A press on a row that is not in a table opens its window.
+    pub press_edits: bool,
+    /// The top rows of a tree are names of parts and always open.
+    pub sections: bool,
     /// Name of one row in the words of its owner, as forms: `badanie|badania|badań`.
     pub noun: Option<Str>,
 }
@@ -187,6 +196,9 @@ impl Default for Options {
             actions: Vec::new(),
             icon: None,
             add_says: None,
+            bare: false,
+            press_edits: false,
+            sections: false,
             noun: None,
         }
     }
@@ -299,13 +311,14 @@ struct Edit {
     wrong: Option<Str>,
 }
 
-/// The form of a new row, or of one that is there.
-#[derive(Clone, Debug)]
-struct Form {
+/// The window of a new row, or of one that is there.
+#[derive(Clone)]
+struct RowForm {
     id: Option<Id>,
+    /// What the row was called when the window opened.
+    name: Str,
     parent: Option<Id>,
-    texts: HashMap<Str, String>,
-    wrong: HashMap<Str, Str>,
+    form: Form,
     refused: Option<Str>,
     saving: bool,
 }
@@ -383,7 +396,7 @@ pub enum Msg {
     Put { line: usize, field: Str, value: Value },
     NewRow { under: Option<Id> },
     EditRow(usize),
-    FormText { field: Str, text: String },
+    Form(FormMsg),
     FormSave,
     FormClose,
     Remove(Vec<Id>),
@@ -432,7 +445,7 @@ pub struct Grid {
     typed: HashMap<(Str, u8), String>,
     asking: HashMap<Str, Asking>,
     edit: Option<Edit>,
-    form: Option<Form>,
+    form: Option<RowForm>,
     pending: HashSet<(Id, Str)>,
     refused: Option<Refused>,
     fresh: Option<Id>,
@@ -440,6 +453,8 @@ pub struct Grid {
     /// What was put in the clipboard a moment ago, for the bar to say so.
     copied: Option<Copied>,
     details: Vec<Detail>,
+    /// Lines with the names of parts.
+    parts: Vec<usize>,
     drag: Option<Drag>,
     serial: u32,
 }
@@ -447,8 +462,12 @@ pub struct Grid {
 impl Grid {
     pub fn new(source: Rc<dyn Source>, columns: Vec<Column>, options: Options, locale: Locale) -> Grid {
         let view = options.views.first().copied().unwrap_or(View::Table);
+        let mut feed = Feed::new(source);
+        if options.sections {
+            feed.keep_open();
+        }
         Grid {
-            feed: Feed::new(source),
+            feed,
             locale,
             columns,
             view,
@@ -476,6 +495,7 @@ impl Grid {
             undo: None,
             copied: None,
             details: Vec::new(),
+            parts: Vec::new(),
             drag: None,
             serial: 0,
         }
@@ -504,6 +524,7 @@ impl Grid {
     fn row_height(&self) -> f64 {
         match (self.view, self.narrow(), self.options.dense) {
             (View::Table, true, _) => 44.0,
+            (View::Table, ..) if self.columns.iter().any(|column| column.shown && matches!(column.look, Look::Over { .. })) => 42.0,
             (View::Table, false, true) => 30.0,
             (View::Table, false, false) => 36.0,
             (View::List, narrow, _) => if narrow { 62.0 } else { 54.0 },
@@ -535,11 +556,19 @@ impl Grid {
 
     /// Height taken by open details above `line`.
     fn opened_above(&self, line: usize) -> f64 {
-        self.details
-            .iter()
-            .filter(|detail| self.feed.line_of(&detail.id).is_some_and(|at| at < line))
-            .map(|detail| detail.height)
-            .sum()
+        self.uneven().filter(|(at, _)| *at < line).map(|(_, more)| more).sum()
+    }
+
+    /// Lines that are not as high as the others: how much is under an opened row,
+    /// how much less the name of a part takes.
+    fn uneven(&self) -> impl Iterator<Item = (usize, f64)> + '_ {
+        let less = self.section_height() - self.row_height();
+        let opened = self.details.iter().filter_map(|detail| Some((self.feed.line_of(&detail.id)?, detail.height)));
+        opened.chain(self.parts.iter().map(move |line| (*line, less)))
+    }
+
+    fn section_height(&self) -> f64 {
+        if self.narrow() { 38.0 } else { 34.0 }
     }
 
     fn y_of(&self, line: usize) -> f64 {
@@ -556,15 +585,13 @@ impl Grid {
     }
 
     fn line_at(&self, y: f64) -> usize {
-        let (row, mut open): (f64, Vec<(usize, f64)>) = (
-            self.row_height(),
-            self.details.iter().filter_map(|detail| Some((self.feed.line_of(&detail.id)?, detail.height))).collect(),
-        );
+        let row = self.row_height();
+        let mut open: Vec<(usize, f64)> = self.uneven().collect();
         open.sort_by_key(|(line, _)| *line);
         let mut above = 0.0;
         for (line, height) in open {
             let end = (line + 1) as f64 * row + above;
-            if y < end {
+            if y < end.min(end + height) {
                 break;
             }
             if y < end + height {
@@ -620,7 +647,7 @@ impl Grid {
     }
 
     fn has_row_menu(&self) -> bool {
-        !self.options.actions.is_empty() || self.may_remove() || self.may_edit()
+        !self.options.actions.is_empty() || self.may_remove() || (self.may_edit() && !self.options.press_edits)
     }
 
     fn may_add(&self) -> bool {
@@ -652,8 +679,10 @@ impl Grid {
             range = around(first, last, 6 * step, self.feed.len().max(1));
             range.start -= range.start % step;
             self.feed.want(range.start, range.end);
+            let parts = if self.options.sections { (0..self.feed.len()).filter(|at| self.feed.line(*at).is_some_and(|line| line.depth == 0)).collect() } else { Vec::new() };
+            let same = std::mem::replace(&mut self.parts, parts).len() == self.parts.len();
             // The first answer tells how many rows there are.
-            if range.end <= self.feed.len() && range.end.saturating_sub(range.start) >= (last - first).min(self.feed.len()) {
+            if same && range.end <= self.feed.len() && range.end.saturating_sub(range.start) >= (last - first).min(self.feed.len()) {
                 break;
             }
         }
@@ -807,17 +836,17 @@ impl Grid {
                 cx.emit("changed", vec![("kind".into(), Value::Text(change_name(&change).into()))]);
             }
             Done::Refused(change, says) => {
-                let says: Str = match &*says {
-                    "required" => self.locale.t("refused.required").into(),
-                    "gone" => self.locale.t("refused.gone").into(),
-                    _ => says,
+                let field = match &change {
+                    Change::Set { field, .. } => self.feed.field(field),
+                    _ => None,
                 };
+                let says = self.locale.refused(field, &says);
                 match change {
                     Change::Set { id, field, .. } => {
                         self.pending.remove(&(id.clone(), field.clone()));
                         if let Some(form) = &mut self.form {
                             form.saving = false;
-                            form.wrong.insert(field, says);
+                            form.form.refuse(&field, says);
                         } else {
                             self.refused = Some(Refused { id, field, says });
                         }
@@ -862,7 +891,7 @@ impl Grid {
         let Some(at) = shown.get(column).copied() else { return false };
         let name = self.columns[at].field.clone();
         let (Some(field), Some(record)) = (self.feed.field(&name).cloned(), self.record(line)) else { return false };
-        if !self.may_edit() || !field.editable || self.view != View::Table {
+        if !self.may_edit() || !field.editable || record.fixed || self.view != View::Table {
             return false;
         }
         let value = self.value(&record, &name);
@@ -885,7 +914,7 @@ impl Grid {
             let Some(field) = self.feed.field(&edit.field).cloned() else { return };
             match self.locale.read(&field, &edit.text) {
                 Err(key) => {
-                    let wrong = Some(Str::from(self.locale.t(key)));
+                    let wrong = Some(self.locale.refused(Some(&field), key));
                     self.edit = Some(Edit { wrong, ..edit });
                     return;
                 }
@@ -918,41 +947,26 @@ impl Grid {
 
     fn open_form(&mut self, id: Option<Id>, parent: Option<Id>, cx: &mut Cx<Msg>) {
         let record = id.as_ref().and_then(|id| self.feed.line_of(id)).and_then(|line| self.record(line));
-        let texts = self
-            .feed
-            .fields
-            .iter()
-            .filter(|field| field.editable)
-            .map(|field| {
-                let text = record.as_ref().map(|record| self.locale.typed(field, &self.value(record, &field.id))).unwrap_or_default();
-                (field.id.clone(), text)
-            })
-            .collect();
+        let name = record.as_ref().map_or_else(|| "".into(), |record| self.title(record));
+        let mut form = Form::new("row", self.feed.fields.clone(), self.locale.clone());
+        if let Some(record) = record {
+            for field in self.feed.fields.iter().filter(|field| field.editable) {
+                form = form.with(&field.id, self.value(&record, &field.id));
+            }
+        }
+        if let Some(first) = self.feed.fields.iter().find(|field| field.editable) {
+            cx.focus(form.key(&first.id));
+        }
         self.popup = None;
-        self.form = Some(Form { id, parent, texts, wrong: HashMap::new(), refused: None, saving: false });
-        cx.effects.push(Effect::Focus { key: "form-first".into(), select: false });
+        self.form = Some(RowForm { id, name, parent, form, refused: None, saving: false });
     }
 
     fn save_form(&mut self, cx: &mut Cx<Msg>) {
-        let Some(form) = &self.form else { return };
-        let mut values = Vec::new();
-        let mut wrong = HashMap::new();
-        for field in self.feed.fields.iter().filter(|field| field.editable) {
-            match self.locale.read(field, form.texts.get(&field.id).map_or("", String::as_str)) {
-                Ok(value) => values.push((field.id.clone(), value)),
-                Err(key) => {
-                    wrong.insert(field.id.clone(), Str::from(self.locale.t(key)));
-                }
-            }
-        }
-        let (id, parent) = (form.id.clone(), form.parent.clone());
-        let Some(form) = &mut self.form else { return };
-        form.refused = None;
-        form.saving = wrong.is_empty();
-        form.wrong = wrong;
-        if !form.saving {
-            return;
-        }
+        let Some(own) = &mut self.form else { return };
+        own.refused = None;
+        let Some(values) = own.form.read(None, cx) else { return };
+        own.saving = true;
+        let (id, parent) = (own.id.clone(), own.parent.clone());
         match id {
             None => {
                 if let Some(parent) = &parent {
@@ -962,8 +976,13 @@ impl Grid {
             }
             Some(id) => {
                 let record = self.feed.line_of(&id).and_then(|line| self.record(line));
-                let changed: Vec<(Str, Value)> =
-                    values.into_iter().filter(|(field, value)| record.as_ref().is_none_or(|record| self.value(record, field) != *value)).collect();
+                // A secret that was not typed again stays as it was.
+                let secret = |field: &str| self.feed.field(field).is_some_and(|field| field.kind == FieldKind::Secret);
+                let changed: Vec<(Str, Value)> = values
+                    .into_iter()
+                    .filter(|(field, value)| record.as_ref().is_none_or(|record| self.value(record, field) != *value))
+                    .filter(|(field, value)| !(secret(field) && value.is_missing()))
+                    .collect();
                 if changed.is_empty() {
                     self.form = None;
                 }
@@ -1549,6 +1568,17 @@ impl Control for Grid {
                 self.by_keys = false;
                 self.refused = None;
                 self.active = Some((line, column.unwrap_or(0)));
+                // A right is chosen from its list; there is nothing to mark in it first.
+                let right = column.and_then(|column| self.shown().get(column).copied()).and_then(|at| self.feed.field(&self.columns[at].field)).is_some_and(|field| matches!(field.kind, FieldKind::Right(_)));
+                if right && !shift && !command && self.start_edit(line, column.unwrap_or(0), None, cx) {
+                    return;
+                }
+                if self.options.press_edits && self.view != View::Table && self.may_edit() {
+                    if let Some(record) = self.record(line).filter(|record| !record.fixed) {
+                        self.open_form(Some(record.id.clone()), None, cx);
+                    }
+                    return;
+                }
                 if self.options.select == Select::Many && (shift || command) || self.options.select == Select::One {
                     self.pick(line, shift, command);
                     self.tell_picked(cx);
@@ -1615,10 +1645,9 @@ impl Control for Grid {
                     self.open_form(Some(record.id.clone()), None, cx);
                 }
             }
-            Msg::FormText { field, text } => {
-                if let Some(form) = &mut self.form {
-                    form.wrong.remove(&field);
-                    form.texts.insert(field, text);
+            Msg::Form(message) => {
+                if let Some(own) = &mut self.form {
+                    cx.inside(Msg::Form, |cx| own.form.update(message, cx));
                 }
             }
             Msg::FormSave => {

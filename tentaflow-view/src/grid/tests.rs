@@ -8,7 +8,7 @@
 use std::cell::RefCell;
 
 use super::*;
-use crate::data::{Can, Choice, Facets, Memory, Page, Query, Reply, Tone};
+use crate::data::{Can, Choice, Facets, Memory, Page, Query, Reply, Right, Tone};
 use crate::node::{Event, On, Phase};
 use crate::paper::Desk;
 
@@ -458,4 +458,93 @@ fn answers_of_a_server_may_come_late_and_in_any_order() {
     answer(&mut desk, false);
     assert_eq!(desk.words("tv-says"), ["za dużo"]);
     assert_eq!(desk.control.record(line).expect("a row").values[1], was);
+}
+
+// ---- rights -------------------------------------------------------------------
+
+/// Two parts; `Lekarze` take what is not set from `Wszyscy`, `Nowak` from
+/// `Lekarze` first. Nobody may change `Admin`.
+fn rights(width: f64) -> Desk<Grid> {
+    let mut memory = Memory::new(vec![Field::new("who", "Kto", FieldKind::Text).fixed(), Field::new("see", "Widzi", FieldKind::Right(Right::Has)), Field::new("add", "Dodaje", FieldKind::Right(Right::Has))]).tree();
+    let set = |right: &str| if right.is_empty() { Value::Missing } else { Value::Text(right.into()) };
+    let id = |name: &str| Id::Text(name.into());
+    for part in ["Grupy", "Osoby"] {
+        memory.push(id(part), vec![Value::Text(part.into()), Value::Missing, Value::Missing]);
+    }
+    for (part, name, see, add, above) in [("Grupy", "Wszyscy", "allow", "deny", &[][..]), ("Grupy", "Lekarze", "", "allow", &["Wszyscy"][..]), ("Osoby", "Nowak", "", "", &["Lekarze", "Wszyscy"][..]), ("Osoby", "Admin", "allow", "allow", &[][..])] {
+        memory.push_under(&id(part), id(name), vec![Value::Text(name.into()), set(see), set(add)]);
+        memory.inherits(&id(name), &above.iter().map(|name| id(name)).collect::<Vec<_>>());
+    }
+    memory.fix(&id("Admin"));
+    let columns = vec![Column::new("who", 200.0).role(Role::Title), Column::new("see", 100.0), Column::new("add", 100.0)];
+    let options = Options { on_phone: Some(View::List), edit: true, press_edits: true, sections: true, ..Options::default() };
+    let mut desk = Desk::new(Grid::new(Rc::new(memory), columns, options, Locale::new("pl")));
+    desk.send(Msg::Sized { width, height: 600.0 });
+    desk
+}
+
+/// The signs of the rights in the order they are read, e.g. `ma`, `nie ma (z: Wszyscy)`.
+fn signs(desk: &Desk<Grid>) -> Vec<String> {
+    let legend = desk.paper.having("tv-legend")[0];
+    desk.paper.having("tv-right").into_iter().filter(|id| !within(desk, *id, legend)).map(|id| desk.paper.attr(id, "title").to_owned()).collect()
+}
+
+#[test]
+fn a_right_that_is_not_set_says_where_it_comes_from() {
+    let desk = rights(1000.0);
+    assert_eq!(desk.words("tv-section"), ["Grupy", "Osoby"]);
+    assert_eq!(signs(&desk), ["ma", "nie ma", "ma (z: Wszyscy)", "ma", "ma (z: Wszyscy)", "ma (z: Lekarze)", "ma", "ma"]);
+}
+
+#[test]
+fn a_change_reaches_everyone_who_takes_it_from_there() {
+    let mut desk = rights(1000.0);
+    // One press on the sign opens what it can be.
+    let cells = desk.paper.having("is-middle").into_iter().filter(|id| desk.paper.has(*id, "tv-td")).collect::<Vec<_>>();
+    desk.press(cells[3]);
+    assert_eq!(desk.words("tv-item"), ["ma", "nie ma", "Dziedziczy"]);
+    desk.press(desk.paper.having("tv-item")[1]);
+    assert_eq!(signs(&desk), ["ma", "nie ma", "ma (z: Wszyscy)", "nie ma", "ma (z: Wszyscy)", "nie ma (z: Lekarze)", "ma", "ma"]);
+    // Back to what comes from above.
+    let cells = desk.paper.having("is-middle").into_iter().filter(|id| desk.paper.has(*id, "tv-td")).collect::<Vec<_>>();
+    desk.press(cells[3]);
+    desk.press(desk.paper.having("tv-item")[2]);
+    assert_eq!(signs(&desk)[3], "nie ma (z: Wszyscy)");
+}
+
+#[test]
+fn a_locked_row_and_the_name_of_a_part_open_nothing() {
+    let mut desk = rights(1000.0);
+    let cells = desk.paper.having("is-middle").into_iter().filter(|id| desk.paper.has(*id, "tv-td")).collect::<Vec<_>>();
+    assert_eq!(desk.paper.having("tv-lock").len(), 1);
+    desk.event(cells[6], On::Press, Event::default());
+    assert!(desk.paper.having("tv-pop").is_empty());
+}
+
+#[test]
+fn on_a_phone_the_rights_of_a_row_are_changed_in_its_window() {
+    let mut desk = rights(360.0);
+    assert_eq!(desk.words("tv-quiet"), ["1 z 2", "2 z 2", "2 z 2", "2 z 2"]);
+    // The names of parts are lower than the rows and take no room from them.
+    let places: Vec<f64> = desk.paper.having("tv-card").into_iter().map(|id| desk.paper.place(id, "y")).collect();
+    assert_eq!(places, [0.0, 38.0, 100.0, 162.0, 200.0, 262.0]);
+    let row = desk.says("tv-card", "Nowak");
+    desk.press(row);
+    assert_eq!(desk.words("tv-window__title"), ["Nowak"]);
+    desk.press(desk.paper.having("tv-select")[0]);
+    desk.press(desk.paper.having("tv-item")[1]);
+    let save = desk.says("tv-btn", "Zapisz");
+    desk.press(save);
+    assert!(desk.paper.having("tv-window").is_empty());
+    assert_eq!(desk.words("tv-quiet"), ["1 z 2", "2 z 2", "1 z 2", "2 z 2"]);
+}
+
+#[test]
+fn a_list_gives_its_title_room_before_its_facts() {
+    let facts = |width: f64| {
+        let mut desk = desk_of(patients(3), all_on(), width);
+        desk.send(Msg::View(View::List));
+        desk.paper.having("tv-fact").len() / 3
+    };
+    assert_eq!((facts(1100.0), facts(700.0)), (2, 1));
 }

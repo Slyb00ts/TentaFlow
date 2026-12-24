@@ -5,7 +5,7 @@
 
 use std::rc::Rc;
 
-use crate::data::{Facets, Field, Filter, Test, Tone};
+use crate::data::{Facets, Field, FieldKind, Filter, Right, Test, Tone, Value};
 use crate::node::{boxed, icon, text, Kind, Node, On, Phase, Place, Str};
 use crate::parts::{self, Button, Weight};
 
@@ -16,11 +16,12 @@ use super::{heights, key_of, view_name, Drag, Grid, Msg, OpenPopup, Popup, Selec
 impl Grid {
     pub(super) fn draw(&self) -> Node<Msg> {
         let narrow = self.narrow();
-        let class = format!("tv-grid is-{}{}{}{}", view_name(self.view), if narrow { " is-narrow" } else { "" }, if self.options.dense { " is-dense" } else { "" }, if self.options.ruled { " is-ruled" } else { "" });
+        let class = format!("tv-grid is-{}{}{}{}", view_name(self.view), if narrow { " is-narrow" } else { "" }, if self.options.dense { " is-dense" } else { "" }, if self.options.ruled { " is-ruled" } else { "" }) + if self.options.bare { " is-bare" } else { "" };
         boxed(class)
             .maybe(self.bar())
             .maybe(self.chips())
             .child(boxed("tv-frame").child(self.rows()).maybe(self.nothing()))
+            .maybe(self.legend())
             .maybe(self.choice_bar())
             .maybe(self.undo_bar())
             .all(self.popups())
@@ -75,7 +76,8 @@ impl Grid {
 
     /// How many rows there are, in the words of the owner.
     fn total_says(&self) -> Option<String> {
-        let total = self.feed.total()?;
+        let tops = self.feed.total()?;
+        let total = if self.options.sections { self.feed.len() - tops } else { tops };
         Some(match &self.options.noun {
             Some(noun) => self.locale.count_of(noun, total),
             None => self.locale.count("rows", total),
@@ -323,6 +325,7 @@ impl Grid {
             let mut class = String::from("tv-th");
             for (on, extra) in [
                 (is_right(field, &column.look), " is-right"),
+                (matches!(field.kind, FieldKind::Right(_)), " is-middle"),
                 (sort.is_some(), " is-sorted"),
                 (filtered, " is-filtered"),
                 (pinned, " is-pinned"),
@@ -335,7 +338,10 @@ impl Grid {
                     class.push_str(extra);
                 }
             }
-            let mut line = boxed("tv-th__line").child(icon(if filtered { "filter" } else { field_icon(field) })).child(text("tv-th__name", field.label.clone())).maybe(unit_of(field).map(|unit| text("tv-th__unit", unit)));
+            // The picture of the kind helps to look through data; where nothing
+            // is sorted or narrowed the name is enough.
+            let glyph = (options.sort || options.filter).then(|| icon(if filtered { "filter" } else { field_icon(field) }));
+            let mut line = boxed("tv-th__line").maybe(glyph).child(text("tv-th__name", field.label.clone())).maybe(unit_of(field).map(|unit| text("tv-th__unit", unit)));
             if sort.is_some() {
                 line = line.child(boxed(if down { "tv-th__sort is-down" } else { "tv-th__sort" }).child(icon("arrow-up")));
                 if self.feed.sort().len() > 1 {
@@ -427,10 +433,15 @@ impl Grid {
         let shown = self.shown();
         let (at, y) = (line.at, self.row_place(line.at, full));
         let holder = line.record.as_ref().map_or(Holder::Blank(at), |record| Holder::Row(record.id.clone()));
-        let row = boxed("tv-row").key(self.slots.of(&holder)).attr("role", "row").attr("aria-rowindex", (at + 1).to_string()).place(Place::Y(y)).place(Place::H(self.row_height()));
+        let row = boxed("tv-row").key(self.slots.of(&holder)).attr("role", "row").attr("aria-rowindex", (at + 1).to_string()).place(Place::Y(y)).place(Place::H(if self.is_section(line) { self.section_height() } else { self.row_height() }));
         let Some(record) = &line.record else {
             return vec![row.attr("aria-busy", "true").maybe((self.lead_width() > 0.0).then(|| boxed("tv-lead"))).all((0..shown.len()).map(|n| boxed("tv-td").child(boxed("tv-wait").place(share_of("--share", 0.4 + 0.12 * ((at + n) % 4) as f64)))))];
         };
+        if self.is_section(line) {
+            let mut row = row;
+            row.class = "tv-row is-section".into();
+            return vec![row.child(self.found_in(self.title(record), "tv-section"))];
+        }
         let picked = self.options.select != Select::None && self.picked.has(&record.id);
         let mut class = String::from("tv-row");
         for (on, name) in [
@@ -439,6 +450,7 @@ impl Grid {
             (record.only_path, " is-path"),
             (self.fresh.as_ref() == Some(&record.id), " is-new"),
             (at % 2 == 1, " is-odd"),
+            (record.fixed, " is-fixed"),
             (line.depth == 0 && self.feed.can().tree, " is-top"),
         ] {
             if on {
@@ -473,6 +485,28 @@ impl Grid {
     }
 
     // ---- around the rows ------------------------------------------------------
+
+    /// What the signs of the rights mean; drawn once under all of them.
+    fn legend(&self) -> Option<Node<Msg>> {
+        let has = |right: Right| self.feed.fields.iter().any(|field| field.kind == FieldKind::Right(right));
+        let one = |sign: Node<Msg>, says: &str| boxed("tv-legend__one").child(sign).child(text("", says.to_owned()));
+        let value = |right: &str| Value::Text(right.into());
+        let mut signs = Vec::new();
+        if has(Right::Level) {
+            for (letter, key) in [("R", "right.read"), ("W", "right.w"), ("D", "right.d")] {
+                signs.push(one(boxed("tv-right is-level").attr("data-kind", "has").child(text(if letter == "D" { "is-on is-most" } else { "is-on" }, letter)), self.locale.t(key)));
+            }
+            signs.push(one(parts::right(Right::Has, &value("deny"), "".into()), self.locale.t("right.none")));
+        } else if has(Right::Has) {
+            signs.push(one(parts::right(Right::Has, &value("allow"), "".into()), self.locale.t("right.allow")));
+            signs.push(one(parts::right(Right::Has, &value("deny"), "".into()), self.locale.t("right.deny")));
+        } else {
+            return None;
+        }
+        let taken = if has(Right::Level) { Value::Missing } else { Value::Inherited { value: Rc::new(value("allow")), from: "".into() } };
+        signs.push(one(parts::right(Right::Has, &taken, "".into()), self.locale.t("right.inherits")));
+        Some(boxed("tv-legend").all(signs))
+    }
 
     fn nothing(&self) -> Option<Node<Msg>> {
         if self.feed.total()? > 0 {

@@ -118,6 +118,9 @@ struct Store {
     columns: Vec<Column>,
     parents: Option<Vec<u32>>,
     removed: HashSet<u32>,
+    fixed: HashSet<u32>,
+    /// Where a row takes the rights it has not set itself, the nearest first.
+    above: HashMap<u32, Vec<u32>>,
     next_id: u64,
     found: Option<Rc<Found>>,
     ordered: Vec<Ordered>,
@@ -138,7 +141,7 @@ impl Memory {
             .iter()
             .map(|field| match field.kind {
                 FieldKind::Tags => Column::Many(Vec::new()),
-                FieldKind::Text | FieldKind::Choice(_) | FieldKind::Person => {
+                FieldKind::Text | FieldKind::Long | FieldKind::Secret | FieldKind::Choice(_) | FieldKind::Person | FieldKind::Right(_) => {
                     Column::Text { codes: Vec::new(), words: Words::new(field) }
                 }
                 _ => Column::Number(Vec::new()),
@@ -154,6 +157,8 @@ impl Memory {
                 columns,
                 parents: None,
                 removed: HashSet::new(),
+                fixed: HashSet::new(),
+                above: HashMap::new(),
                 next_id: 1,
                 found: None,
                 ordered: Vec::new(),
@@ -189,6 +194,24 @@ impl Memory {
         store.push(id, parent, values);
     }
 
+    /// The row takes what it has not set from these rows, the nearest first; the
+    /// first field of a row is its name.
+    pub fn inherits(&mut self, id: &Id, above: &[Id]) {
+        let store = self.store.get_mut();
+        let above = above.iter().filter_map(|id| store.at.get(id).copied()).collect();
+        if let Some(row) = store.at.get(id) {
+            store.above.insert(*row, above);
+        }
+    }
+
+    /// Nobody may change the row or remove it.
+    pub fn fix(&mut self, id: &Id) {
+        let store = self.store.get_mut();
+        if let Some(row) = store.at.get(id) {
+            store.fixed.insert(*row);
+        }
+    }
+
     fn at(&self, field: &str) -> Option<usize> {
         self.fields.iter().position(|own| &*own.id == field)
     }
@@ -197,7 +220,10 @@ impl Memory {
         if field.required && value.is_missing() {
             return Err("required".into());
         }
-        Ok(())
+        match (field.range, value.number()) {
+            (Some((from, to)), Some(number)) if number < from || number > to => Err("range".into()),
+            _ => Ok(()),
+        }
     }
 }
 
@@ -364,10 +390,27 @@ impl Store {
         let at = row as usize;
         Record {
             id: self.ids[at].clone(),
-            values: fields.iter().enumerate().map(|(column, field)| self.value(at, column, &field.kind)).collect(),
+            values: fields.iter().enumerate().map(|(column, field)| self.taken(at, column, &field.kind)).collect(),
             has_children,
             only_path: found.is_some_and(|found| found.only_path(at)),
+            fixed: self.fixed.contains(&row),
         }
+    }
+
+    /// The own value, or the nearest one above with the name of its row.
+    fn taken(&self, row: usize, column: usize, kind: &FieldKind) -> Value {
+        let own = self.value(row, column, kind);
+        if !matches!(kind, FieldKind::Right(_)) || own != Value::Missing {
+            return own;
+        }
+        let above = self.above.get(&(row as u32)).into_iter().flatten();
+        above
+            .map(|from| (*from as usize, self.value(*from as usize, column, kind)))
+            .find(|(_, value)| *value != Value::Missing)
+            .map_or(Value::Missing, |(from, value)| Value::Inherited {
+                value: Rc::new(value),
+                from: self.value(from, 0, &FieldKind::Text).text().unwrap_or_default().into(),
+            })
     }
 }
 
@@ -669,12 +712,17 @@ impl Source for Memory {
                 }
             }
             Change::Set { id, field, value } => match (store.at.get(id).copied(), self.at(field)) {
+                (Some(row), _) if store.fixed.contains(&row) => Err("fixed".into()),
                 (Some(row), Some(column)) => self.check(&self.fields[column], value).map(|()| {
                     store.set(row, column, value);
-                    vec![Rc::new(store.record(&self.fields, row))]
+                    // Whoever takes the value from this row has another one now too.
+                    let mut rows = vec![row];
+                    rows.extend(store.above.iter().filter(|(_, above)| above.contains(&row)).map(|(row, _)| *row));
+                    rows.into_iter().map(|row| Rc::new(store.record(&self.fields, row))).collect()
                 }),
                 _ => Err("gone".into()),
             },
+            Change::Remove { ids } if ids.iter().any(|id| store.at.get(id).is_some_and(|row| store.fixed.contains(row))) => Err("fixed".into()),
             Change::Remove { ids } => {
                 let mut going: Vec<u32> = ids.iter().filter_map(|id| store.at.get(id).copied()).collect();
                 while let Some(row) = going.pop() {

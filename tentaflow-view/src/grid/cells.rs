@@ -3,7 +3,8 @@
 // Purpose: One value of one row: how it is drawn, and how it is changed in place.
 // =============================================================================
 
-use crate::data::{Facets, Field, FieldKind, Line, Record, Tone, Value};
+use crate::data::{Facets, Field, FieldKind, Line, Record, Right, Tone, Value};
+use crate::form::right_items;
 use crate::node::{boxed, icon, text, Kind, Node, On, Place, Str};
 use crate::parts;
 
@@ -12,7 +13,8 @@ use super::{tone_of, Column, Grid, Look, Msg, OpenPopup, Role, View};
 /// Picture of a field in the head of its column and in the list of fields.
 pub(super) fn field_icon(field: &Field) -> &'static str {
     match field.kind {
-        FieldKind::Text => "type",
+        FieldKind::Text | FieldKind::Long => "type",
+        FieldKind::Secret | FieldKind::Right(_) => "key",
         FieldKind::Number { .. } | FieldKind::Bytes => "hash",
         FieldKind::Time { .. } => "calendar",
         FieldKind::Length => "clock",
@@ -44,6 +46,7 @@ impl Grid {
         let mut class = String::from("tv-td");
         for (on, name) in [
             (is_right(field, &column.look), " is-right"),
+            (matches!(field.kind, FieldKind::Right(_)), " is-middle"),
             (column.role == Role::Title, " is-title"),
             (active, " is-active"),
             (editing, " is-editing"),
@@ -74,6 +77,9 @@ impl Grid {
             cell = cell.maybe(self.row_icon(record, &name, "is-small"));
         }
         cell = cell.child(self.drawn(line, record, column, field, &value));
+        if record.fixed && place == 0 {
+            cell = cell.child(boxed("tv-lock").attr("aria-label", self.locale.t("refused.fixed")).attr("title", self.locale.t("refused.fixed")).child(icon("lock")));
+        }
         if let Some(refused) = refused {
             cell = cell.child(boxed("tv-says is-wrong").attr("role", "alert").child(icon("alert")).child(text("", refused.says.clone())));
         }
@@ -88,6 +94,9 @@ impl Grid {
         let at = line.at;
         let tree = self.feed.can().tree;
         let mut nodes = Vec::new();
+        if self.options.sections {
+            return nodes;
+        }
         if tree {
             for level in 0..line.depth {
                 let last = level + 1 == line.depth;
@@ -127,7 +136,7 @@ impl Grid {
     pub(super) fn drawn(&self, line: &Line, record: &Record, column: &Column, field: &Field, value: &Value) -> Node<Msg> {
         let table = self.view == View::Table;
         let says = if table { self.locale.bare(field, value) } else { self.locale.brief(field, value) };
-        if value.is_missing() {
+        if value.is_missing() && !matches!(field.kind, FieldKind::Right(_)) {
             return text("tv-none", self.locale.t("missing"));
         }
         match (&column.look, &field.kind, value) {
@@ -143,11 +152,16 @@ impl Grid {
                 let share = if most > 0.0 { (value.number().unwrap_or(0.0) / most).clamp(0.0, 1.0) } else { 0.0 };
                 boxed("tv-bar").child(text("tv-bar__says", says)).child(boxed("tv-bar__way").child(boxed("tv-bar__fill").place(share_of("--share", share))))
             }
+            (Look::Over { note }, _, _) => {
+                let under = self.feed.field(note).map(|field| self.locale.brief(field, &self.value(record, note))).filter(|says| !says.is_empty());
+                boxed("tv-words").child(self.found_in(says, "tv-name")).maybe(under.map(|says| self.found_in(says, "tv-note")))
+            }
             (Look::Span { from }, _, _) => self.span(line, record, from, value, says),
             (_, FieldKind::Choice(_), Value::Text(name)) => {
                 let tone = tone_of(field, name);
                 if says_state(tone) { parts::state(tone, says) } else { parts::mark(tone, says) }
             }
+            (_, FieldKind::Right(kind), _) => parts::right(*kind, value, self.right_says(*kind, value)),
             (_, FieldKind::Person, _) => boxed("tv-person").child(parts::face(&says)).child(self.found_in(says, "tv-person__name")),
             (_, FieldKind::Tags, Value::Many(tags)) => boxed("tv-tags").all(tags.iter().map(|tag| parts::tag(Tone::Plain, tag.clone()))),
             (_, FieldKind::Bool, Value::Bool(yes)) => {
@@ -157,6 +171,15 @@ impl Grid {
             (_, FieldKind::Time { .. }, _) => text(if table { "tv-mono" } else { "tv-says-it" }, says),
             _ if column.role == Role::Title => self.found_in(says, "tv-name"),
             _ => self.found_in(says, "tv-says-it"),
+        }
+    }
+
+    /// What the sign of a right means, for the pointer and for a reader.
+    fn right_says(&self, _kind: Right, value: &Value) -> Str {
+        match (value.text(), value.from()) {
+            (Some(right), Some(from)) => self.locale.with("right.from", &[self.locale.right(right), from]).into(),
+            (Some(right), None) => self.locale.right(right).into(),
+            _ => self.locale.t("right.none").into(),
         }
     }
 
@@ -231,6 +254,17 @@ impl Grid {
                 }));
             return boxed("tv-edit is-choice").key("edit-at").child(self.drawn(line, &self.blank(line), &self.plain_column(field), field, value)).child(icon("chevron-down")).child(menu);
         }
+        if let FieldKind::Right(kind) = &field.kind {
+            let name = field.id.clone();
+            let menu = Node::new(Kind::Overlay, "tv-pop tv-pop--menu")
+                .key("edit")
+                .attr("anchor", "edit-at")
+                .attr("role", "listbox")
+                .attr("aria-label", field.label.clone())
+                .sends(On::Dismiss, Msg::EditEnd { save: false, step: None })
+                .all(right_items(&self.locale, *kind, value, move |value| Msg::Put { line: at, field: name.clone(), value }));
+            return boxed("tv-edit is-right").key("edit-at").child(parts::right(*kind, value, "".into())).child(menu);
+        }
         boxed(if edit.wrong.is_some() { "tv-edit is-wrong" } else { "tv-edit" })
             .child(
                 Node::new(Kind::Field, "tv-edit__input")
@@ -254,7 +288,7 @@ impl Grid {
     }
 
     fn blank(&self, line: &Line) -> Record {
-        line.record.as_deref().cloned().unwrap_or(Record { id: crate::data::Id::Number(0), values: Vec::new(), has_children: false, only_path: false })
+        line.record.as_deref().cloned().unwrap_or_else(|| Record::new(crate::data::Id::Number(0), Vec::new()))
     }
 
     fn plain_column(&self, field: &Field) -> Column {
@@ -272,7 +306,12 @@ impl Grid {
 
     /// Whether the tree lines are drawn in this view.
     pub(super) fn draws_branches(&self) -> bool {
-        self.feed.can().tree && self.view != View::Tiles
+        self.feed.can().tree && self.view != View::Tiles && !self.options.sections
+    }
+
+    /// A name of a part, not a row of its own.
+    pub(super) fn is_section(&self, line: &Line) -> bool {
+        self.options.sections && line.depth == 0
     }
 }
 

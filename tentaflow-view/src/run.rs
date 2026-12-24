@@ -25,6 +25,48 @@ pub enum Effect<M> {
     Copy(String),
 }
 
+/// A control that lives inside another one, under a name of its own.
+pub struct Nested<C> {
+    pub control: C,
+    name: &'static str,
+}
+
+/// What a control told its owner: the name and the data.
+pub type Told = (&'static str, Vec<(Str, Value)>);
+
+impl<C: Control> Nested<C> {
+    pub fn new(name: &'static str, control: C) -> Nested<C> {
+        Nested { control, name }
+    }
+
+    pub fn view<M: 'static>(&self, wrap: impl Fn(C::Msg) -> M + 'static) -> Node<M> {
+        self.control.view().named(self.name).map(wrap)
+    }
+
+    /// What the control tells comes back here: its owner is the control around it.
+    pub fn update<M>(&mut self, message: C::Msg, cx: &mut Cx<M>, wrap: impl Fn(C::Msg) -> M) -> Vec<Told> {
+        let mut told = Vec::new();
+        let before = cx.effects.len();
+        cx.inside(wrap, |cx| self.control.update(message, cx));
+        for effect in cx.effects.split_off(before) {
+            let named = |key| match key {
+                Key::Name(own) => Key::Name(format!("{}/{own}", self.name).into()),
+                at => at,
+            };
+            cx.effects.push(match effect {
+                Effect::Focus { key, select } => Effect::Focus { key: named(key), select },
+                Effect::Scroll { key, x, y } => Effect::Scroll { key: named(key), x, y },
+                Effect::Emit { name, data } => {
+                    told.push((name, data));
+                    continue;
+                }
+                other => other,
+            });
+        }
+        told
+    }
+}
+
 /// Collects what an `update` asks for; the surface carries it out after drawing.
 pub struct Cx<M> {
     pub effects: Vec<Effect<M>>,
@@ -47,6 +89,21 @@ impl<M> Cx<M> {
             key: key.into(),
             select: false,
         });
+    }
+
+    /// Runs an update of a control that lives inside this one; what it asks for
+    /// is asked for here, its messages wrapped.
+    pub fn inside<I>(&mut self, wrap: impl Fn(I) -> M, update: impl FnOnce(&mut Cx<I>)) {
+        let mut inner = Cx::default();
+        update(&mut inner);
+        self.effects.extend(inner.effects.into_iter().map(|effect| match effect {
+            Effect::Focus { key, select } => Effect::Focus { key, select },
+            Effect::Scroll { key, x, y } => Effect::Scroll { key, x, y },
+            Effect::Emit { name, data } => Effect::Emit { name, data },
+            Effect::After { ms, message } => Effect::After { ms, message: wrap(message) },
+            Effect::Copy(text) => Effect::Copy(text),
+        }));
+        self.draw = inner.draw;
     }
 
     pub fn emit(&mut self, name: &'static str, data: Vec<(Str, Value)>) {
