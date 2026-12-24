@@ -643,6 +643,14 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
 - Strona internetowa może użyć API prosto z przeglądarki, jeśli administrator
   wpisał ją na listę: „Dostęp i klucze API”, karta „Strony internetowe”. Lista jest
   na początku pusta. Programów i serwerów nie dotyczy.
+- Logowanie może pytać po haśle o kod z telefonu (drugi składnik). Każdy włącza
+  go w swoim profilu: skanuje obrazek aplikacją z kodami i dostaje 8 kodów
+  zapasowych na wypadek zgubienia telefonu. Administrator może wymagać kodu od
+  administratorów albo od wszystkich („Użytkownicy”, „Logowanie”), a zgubiony
+  telefon zdejmuje z konta na stronie tej osoby. Kod obowiązuje na wszystkich
+  węzłach. Nie dotyczy kont, które logują się przez dostawcę (tam pilnuje go
+  dostawca), ani kluczy API. Zegar serwera musi iść dobrze: telefon i serwer mogą
+  się różnić najwyżej o 30 sekund.
 - Podgląd serwera w Zabbixie włącza się teraz w panelu: „Ustawienia”, „Dostępy
   zewnętrzne”, karta „Podgląd w Zabbix”. Jest tam klucz, adres i gotowy szablon.
   Szablon ma dwa nowe alarmy: serwer nie daje danych od 5 minut i dysk z danymi

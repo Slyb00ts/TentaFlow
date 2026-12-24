@@ -312,6 +312,8 @@ pub use message_body::{
     ApiSite,
     AppEntryWire,
     BusConsumerStatus,
+    SecondFactor,
+    SecondFactorSetup,
     ServiceAccountFlowUsage,
     ServiceAccountOption,
     AuditEvent,

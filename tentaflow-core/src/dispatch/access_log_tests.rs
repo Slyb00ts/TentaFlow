@@ -60,11 +60,22 @@ impl Node {
     }
 
     async fn login(&self, username: &str, password: &str, ip: &str) -> MessageBody {
+        self.login_with(username, password, None, ip).await
+    }
+
+    async fn login_with(
+        &self,
+        username: &str,
+        password: &str,
+        code: Option<&str>,
+        ip: &str,
+    ) -> MessageBody {
         let mut ctx = test_handler_context(self.state.clone(), None, None);
         ctx.session = SessionAuth::Anonymous;
         let body = MessageBody::AuthLoginRequestBody(AuthLoginRequest {
             username: username.into(),
             password: password.into(),
+            code: code.map(str::to_string),
         });
         client::with_ip(ip.into(), dispatch(&body, &ctx)).await.0
     }
@@ -453,4 +464,121 @@ async fn the_filters_of_the_log_look_at_all_of_it() {
     }
     assert_eq!(count(kind(Some("main"))).await, main);
     assert_eq!(count(kind(None)).await, all + 2);
+}
+
+#[tokio::test]
+async fn a_code_from_a_phone_is_asked_for_and_its_story_is_told() {
+    use crate::auth::second_factor::{code_of, REQUIRED_KEY};
+    use tentaflow_protocol::{SettingEntry, SettingsUpdateRequest};
+    let node = Node::new();
+    let ola = node.account("ola-access-log");
+    let ip = "10.4.0.1";
+    let set = |key: String, value: &str| {
+        let entry = SettingEntry {
+            key,
+            value: value.into(),
+            is_secret: false,
+        };
+        MessageBody::SettingsUpdateRequestBody(SettingsUpdateRequest {
+            entries: vec![entry],
+        })
+    };
+    let answer = dispatch(&set(REQUIRED_KEY.into(), "sometimes"), &node.admin)
+        .await
+        .0;
+    assert!(matches!(answer, MessageBody::Error(_)), "{answer:?}");
+    dispatch(&set(REQUIRED_KEY.into(), "everyone"), &node.admin).await;
+
+    let MessageBody::IamBody(P::ResSecondFactorNeeded { setup: Some(phone) }) =
+        node.login("ola-access-log", PASSWORD, ip).await
+    else {
+        panic!("let in without a phone")
+    };
+    let code = |code: &str| {
+        let code = code.to_string();
+        let node = &node;
+        async move {
+            node.login_with("ola-access-log", PASSWORD, Some(&code), ip)
+                .await
+        }
+    };
+    let MessageBody::Error(wrong) = code("000").await else {
+        panic!("let in with a wrong code")
+    };
+    assert_eq!(wrong.reason.unwrap().code, "wrong_code");
+    let MessageBody::AuthLoginResponseBody(first) = code(&code_of(&phone.secret, 0)).await else {
+        panic!("not let in")
+    };
+    assert_eq!(first.recovery_codes.len(), 8);
+    assert!(matches!(
+        node.login("ola-access-log", PASSWORD, ip).await,
+        MessageBody::IamBody(P::ResSecondFactorNeeded { setup: None })
+    ));
+    // Nobody learns that the password was right from a wrong one with a code.
+    let answer = node
+        .login_with("ola-access-log", "x", Some(&first.recovery_codes[0]), ip)
+        .await;
+    assert!(matches!(answer, MessageBody::Error(e) if e.reason.is_none()));
+    let MessageBody::AuthLoginResponseBody(again) = code(&first.recovery_codes[0]).await else {
+        panic!("not let in with a recovery code")
+    };
+    assert!(again.recovery_codes.is_empty());
+
+    let own = Node::session(&node.state, &ola, "user");
+    let ask = |request: P| {
+        let own = &own;
+        async move { dispatch(&MessageBody::IamBody(request), own).await.0 }
+    };
+    let MessageBody::IamBody(P::ResSecondFactor { state }) = ask(P::ReqSecondFactor).await else {
+        panic!("no state")
+    };
+    assert!(state.since_ms.is_some() && state.required);
+    assert_eq!(state.recovery_left, 7);
+    let off = P::ReqSecondFactorOff {
+        password: PASSWORD.into(),
+    };
+    assert!(matches!(ask(off).await, MessageBody::Error(_)));
+
+    let has_one = || async {
+        let P::ResListUsers { users } = node.iam(P::ReqListUsers).await else {
+            panic!("no list")
+        };
+        users
+            .into_iter()
+            .find(|u| u.id == ola)
+            .unwrap()
+            .second_factor
+    };
+    assert!(has_one().await);
+    let MessageBody::SettingsListResponse { entries } =
+        dispatch(&MessageBody::SettingsListRequest, &node.admin)
+            .await
+            .0
+    else {
+        panic!("no settings")
+    };
+    assert!(entries.iter().all(|entry| !entry.key.contains(&ola)));
+    let answer = dispatch(
+        &set(repository::second_factor_key(&ola), "off"),
+        &node.admin,
+    )
+    .await
+    .0;
+    assert!(matches!(answer, MessageBody::Error(_)), "{answer:?}");
+    node.iam(P::ReqSecondFactorClear {
+        user_id: ola.clone(),
+    })
+    .await;
+    assert!(!has_one().await);
+
+    let on = node.all("user.second_factor_on").await;
+    assert_eq!(on.len(), 1);
+    assert_eq!(on[0].ip.as_deref(), Some(ip));
+    let used = node.all("user.recovery_code_used").await;
+    assert_eq!(used[0].details["left"], 7);
+    let failed = node.all("user.login_failed").await;
+    assert!(failed.iter().any(|e| e.details["reason"] == "wrong_code"));
+    let cleared = node.all("iam.user.second_factor_clear").await;
+    assert_eq!(cleared[0].who.as_deref(), Some("szefowa"));
+    assert_eq!(cleared[0].details["username"], "ola-access-log");
 }

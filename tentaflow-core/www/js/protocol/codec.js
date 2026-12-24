@@ -1548,10 +1548,10 @@ export const encode = {
     );
   },
 
-  /** MessageBody::AuthLoginRequest { username, password } */
-  authLoginRequest(correlationId, { username, password }, sequence = 1) {
+  /** MessageBody::AuthLoginRequest { username, password, code } */
+  authLoginRequest(correlationId, { username, password, code }, sequence = 1) {
     assertReady();
-    const body = requests.encodeAuthLoginRequest(username, password);
+    const body = requests.encodeAuthLoginRequest(username, password, code);
     return _wasm.encodeEnvelopeDirect(
       BigInt(correlationId),
       BigInt(sequence),
@@ -7738,6 +7738,37 @@ export const encode = {
   iamApiAddressRemoveRequest(correlationId, p, sequence = 1) {
     assertReady();
     const body = requests.encodeIamApiAddressRemoveRequest(p);
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+  /** The code from a phone after the password: the person's own, and an administrator taking it off an account. */
+  iamSecondFactorRequest(correlationId, _payload, sequence = 1) {
+    assertReady();
+    const body = requests.encodeIamSecondFactorRequest();
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+  iamSecondFactorStartRequest(correlationId, p, sequence = 1) {
+    assertReady();
+    const body = requests.encodeIamSecondFactorStartRequest(p.password);
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+  iamSecondFactorConfirmRequest(correlationId, p, sequence = 1) {
+    assertReady();
+    const body = requests.encodeIamSecondFactorConfirmRequest(p.code);
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+  iamSecondFactorCodesRequest(correlationId, p, sequence = 1) {
+    assertReady();
+    const body = requests.encodeIamSecondFactorCodesRequest(p.password);
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+  iamSecondFactorOffRequest(correlationId, p, sequence = 1) {
+    assertReady();
+    const body = requests.encodeIamSecondFactorOffRequest(p.password);
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+  iamSecondFactorClearRequest(correlationId, p, sequence = 1) {
+    assertReady();
+    const body = requests.encodeIamSecondFactorClearRequest(p.userId);
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
   /** How long nobody has done anything on this page; the answer says after how long the server ends the session. */

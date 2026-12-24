@@ -758,6 +758,10 @@ pub struct ApiKeyCreateResponse {
 pub struct AuthLoginRequest {
     pub username: String,
     pub password: String,
+    /// The code from the phone or a recovery code, once the server asked for it
+    /// with `IamPayload::ResSecondFactorNeeded`.
+    #[serde(default)]
+    pub code: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
@@ -766,6 +770,30 @@ pub struct AuthLoginResponse {
     pub user_id: [u8; 16],
     pub role: String,
     pub must_change_password: bool,
+    /// Shown once, when this sign-in set the phone up.
+    #[serde(default)]
+    pub recovery_codes: Vec<String>,
+}
+
+/// What a phone needs to give codes: the secret to type in by hand, and the same
+/// as an address for the picture it reads.
+#[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+pub struct SecondFactorSetup {
+    pub secret: String,
+    pub address: String,
+}
+
+/// The code from a phone after the password, as the person's profile shows it.
+#[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+pub struct SecondFactor {
+    /// Since when it is on, in milliseconds; `None` when it is off.
+    pub since_ms: Option<i64>,
+    pub recovery_left: u32,
+    /// The administrator requires it, so it cannot be turned off.
+    pub required: bool,
+    /// The identity provider the person signs in through, which asks for codes
+    /// itself.
+    pub provider: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
@@ -8209,6 +8237,9 @@ pub struct UserInfo {
     /// `auditor`; `None` for an account nobody picked a role for.
     #[serde(default)]
     pub ready_role: Option<String>,
+    /// Signing in asks for a code from a phone after the password.
+    #[serde(default)]
+    pub second_factor: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
@@ -8705,6 +8736,45 @@ pub enum IamPayload {
         addresses: Vec<ApiAddress>,
         /// The address this very request came from, as the server sees it.
         yours: String,
+    },
+
+    // ---- The code from a phone after the password ----
+    /// The answer to a sign-in with the right password that still needs a code.
+    /// `setup` is there when the administrator requires a phone and the account
+    /// has none yet: the first code sets it up.
+    ResSecondFactorNeeded {
+        setup: Option<SecondFactorSetup>,
+    },
+    /// The person's own.
+    ReqSecondFactor,
+    ResSecondFactor {
+        state: SecondFactor,
+    },
+    /// Turns it on, or moves it to another phone, once `ReqSecondFactorConfirm`
+    /// brings the first code.
+    ReqSecondFactorStart {
+        password: String,
+    },
+    ResSecondFactorSetup {
+        setup: SecondFactorSetup,
+    },
+    ReqSecondFactorConfirm {
+        code: String,
+    },
+    /// New codes instead of those left.
+    ReqSecondFactorCodes {
+        password: String,
+    },
+    /// Shown once.
+    ResSecondFactorCodes {
+        codes: Vec<String>,
+    },
+    ReqSecondFactorOff {
+        password: String,
+    },
+    /// An administrator takes the phone off somebody's account.
+    ReqSecondFactorClear {
+        user_id: String,
     },
 }
 

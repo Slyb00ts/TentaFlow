@@ -16,6 +16,7 @@ import { mountRights } from './users/rights.js';
 import { mountSignIn } from './users/signin.js';
 import { lockForReaders, readsOnly } from '/js/lib/read-only.js';
 import { holds } from '/js/lib/session-rights.js';
+import { confirmDialog } from '/js/lib/confirm-dialog.js';
 import { PREVIOUS_ACCESS, ROLES, groupName, groupSays, isBuiltIn, isRoleGroup, previousAccessNote, roleName, roleSays } from '/js/lib/ready-roles.js';
 
 let me = null;
@@ -405,6 +406,7 @@ function renderUserDetailScreen(root, u) {
   const badges = chip(u.readyRole ? 'info' : 'neutral', roleName(u.readyRole))
     + chip(u.isActive ? 'ok' : 'neutral', I18n.t(u.isActive ? 'users.status_active' : 'users.status_inactive'))
     + chip(u.ssoProvider ? 'info' : 'neutral', sourceLabel(u))
+    + (u.secondFactor ? chip('ok', I18n.t('users.second_factor_on')) : '')
     + chip('neutral', userGroups.length ? I18n.t('users.count_groups', { n: userGroups.length }) : I18n.t('users.no_groups'));
 
   root.innerHTML = `
@@ -424,6 +426,7 @@ function renderUserDetailScreen(root, u) {
           </div>
           <div class="d-actions">
             <tf-button data-write variant="outline" icon="key" data-action="reset-pw">${escapeHtml(I18n.t('users.reset_password'))}</tf-button>
+            ${u.secondFactor ? `<tf-button data-write variant="outline" data-action="clear-second-factor">${escapeHtml(I18n.t('users.second_factor_clear'))}</tf-button>` : ''}
             <tf-button data-write variant="danger" data-action="delete-user">${escapeHtml(I18n.t('users.delete_account'))}</tf-button>
           </div>
         </div>
@@ -570,6 +573,21 @@ function wireUserDetail(host, u) {
       try {
         await ApiBinary.action('iamResetUserPasswordRequest', { userId: u.id, newPassword: newPw });
         toast(I18n.t('users.password_reset'), 'success');
+      } catch (err) { toast(err.message, 'error'); }
+      return;
+    }
+    if (action === 'clear-second-factor') {
+      const sure = await confirmDialog({
+        title: I18n.t('users.second_factor_clear_title', { name: u.username }),
+        lead: I18n.t('users.second_factor_clear_lead'),
+        confirmLabel: I18n.t('users.second_factor_clear'),
+      });
+      if (!sure) return;
+      try {
+        await ApiBinary.action('iamSecondFactorClearRequest', { userId: u.id });
+        toast(I18n.t('users.second_factor_cleared'), 'success');
+        await loadData();
+        renderActive();
       } catch (err) { toast(err.message, 'error'); }
       return;
     }

@@ -25,7 +25,7 @@ pub struct By<'a> {
 }
 
 impl By<'_> {
-    pub(super) fn log(
+    pub(crate) fn log(
         &self,
         tx: &Transaction<'_>,
         action: &str,

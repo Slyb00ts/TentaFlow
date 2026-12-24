@@ -20,6 +20,10 @@ const WHAT = {
   'user.logout_idle': 'idle_end',
   'user.login_failed': 'login_failed',
   'user.password_change': 'password_change',
+  'user.second_factor_on': 'second_factor_on',
+  'user.second_factor_off': 'second_factor_off',
+  'user.second_factor_codes': 'second_factor_codes',
+  'user.recovery_code_used': 'recovery_code_used',
   'sso.login': 'sso_login',
   'sso.login_refused': 'sso_refused',
   'sso.user_created': 'user_create',
@@ -41,6 +45,7 @@ const WHAT = {
   'iam.user.delete': 'user_delete',
   'iam.user.password_reset': 'password_reset',
   'iam.user.groups': 'user_groups',
+  'iam.user.second_factor_clear': 'second_factor_clear',
   'iam.group.create': 'group_create',
   'iam.group.update': 'group_update',
   'iam.group.delete': 'group_delete',
@@ -111,7 +116,7 @@ const REASONS = new Set([
   'wrong_password', 'wrong_current_password', 'unknown_login', 'account_off', 'too_many_attempts',
   'too_many_from_address', 'no_account', 'invalid_answer', 'unknown_key', 'no_key', 'key_off', 'address',
   'owner_off', 'check_failed', 'wrong_secret', 'expired', 'no_right', 'not_signed_in',
-  'many_different',
+  'many_different', 'wrong_code', 'used_code', 'too_many_codes',
 ]);
 
 /** Values of a right that have words under `audit.level`. */
@@ -205,6 +210,7 @@ export function whatAbout(entry) {
     whichRight(details),
     change ? `${change.from} → ${change.to}` : '',
     details.previous_access_ended ? t('previous_access_ended') : '',
+    details.left === undefined ? '' : t('codes_left', { count: details.left }),
     reasonOf(details),
     count > 1 ? t('times', { count }) : '',
     details.text && (!WHAT[entry.action] || TELLING.has(entry.action)) ? details.text : '',
