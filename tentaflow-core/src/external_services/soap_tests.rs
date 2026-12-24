@@ -561,6 +561,71 @@ async fn every_try_is_a_message_of_its_own_with_the_password_hidden_in_it() {
     assert_eq!(failed["error"], "status");
 }
 
+/// A fault of SOAP 1.1 is a fault too, and never hands on the password. An
+/// answer past the limit of the service, or one deeper than any message, is
+/// refused before anything reads it.
+#[tokio::test]
+async fn a_soap_11_fault_and_an_answer_beyond_the_limits_end_in_an_error() {
+    let server = MockServer::start().await;
+    let register = "http://szpital.example/pacjenci/";
+    let fault = format!(
+        "<s:Fault><faultcode>s:Client</faultcode><faultstring>Hasło zmyslone-haslo nie pasuje \
+         do oddziału</faultstring><detail><Kod xmlns=\"{register}\">P-17</Kod></detail></s:Fault>"
+    );
+    let version = |inside: String| {
+        let body = format!("<WersjaResponse xmlns=\"{register}\">{inside}</WersjaResponse>");
+        envelope(SOAP_11, "", &body)
+    };
+    let large = version(format!("<WersjaResult>{}</WersjaResult>", "a".repeat(4096)));
+    let deep = version(format!("{}{}", "<b>".repeat(120), "</b>".repeat(120)));
+    assert!(deep.len() < 2048, "within the limit of the service");
+    for (status, body) in [
+        (500, envelope(SOAP_11, "", &fault)),
+        (200, large),
+        (200, deep),
+    ] {
+        Mock::given(method("POST"))
+            .respond_with(
+                ResponseTemplate::new(status).set_body_raw(body, "text/xml; charset=utf-8"),
+            )
+            .up_to_n_times(1)
+            .mount(&server)
+            .await;
+    }
+    let flows = Flows::new();
+    let mut service = soap_form(&flows.services, &server.uri(), REGISTER);
+    service.max_response_kib = 2;
+    service.login = ExternalServiceLogin::MessagePassword {
+        username: "rejestracja".into(),
+        digest: true,
+    };
+    let id = add(
+        &flows.services,
+        service,
+        Some("zmyslone-haslo"),
+        Some(&flows.author),
+    );
+    let settings = json!({"service_id": id, "soap_operation": "Wersja"});
+    let flow = flows.save("version", flow_of(settings, true));
+
+    let refused = answer(&flows.run(&flow, json!({})).await);
+    assert_eq!(
+        (&refused["error"], &refused["status"]),
+        (&json!("soap_fault"), &json!(500))
+    );
+    assert_eq!(refused["body"]["code"], "Client");
+    assert_eq!(refused["body"]["detail"]["Kod"], "P-17");
+    assert!(!refused.to_string().contains("zmyslone-haslo"), "{refused}");
+    let reason = refused["body"]["reason"].as_str().unwrap();
+    assert!(reason.starts_with("Hasło *** nie pasuje"), "{reason}");
+
+    let large = answer(&flows.run(&flow, json!({})).await);
+    assert_eq!(large["error"], "too_large", "{large}");
+    let deep = answer(&flows.run(&flow, json!({})).await);
+    assert_eq!(deep["error"], "soap_answer", "{deep}");
+    assert_eq!(server.received_requests().await.unwrap().len(), 3);
+}
+
 #[tokio::test]
 async fn a_late_answer_comes_to_the_address_in_the_question_and_names_it() {
     let server = MockServer::start().await;
