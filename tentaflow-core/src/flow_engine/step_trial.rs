@@ -55,7 +55,7 @@ impl Effect {
     pub fn of(node: &FlowNode) -> Option<Self> {
         let set = |key: &str| node.config.get(key).and_then(Value::as_str);
         match node.node_type.as_str() {
-            "bus_publish" | "camera_alert" => Some(Effect::Sends),
+            "bus_publish" | "camera_alert" | "send_email" => Some(Effect::Sends),
             "external_service" => Some(Effect::Calls),
             "vector" if set("op") == Some("search") => None,
             "memory" if set("mode") != Some("store") => None,

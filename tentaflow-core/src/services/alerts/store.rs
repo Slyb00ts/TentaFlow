@@ -15,6 +15,7 @@ use rusqlite::{params, OptionalExtension, Transaction};
 use super::recipients::Recipient;
 use super::{Found, Kind, MINUTE_MS};
 use crate::db::{repository, DbPool};
+use crate::services::mail;
 
 pub const TABLES: &str = "
 CREATE TABLE system_alerts (
@@ -52,11 +53,6 @@ INSERT INTO system_alert_watch(one, audit_seen)
 /// The same trouble that comes back is told of at most this often.
 const QUIET_MS: i64 = 60 * MINUTE_MS;
 const KEEP_MS: i64 = 90 * 24 * 60 * MINUTE_MS;
-/// After so many minutes a letter that did not go is tried again; the last holds
-/// for every later try.
-const AGAIN_AFTER_MIN: [i64; 6] = [1, 2, 5, 15, 30, 60];
-/// A letter this old tells nobody anything.
-const GIVE_UP_MS: i64 = 3 * 24 * 60 * MINUTE_MS;
 
 /// What a look at the node brought.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -258,10 +254,8 @@ pub fn tried(
                 of,
                 |row| row.get(0),
             )?;
-            let last = AGAIN_AFTER_MIN.len() - 1;
-            let after = AGAIN_AFTER_MIN[usize::try_from(tries).unwrap_or(last).min(last)];
             let happened = line.ended_at_ms.filter(|_| line.of_the_end);
-            let too_old = now_ms - happened.unwrap_or(line.began_at_ms) > GIVE_UP_MS;
+            let too_old = now_ms - happened.unwrap_or(line.began_at_ms) > mail::GIVE_UP_MS;
             tx.execute(
                 "UPDATE system_alert_letters SET tries = tries + 1, next_try_ms = ?4, \
                  problem = ?5, given_up = ?6 \
@@ -270,7 +264,7 @@ pub fn tried(
                     line.alert,
                     recipient,
                     line.of_the_end,
-                    now_ms + after * MINUTE_MS,
+                    now_ms + mail::again_after_ms(tries),
                     problem,
                     too_old
                 ],

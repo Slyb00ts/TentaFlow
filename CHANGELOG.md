@@ -171,6 +171,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
 - Migracja v270 (`system_alerts`) dodaje listę tego, co się zepsuło, i kolejkę
   wiadomości o tym. Dopóki nikt nie jest wpisany w „Ustawieniach” na karcie
   „Powiadomienia”, nic nie wychodzi z serwera.
+- Migracja v271 (`mail_outbox`) dodaje kolejkę listów z bloku „Wyślij e-mail”.
+  Dopóki administrator nie wpisze domen, na które przepływy mogą pisać, żaden
+  przepływ ani proces nie wyśle wiadomości.
 
 ### Sieć i certyfikat
 
@@ -499,6 +502,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
 
 ### Dodatki i przepływy
 
+- Nowy blok „Wyślij e-mail” w przepływach i procesach: wiadomość o skończonej
+  analizie albo potwierdzenie przyjęcia zgłoszenia. Adres, temat i treść mogą
+  zawierać dane z przepływu, np. `{payload.wynik}`, które wybiera się z listy.
+  Blok nie czeka na serwer poczty: list trafia do kolejki, jest ponawiany przez
+  trzy dni i przetrwa restart. Wolno pisać tylko do domen, które administrator
+  wpisał w „Ustawieniach” na karcie „Powiadomienia”. Dziennik audytu zapisuje
+  adresata i nazwę przepływu, bez treści.
 - Nowy blok „Wiadomość HL7” (grupa „Dane medyczne”) odczytuje pola wiadomości
   HL7 v2.5.1, 2.6 i 2.7, zmienia ją, tworzy nową, dzieli plik na wiadomości
   i sprawdza zgodność z normą. Miejsca wybiera się po nazwie, np. „Numer

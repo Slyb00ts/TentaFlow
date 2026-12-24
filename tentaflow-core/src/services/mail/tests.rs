@@ -1,4 +1,4 @@
-// ===== File: services/mail_tests.rs - letters taken by a mail server on this computer =====
+// ===== File: services/mail/tests.rs - letters taken by a mail server on this computer =====
 
 use std::sync::Arc;
 
@@ -79,6 +79,7 @@ impl MailHouse {
             login: String::new(),
             from: "tentaflow@szpital.pl".into(),
             authority: String::new(),
+            flows_to: vec!["szpital.pl".into()],
         }
     }
 
@@ -390,6 +391,7 @@ fn settings_that_could_not_work_are_not_taken() {
         login: "tentaflow".into(),
         from: "tentaflow@szpital.pl".into(),
         authority: String::new(),
+        flows_to: Vec::new(),
     };
     assert_eq!(server.check(true), Ok(()));
     assert_eq!(server.check(false), Err(Wrong::PasswordMissing));
@@ -418,6 +420,32 @@ fn settings_that_could_not_work_are_not_taken() {
         Ok(())
     );
     assert_eq!(with(|s| s.host = "10.0.0.5".into()), Ok(()));
+    assert_eq!(
+        with(|s| s.flows_to = vec!["szpital.pl anna".into()]),
+        Err(Wrong::FlowsTo)
+    );
+}
+
+#[test]
+fn flows_write_only_where_the_administrator_let_them() {
+    let to = |domains: &[&str], address: &str| {
+        let flows_to = domains.iter().map(|one| one.to_string()).collect();
+        let server = Server {
+            host: "poczta.szpital.pl".into(),
+            port: 587,
+            protection: Protection::StartTls,
+            login: String::new(),
+            from: "tentaflow@szpital.pl".into(),
+            authority: String::new(),
+            flows_to,
+        };
+        server.may_flows_write_to(address)
+    };
+    assert!(to(&["szpital.pl"], "anna@Szpital.PL"));
+    assert!(!to(&["szpital.pl"], "anna@obcy-szpital.pl"));
+    assert!(!to(&["szpital.pl"], "anna@szpital.pl.example.com"));
+    assert!(!to(&[], "anna@szpital.pl"));
+    assert!(to(&["*"], "ktos@example.com"));
 }
 
 #[test]
@@ -435,6 +463,7 @@ fn a_kept_password_goes_only_to_the_server_it_was_typed_for() {
         login: "tentaflow".into(),
         from: "tentaflow@szpital.pl".into(),
         authority: String::new(),
+        flows_to: Vec::new(),
     };
     let kept = || password(&db, &cipher).unwrap();
     assert_eq!(

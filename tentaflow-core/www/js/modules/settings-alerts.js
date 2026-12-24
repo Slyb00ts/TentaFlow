@@ -147,10 +147,18 @@ export async function showAlertsTab(host) {
     const password = passwordField(known?.hasPassword);
     const authority = buildField({ key: 'authority', kind: 'area', label: t('authority'), value: known?.authority ?? '',
       placeholder: '-----BEGIN CERTIFICATE-----', hint: t('authority_hint') });
+    const flowsTo = text('flows_to', known?.flowsTo.join(', '), { placeholder: 'szpital.pl', hint: t('flows_to_hint') });
     const more = document.createElement('tf-disclosure');
     more.setAttribute('label', t('more'));
     if (known?.authority) more.setAttribute('open', '');
     more.append(authority.el);
+    // People of the house may be written to, unless somebody decides otherwise.
+    if (!known) {
+      from.el.addEventListener('change', () => {
+        const input = flowsTo.el.querySelector('tf-input');
+        if (!input.value && isEmail(from.read())) input.value = from.read().split('@')[1];
+      });
+    }
     // The usual port follows the protection until somebody types another one.
     protection.el.addEventListener('change', () => {
       const input = port.el.querySelector('tf-input');
@@ -160,15 +168,16 @@ export async function showAlertsTab(host) {
       title: t('server_title'),
       icon: 'mail',
       width: 560,
-      sections: [server.el, protection.el, port.el, from.el, login.el, password.el, more],
-      fields: [server, protection, port, from, login, password, authority],
+      sections: [server.el, protection.el, port.el, from.el, login.el, password.el, flowsTo.el, more],
+      fields: [server, protection, port, from, login, password, flowsTo, authority],
       validate: () => {
         const fine = isEmail(from.read());
         from.markError(fine ? '' : t('wrong.mail_from'));
         return fine;
       },
       collect: () => ({
-        server: { host: server.read(), port: port.read(), protection: protection.read(), login: login.read(), from: from.read(), authority: authority.read() },
+        server: { host: server.read(), port: port.read(), protection: protection.read(), login: login.read(), from: from.read(), authority: authority.read(),
+          flowsTo: flowsTo.read().split(/[\s,;]+/).filter(Boolean) },
         password: password.read() || null,
       }),
       submitLabel: I18n.t('common.save'),

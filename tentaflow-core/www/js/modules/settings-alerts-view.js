@@ -56,6 +56,12 @@ function recipientsHtml(recipients) {
   return card(t('who_title'), add, hint(t('who_hint')) + list);
 }
 
+/** Where flows and processes may write: a person of the house reads here why their letter did not go. */
+function flowsText(domains) {
+  if (!domains.length) return t('server_flows_none');
+  return domains.includes('*') ? t('server_flows_all') : t('server_flows', { domains: domains.join(', ') });
+}
+
 function serverHtml(server, recipients) {
   if (!server) {
     const waiting = recipients.some(({ address }) => !isWeb(address));
@@ -71,6 +77,7 @@ function serverHtml(server, recipients) {
         <strong>${escapeHtml(`${server.host}:${server.port}`)}</strong>
         <span>${escapeHtml(t('server_from', { address: server.from }))}</span>
         <span>${escapeHtml(t(`protection.${server.protection}`))}</span>
+        <span>${escapeHtml(flowsText(server.flowsTo))}</span>
       </div>
       <div class="alerts-row__actions">
         ${action('server', 'edit', I18n.t('common.edit'))}

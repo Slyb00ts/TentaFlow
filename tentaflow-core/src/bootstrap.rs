@@ -1037,6 +1037,14 @@ impl CoreNode {
             self.router.service_manager().shutdown_rx.clone(),
         );
 
+        // Sends the letters of flows and processes.
+        crate::services::mail::outbox::spawn(
+            self.db.clone(),
+            self.settings_cipher.clone(),
+            self.local_node_id.clone(),
+            self.router.service_manager().shutdown_rx.clone(),
+        );
+
         // Tells people when something breaks on this node.
         crate::services::alerts::spawn(
             crate::services::alerts::Watcher::new(

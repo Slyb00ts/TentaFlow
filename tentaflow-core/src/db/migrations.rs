@@ -1592,6 +1592,11 @@ fn get_migrations() -> Vec<(i64, &'static str, MigrationStep)> {
             "system_alerts",
             MigrationStep::Sql(crate::services::alerts::store::TABLES),
         ),
+        (
+            271,
+            "mail_outbox",
+            MigrationStep::Sql(crate::services::mail::outbox::TABLE),
+        ),
     ]
 }
 

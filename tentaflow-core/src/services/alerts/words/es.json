@@ -24,6 +24,7 @@
   "disk_trouble": ["Discos y recursos compartidos (TentaNas): {name}", "Discos y recursos compartidos (TentaNas), ya en orden: {name}"],
   "flow_failed": ["El flujo «{name}» terminó con un error.", "El flujo «{name}» vuelve a terminar bien."],
   "process_stuck": ["El proceso «{name}» se ha parado por un error. Casos por reparar: {count}.", "El proceso «{name}» ya no tiene casos por reparar."],
+  "mail_stuck": ["Los correos de los flujos y procesos no salen. En espera: {count}.", "Los correos de los flujos y procesos vuelven a salir."],
   "guessing_account": ["Alguien intenta entrar en la cuenta «{name}». Intentos fallidos en 20 minutos: {count}.", "Los intentos fallidos en la cuenta «{name}» han cesado."],
   "guessing_address": ["Alguien intenta iniciar sesión desde la dirección {name}. Intentos fallidos en 20 minutos: {count}.", "Los intentos fallidos desde la dirección {name} han cesado."],
   "new_administrator": ["La cuenta «{name}» recibió derechos de administrador, dados desde la cuenta «{by}»."],

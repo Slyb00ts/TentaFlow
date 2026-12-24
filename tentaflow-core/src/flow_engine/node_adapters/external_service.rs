@@ -287,7 +287,7 @@ fn as_text(value: Value) -> Option<String> {
 /// The message as the call reads it. A text that holds a JSON document (typed
 /// into a trial, written by a model) is that document: its fields have names,
 /// and it goes out as itself, not as a quoted text.
-fn document(payload: &FlowValue) -> Cow<'_, FlowValue> {
+pub(super) fn document(payload: &FlowValue) -> Cow<'_, FlowValue> {
     match payload {
         FlowValue::Text(text) if text.trim_start().starts_with(['{', '[']) => {
             serde_json::from_str(text).map_or(Cow::Borrowed(payload), |value| {

@@ -10,7 +10,7 @@
 import { ApiBinary } from '/js/protocol/api-binary-shim.js';
 
 // Blocks that hand the message on as they got it.
-const PASS_ON = new Set(['condition', 'bus_publish', 'platform_switch', 'document_router']);
+const PASS_ON = new Set(['condition', 'bus_publish', 'send_email', 'platform_switch', 'document_router']);
 const SAMPLE_MESSAGES = 5;
 const MAX_FIELDS = 200;
 const MAX_DEPTH = 6;

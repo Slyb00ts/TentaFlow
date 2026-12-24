@@ -110,6 +110,8 @@ const WHAT = {
   'alerts.recipient.remove': 'alerts_who_less',
   'mail.server.set': 'mail_server',
   'mail.server.remove': 'mail_server_off',
+  'mail.sent': 'mail_sent',
+  'mail.given_up': 'mail_given_up',
   'takeout.start': 'takeout_start',
   'takeout.pause': 'takeout_pause',
   'takeout.resume': 'takeout_resume',

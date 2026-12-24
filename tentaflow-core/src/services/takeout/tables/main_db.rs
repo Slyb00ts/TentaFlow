@@ -500,6 +500,7 @@ pub(super) const MAIN: Database = Database {
                 "session_assertion_jti",
                 "skill_curator_snapshot_rows",
                 "skill_curator_snapshots",
+                "mail_outbox",
                 "system_alert_letters",
                 "system_alert_watch",
                 "token_lease",

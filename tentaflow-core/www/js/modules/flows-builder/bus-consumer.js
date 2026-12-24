@@ -44,7 +44,7 @@ export function busConsumerChipStatus(state) {
 }
 
 // Blocks which say themselves what is wrong with their settings.
-const BLOCK_ERRORS = { external_service: 'service_call.error', hl7_message: 'hl7_message.error' };
+const BLOCK_ERRORS = { external_service: 'service_call.error', hl7_message: 'hl7_message.error', send_email: 'send_email.error' };
 
 /**
  * The text of a refused flow save. The server's English message ends with

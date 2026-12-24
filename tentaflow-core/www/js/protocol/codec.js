@@ -7848,6 +7848,7 @@ export const encode = {
       login: String(server.login ?? ''),
       from: String(server.from),
       authority: String(server.authority ?? ''),
+      flows_to: server.flowsTo.map(String),
       has_password: false,
     };
     const body = requests.encodeAlertsServerSetRequest(wire ?? null, password || null);

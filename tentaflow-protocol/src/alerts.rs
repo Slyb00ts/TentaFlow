@@ -15,6 +15,8 @@ pub struct MailServer {
     pub from: String,
     /// The certificate of the authority of the server, in PEM; may be empty.
     pub authority: String,
+    /// The domains the flows may write to, `*` for all; empty: they send no letters.
+    pub flows_to: Vec<String>,
     /// Whether a password is stored. It never travels back.
     pub has_password: bool,
 }
