@@ -27,6 +27,7 @@
 // allows only the home and the config directory).
 
 pub mod backup;
+pub mod inventory;
 
 use std::path::{Path, PathBuf};
 
