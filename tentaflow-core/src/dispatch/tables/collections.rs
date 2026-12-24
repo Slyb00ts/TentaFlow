@@ -122,7 +122,7 @@ pub(super) fn answering() -> Result<std::sync::Arc<Service>, ProtocolError> {
     Err(trouble(why.unwrap_or_else(|| Trouble::new("starting", ""))))
 }
 
-fn of_catalog(e: anyhow::Error) -> ProtocolError {
+pub(super) fn of_catalog(e: anyhow::Error) -> ProtocolError {
     trouble(Trouble::new("catalog", format!("{e:#}")))
 }
 

@@ -188,8 +188,18 @@ pub(crate) async fn give_file(
     key: &str,
     version_id: Option<&str>,
 ) -> Result<GivenFile, ProtocolError> {
-    let _ = (ctx, instance_id, bucket, key, version_id);
-    Err(refuse("internal", []))
+    let reader = person(ctx, instance_id, bucket)?;
+    let call = Unsigned {
+        method: "GET",
+        bucket,
+        key: Some(key),
+        query: version_query(version_id),
+        ..Default::default()
+    };
+    match reader.open(call).await.map_err(engine_err)? {
+        Ok((size, body)) => Ok(GivenFile { size, body, reader }),
+        Err(r) => Err(error_of(refused(&r, "GetObject"))),
+    }
 }
 
 /// An ETag as the store keeps it: without its quotes.

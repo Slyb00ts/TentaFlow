@@ -7,10 +7,15 @@
 //       and comes whole to the node before Spark starts.
 // =============================================================================
 
-use tentaflow_protocol::tables::{TablesFile, TablesPayload as P};
+use tentaflow_protocol::tables::{TablesFile, TablesJob, TablesPayload as P};
+use tentaflow_tables::jobs::{Append, Format};
 
-use super::collections::not_there;
+use super::collections::{answering, not_there, of_catalog, Who};
 use super::*;
+use crate::db::repository::tables_collections::Level;
+use crate::dispatch::s3::give_file;
+use crate::tables::jobs::{self, Job, State};
+use crate::tables::journal::{Entry, Used, RUNNING};
 
 pub(super) async fn append(
     ctx: &HandlerContext,
@@ -20,13 +25,96 @@ pub(super) async fn append(
     format: &str,
     header: bool,
 ) -> Result<P, ProtocolError> {
-    let _ = (ctx, collection_id, table, file, format, header);
-    Err(not_there())
+    let who = Who::of(ctx)?;
+    let there = who.collection(collection_id, Level::Edit)?;
+    let format = Format::parse(format).ok_or_else(|| {
+        ProtocolError::bad_request("a file is CSV or Parquet")
+            .because("invalid", [("field", "format")])
+    })?;
+    let service = answering()?;
+    let journal = app::journal().ok_or_else(|| trouble(Trouble::new("journal", "not open")))?;
+    let names = service.catalog.names(&there.schema).await;
+    if !names.map_err(of_catalog)?.iter().any(|n| n == table) {
+        return Err(not_there());
+    }
+    let version = file.version_id.as_deref();
+    let given = give_file(ctx, &file.instance_id, &file.bucket, &file.key, version).await?;
+
+    let now = chrono::Utc::now().timestamp_millis();
+    let id = uuid::Uuid::new_v4().simple().to_string();
+    let job = Job {
+        id: id.clone(),
+        user_id: who.user_id.to_string(),
+        collection_id: there.id.clone(),
+        table: table.to_string(),
+        file: file.clone(),
+        started_ms: now,
+        ended_ms: None,
+        state: State::Running,
+    };
+    if !jobs::begin(job) {
+        return Err(trouble(Trouble::new("job_busy", "")));
+    }
+    // Nobody may change a table in a way the journal would not have.
+    let entry = Entry {
+        time_ms: now,
+        id: id.clone(),
+        query: None,
+        trace: String::new(),
+        user_id: who.user_id.to_string(),
+        tables: vec![Used {
+            schema: there.schema.clone(),
+            table: table.to_string(),
+            changed: true,
+            refused: false,
+        }],
+        rows: 0,
+        duration_ms: 0,
+        outcome: RUNNING.to_string(),
+        source: Some(file.clone()),
+    };
+    if let Err(e) = crate::dispatch::run_sync_handler(|| journal.put(&entry)) {
+        let why = ErrorReason {
+            code: "tables_journal".into(),
+            ..Default::default()
+        };
+        jobs::end(&id, State::Failed(why), now);
+        return Err(trouble(Trouble::new("journal", format!("{e:#}"))));
+    }
+    let append = Append {
+        schema: there.schema,
+        table: table.to_string(),
+        format,
+        header,
+    };
+    jobs::run(service, journal, entry, append, given);
+    Ok(P::AppendResponse { job_id: id })
 }
 
 pub(super) fn job(ctx: &HandlerContext, job_id: &str) -> Result<P, ProtocolError> {
-    let _ = (ctx, job_id);
-    Err(not_there())
+    let who = Who::of(ctx)?;
+    let now = chrono::Utc::now().timestamp_millis();
+    let job = jobs::told(job_id, who.user_id, who.administers, now).ok_or_else(not_there)?;
+    let (state, added_rows, rows, reason) = match job.state {
+        State::Running => ("running", None, None, None),
+        State::Done(a) => ("done", Some(a.added), Some(a.rows), None),
+        State::Refused(why) => ("refused", None, None, Some(why)),
+        State::Failed(why) => ("failed", None, None, Some(why)),
+    };
+    Ok(P::JobResponse {
+        job: TablesJob {
+            job_id: job.id,
+            collection_id: job.collection_id,
+            table: job.table,
+            file: job.file,
+            state: state.to_string(),
+            started_ms: job.started_ms,
+            ended_ms: job.ended_ms,
+            added_rows,
+            rows,
+            reason,
+        },
+    })
 }
 
 #[cfg(test)]

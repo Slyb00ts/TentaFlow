@@ -6,10 +6,17 @@
 //       started it learns how it went; the journal keeps it for longer.
 // =============================================================================
 
+use std::sync::Arc;
+use std::time::Instant;
+
 use parking_lot::Mutex;
 use tentaflow_protocol::message_body::ErrorReason;
 use tentaflow_protocol::tables::TablesFile;
-use tentaflow_tables::jobs::Appended;
+use tentaflow_tables::jobs::{Append, Appended, Ended};
+use tentaflow_tables::service::Service;
+
+use super::journal::{Entry, Journal};
+use crate::dispatch::s3::GivenFile;
 
 /// How long a job is told after its end.
 pub const REMEMBERED_MS: i64 = 3600 * 1000;
@@ -40,19 +47,91 @@ static JOBS: Mutex<Vec<Job>> = Mutex::new(Vec::new());
 
 /// Takes the place of the one job of the node; `false` while another runs.
 pub fn begin(job: Job) -> bool {
-    let _ = job;
-    false
+    let mut all = JOBS.lock();
+    forget(&mut all, job.started_ms);
+    if all.iter().any(|j| j.state == State::Running) {
+        return false;
+    }
+    all.push(job);
+    true
 }
 
 /// The end of a job, at `now_ms`.
 pub fn end(id: &str, state: State, now_ms: i64) {
-    let _ = (id, state, now_ms, &JOBS);
+    let mut all = JOBS.lock();
+    if let Some(job) = all.iter_mut().find(|j| j.id == id) {
+        job.state = state;
+        job.ended_ms = Some(now_ms);
+    }
 }
 
 /// A job for the person who started it, or for an administrator of the app.
 pub fn told(id: &str, user_id: &str, administers: bool, now_ms: i64) -> Option<Job> {
-    let _ = (id, user_id, administers, now_ms);
-    None
+    let mut all = JOBS.lock();
+    forget(&mut all, now_ms);
+    let theirs = |j: &&Job| j.id == id && (administers || j.user_id == user_id);
+    all.iter().find(theirs).cloned()
+}
+
+fn forget(all: &mut Vec<Job>, now_ms: i64) {
+    all.retain(|j| j.ended_ms.is_none_or(|end| now_ms - end <= REMEMBERED_MS));
+}
+
+/// Carries out a job [`begin`] took the place for, whose start the journal
+/// has: Spark adds the rows, and the end goes into the journal and here.
+pub fn run(
+    service: Arc<Service>,
+    journal: Arc<Journal>,
+    entry: Entry,
+    append: Append,
+    given: GivenFile,
+) {
+    tokio::spawn(async move {
+        let began = Instant::now();
+        let GivenFile { body, reader, .. } = given;
+        let ended = service.append(&append, body).await;
+        // The store waits for nobody once the file is read.
+        drop(reader);
+        let (state, outcome, rows) = match ended {
+            Ok(Ended::Done(a)) => (State::Done(a), "whole", a.added),
+            Ok(Ended::Refused { code, params }) => {
+                let why = ErrorReason {
+                    code: format!("tables_append_{code}"),
+                    params: params.into_iter().collect(),
+                };
+                (State::Refused(why), "file_wrong", 0)
+            }
+            Ok(Ended::Failed(t)) | Err(t) => {
+                tracing::warn!("tables: the rows of a file were not added: {t}");
+                let why = ErrorReason {
+                    code: format!("tables_{}", t.code),
+                    ..Default::default()
+                };
+                (State::Failed(why), outcome_of(t.code), 0)
+            }
+        };
+        let entry = Entry {
+            rows,
+            duration_ms: began.elapsed().as_millis() as u64,
+            outcome: outcome.to_string(),
+            ..entry
+        };
+        if let Err(e) = crate::dispatch::run_sync_handler(|| journal.put(&entry)) {
+            tracing::error!("tables: the end of a job is not in the journal: {e:#}");
+        }
+        end(&entry.id, state, chrono::Utc::now().timestamp_millis());
+    });
+}
+
+/// The outcome in the journal, in the codes of a query that ended so.
+fn outcome_of(trouble: &str) -> &'static str {
+    match trouble {
+        "not_written" | "no_space" => "not_written",
+        "memory" => "memory",
+        "too_long" => "time",
+        "broken" | "store_off" | "stopped" | "starting" | "file_unread" => "broken",
+        _ => "failed",
+    }
 }
 
 #[cfg(test)]

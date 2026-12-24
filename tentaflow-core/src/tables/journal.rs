@@ -38,12 +38,14 @@ CREATE TABLE IF NOT EXISTS queries (
     tables TEXT NOT NULL,
     rows INTEGER NOT NULL,
     duration_ms INTEGER NOT NULL,
-    outcome TEXT NOT NULL
+    outcome TEXT NOT NULL,
+    source TEXT
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS idx_queries_time ON queries(time_ms DESC, id DESC);
 ";
 
-const COLUMNS: &str = "id, time_ms, query, trace, user_id, tables, rows, duration_ms, outcome";
+const COLUMNS: &str =
+    "id, time_ms, query, trace, user_id, tables, rows, duration_ms, outcome, source";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Entry {
@@ -100,6 +102,11 @@ impl Journal {
             "PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA busy_timeout = 5000;",
         )?;
         file.execute_batch(SCHEMA)?;
+        // A journal from before the files whose rows Spark added were named.
+        let named = "SELECT 1 FROM pragma_table_info('queries') WHERE name = 'source'";
+        if !file.prepare(named)?.exists([])? {
+            file.execute_batch("ALTER TABLE queries ADD COLUMN source TEXT")?;
+        }
         file.execute(
             "UPDATE queries SET outcome = ?1 WHERE outcome = ?2",
             [CUT_OFF, RUNNING],
@@ -123,7 +130,7 @@ impl Journal {
     pub fn put(&self, entry: &Entry) -> Result<()> {
         let file = self.file.lock();
         file.prepare_cached(&format!(
-            "INSERT OR REPLACE INTO queries ({COLUMNS}) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)"
+            "INSERT OR REPLACE INTO queries ({COLUMNS}) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)"
         ))?
         .execute(params![
             entry.id,
@@ -135,6 +142,11 @@ impl Journal {
             entry.rows as i64,
             entry.duration_ms as i64,
             entry.outcome,
+            entry
+                .source
+                .as_ref()
+                .map(serde_json::to_string)
+                .transpose()?,
         ])?;
         let mut cleaned = self.cleaned.lock();
         if cleaned.is_none_or(|at| at.elapsed().as_secs() > HOUR_SECS) {
@@ -182,7 +194,10 @@ fn read(row: &Row<'_>) -> rusqlite::Result<(Entry, String)> {
         rows: number(6)?,
         duration_ms: number(7)?,
         outcome: row.get(8)?,
-        source: None,
+        // An entry is read whole even when its file no longer reads.
+        source: row
+            .get::<_, Option<String>>(9)?
+            .and_then(|text| serde_json::from_str(&text).ok()),
     };
     Ok((entry, row.get(5)?))
 }

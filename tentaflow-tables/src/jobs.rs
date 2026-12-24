@@ -10,12 +10,22 @@
 
 use std::collections::BTreeMap;
 
+use serde_json::Value;
+
 use crate::trouble::Trouble;
 
 /// The program of the job, written beside the settings of Spark.
 pub const SCRIPT: &str = include_str!("../../tentaflow-containers/tools/docker/tables/append.py");
 /// Where the container of a job sees the directories of the jobs.
 pub const INSIDE: &str = "/in";
+/// The line of the job that says how it ended.
+const MARK: &str = "TABLES-JOB ";
+/// The job refused the file (`append.py`).
+const REFUSED: i64 = 3;
+/// The system ended the container: it reached its limit of memory.
+const KILLED: i64 = 137;
+/// The end of what Spark said, for the administrators.
+const DETAIL_LETTERS: usize = 2000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Format {
@@ -25,12 +35,18 @@ pub enum Format {
 
 impl Format {
     pub fn parse(text: &str) -> Option<Self> {
-        let _ = text;
-        None
+        match text.to_ascii_lowercase().as_str() {
+            "csv" => Some(Self::Csv),
+            "parquet" => Some(Self::Parquet),
+            _ => None,
+        }
     }
 
     pub fn as_str(self) -> &'static str {
-        ""
+        match self {
+            Self::Csv => "csv",
+            Self::Parquet => "parquet",
+        }
     }
 }
 
@@ -66,20 +82,96 @@ pub enum Ended {
 impl Append {
     /// The name of the file in the directory of the job.
     pub fn file_name(&self) -> String {
-        String::new()
+        format!("source.{}", self.format.as_str())
     }
 
     /// What `spark-submit` is given; `id` names the directory of the job.
     pub fn args(&self, id: &str) -> Vec<String> {
-        let _ = id;
-        Vec::new()
+        let dir = format!("{INSIDE}/{id}");
+        let header = if self.header { "yes" } else { "no" };
+        let file = format!("{dir}/{}", self.file_name());
+        let aside = format!("spark.local.dir={dir}/work");
+        [
+            "--conf",
+            aside.as_str(),
+            "/etc/spark/append.py",
+            "--schema",
+            self.schema.as_str(),
+            "--table",
+            self.table.as_str(),
+            "--file",
+            file.as_str(),
+            "--format",
+            self.format.as_str(),
+            "--header",
+            header,
+        ]
+        .map(str::to_string)
+        .to_vec()
     }
 }
 
 /// How the job ended, from what it said and the exit code of its container.
 pub fn ended(code: i64, out: &str, err: &str) -> Ended {
-    let _ = (code, out, err);
-    Ended::Failed(Trouble::new("failed", ""))
+    let said = out
+        .lines()
+        .rev()
+        .find_map(|l| l.strip_prefix(MARK))
+        .and_then(|l| serde_json::from_str::<serde_json::Map<String, Value>>(l).ok());
+    if let Some(said) = said {
+        let number = |name: &str| said.get(name).and_then(Value::as_u64);
+        match (code, said.get("refused").and_then(Value::as_str)) {
+            (REFUSED, Some(why)) => {
+                let params = said
+                    .iter()
+                    .filter(|(name, _)| *name != "refused")
+                    .map(|(name, v)| {
+                        let v = v.as_str().map_or_else(|| v.to_string(), str::to_string);
+                        (name.clone(), v)
+                    })
+                    .collect();
+                return Ended::Refused {
+                    code: why.to_string(),
+                    params,
+                };
+            }
+            (0, None) => {
+                if let (Some(added), Some(rows)) = (number("added"), number("rows")) {
+                    return Ended::Done(Appended { added, rows });
+                }
+            }
+            _ => {}
+        }
+    }
+    let has = |words: &[&str]| words.iter().any(|w| err.contains(w));
+    if has(&[
+        "MALFORMED_RECORD_IN_PARSING",
+        "CANNOT_READ_FILE_FOOTER",
+        "is not a Parquet file",
+    ]) {
+        return Ended::Refused {
+            code: "bad_file".into(),
+            params: BTreeMap::new(),
+        };
+    }
+    let why = if code == KILLED || has(&["OutOfMemoryError"]) {
+        "memory"
+    } else if has(&["QuotaExceeded"]) {
+        // The store took no more; Iceberg wrote nothing the table shows.
+        "not_written"
+    } else if has(&["TABLE_OR_VIEW_NOT_FOUND", "NoSuchTableException"]) {
+        "no_table"
+    } else if has(&["Connection refused", "Unable to execute HTTP request"]) {
+        "broken"
+    } else {
+        "failed"
+    };
+    // The end of a long text is where the reason is.
+    let letters: Vec<char> = err.trim_end().chars().collect();
+    let tail: String = letters[letters.len().saturating_sub(DETAIL_LETTERS)..]
+        .iter()
+        .collect();
+    Ended::Failed(Trouble::new(why, tail))
 }
 
 #[cfg(test)]

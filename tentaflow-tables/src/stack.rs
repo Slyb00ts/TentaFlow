@@ -37,6 +37,19 @@ const COMMAND_WITHIN: Duration = Duration::from_secs(5 * 60);
 const IMAGES_WITHIN: Duration = Duration::from_secs(2 * 3600);
 /// Whose files and processes these are when TentaFlow runs as root: nobody's.
 const NOBODY: (u32, u32) = (65532, 65532);
+/// The directories of the jobs, beside the database of the list.
+const INCOMING: &str = "incoming";
+/// The service of the jobs.
+const JOBS_SERVICE: &str = "jobs";
+/// Spark tells only what goes wrong; what it does would fill the memory of a
+/// long job.
+const SPARK_LOG: &str = "rootLogger.level = warn\n\
+                         rootLogger.appenderRef.stderr.ref = console\n\
+                         appender.console.type = Console\n\
+                         appender.console.name = console\n\
+                         appender.console.target = SYSTEM_ERR\n\
+                         appender.console.layout.type = PatternLayout\n\
+                         appender.console.layout.pattern = %d{HH:mm:ss} %p %c{1}: %m%n%ex\n";
 
 /// The programs, by version and digest.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -169,6 +182,7 @@ impl Stack {
             self.own_dir(&self.run.join(sub))?;
         }
         self.own_dir(&self.data.join("database"))?;
+        self.own_dir(&self.data.join(INCOMING))?;
         let mut all = Sha256::new();
         for (name, text) in files {
             all.update(name.as_bytes());
@@ -253,6 +267,8 @@ impl Stack {
                 format!("{}{}", s.certificate_key, s.certificate),
             ),
             ("jobs/spark-defaults.conf", self.spark_defaults(s, region)),
+            ("jobs/log4j2.properties", SPARK_LOG.to_string()),
+            ("jobs/append.py", jobs::SCRIPT.to_string()),
             // Spark does not run as a user without a name.
             (
                 "jobs/passwd",
@@ -529,19 +545,79 @@ impl Drop for Staged {
 impl Stack {
     /// A directory for the job `id`, with room for what Spark puts aside.
     pub fn stage(&self, id: &str) -> std::io::Result<Staged> {
-        let _ = id;
-        Err(std::io::Error::other("not yet"))
+        let incoming = self.data.join(INCOMING);
+        for dir in [&self.data, &incoming] {
+            self.own_dir(dir)?;
+        }
+        let staged = Staged {
+            dir: incoming.join(id),
+        };
+        self.own_dir(&staged.dir)?;
+        self.own_dir(&staged.dir.join("work"))?;
+        Ok(staged)
+    }
+
+    /// A new file of the job, which only the job's container reads.
+    pub fn create_in(&self, staged: &Staged, name: &str) -> std::io::Result<fs::File> {
+        let path = staged.dir.join(name);
+        let file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&path)?;
+        self.give(&path)?;
+        Ok(file)
     }
 
     /// Takes away what jobs cut off by a stop left behind.
     pub fn forget_jobs(&self) -> std::io::Result<()> {
+        let found = match fs::read_dir(self.data.join(INCOMING)) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            found => found?,
+        };
+        for entry in found {
+            let path = entry?.path();
+            match fs::symlink_metadata(&path)?.is_dir() {
+                true => fs::remove_dir_all(&path)?,
+                false => fs::remove_file(&path)?,
+            }
+        }
         Ok(())
     }
 
     /// `docker compose run` of a job with these arguments of `spark-submit`.
     pub fn job(&self, images: &Images, settings: &str, args: &[String]) -> Command {
-        let _ = args;
-        self.compose(images, settings, &[])
+        let mut all = vec!["run", "--rm", "-T", "--no-deps", JOBS_SERVICE];
+        all.extend(args.iter().map(String::as_str));
+        self.compose(images, settings, &all)
+    }
+
+    /// Runs a job to its end: its exit code, and what it wrote out and to its
+    /// errors. A job that takes too long is ended with its container.
+    pub async fn run_job(
+        &self,
+        mut c: Command,
+        within: Duration,
+    ) -> Result<(i64, String, String), Trouble> {
+        c.stdin(Stdio::null()).kill_on_drop(true);
+        let out = match tokio::time::timeout(within, c.output()).await {
+            Ok(Ok(out)) => out,
+            Ok(Err(e)) => return Err(Trouble::new("docker", e)),
+            Err(_) => {
+                // One job at a time: the container of the service is its own.
+                let label = format!("label=com.docker.compose.service={JOBS_SERVICE}");
+                let left = self.ids(&["--filter", &label]).await?;
+                if !left.is_empty() {
+                    let mut rm = Command::new("docker");
+                    rm.args(["rm", "-f"]).args(left);
+                    finished(rm, COMMAND_WITHIN).await?;
+                }
+                return Err(Trouble::new("too_long", "the job"));
+            }
+        };
+        let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+        let code = out.status.code().map_or(-1, i64::from);
+        Ok((code, text(&out.stdout), text(&out.stderr)))
     }
 }
 
