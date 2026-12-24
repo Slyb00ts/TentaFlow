@@ -23,6 +23,7 @@ import { celPath, knownFields, loadPatternFields, messageFields, messageOrigin, 
 import { NODE_TYPE as COMBINE, drawFields, givesDocument } from '/js/modules/flows-builder/combine-fields.js';
 import { NODE_TYPE as HL7_MESSAGE, mountHl7Message } from '/js/modules/flows-builder/hl7-message.js';
 import { NODE_TYPE as FHIR_RESOURCE, mountFhirResource } from '/js/modules/flows-builder/fhir-resource.js';
+import { NODE_TYPE as FILE_BLOCK, mountFileBlock } from '/js/modules/flows-builder/file-block.js';
 import { NODE_TYPE as SEND_EMAIL, mountSendEmail } from '/js/modules/flows-builder/send-email.js';
 import { NODE_TYPE as SERVICE_CALL, mountServiceCall } from '/js/modules/flows-builder/service-call.js';
 import { bindProtection, fixedSetting, protectionForm, protectionMismatches, protectionPatch, protectionPort } from '/js/modules/flows-builder/data-protection.js';
@@ -1872,6 +1873,7 @@ export class FlowConfig {
     if (n.type === SERVICE_CALL) return `${html}<div data-role="service-call"></div>${MESSAGE_FIELDS}`;
     if (n.type === HL7_MESSAGE) return `${html}<div data-role="hl7-message"></div>`;
     if (n.type === FHIR_RESOURCE) return `${html}<div data-role="fhir-resource"></div>`;
+    if (n.type === FILE_BLOCK) return `${html}<div data-role="file-block"></div>`;
     if (n.type === SEND_EMAIL) return `${html}<div data-role="send-email"></div>${MESSAGE_FIELDS}`;
     const harness = HARNESS_FIELDS[n.type] || [];
     const harnessKeys = new Set(harness.map((f) => f.key));
@@ -2178,6 +2180,14 @@ export class FlowConfig {
         config: () => node.config ?? {},
         change: (patch) => this.opts.onConfigChange?.(node.id, patch),
         drawn: () => this.refreshContext(),
+        readOnly: this.readOnly,
+      });
+    }
+    const file = body.querySelector('[data-role="file-block"]');
+    if (file) {
+      mountFileBlock(file, {
+        config: () => node.config ?? {},
+        change: (patch) => this.opts.onConfigChange?.(node.id, patch),
         readOnly: this.readOnly,
       });
     }

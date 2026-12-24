@@ -16,6 +16,7 @@ const { blockLine } = await import('/js/modules/flows-builder/cards.js');
 const { explainServiceAccountError } = await import('/js/modules/flows-builder/bus-consumer.js');
 const { messageFields } = await import('/js/modules/flows-builder/message-fields.js');
 const { failureReason } = await import('/js/lib/failure-reason.js');
+const { mountFileBlock } = await import('/js/modules/flows-builder/file-block.js');
 
 const LANGUAGES = ['pl', 'en', 'de', 'es', 'fr'];
 const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8');
@@ -165,6 +166,52 @@ test('every refusal of a save and of a run has a sentence of its own', () => {
   assert.equal(failureReason('fhir_resource.no_resource []: what came'), I18n.t('fhir_resource.stop.no_resource'));
   assert.equal(failureReason('node z: file.folder []: the folder is not one flows may use'), I18n.t('file_block.stop.folder'));
   assert.equal(failureReason('node f: fhir_resource.unfinished []: the checking of the resource did not end within 20 s'), I18n.t('fhir_resource.stop.unfinished'));
+});
+
+/** The form of a "File" block as somebody sees it: an administrator or not, with these buckets to choose from. */
+async function fileForm(config, admin, buckets = []) {
+  const host = document.createElement('div');
+  document.body.replaceChildren(host);
+  const changes = [];
+  let now = structuredClone(config);
+  mountFileBlock(host, {
+    config: () => now,
+    change: (patch) => { changes.push(patch); now = { ...now, ...patch }; },
+    administrator: async () => admin,
+    buckets: async (writes) => buckets.filter((one) => one.writes === writes),
+  });
+  await new Promise((done) => setTimeout(done));
+  return { host, changes, field: (name) => host.querySelector(`[data-file="${name}"]`) };
+}
+
+test('an administrator gives a folder; anybody else keeps it greyed out and gives a new block only a bucket', async () => {
+  const folder = { action: 'write', place: { kind: 'folder', path: '/srv/szpital/wyniki' }, name: 'wyniki/{payload.numer}.json' };
+  const admin = await fileForm(folder, true);
+  assert.equal(admin.field('kind').hasAttribute('disabled'), false);
+  assert.equal(admin.field('path').hasAttribute('disabled'), false);
+  assert.equal(admin.field('path').getAttribute('value'), '/srv/szpital/wyniki');
+  assert.match(admin.host.textContent, new RegExp(I18n.t('file_block.folder_hint').slice(0, 30)));
+
+  const author = await fileForm(folder, false);
+  assert.equal(author.field('kind').hasAttribute('disabled'), true);
+  assert.equal(author.field('path').hasAttribute('disabled'), true);
+  assert.equal(author.field('name').hasAttribute('disabled'), false);
+  assert.equal(author.field('action').hasAttribute('disabled'), false);
+
+  const fresh = await fileForm({ action: 'write', name: '' }, false, [
+    { instance: 's3-1', bucket: 'wyniki-laboratorium', label: 'wyniki-laboratorium', writes: true },
+    { instance: 's3-1', bucket: 'tylko-odczyt', label: 'tylko-odczyt', writes: false },
+  ]);
+  assert.equal(fresh.field('path'), null);
+  assert.equal(fresh.field('kind').value, 'bucket');
+  const kinds = [...fresh.field('kind').querySelectorAll('option')].map((option) => [option.value, option.disabled]);
+  assert.deepEqual(kinds, [['folder', true], ['bucket', false]]);
+  assert.deepEqual(fresh.field('bucket').options.map(({ label }) => label), ['wyniki-laboratorium']);
+  assert.match(fresh.host.textContent, new RegExp(I18n.t('file_block.bucket_hint_write')));
+  const picker = fresh.field('bucket');
+  picker.value = picker.options[0].value;
+  picker.dispatchEvent(new window.CustomEvent('change', { detail: { value: picker.options[0].value } }));
+  assert.deepEqual(fresh.changes.at(-1), { place: { kind: 'bucket', instance: 's3-1', bucket: 'wyniki-laboratorium', prefix: '' } });
 });
 
 function found(source, ...patterns) {
