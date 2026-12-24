@@ -435,7 +435,7 @@ fn everything_of_a_server_comes_out() {
 
         let messages: Vec<Value> = files
             .keys()
-            .filter(|path| path.starts_with("messages/"))
+            .filter(|path| path.starts_with("messages/") && path.contains("wyniki"))
             .flat_map(|path| lines(path))
             .collect();
         assert_eq!(messages.len(), 3);

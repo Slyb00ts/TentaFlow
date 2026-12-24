@@ -268,6 +268,8 @@ const SECRET_COLUMN: &[&str] = &[
 
 /// Columns whose name only sounds like a secret.
 const HARMLESS: &[&str] = &[
+    // Which key an S3 client used: its public name, not the secret of it.
+    "access_key",
     "api_key_uid",
     "credential_kind",
     "credential_revoked_revision",

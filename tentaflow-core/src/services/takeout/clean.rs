@@ -253,14 +253,15 @@ macro_rules! expression {
     };
 }
 
-// A quick look before any other work: most values have nothing of this.
+// A quick look before any other work: most values have nothing of this. Without
+// `\b`, which is slow in a text with letters outside ASCII.
 expression!(
     may_name,
     r"(?i)pass|secret|token|credential|authoriz|cookie|key|has[łl]o|kennwort|contrase|pepper|pwd|_pat$"
 );
 expression!(
     may_hold,
-    r"(?i)pass|secret|token|credential|authoriz|cookie|key|has[łl]o|kennwort|contrase|pepper|pwd|_pat\b|bearer |basic |://|enc[bB]?:|gh[pousr]_|github_|glpat-|xox[a-z]-|sk-|akia|eyj"
+    r"(?i)pass|secret|token|credential|authoriz|cookie|key|has[łl]o|kennwort|contrase|pepper|pwd|_pat|bearer |basic |://|enc[bB]?:|gh[pousr]_|github_|glpat-|xox[a-z]-|sk-|akia|eyj"
 );
 expression!(
     header,
