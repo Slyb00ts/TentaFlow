@@ -486,8 +486,12 @@
 .fb-openapi { display: flex; flex-direction: column; gap: 12px; }
 .fb-service-path { font-size: 13px; font-weight: 600; color: var(--tf-text); overflow-wrap: anywhere; }
 /* Names from the description are written as the service writes them. */
-.fb-service-call [data-call*="."] .tf-label, .fb-combine-fields .tf-label { text-transform: none; }
+.fb-service-value .tf-label, .fb-combine-fields .tf-label { text-transform: none; }
+.fb-service-value { display: flex; flex-direction: column; gap: 8px; }
 .fb-service-answer { margin: 0; padding-left: 18px; font-size: 12px; line-height: 1.6; color: var(--tf-text-2); overflow-wrap: anywhere; }
+/* An address to hand out, with its "Copy" in the same line. */
+.fb-address { display: flex; align-items: flex-end; gap: 8px; }
+.fb-address tf-input { flex: 1; min-width: 0; }
 .fb-schedules { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 /* The window of a run on a text: the hint says what happens to the text, so it is not dimmed like a side note. */
 .fb-run .tf-input-group .tf-hint { font-size: 12px; color: var(--tf-text-2); }

@@ -344,7 +344,7 @@ async function fetchOptions(source, category, load) {
   if (source === 'external_services') {
     // Only the services the editing person may use; an administrator sees all.
     const { services } = await ApiBinary.action('externalServiceRequest', { action: 'List', fields: {} });
-    return idOptions(services, (s) => ({ value: s.serviceId, label: s.name, inactive: !s.enabled, address: s.baseUrl, hasOpenapi: s.hasOpenapi }));
+    return idOptions(services, (s) => ({ value: s.serviceId, label: s.name, inactive: !s.enabled, address: s.baseUrl, hasOpenapi: s.hasOpenapi, soap: s.soap }));
   }
   if (source === 'release_profiles') {
     // Where the protection policy lets anonymised data out. Only a person who
