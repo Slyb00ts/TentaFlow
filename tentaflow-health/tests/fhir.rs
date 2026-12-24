@@ -183,6 +183,18 @@ fn every_kind_of_mistake_is_found_at_its_place() {
 }
 
 #[test]
+fn a_code_of_a_quantity_is_checked_like_a_code_of_a_coding() {
+    let unit = json!({ "valueQuantity": {
+        "value": 72, "system": "http://hl7.org/fhir/administrative-gender", "code": "zzz",
+    } });
+    let found = errors(&with(pulse(), unit));
+    let is_the_code = |(place, rule): &(String, Rule)| {
+        place.starts_with("Observation.value") && place.ends_with(".code") && *rule == Rule::Code
+    };
+    assert!(found.iter().any(is_the_code), "{found:?}");
+}
+
+#[test]
 fn an_id_of_an_element_is_any_text() {
     let named = with(
         patient(),
