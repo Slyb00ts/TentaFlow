@@ -1167,6 +1167,15 @@ test('the activity feed names what happened and never shows raw actions, object 
   assert.deepEqual(texts.map((el) => el.title), texts.map((el) => el.textContent), 'a clipped entry is readable in full');
 });
 
+test('a list that cannot be read says why instead of loading for ever', async () => {
+  const refuse = (message, code) => () => { throw Object.assign(new Error(message), { code }); };
+  const said = () => document.querySelector('#ps-grid-host').textContent.trim();
+  await mount(access(), { projectStudioProjectTreeRequest: refuse('app.project-studio.access', 'PolicyDenied') }, {});
+  assert.equal(said(), 'You have no access to projects. Ask an administrator for it.');
+  await mount(access(), { projectStudioProjectTreeRequest: refuse('disk full', 'Internal') }, {});
+  assert.equal(said(), 'Failed to load projects: disk full');
+});
+
 test('service reports open for the customer and for whoever repairs, and for nobody else', () => {
   const functions = catalogue().map((definition) => ({ ...definition,
     grants: definition.grants.map((grant) => (grant.area === 'tasks' ? { ...grant, level: { developer: 'write', observer: 'read' }[definition.functionId] ?? 'none' } : grant)) }));

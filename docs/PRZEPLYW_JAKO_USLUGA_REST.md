@@ -24,6 +24,8 @@ curl -X POST https://<serwer>/v1/flows/<nazwa> \
 
 - Przepływ dostaje dane jako `payload`, więc blok czyta je np. jako `payload.badanie`.
   Blok z modelem widzi ten sam JSON jako pytanie.
+- Odczyt pola, którego nie przysłano, kończy przepływ błędem. Dla pola nieobowiązkowego
+  użyj `has`, np. w warunku: `has(payload.pilne) && payload.pilne == 'tak'`.
 - Wynik w JSON wraca bez zmian, tekst jako `{"text": "..."}`, plik jako jego bajty.
   Gdy przepływ nie ma wyniku, odpowiedź to `204` bez treści.
 - Usługa działa tak samo jak wywołanie przepływu po nazwie modelu w

@@ -114,7 +114,7 @@ Zmiana limitów serwisu zapisuje `service.update` (szczegóły niżej).
 
 ## Zabbix
 
-Endpoint `GET /v1/metrics/zabbix` z nagłówkiem `Authorization: Bearer <monitoring_zabbix_token>` działa tylko przy włączonym `monitoring_zabbix_enabled`. Szablon: `GET /v1/metrics/zabbix/template` (bez uwierzytelnienia). Metryki SLA (bez etykiet, per węzeł):
+Endpoint `GET /v1/metrics/zabbix` z nagłówkiem `Authorization: Bearer <monitoring_zabbix_token>` działa tylko przy włączonym `monitoring_zabbix_enabled`. Oba ustawienia robi karta „Podgląd w Zabbix” (Ustawienia, Dostępy zewnętrzne), osobno na każdym węźle. Szablon: `GET /v1/metrics/zabbix/template` (bez uwierzytelnienia). Metryki SLA (bez etykiet, per węzeł):
 
 - `tentaflow_sla_breaches_open` - otwarte naruszenia na węźle (wszystkie organizacje),
 - `tentaflow_sla_rejected_total` - odmowy (limit wywołań plus wątki) od startu procesu,

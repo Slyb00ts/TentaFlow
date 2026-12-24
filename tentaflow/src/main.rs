@@ -649,12 +649,20 @@ fn setup_logging(verbose: bool, log_dir: Option<&std::path::Path>) -> Result<()>
 // Nadpisywanie konfiguracji z CLI
 // =============================================================================
 
+/// The same address with another port: a port given on the command line does
+/// not open a server that its configuration keeps on one address.
+fn with_port(bind: &str, port: u16) -> String {
+    let host = bind.rsplit_once(':').map_or(bind, |(host, _)| host);
+    format!("{host}:{port}")
+}
+
 fn apply_cli_overrides(config: &mut NodeConfig, args: &Args) {
     if let Some(port) = args.port {
-        config.protocols.openai_api.bind = format!("0.0.0.0:{}", port);
+        let api = &mut config.protocols.openai_api;
+        api.bind = with_port(&api.bind, port);
         // QUIC na tym samym porcie co HTTPS (UDP vs TCP)
         if let Some(ref mut quic) = config.protocols.quic {
-            quic.bind = format!("0.0.0.0:{}", port);
+            quic.bind = with_port(&quic.bind, port);
         }
         // Mesh port tez synchronizuj
         if let Some(ref mut mesh) = config.mesh {
@@ -664,7 +672,7 @@ fn apply_cli_overrides(config: &mut NodeConfig, args: &Args) {
 
     if let Some(quic_port) = args.quic_port {
         if let Some(ref mut quic) = config.protocols.quic {
-            quic.bind = format!("0.0.0.0:{}", quic_port);
+            quic.bind = with_port(&quic.bind, quic_port);
         }
     }
 
@@ -1157,5 +1165,17 @@ mod log_filter_tests {
         }
         assert!(enabled("info", s3s_info));
         assert!(enabled("debug", own_debug));
+    }
+}
+
+#[cfg(test)]
+mod cli_override_tests {
+    use super::with_port;
+
+    #[test]
+    fn a_port_from_the_command_line_keeps_the_configured_address() {
+        assert_eq!(with_port("127.0.0.1:8090", 9000), "127.0.0.1:9000");
+        assert_eq!(with_port("0.0.0.0:8090", 9000), "0.0.0.0:9000");
+        assert_eq!(with_port("[::1]:8090", 9000), "[::1]:9000");
     }
 }

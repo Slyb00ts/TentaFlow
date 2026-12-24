@@ -18,9 +18,11 @@
 //     `all` only as the top group, children occur at most once), or
 //     `simpleContent/extension` (text with attributes), or empty content,
 //     followed by `attribute` (`use` = required | optional).
-//   - Simple types `xs:string`, `xs:int`, `xs:integer`, `xs:decimal`,
-//     `xs:boolean`, `xs:date`, `xs:dateTime` and `simpleType/restriction`
-//     with `minLength`, `maxLength` (string only), `pattern`, `enumeration`.
+//   - Simple types `xs:string`, `xs:boolean`, `xs:decimal`, `xs:integer` and
+//     the whole numbers derived from it (`xs:long`, `xs:unsignedByte`, ...),
+//     `xs:double`, `xs:float`, `xs:date`, `xs:dateTime`, `xs:time`,
+//     `xs:base64Binary`, `xs:hexBinary` and `simpleType/restriction` with
+//     `minLength`, `maxLength` (string only), `pattern`, `enumeration`.
 //     Several `pattern`s (or `enumeration`s) in ONE restriction are
 //     alternatives; restrictions stacked through named bases all apply.
 //   - Rejected with a clear error: `import`/`include`/`redefine`/`override`,
@@ -186,7 +188,8 @@ const MAX_COMPAT_WORK: u64 = 20_000_000;
 const MAX_COMPILE_WORK: u64 = 5_000_000;
 const COMPILE_WORK_REFUSAL: &str = "the schema exceeds the compile work limit; simplify it";
 
-const SUPPORTED_BUILTINS: &str = "string, int, integer, decimal, boolean, date, dateTime";
+const SUPPORTED_BUILTINS: &str = "string, boolean, decimal, integer and the whole numbers derived \
+     from it, double, float, date, dateTime, time, base64Binary, hexBinary";
 
 fn invalid(msg: impl Into<String>) -> SchemaError {
     SchemaError::Invalid(msg.into())
@@ -202,9 +205,25 @@ enum Builtin {
     Boolean,
     Decimal,
     Integer,
+    Long,
     Int,
+    Short,
+    Byte,
+    NonNegativeInteger,
+    PositiveInteger,
+    NonPositiveInteger,
+    NegativeInteger,
+    UnsignedLong,
+    UnsignedInt,
+    UnsignedShort,
+    UnsignedByte,
+    Double,
+    Float,
     Date,
     DateTime,
+    Time,
+    Base64Binary,
+    HexBinary,
 }
 
 impl Builtin {
@@ -214,9 +233,25 @@ impl Builtin {
             "boolean" => Builtin::Boolean,
             "decimal" => Builtin::Decimal,
             "integer" => Builtin::Integer,
+            "long" => Builtin::Long,
             "int" => Builtin::Int,
+            "short" => Builtin::Short,
+            "byte" => Builtin::Byte,
+            "nonNegativeInteger" => Builtin::NonNegativeInteger,
+            "positiveInteger" => Builtin::PositiveInteger,
+            "nonPositiveInteger" => Builtin::NonPositiveInteger,
+            "negativeInteger" => Builtin::NegativeInteger,
+            "unsignedLong" => Builtin::UnsignedLong,
+            "unsignedInt" => Builtin::UnsignedInt,
+            "unsignedShort" => Builtin::UnsignedShort,
+            "unsignedByte" => Builtin::UnsignedByte,
+            "double" => Builtin::Double,
+            "float" => Builtin::Float,
             "date" => Builtin::Date,
             "dateTime" => Builtin::DateTime,
+            "time" => Builtin::Time,
+            "base64Binary" => Builtin::Base64Binary,
+            "hexBinary" => Builtin::HexBinary,
             _ => return None,
         })
     }
@@ -227,9 +262,25 @@ impl Builtin {
             Builtin::Boolean => "boolean",
             Builtin::Decimal => "decimal",
             Builtin::Integer => "integer",
+            Builtin::Long => "long",
             Builtin::Int => "int",
+            Builtin::Short => "short",
+            Builtin::Byte => "byte",
+            Builtin::NonNegativeInteger => "nonNegativeInteger",
+            Builtin::PositiveInteger => "positiveInteger",
+            Builtin::NonPositiveInteger => "nonPositiveInteger",
+            Builtin::NegativeInteger => "negativeInteger",
+            Builtin::UnsignedLong => "unsignedLong",
+            Builtin::UnsignedInt => "unsignedInt",
+            Builtin::UnsignedShort => "unsignedShort",
+            Builtin::UnsignedByte => "unsignedByte",
+            Builtin::Double => "double",
+            Builtin::Float => "float",
             Builtin::Date => "date",
             Builtin::DateTime => "dateTime",
+            Builtin::Time => "time",
+            Builtin::Base64Binary => "base64Binary",
+            Builtin::HexBinary => "hexBinary",
         }
     }
 
@@ -237,18 +288,40 @@ impl Builtin {
         self == Builtin::String
     }
 
+    /// The smallest and the largest value of a type of whole numbers; an open
+    /// end is `i128::MIN` or `i128::MAX`.
+    fn whole(self) -> Option<(i128, i128)> {
+        Some(match self {
+            Builtin::Integer => (i128::MIN, i128::MAX),
+            Builtin::Long => (i64::MIN.into(), i64::MAX.into()),
+            Builtin::Int => (i32::MIN.into(), i32::MAX.into()),
+            Builtin::Short => (i16::MIN.into(), i16::MAX.into()),
+            Builtin::Byte => (i8::MIN.into(), i8::MAX.into()),
+            Builtin::NonNegativeInteger => (0, i128::MAX),
+            Builtin::PositiveInteger => (1, i128::MAX),
+            Builtin::NonPositiveInteger => (i128::MIN, 0),
+            Builtin::NegativeInteger => (i128::MIN, -1),
+            Builtin::UnsignedLong => (0, u64::MAX.into()),
+            Builtin::UnsignedInt => (0, u32::MAX.into()),
+            Builtin::UnsignedShort => (0, u16::MAX.into()),
+            Builtin::UnsignedByte => (0, u8::MAX.into()),
+            _ => return None,
+        })
+    }
+
     /// Whether every lexical value of `self` is also a valid lexical value of
-    /// `target` (the order used for compatibility: int < integer < decimal,
-    /// everything < string).
+    /// `target` (the order used for compatibility: a narrower whole number < a
+    /// wider one < decimal < double, everything < string).
     fn widens_to(self, target: Builtin) -> bool {
-        self == target
-            || target == Builtin::String
-            || matches!(
-                (self, target),
-                (Builtin::Int, Builtin::Integer)
-                    | (Builtin::Int, Builtin::Decimal)
-                    | (Builtin::Integer, Builtin::Decimal)
-            )
+        if self == target || target == Builtin::String {
+            return true;
+        }
+        let floating = matches!(target, Builtin::Double | Builtin::Float);
+        match (self.whole(), target.whole()) {
+            (Some((min, max)), Some((from, to))) => from <= min && max <= to,
+            (Some(_), None) => target == Builtin::Decimal || floating,
+            _ => floating && matches!(self, Builtin::Decimal | Builtin::Double | Builtin::Float),
+        }
     }
 }
 
@@ -276,25 +349,46 @@ fn valid_decimal(s: &str) -> bool {
     }
 }
 
-fn valid_int(s: &str) -> bool {
+/// A whole number between `min` and `max`. One too long for `i128` lies beyond
+/// every end that is not open.
+fn valid_whole(s: &str, (min, max): (i128, i128)) -> bool {
     if !valid_integer(s) {
         return false;
     }
-    let negative = s.starts_with('-');
-    let digits = s.trim_start_matches(['+', '-']).trim_start_matches('0');
-    if digits.len() > 10 {
-        return false;
+    match s.parse::<i128>() {
+        Ok(value) => (min..=max).contains(&value),
+        Err(_) if s.starts_with('-') => min == i128::MIN,
+        Err(_) => max == i128::MAX,
     }
-    let magnitude: i64 = if digits.is_empty() {
-        0
-    } else {
-        digits.parse().unwrap_or(i64::MAX)
-    };
-    if negative {
-        magnitude <= 2_147_483_648
-    } else {
-        magnitude <= 2_147_483_647
+}
+
+fn valid_floating(s: &str) -> bool {
+    if matches!(s, "INF" | "-INF" | "NaN") {
+        return true;
     }
+    match s.split_once(['e', 'E']) {
+        Some((mantissa, exponent)) => valid_decimal(mantissa) && valid_integer(exponent),
+        None => valid_decimal(s),
+    }
+}
+
+/// Groups of four characters, apart from the spaces XSD lets stand between
+/// them; the last group may end with `=`.
+fn valid_base64(s: &str) -> bool {
+    let (mut length, mut padding) = (0usize, 0usize);
+    for b in s.bytes().filter(|b| *b != b' ') {
+        match b {
+            b'=' => padding += 1,
+            b if padding == 0 && (b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/')) => {}
+            _ => return false,
+        }
+        length += 1;
+    }
+    length % 4 == 0 && padding <= 2
+}
+
+fn valid_hex(s: &str) -> bool {
+    s.len() % 2 == 0 && s.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
 /// Length of a valid `YYYY-MM-DD` prefix of `s` (year of at least four
@@ -348,9 +442,10 @@ fn valid_date_time(s: &str) -> bool {
     let Some(n) = date_prefix_len(s) else {
         return false;
     };
-    let Some(time) = s[n..].strip_prefix('T') else {
-        return false;
-    };
+    s[n..].strip_prefix('T').is_some_and(valid_time)
+}
+
+fn valid_time(time: &str) -> bool {
     let Some(clock) = time.get(..8) else {
         return false;
     };
@@ -389,10 +484,15 @@ fn valid_lexical(builtin: Builtin, value: &str) -> bool {
         Builtin::String => true,
         Builtin::Boolean => matches!(value, "true" | "false" | "1" | "0"),
         Builtin::Decimal => valid_decimal(value),
-        Builtin::Integer => valid_integer(value),
-        Builtin::Int => valid_int(value),
+        Builtin::Double | Builtin::Float => valid_floating(value),
         Builtin::Date => valid_date(value),
         Builtin::DateTime => valid_date_time(value),
+        Builtin::Time => valid_time(value),
+        Builtin::Base64Binary => valid_base64(value),
+        Builtin::HexBinary => valid_hex(value),
+        whole => whole
+            .whole()
+            .is_some_and(|bounds| valid_whole(value, bounds)),
     }
 }
 
@@ -404,7 +504,7 @@ fn canonical(builtin: Builtin, value: &str) -> String {
             "1" | "true" => "true".to_string(),
             _ => "false".to_string(),
         },
-        Builtin::Integer | Builtin::Int => {
+        whole if whole.whole().is_some() => {
             let negative = value.starts_with('-');
             let digits = value.trim_start_matches(['+', '-']).trim_start_matches('0');
             if digits.is_empty() {
@@ -433,7 +533,14 @@ fn canonical(builtin: Builtin, value: &str) -> String {
             }
             out
         }
-        Builtin::String | Builtin::Date | Builtin::DateTime => value.to_string(),
+        // The shortest form Rust writes is the same for every spelling.
+        Builtin::Double | Builtin::Float => match value.parse::<f64>() {
+            Ok(number) if number.is_finite() => number.to_string(),
+            _ => value.to_string(),
+        },
+        Builtin::HexBinary => value.to_ascii_uppercase(),
+        Builtin::Base64Binary => value.split(' ').collect(),
+        _ => value.to_string(),
     }
 }
 
@@ -4347,6 +4454,114 @@ mod tests {
             "<a>x</a>",
         );
         assert!(!msg.contains("never-shown"), "{msg}");
+    }
+
+    // ---- built-in types -----------------------------------------------------
+
+    #[test]
+    fn built_in_types_take_their_values_and_no_others() {
+        let cases: &[(&str, &[&str], &[&str])] = &[
+            (
+                "int",
+                &["2147483647", "-2147483648", "+07", " 5 "],
+                &["2147483648", "1.0", ""],
+            ),
+            (
+                "long",
+                &["9223372036854775807", "-9223372036854775808"],
+                &["9223372036854775808"],
+            ),
+            ("byte", &["127", "-128"], &["128"]),
+            ("unsignedByte", &["0", "255"], &["-1", "256"]),
+            (
+                "unsignedLong",
+                &["18446744073709551615"],
+                &["18446744073709551616", "-1"],
+            ),
+            ("positiveInteger", &["1"], &["0", "-1"]),
+            ("nonPositiveInteger", &["0", "-1"], &["1"]),
+            ("negativeInteger", &["-1"], &["0"]),
+            // Longer than any number the program calculates with.
+            (
+                "nonNegativeInteger",
+                &["1234567890123456789012345678901234567890123"],
+                &["-1234567890123456789012345678901234567890123"],
+            ),
+            (
+                "double",
+                &["1.5E-3", "-7", ".5", "INF", "NaN"],
+                &["1,5", "inf", "1e", "e5", "0x1p3"],
+            ),
+            (
+                "time",
+                &["09:30:00", "23:59:59.999+01:00", "00:00:00Z"],
+                &["9:30:00", "24:00:00", "09:30"],
+            ),
+            (
+                "base64Binary",
+                &["", "AAEC", "AAE=", "AA==", "AAEC AAEC"],
+                &["AAE", "A===", "A=AA", "AA-_"],
+            ),
+            ("hexBinary", &["", "0aFF"], &["0aF", "0g"]),
+        ];
+        for (ty, good, bad) in cases {
+            let schema = schema(&format!(r#"<xs:element name="a" type="xs:{ty}"/>"#));
+            for value in *good {
+                assert!(
+                    accepts(&schema, &format!("<a>{value}</a>")),
+                    "{ty} {value:?}"
+                );
+            }
+            for value in *bad {
+                assert!(
+                    !accepts(&schema, &format!("<a>{value}</a>")),
+                    "{ty} {value:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_type_widens_only_to_one_that_holds_all_its_values() {
+        for (narrow, wide) in [
+            (Builtin::Int, Builtin::Integer),
+            (Builtin::Byte, Builtin::Long),
+            (Builtin::UnsignedInt, Builtin::Long),
+            (Builtin::PositiveInteger, Builtin::NonNegativeInteger),
+            (Builtin::Long, Builtin::Decimal),
+            (Builtin::Decimal, Builtin::Double),
+            (Builtin::Time, Builtin::String),
+        ] {
+            assert!(narrow.widens_to(wide), "{narrow:?} {wide:?}");
+            assert!(!wide.widens_to(narrow), "{wide:?} {narrow:?}");
+        }
+        for (one, other) in [
+            (Builtin::UnsignedLong, Builtin::Long),
+            (Builtin::Date, Builtin::DateTime),
+            (Builtin::HexBinary, Builtin::Base64Binary),
+        ] {
+            assert!(!one.widens_to(other) && !other.widens_to(one));
+        }
+    }
+
+    #[test]
+    fn an_enumeration_compares_numbers_and_bytes_by_value() {
+        let one_of = |ty: &str, value: &str| {
+            schema(&format!(
+                r#"<xs:element name="a"><xs:simpleType><xs:restriction base="xs:{ty}"><xs:enumeration value="{value}"/></xs:restriction></xs:simpleType></xs:element>"#
+            ))
+        };
+        for (ty, allowed, sent) in [
+            ("unsignedShort", "7", "007"),
+            ("double", "1.5", "15e-1"),
+            ("hexBinary", "0AFF", "0aff"),
+        ] {
+            assert!(
+                accepts(&one_of(ty, allowed), &format!("<a>{sent}</a>")),
+                "{ty}"
+            );
+        }
+        assert!(!accepts(&one_of("double", "1e999999"), "<a>INF</a>"));
     }
 
     // ---- compile: limits ----------------------------------------------------

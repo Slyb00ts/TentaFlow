@@ -11,6 +11,7 @@ import { button, icon } from '/js/lib/workspace.js';
 import { readFlowList } from '/js/modules/sla/flow-list.js';
 import { loadPolicies } from '/js/modules/sla/policies-tab.js';
 import { callAddress } from '/js/modules/flows-builder/publication.js';
+import { serviceAddress } from '/js/modules/flows-builder/rest-service.js';
 import { busConsumerText } from '/js/modules/flows-builder/bus-consumer.js';
 import { fieldsHtml } from '/js/modules/flows-builder/process-fields.js';
 import { formKey, formOf, isOutdated, ownFields } from '/js/modules/flows-builder/app-form.js';
@@ -176,10 +177,11 @@ export class BuilderOverview {
 
   _shareHtml() {
     const { state } = this;
-    const { flowRow, flowAgentTool: tool } = state;
+    const { flowRow, flowAgentTool: tool, flowRestService: service } = state;
     const model = flowRow?.publishedModelName?.trim();
     const card = (sprite, on, title, text, address) => `<div class="fb-share"><i class="fb-own-ico">${icon(sprite)}</i><div><b>${escapeHtml(title)}</b><span class="fb-state ${on ? 'is-ok' : ''}">${escapeHtml(I18n.t(on ? 'flows_builder.share_on' : 'flows_builder.share_off'))}</span><p>${escapeHtml(text)}</p>${address ? `<code>${escapeHtml(address)}</code>` : ''}</div></div>`;
     return `${card('globe', !!model, I18n.t('flow_publication.toggle'), I18n.t('flows_builder.share_model_hint'), model ? callAddress(model) : '')}
+      ${card('link', !!(model && service), I18n.t('flow_rest_service.enabled'), I18n.t('flows_builder.share_rest_hint'), model && service ? `POST ${serviceAddress(model)}` : '')}
       ${card('bot', !!tool, I18n.t('flows_builder.share_tool'), I18n.t('flows_builder.share_tool_hint'), tool ? `flow.${tool.name}` : '')}
       ${state.readOnly ? '' : `<div class="os-actions">${button('publication', I18n.t('flows_builder.share_change'), { icon: 'settings' })}</div>`}`;
   }

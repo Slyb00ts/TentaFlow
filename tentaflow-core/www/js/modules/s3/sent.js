@@ -23,9 +23,11 @@ export function whyText(t) {
 }
 
 const COLUMNS = ['r_file', 'r_result', 'r_why', 'r_time', 'r_size', 'r_sender', 'r_source', 'r_algorithm', 'r_claimed', 'r_computed', 'r_part'];
+/** What the server counted. For a file that came as it was sent the journal keeps the sum once: both sides have the same. */
+const counted = (t) => (t.outcome === 'match' ? t.claimed : t.computed);
 /** The report: a line of names, and a line for every file. */
 export const reportHead = () => csvLine(COLUMNS.map((c) => T(`sent.${c}`)));
-export const reportLine = (t) => csvLine([t.key, resultText(t.outcome), whyText(t), new Date(Number(t.atMs)).toISOString(), t.size, t.byName || t.by, t.sourceId, t.algorithm, t.claimed, t.computed, t.part]);
+export const reportLine = (t) => csvLine([t.key, resultText(t.outcome), whyText(t), new Date(Number(t.atMs)).toISOString(), t.size, t.byName || t.by, t.sourceId, t.algorithm, t.claimed, counted(t), t.part]);
 
 export function sentSection(ctx, view, first) {
   const { name } = first;

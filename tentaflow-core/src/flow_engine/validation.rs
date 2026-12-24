@@ -529,7 +529,7 @@ pub fn validate(
         // compatible. Edge.data_type to deklaracja, NIE konwerter - gdy
         // producent Text a konsument Audio, edge.data_type cokolwiek nie
         // pomoże. `Any` na której kolwiek stronie = wildcard.
-        let from_type = from_adapter.output_port_type(&edge.from_port);
+        let from_type = from_adapter.output_port_type_of(from_node, &edge.from_port);
         let to_type = to_adapter.input_port_type(&edge.to_port);
         if !from_type.compatible_with(to_type) {
             return Err(FlowValidationError::EdgePortTypesMismatch {

@@ -710,8 +710,6 @@ pub(crate) fn spawn_ft_training(
     service: Service,
     spec: Spec,
 ) {
-    // Before the task runs: a status asked for in between would take the run for an orphan.
-    live_view::register_local_run(&run_id);
     tokio::spawn(async move {
         let method = spec.method.clone();
         match begin(&run_id, owner_user_id, dataset_id, service, spec).await {

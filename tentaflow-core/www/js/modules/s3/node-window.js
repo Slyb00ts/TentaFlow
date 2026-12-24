@@ -63,12 +63,16 @@ export function openNodeWindow(ctx, { nodes, host = null, first = false, onDone 
     box.querySelector('code').textContent = chosen?.script || '';
   }
 
+  /** That the whole network will see the store is said without opening anything. */
+  const showReach = (w) => { w.role('seen').hidden = w.role('reach').value !== EVERYWHERE; };
+
   function fill(w) {
     const { ip, port } = splitBind(settings.bind);
     w.role('folder').value = settings.volumePath;
     w.role('port').value = port;
     const other = ![EVERYWHERE, HERE].includes(ip) ? [{ value: ip, label: T('node.reach_one', { address: ip }) }] : [];
     w.role('reach').setOptions([{ value: EVERYWHERE, label: T('node.reach_all') }, { value: HERE, label: T('node.reach_here') }, ...other], ip);
+    showReach(w);
     w.role('address').value = settings.publicUrl || '';
     w.role('cert').value = settings.tlsCertPath || '';
     w.role('cert-key').value = settings.tlsKeyPath || '';
@@ -137,7 +141,8 @@ export function openNodeWindow(ctx, { nodes, host = null, first = false, onDone 
       ${pick ? select('node', T('node.node'), nodes.map((n) => [n.nodeId, n.name || T('node.unnamed')]), nodeId) : host ? '' : `<div class="s3p-line">${esc(T('node.on_node'))} <b>${esc(nameOf(nodeId))}</b></div>`}
       <div data-role="place"><div data-role="folder-field" hidden>${input('folder', T('node.folder'), '', { mono: true, readonly: fixed, hint: fixed ? T('node.folder_fixed') : '' })}</div>
         <div class="s3p-hint" data-role="room" aria-live="polite">${esc(T('node.checking'))}</div></div>
-      <div data-role="settings" hidden>${disclosure(T('common.more_settings'), `<div class="form-grid-2">${input('port', T('node.port'), '', { hint: T('node.port_hint') })}
+      <div data-role="settings" hidden><div class="s3p-hint" data-role="seen" aria-live="polite" hidden>${esc(T('node.reach_note'))}</div>
+        ${disclosure(T('common.more_settings'), `<div class="form-grid-2">${input('port', T('node.port'), '', { hint: T('node.port_hint') })}
           ${select('reach', T('node.reach'), [[EVERYWHERE, T('node.reach_all')], [HERE, T('node.reach_here')]], EVERYWHERE)}</div>
           ${input('address', T('node.address'), '', { placeholder: 'https://', hint: T('node.address_hint') })}
           <div class="form-grid-2">${input('cert', T('node.cert'), '', { mono: true })}${input('cert-key', T('node.cert_key'), '', { mono: true })}</div>${hint(T('node.cert_hint'))}
@@ -158,7 +163,7 @@ export function openNodeWindow(ctx, { nodes, host = null, first = false, onDone 
           show(win, null);
           timer = setTimeout(() => lookAtTyped(win), TYPING_MS);
         });
-        fields.addEventListener('change', () => { showIndex(win); if (settings && held(win) !== looked) lookAtTyped(win); });
+        fields.addEventListener('change', () => { showIndex(win); showReach(win); if (settings && held(win) !== looked) lookAtTyped(win); });
       }
     },
     on: {

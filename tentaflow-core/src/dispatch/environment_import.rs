@@ -91,7 +91,7 @@ pub(super) async fn apply(
     let db = &ctx.state.db;
     for flow in &bundle.flows {
         writes.one(selection_key(FLOWS, &flow.id), || {
-            config_bundle::import_flow(db, flow, registry, Some(user_id))
+            config_bundle::import_flow(db, &before.filled_flow(flow), registry, Some(user_id))
         });
     }
     for binding in &bundle.flow_model_bindings {
@@ -199,7 +199,8 @@ impl Writes<'_> {
     ) {
         for item in bundle.items.iter().filter(|item| item.kind == kind) {
             if let Some(entry) = self.take(&selection_key(&item.kind, &item.resource_id())) {
-                let result = write_item(ctx, item, here.item(item), user_id).await;
+                let (item, held) = (here.filled_item(item), here.held(item));
+                let result = write_item(ctx, &item, held.as_ref(), user_id).await;
                 self.done(entry, result.map_err(|error| error.message));
             }
         }

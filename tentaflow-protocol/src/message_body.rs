@@ -8687,6 +8687,40 @@ pub enum IamPayload {
     ResApiSites {
         sites: Vec<ApiSite>,
     },
+    /// The network addresses the API may be used from.
+    ReqApiAddresses,
+    /// Puts an address or a network on the list, or changes what the list says about it.
+    ReqApiAddressSet {
+        network: String,
+        /// The API key it is about; `None` for every key.
+        key_id: Option<String>,
+        allowed: bool,
+        note: String,
+    },
+    ReqApiAddressRemove {
+        network: String,
+        key_id: Option<String>,
+    },
+    ResApiAddresses {
+        addresses: Vec<ApiAddress>,
+        /// The address this very request came from, as the server sees it.
+        yours: String,
+    },
+}
+
+/// An address or a network, what the list says about it and who said so.
+#[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+pub struct ApiAddress {
+    /// `10.20.30.40` or `10.20.0.0/16`.
+    pub network: String,
+    pub key_id: Option<String>,
+    /// Empty once the key is gone, and for every key.
+    pub key_name: String,
+    pub allowed: bool,
+    pub note: String,
+    pub added_at: i64,
+    /// Empty once the account is gone.
+    pub added_by: String,
 }
 
 /// A site as a browser names it (`https://portal.example.org`), and who let it in.

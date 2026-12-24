@@ -214,6 +214,24 @@ test('who stops being an administrator loses the nodes and the open question wit
   assert.doesNotMatch(page(), /serwer-1|wyniki/);
 });
 
+test('that every computer in the network will see the store is said beside the closed settings, and only when it is so', async () => {
+  const everybody = /Magazyn będzie widoczny dla każdego komputera w sieci\. Zmienisz to w „Więcej ustawień”\./;
+  createStore({ nodes: [], candidates: [NODES[0]] });
+  await openScreen();
+  assert.equal(role('more').hasAttribute('open'), false);
+  assert.equal(role('more').contains(role('seen')), false, 'not behind "Więcej ustawień"');
+  assert.match(said(), everybody);
+  await choose('reach', '127.0.0.1');
+  assert.doesNotMatch(said(), everybody);
+  await choose('reach', '0.0.0.0');
+  assert.match(said(), everybody);
+
+  createStore({ nodes: [host('n1', 'serwer-1')] });
+  await openScreen({ tab: 'nodes' });
+  await click('node-settings');
+  assert.match(said(), everybody, 'also when the settings are changed later');
+});
+
 test('the list of files for the search moves to a database of the organization, with the script its administrator needs', async () => {
   const db = { instanceId: 'tentabus-1', orgId: 'org-1', bridgeId: 'b1' };
   const store = createStore({ nodes: [host('n1', 'serwer-1', { index: { building: 2, problem: null } })] });

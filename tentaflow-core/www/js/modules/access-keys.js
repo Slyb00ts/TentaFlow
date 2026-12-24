@@ -11,6 +11,7 @@
 //     for general keys and read never implies write or the other way round.
 //   - Wg zasobu: same data, transposed (pick a resource → who can access it).
 //   - Strony internetowe: sites that may use the API from a browser (sites.js).
+//   - Adresy IP: addresses the API may be used from (addresses.js).
 // All writes go through the binary protocol; default-DENY is enforced server
 // side, this screen only edits resource_permissions / api-key scopes.
 // =============================================================================
@@ -42,6 +43,7 @@ import { openBridgeKeyDisableWindow } from '/js/modules/tentabus/bridge-windows.
 import { orgDisplayName } from '/js/lib/org-name.js';
 import { lockForReaders } from '/js/lib/read-only.js';
 import { groupName } from '/js/lib/ready-roles.js';
+import { mountAddresses } from '/js/modules/access-keys/addresses.js';
 import { mountSites } from '/js/modules/access-keys/sites.js';
 
 let host = null;
@@ -105,6 +107,7 @@ function shellHtml() {
         <button class="tf-tab-btn" data-tab="matrix"><svg class="icon icon-sm"><use href="#i-shield"/></svg>${escapeHtml(I18n.t('access_keys.tab_matrix'))}</button>
         <button class="tf-tab-btn" data-tab="byresource"><svg class="icon icon-sm"><use href="#i-model"/></svg>${escapeHtml(I18n.t('access_keys.tab_by_resource'))}</button>
         <button class="tf-tab-btn" data-tab="sites"><svg class="icon icon-sm"><use href="#i-globe"/></svg>${escapeHtml(I18n.t('access_keys.tab_sites'))}</button>
+        <button class="tf-tab-btn" data-tab="addresses"><svg class="icon icon-sm"><use href="#i-network"/></svg>${escapeHtml(I18n.t('access_keys.tab_addresses'))}</button>
       </div>
       <div id="ak-body" class="access-keys-body"></div>
     </div>`;
@@ -134,10 +137,10 @@ function renderActiveTab() {
   });
   if (activeTab === 'keys') renderKeysTab(body);
   else if (activeTab === 'matrix') renderMatrixTab(body);
-  else if (activeTab === 'sites') {
+  else if (activeTab === 'sites' || activeTab === 'addresses') {
     const tab = document.createElement('div');
     body.replaceChildren(tab);
-    mountSites(tab);
+    (activeTab === 'sites' ? mountSites : mountAddresses)(tab);
   } else renderByResourceTab(body);
 }
 

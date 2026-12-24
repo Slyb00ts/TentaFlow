@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<xs:schema elementFormDefault="qualified" targetNamespace="http://schemas.example/Lab.Dane" xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:tns="http://schemas.example/Lab.Dane">
+  <xs:complexType name="Zlecenie"><xs:sequence>
+    <xs:element minOccurs="0" name="Badania" nillable="true" type="tns:ArrayOfBadanie"/>
+    <xs:element name="Pilne" type="xs:boolean"/>
+    <xs:element minOccurs="0" name="Termin" nillable="true" type="xs:dateTime"/>
+    <xs:element minOccurs="0" name="Skan" nillable="true" type="xs:base64Binary"/>
+  </xs:sequence></xs:complexType>
+  <xs:complexType name="ArrayOfBadanie"><xs:sequence>
+    <xs:element minOccurs="0" maxOccurs="unbounded" name="Badanie" nillable="true" type="tns:Badanie"/>
+  </xs:sequence></xs:complexType>
+  <xs:complexType name="Badanie"><xs:sequence>
+    <xs:element name="Kod" nillable="true" type="xs:string"/>
+    <xs:element minOccurs="0" name="Ile" type="xs:unsignedShort"/>
+  </xs:sequence></xs:complexType>
+  <xs:complexType name="Odmowa"><xs:sequence>
+    <xs:element name="Numer" type="xs:int"/>
+    <xs:element minOccurs="0" name="Powod" nillable="true" type="xs:string"/>
+  </xs:sequence></xs:complexType>
+  <xs:element name="Odmowa" nillable="true" type="tns:Odmowa"/>
+</xs:schema>

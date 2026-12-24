@@ -40,6 +40,9 @@ a stare nigdzie nie jest wysyłane.
 
 - **Co zrobić i ścieżka.** Zmienne części ścieżki w nawiasach klamrowych, np.
   `/pacjenci/{id}`; każda ma swoje pole z wartością, np. `payload.id`.
+- **Pole, którego może nie być.** Gdy wiadomość nie ma pola z wyrażenia, blok zgłasza
+  błąd i o nic nie pyta cudzej usługi. Dla pola nieobowiązkowego wpisz, co wysłać
+  zamiast niego: `has(payload.oddzial) ? payload.oddzial : 'brak'`.
 - **Co wysłać:** nic, całą wiadomość albo wybrane pola. Parametry i nagłówki są
   w „Więcej ustawień”. Nagłówków `Host`, `Authorization`, nagłówków połączenia
   i nagłówka z kluczem usługi wiadomość nie ustawi.
@@ -52,6 +55,25 @@ a stare nigdzie nie jest wysyłane.
 
 Blok działa też w bloku równoległym: jedna wiadomość wywołuje usługę dla każdego
 elementu listy i zbiera odpowiedzi.
+
+### Kilka odpowiedzi w jednym dokumencie
+
+Przepływ może pytać kilka usług naraz: z jednego bloku prowadzi się linie do kilku
+bloków „Wywołaj usługę”, a z nich do bloku „Połącz”. W polu „Wynik” są dwie
+możliwości:
+
+- **„Tekst, jeden pod drugim”** (domyślnie): odpowiedzi idą jedna pod drugą, tak jak
+  potrzebuje tego model językowy.
+- **„Jeden dokument z polami”:** powstaje jeden JSON, który odczyta inny system, np.
+  `{"laboratorium": {...}, "leki": {...}, "opis": "Bez zmian"}`. Dane JSON zostają
+  danymi JSON, a tekst staje się tekstem w polu.
+
+Nazwy pól program podpowiada z nazw bloków i można je zmienić. Późniejsza zmiana nazwy
+bloku nie zmienia nazwy pola. Pusta albo powtórzona nazwa zatrzymuje zapis przepływu.
+Gałąź, która się nie wykonała (np. za blokiem „Warunek”), nie ma w dokumencie pola,
+więc kolejne bloki sprawdzają je przez `has(payload.leki)`. Pliku ani obrazu nie da
+się włożyć do dokumentu: przebieg kończy się wtedy błędem z nazwą pola. Dokument
+przyjmują bloki z wejściem na dane JSON albo na dowolne dane, model językowy nie.
 
 ### Gotowe wywołania z OpenAPI
 
