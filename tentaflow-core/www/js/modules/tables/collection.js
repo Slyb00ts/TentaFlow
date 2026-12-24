@@ -107,7 +107,7 @@ export function changeWindow(ctx, collection, done) {
     title: T('collection.change_title'),
     body: `<div class="tq-form">
       <tf-input data-role="name" label="${attr(T('collection.name'))}" value="${attr(collection.name)}" maxlength="100"></tf-input>
-      <tf-textarea data-role="description" label="${attr(T('collection.description'))}" maxlength="1000" rows="3">${esc(collection.description)}</tf-textarea>
+      <tf-textarea data-role="description" label="${attr(T('collection.description'))}" value="${attr(collection.description)}" maxlength="1000" rows="3"></tf-textarea>
       <tf-checkbox data-role="personal" label="${attr(T('collection.personal'))}"${collection.personalData ? ' checked' : ''}></tf-checkbox>
       <div class="tq-hint">${esc(T('collection.personal_hint'))}</div>
       <div class="tq-hint">${esc(T('collection.schema_is', { schema: collection.schema }))}</div></div>`,
