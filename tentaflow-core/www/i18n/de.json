@@ -3747,41 +3747,7 @@
       "toast_stream_error": "Fehler im Migrations-Stream: {error}"
     },
     "sso_role": "Rolle neuer Personen",
-    "sso_role_hint": "Eine Person, deren Konto bei der ersten Anmeldung entsteht, bekommt diese Rolle.",
-    "file_places": {
-      "title": "Orte für Dateien von Abläufen",
-      "hint": "Abläufe lesen und schreiben Dateien nur hier: in einem Ordner dieses Servers oder in einem Bucket des Datenspeichers. Ein Ordner darf keine Daten des Programms selbst enthalten.",
-      "empty": "Es gibt noch keinen Ort.",
-      "add": "Ort hinzufügen",
-      "name": "Name",
-      "name_example": "z. B. Laborergebnisse",
-      "kind": "Wo",
-      "kind_folder": "Ordner auf diesem Server",
-      "kind_bucket": "Bucket im Datenspeicher",
-      "path": "Ordner",
-      "pick": "Ordner wählen",
-      "pick_title": "Ordner für Dateien von Abläufen",
-      "storage": "Datenspeicher",
-      "bucket": "Bucket",
-      "prefix": "Ordner im Bucket (optional)",
-      "writable": "Abläufe dürfen hier auch schreiben",
-      "remove": "Ort entfernen",
-      "saved": "Orte für Dateien gespeichert",
-      "save_failed": "Die Orte ließen sich nicht speichern. Versuchen Sie es erneut.",
-      "refused": {
-        "list": "Die Liste der Orte lässt sich nicht lesen. Laden Sie die Seite neu und versuchen Sie es erneut.",
-        "too_many": "Es darf höchstens 100 Orte geben.",
-        "id": "Zwei Orte haben dieselbe ID. Entfernen Sie einen und fügen Sie ihn neu hinzu.",
-        "name": "Jeder Ort braucht einen Namen.",
-        "folder_whole": "Ort „{name}“: geben Sie den vollständigen Pfad des Ordners an, beginnend mit /.",
-        "folder_missing": "Ort „{name}“: diesen Ordner gibt es nicht, oder er lässt sich nicht öffnen.",
-        "folder_disk": "Ort „{name}“: die ganze Festplatte kann kein Ort für Dateien sein. Wählen Sie einen Ordner.",
-        "folder_ours": "Ort „{name}“: in diesem Ordner liegen Daten des Programms. Wählen Sie einen anderen Ordner.",
-        "bucket": "Ort „{name}“: geben Sie den Namen des Buckets ein.",
-        "not_running": "Ort „{name}“: dieser Datenspeicher läuft nicht auf diesem Knoten.",
-        "prefix": "Ort „{name}“: der Ordner im Bucket ist falsch geschrieben."
-      }
-    }
+    "sso_role_hint": "Eine Person, deren Konto bei der ersten Anmeldung entsteht, bekommt diese Rolle."
   },
   "settings_environment": {
     "badge_dev": "Dev",
@@ -29777,7 +29743,7 @@
     },
     "error": {
       "value": "Block „{node}“: eine Einstellung hat einen falschen Wert. Prüfen Sie die Felder.",
-      "dictionary_empty": "Block „{node}“: wählen Sie für jedes Wörterbuch den Ort und geben Sie den Dateinamen ein.",
+      "dictionary_empty": "Block „{node}“: geben Sie für jedes Codewörterbuch den Dateinamen ein.",
       "form": "Block „{node}“: wählen Sie, ob die Ressource als JSON oder als XML geschrieben wird.",
       "nothing": "Block „{node}“: wählen Sie, was aus der Ressource gelesen wird.",
       "name_empty": "Block „{node}“: geben Sie einen Namen im Ablauf für {name} ein.",
@@ -29788,7 +29754,13 @@
       "place_empty": "Block „{node}“: in einer Zeile fehlt die Stelle in der Ressource. Wählen Sie sie oder entfernen Sie die Zeile.",
       "place": "Block „{node}“: diese Art von Ressource hat keine Stelle „{name}“. Wählen Sie sie aus der Liste.",
       "value_empty": "Block „{node}“: geben Sie einen Wert für {name} ein.",
-      "expression": "Block „{node}“: der Wert für {name} ist falsch geschrieben. Festen Text in Apostrophe setzen, z. B. 'final'."
+      "expression": "Block „{node}“: der Wert für {name} ist falsch geschrieben. Festen Text in Apostrophe setzen, z. B. 'final'.",
+      "folder_whole": "Block „{node}“: geben Sie den vollständigen Pfad des Ordners mit dem Codewörterbuch an, beginnend mit /.",
+      "folder_missing": "Block „{node}“: den Ordner mit dem Codewörterbuch gibt es nicht, oder er lässt sich nicht öffnen.",
+      "folder_disk": "Block „{node}“: die ganze Festplatte kann nicht der Ort eines Codewörterbuchs sein. Wählen Sie einen Ordner.",
+      "folder_ours": "Block „{node}“: der Ordner mit dem Codewörterbuch enthält Daten des Programms. Wählen Sie einen anderen Ordner.",
+      "bucket": "Block „{node}“: wählen Sie den Bucket mit dem Codewörterbuch.",
+      "prefix": "Block „{node}“: der Ordner des Codewörterbuchs im Bucket ist falsch geschrieben."
     },
     "stop": {
       "settings": "Die Einstellungen des Blocks sind falsch. Öffnen Sie den Ablauf und korrigieren Sie sie.",
@@ -29799,10 +29771,10 @@
       "value": "Der Wert für {place} ließ sich nicht berechnen. Prüfen Sie, ob der Ablauf dieses Feld hat.",
       "not_written": "Der Wert lässt sich nicht in die Ressource eintragen. {problems}",
       "dictionary": "Das Code-Wörterbuch lässt sich nicht aus der Datei laden. Prüfen Sie, ob die Datei am gewählten Ort liegt.",
+      "unfinished": "Die Prüfung der Ressource endete nicht in der vorgesehenen Zeit, daher ist unbekannt, ob die Ressource FHIR R4 entspricht. Die Ressource ist zu groß oder zu komplex.",
       "other": "Der Block „FHIR-Ressource“ hat seine Aufgabe nicht erledigt. Versuchen Sie es erneut.",
       "at": "{place}: {rule}",
-      "line": "Zeile {number}",
-      "unfinished": "Die Prüfung der Ressource endete nicht in der vorgesehenen Zeit, daher ist unbekannt, ob die Ressource FHIR R4 entspricht. Die Ressource ist zu groß oder zu komplex."
+      "line": "Zeile {number}"
     },
     "rule": {
       "too_large": "die Ressource ist zu groß",
@@ -29846,25 +29818,31 @@
     "action": "Was tun",
     "action_read": "Datei lesen",
     "action_write": "Datei schreiben",
-    "place": "Ort für Dateien",
-    "place_hint": "Orte wählt der Administrator in den Einstellungen, im Reiter Datenspeicher",
+    "where": "Wo",
     "name": "Dateiname",
     "name_hint": "Setzen Sie den veränderlichen Teil in geschweifte Klammern, z. B. ergebnis-{payload.nummer}.json",
     "error": {
       "value": "Block „{node}“: eine Einstellung hat einen falschen Wert. Prüfen Sie die Felder.",
-      "place_empty": "Block „{node}“: wählen Sie einen Ort für Dateien.",
+      "place_empty": "Block „{node}“: wählen Sie einen Ordner oder einen Bucket.",
+      "folder_whole": "Block „{node}“: geben Sie den vollständigen Pfad des Ordners an, beginnend mit /.",
+      "folder_missing": "Block „{node}“: diesen Ordner gibt es nicht, oder er lässt sich nicht öffnen.",
+      "folder_disk": "Block „{node}“: die ganze Festplatte kann kein Ort für Dateien sein. Wählen Sie einen Ordner.",
+      "folder_ours": "Block „{node}“: dieser Ordner enthält Daten des Programms. Wählen Sie einen anderen Ordner.",
+      "bucket": "Block „{node}“: wählen Sie einen Bucket.",
+      "prefix": "Block „{node}“: der Ordner im Bucket ist falsch geschrieben.",
       "name_empty": "Block „{node}“: geben Sie den Dateinamen ein.",
       "name": "Block „{node}“: der Dateiname darf nicht aus dem Ort hinausführen, z. B. mit „..“. Korrigieren Sie ihn.",
       "expression": "Block „{node}“: ein Teil des Namens in geschweiften Klammern ist falsch geschrieben, z. B. {payload.nummer}."
     },
     "stop": {
       "settings": "Die Einstellungen des Blocks sind falsch. Öffnen Sie den Ablauf und korrigieren Sie sie.",
-      "no_place": "Den im Block gewählten Ort für Dateien gibt es nicht mehr. Wählen Sie einen anderen oder bitten Sie den Administrator, ihn hinzuzufügen.",
-      "read_only": "Aus diesem Ort dürfen Abläufe nur lesen. Der Administrator kann das Schreiben erlauben.",
+      "folder": "Abläufe dürfen diesen Ordner nicht mehr verwenden, zum Beispiel weil es ihn nicht mehr gibt. Bitten Sie den Administrator, einen Ordner anzugeben.",
       "name": "Der Dateiname ist ungültig. Prüfen Sie die Werte, aus denen er besteht.",
       "missing": "Am gewählten Ort gibt es keine solche Datei.",
       "too_large": "Die Datei ist für einen Ablauf zu groß.",
       "not_running": "Der Datenspeicher dieses Ortes läuft nicht.",
+      "no_bucket": "Diesen Bucket gibt es im Datenspeicher dieses Servers nicht.",
+      "grantor": "Die Person, die den Bucket in diesem Block gewählt hat, hat keinen Zugriff mehr darauf. Wählen Sie den Bucket erneut.",
       "failed": "Die Datei ließ sich nicht lesen oder schreiben. Versuchen Sie es erneut.",
       "no_file": "Beim Block ist nichts angekommen, was sich als Datei schreiben lässt.",
       "other": "Der Block „Datei“ hat seine Aufgabe nicht erledigt. Versuchen Sie es erneut."

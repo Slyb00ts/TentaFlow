@@ -34,7 +34,7 @@ const HEALTH = /\b(hl7_message|fhir_resource|file)\.([a-z_]+) (\[.*?\]): /;
 const HEALTH_STOPS = {
   hl7_message: new Set(['settings', 'unreadable', 'no_message', 'several', 'not_valid', 'value', 'no_list', 'not_written']),
   fhir_resource: new Set(['settings', 'unreadable', 'no_resource', 'not_valid', 'not_whole', 'value', 'not_written', 'dictionary', 'unfinished']),
-  file: new Set(['settings', 'no_place', 'read_only', 'name', 'missing', 'too_large', 'not_running', 'failed', 'no_file']),
+  file: new Set(['settings', 'folder', 'name', 'missing', 'too_large', 'not_running', 'no_bucket', 'grantor', 'failed', 'no_file']),
 };
 const HEALTH_WORDS = { hl7_message: 'hl7_message', fhir_resource: 'fhir_resource', file: 'file_block' };
 

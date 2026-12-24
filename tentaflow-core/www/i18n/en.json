@@ -3780,41 +3780,7 @@
       "toast_stream_error": "Migration stream error: {error}"
     },
     "sso_role": "Role of new people",
-    "sso_role_hint": "A person whose account is created at the first sign-in gets this role.",
-    "file_places": {
-      "title": "Places for files of flows",
-      "hint": "Flows read and write files only here: in a folder of this server or in a bucket of the Data storage. A folder may not hold data of the program itself.",
-      "empty": "There is no place yet.",
-      "add": "Add a place",
-      "name": "Name",
-      "name_example": "e.g. Laboratory results",
-      "kind": "Where",
-      "kind_folder": "Folder on this server",
-      "kind_bucket": "Bucket in the Data storage",
-      "path": "Folder",
-      "pick": "Choose a folder",
-      "pick_title": "Folder for files of flows",
-      "storage": "Data storage",
-      "bucket": "Bucket",
-      "prefix": "Folder in the bucket (optional)",
-      "writable": "Flows may also write here",
-      "remove": "Remove the place",
-      "saved": "Places for files saved",
-      "save_failed": "The places could not be saved. Try again.",
-      "refused": {
-        "list": "The list of places cannot be read. Refresh the page and try again.",
-        "too_many": "There may be at most 100 places.",
-        "id": "Two places have the same id. Remove one of them and add it again.",
-        "name": "Every place needs a name.",
-        "folder_whole": "Place “{name}”: give the whole path of the folder, starting with /.",
-        "folder_missing": "Place “{name}”: there is no such folder, or it cannot be opened.",
-        "folder_disk": "Place “{name}”: the whole disk cannot be a place for files. Choose a folder.",
-        "folder_ours": "Place “{name}”: this folder holds data of the program. Choose another folder.",
-        "bucket": "Place “{name}”: type the name of the bucket.",
-        "not_running": "Place “{name}”: this Data storage is not running on this node.",
-        "prefix": "Place “{name}”: the folder in the bucket is written wrongly."
-      }
-    }
+    "sso_role_hint": "A person whose account is created at the first sign-in gets this role."
   },
   "settings_environment": {
     "badge_dev": "Dev",
@@ -29777,7 +29743,7 @@
     },
     "error": {
       "value": "Block “{node}”: one of the settings has a wrong value. Check its fields.",
-      "dictionary_empty": "Block “{node}”: for every dictionary, choose the place and type the file name.",
+      "dictionary_empty": "Block “{node}”: type the file name of every code dictionary.",
       "form": "Block “{node}”: choose whether to write the resource as JSON or as XML.",
       "nothing": "Block “{node}”: choose what to read from the resource.",
       "name_empty": "Block “{node}”: type a name in the flow for {name}.",
@@ -29788,7 +29754,13 @@
       "place_empty": "Block “{node}”: a row has no place in the resource. Pick one or remove the row.",
       "place": "Block “{node}”: this kind of resource has no place “{name}”. Pick it from the list.",
       "value_empty": "Block “{node}”: type a value for {name}.",
-      "expression": "Block “{node}”: the value for {name} is written wrongly. Put fixed text in quotes, e.g. 'final'."
+      "expression": "Block “{node}”: the value for {name} is written wrongly. Put fixed text in quotes, e.g. 'final'.",
+      "folder_whole": "Block “{node}”: give the whole path of the folder with the code dictionary, starting with /.",
+      "folder_missing": "Block “{node}”: the folder with the code dictionary does not exist, or it cannot be opened.",
+      "folder_disk": "Block “{node}”: the whole disk cannot be the place of a code dictionary. Choose a folder.",
+      "folder_ours": "Block “{node}”: the folder with the code dictionary holds data of the program. Choose another folder.",
+      "bucket": "Block “{node}”: choose the bucket with the code dictionary.",
+      "prefix": "Block “{node}”: the folder of the code dictionary in the bucket is written wrongly."
     },
     "stop": {
       "settings": "The settings of the block are wrong. Open the flow and correct them.",
@@ -29799,10 +29771,10 @@
       "value": "The value for {place} could not be worked out. Check that the flow has this field.",
       "not_written": "The value cannot be written into the resource. {problems}",
       "dictionary": "The code dictionary cannot be loaded from the file. Check that the file is in the chosen place.",
+      "unfinished": "Checking the resource did not end in the time given, so it is not known whether the resource follows FHIR R4. The resource is too large or too complex.",
       "other": "The “FHIR resource” block did not do its work. Try again.",
       "at": "{place}: {rule}",
-      "line": "line {number}",
-      "unfinished": "Checking the resource did not end in the time given, so it is not known whether the resource follows FHIR R4. The resource is too large or too complex."
+      "line": "line {number}"
     },
     "rule": {
       "too_large": "the resource is too large",
@@ -29846,25 +29818,31 @@
     "action": "What to do",
     "action_read": "Read a file",
     "action_write": "Write a file",
-    "place": "Place for files",
-    "place_hint": "Places are chosen by the administrator in Settings, on the Data storage tab",
+    "where": "Where",
     "name": "File name",
     "name_hint": "Put the changing part in braces, e.g. result-{payload.number}.json",
     "error": {
       "value": "Block “{node}”: one of the settings has a wrong value. Check its fields.",
-      "place_empty": "Block “{node}”: choose a place for files.",
+      "place_empty": "Block “{node}”: choose a folder or a bucket.",
+      "folder_whole": "Block “{node}”: give the whole path of the folder, starting with /.",
+      "folder_missing": "Block “{node}”: there is no such folder, or it cannot be opened.",
+      "folder_disk": "Block “{node}”: the whole disk cannot be a place for files. Choose a folder.",
+      "folder_ours": "Block “{node}”: this folder holds data of the program. Choose another folder.",
+      "bucket": "Block “{node}”: choose a bucket.",
+      "prefix": "Block “{node}”: the folder in the bucket is written wrongly.",
       "name_empty": "Block “{node}”: type the file name.",
       "name": "Block “{node}”: the file name may not lead out of the place, e.g. by “..”. Correct it.",
       "expression": "Block “{node}”: a part of the name in braces is written wrongly, e.g. {payload.number}."
     },
     "stop": {
       "settings": "The settings of the block are wrong. Open the flow and correct them.",
-      "no_place": "The place for files chosen in the block is gone. Choose another or ask the administrator to add it.",
-      "read_only": "Flows may only read from this place. The administrator can allow writing.",
+      "folder": "Flows may no longer use this folder, for example because it is gone. Ask the administrator to give a folder.",
       "name": "The file name is not valid. Check the values it is made of.",
       "missing": "There is no such file in the chosen place.",
       "too_large": "The file is too large for a flow.",
       "not_running": "The data storage of this place is not running.",
+      "no_bucket": "This bucket is not in the data storage of this server.",
+      "grantor": "The person who chose the bucket in this block no longer has access to it. Choose the bucket again.",
       "failed": "The file could not be read or written. Try again.",
       "no_file": "Nothing came to the block that can be written as a file.",
       "other": "The “File” block did not do its work. Try again."

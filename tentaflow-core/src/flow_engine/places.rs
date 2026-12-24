@@ -1,35 +1,31 @@
-// ===== File: flow_engine/places.rs - the folders and buckets an administrator lets flows read and write =====
+// ===== File: flow_engine/places.rs - the folder or bucket a block of a flow reads and writes =====
 //
-// A flow names a place by its id and a file inside it by a relative name; it never names
-// a path of the server. A folder may not overlap the data of this node, a name never
-// leads out of its place (`..`, a link), and a file is written whole or not at all.
-//
-// The list is one setting of this node: a folder is a path of this machine, so it is
-// not handed to other nodes.
+// A block names its place itself: a folder of this server or a bucket of the data storage
+// of this node. Only an administrator may give a folder, and a bucket only somebody who
+// may read or write there; the save of a flow checks it and keeps in the block who chose
+// the bucket. A bucket is then read and written as that person, by the data storage
+// itself, on every run: their rights decide, and its access log names them and the flow.
+// A folder may not overlap the data of this node, a name never leads out of its place
+// (`..`, a link), and a file is written whole or not at all.
 
 use std::io::Write as _;
 use std::path::{Component, Path, PathBuf};
 
-use bytes::Bytes;
-use futures::StreamExt;
 use serde::{Deserialize, Serialize};
-use tentaflow_s3::store::engine::{GetParams, PutParams};
-use tentaflow_s3::store::io::BoxError;
 
-use crate::db::{repository, DbPool};
+use crate::crypto::SettingsCipher;
+use crate::db::DbPool;
+use crate::s3::console::{Person, Refused, Whole};
 
-/// The key of the setting that holds the list.
-pub const SETTING: &str = "flows.file_places";
 /// The largest file a flow reads or writes. Documents travel whole in a run.
 pub const LARGEST: u64 = 64 * 1024 * 1024;
 /// A dictionary of codes (the table of LOINC, the concepts of SNOMED CT) is larger.
 pub const LARGEST_DICTIONARY: u64 = 1024 * 1024 * 1024;
-const MOST_PLACES: usize = 100;
 const LONGEST_NAME: usize = 1024;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
-pub enum Where {
+pub enum Place {
     /// A folder of this server.
     Folder { path: String },
     /// A bucket of the data storage of this node; names begin with `prefix`.
@@ -41,26 +37,25 @@ pub enum Where {
     },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Place {
-    pub id: String,
-    /// What people call it: "Wyniki z laboratorium".
-    pub name: String,
-    #[serde(flatten)]
-    pub at: Where,
-    /// Flows may also write there, not only read.
-    #[serde(default)]
-    pub writable: bool,
+/// Who a bucket is read or written for: the person who chose it in the block, and the
+/// flow of the block.
+#[derive(Clone, Copy)]
+pub struct Grant<'a> {
+    pub db: &'a DbPool,
+    /// The account of the person.
+    pub by: &'a str,
+    pub flow: &'a str,
+    /// The cipher of the settings of this node, which keeps the person's key. `None`
+    /// while the node has none.
+    pub cipher: Option<&'a std::sync::Arc<SettingsCipher>>,
 }
 
 /// Why a file could not be read or written. Never holds the name of the file: it may
 /// name a patient.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum PlaceError {
-    #[error("there is no such place for files, or it was removed")]
-    Unknown,
-    #[error("flows may only read from this place")]
-    ReadOnly,
+    #[error("the folder is not one flows may use: {0}")]
+    Folder(&'static str),
     #[error("the name of the file is not one a place can hold")]
     Name,
     #[error("there is no such file")]
@@ -69,89 +64,33 @@ pub enum PlaceError {
     TooLarge(u64),
     #[error("the data storage of this place is not running")]
     NotRunning,
+    #[error("the bucket is not kept on this node")]
+    NoBucket,
+    #[error("the person who chose the bucket may no longer use it there; choose the bucket again")]
+    Grantor,
     #[error("the file could not be read or written")]
     Failed,
 }
 
-/// The places of this node, as the administrator left them.
-pub fn all(db: &DbPool) -> Vec<Place> {
-    let stored = repository::get_setting(db, SETTING).ok().flatten();
-    stored
-        .and_then(|text| serde_json::from_str(&text).ok())
-        .unwrap_or_default()
-}
-
-pub fn find(db: &DbPool, id: &str) -> Result<Place, PlaceError> {
-    all(db)
-        .into_iter()
-        .find(|place| place.id == id)
-        .ok_or(PlaceError::Unknown)
-}
-
-/// Why a list of places is not stored. `code` is for the console, which words it in the
-/// reader's language; `place` names the place it is about.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("refusal:file_places_{code} {place:?}: {says}")]
-pub struct Refused {
-    pub code: &'static str,
-    pub place: String,
-    says: &'static str,
-}
-
-fn refused(code: &'static str, place: &Place, says: &'static str) -> Refused {
-    Refused {
-        code,
-        place: place.name.clone(),
-        says,
-    }
-}
-
-/// Refuses a list that could not be used, before it is stored. `is_running` says whether
-/// an instance of the data storage runs on this node; a bucket it lacks is said when a
-/// flow first reaches for it.
-pub fn check_setting(value: &str, is_running: impl Fn(&str) -> bool) -> Result<(), Refused> {
-    let whole = |code, says| Refused {
-        code,
-        place: String::new(),
-        says,
-    };
-    let places: Vec<Place> = serde_json::from_str(value)
-        .map_err(|_| whole("list", "the list of places is not valid"))?;
-    if places.len() > MOST_PLACES {
-        return Err(whole("too_many", "there may be at most 100 places"));
-    }
-    let mut ids = std::collections::HashSet::new();
-    for place in &places {
-        if place.id.trim().is_empty() || !ids.insert(place.id.as_str()) {
-            return Err(refused("id", place, "every place needs an id of its own"));
-        }
-        if place.name.trim().is_empty() {
-            return Err(refused("name", place, "every place needs a name"));
-        }
-        match &place.at {
-            Where::Folder { path } => {
-                check_folder(Path::new(path)).map_err(|(code, says)| refused(code, place, says))?
+/// What is wrong with a place, before any file is read: `code` for the console, which
+/// words it in the reader's language.
+pub fn check(place: &Place) -> Result<(), (&'static str, &'static str)> {
+    match place {
+        Place::Folder { path } => check_folder(Path::new(path)),
+        Place::Bucket {
+            instance,
+            bucket,
+            prefix,
+        } => {
+            if instance.trim().is_empty() || bucket.trim().is_empty() {
+                return Err(("bucket", "choose the bucket"));
             }
-            Where::Bucket {
-                instance,
-                bucket,
-                prefix,
-            } => {
-                if bucket.trim().is_empty() {
-                    return Err(refused("bucket", place, "the place needs a bucket"));
-                }
-                if !is_running(instance) {
-                    let says = "the data storage is not running on this node";
-                    return Err(refused("not_running", place, says));
-                }
-                if !prefix.is_empty() && relative(prefix.trim_end_matches('/')).is_err() {
-                    let says = "the folder in the bucket is not valid";
-                    return Err(refused("prefix", place, says));
-                }
+            if !prefix.is_empty() && relative(prefix.trim_end_matches('/')).is_err() {
+                return Err(("prefix", "the folder in the bucket is not valid"));
             }
+            Ok(())
         }
     }
-    Ok(())
 }
 
 /// A folder of flows is a whole folder of its own, away from what this node keeps.
@@ -186,7 +125,7 @@ fn check_folder(path: &Path) -> Result<(), (&'static str, &'static str)> {
 }
 
 /// The name split into its folders, each a plain name.
-fn relative(name: &str) -> Result<PathBuf, PlaceError> {
+pub(crate) fn relative(name: &str) -> Result<PathBuf, PlaceError> {
     let is_plain = |part: &str| {
         !part.is_empty()
             && part != "."
@@ -207,50 +146,41 @@ fn relative(name: &str) -> Result<PathBuf, PlaceError> {
 }
 
 /// Reads a whole file of a place.
-pub async fn read(place: &Place, name: &str, largest: u64) -> Result<Vec<u8>, PlaceError> {
+pub async fn read(
+    place: &Place,
+    name: &str,
+    largest: u64,
+    grant: Option<Grant<'_>>,
+) -> Result<Vec<u8>, PlaceError> {
     let inside = relative(name)?;
-    match &place.at {
-        Where::Folder { path } => {
+    match place {
+        Place::Folder { path } => {
+            // The folder is asked again: it may have become a link to data of this node.
+            check_folder(Path::new(path)).map_err(|(_, says)| PlaceError::Folder(says))?;
             let root = PathBuf::from(path);
             tokio::task::spawn_blocking(move || read_file(&root, &inside, largest))
                 .await
                 .map_err(|_| PlaceError::Failed)?
         }
-        Where::Bucket {
+        Place::Bucket {
             instance,
             bucket,
             prefix,
         } => {
-            let store = crate::s3::running(instance).ok_or(PlaceError::NotRunning)?;
-            let key = format!("{prefix}{name}");
-            let got = store
-                .engine
-                .get_object(bucket, &key, GetParams::default())
-                .await
-                .map_err(|e| match e {
-                    tentaflow_s3::Error::NoSuchKey | tentaflow_s3::Error::NoSuchVersion => {
-                        PlaceError::Missing
-                    }
-                    _ => PlaceError::Failed,
-                })?;
-            if got.record.size > largest {
-                return Err(PlaceError::TooLarge(largest));
+            let person = as_grantor(instance, bucket, grant)?;
+            let key = key_of(prefix, name);
+            match person.get(bucket, &key, largest).await {
+                Ok(Whole::Read(bytes)) => Ok(bytes),
+                Ok(Whole::TooLarge) => Err(PlaceError::TooLarge(largest)),
+                Ok(Whole::Refused(refused)) => Err(refusal(&refused)),
+                Err(_) => Err(PlaceError::Failed),
             }
-            let mut body = got.body.ok_or(PlaceError::Failed)?;
-            let mut bytes = Vec::with_capacity(got.record.size as usize);
-            while let Some(part) = body.next().await {
-                bytes.extend_from_slice(&part.map_err(|_| PlaceError::Failed)?);
-                if bytes.len() as u64 > largest {
-                    return Err(PlaceError::TooLarge(largest));
-                }
-            }
-            Ok(bytes)
         }
     }
 }
 
 fn read_file(root: &Path, inside: &Path, largest: u64) -> Result<Vec<u8>, PlaceError> {
-    let root = root.canonicalize().map_err(|_| PlaceError::Unknown)?;
+    let root = root.canonicalize().map_err(|_| PlaceError::Failed)?;
     let file = root
         .join(inside)
         .canonicalize()
@@ -272,51 +202,115 @@ fn read_file(root: &Path, inside: &Path, largest: u64) -> Result<Vec<u8>, PlaceE
 }
 
 /// Writes a whole file of a place, in place of one of that name.
-pub async fn write(place: &Place, name: &str, bytes: Vec<u8>) -> Result<(), PlaceError> {
-    if !place.writable {
-        return Err(PlaceError::ReadOnly);
-    }
+pub async fn write(
+    place: &Place,
+    name: &str,
+    bytes: Vec<u8>,
+    grant: Option<Grant<'_>>,
+) -> Result<(), PlaceError> {
     let inside = relative(name)?;
     if bytes.len() as u64 > LARGEST {
         return Err(PlaceError::TooLarge(LARGEST));
     }
-    match &place.at {
-        Where::Folder { path } => {
+    match place {
+        Place::Folder { path } => {
+            check_folder(Path::new(path)).map_err(|(_, says)| PlaceError::Folder(says))?;
             let root = PathBuf::from(path);
             tokio::task::spawn_blocking(move || write_file(&root, &inside, &bytes))
                 .await
                 .map_err(|_| PlaceError::Failed)?
         }
-        Where::Bucket {
+        Place::Bucket {
             instance,
             bucket,
             prefix,
         } => {
-            let store = crate::s3::running(instance).ok_or(PlaceError::NotRunning)?;
-            let params = PutParams {
-                content_length: Some(bytes.len() as u64),
-                content_md5: None,
-                checksum: Default::default(),
-                meta: Default::default(),
-                cond: tentaflow_s3::store::meta::WriteCond::None,
-                lock: Default::default(),
-                tags: Vec::new(),
-                actor: None,
-                sse: Default::default(),
-            };
-            let body = futures::stream::iter([Ok::<_, BoxError>(Bytes::from(bytes))]);
-            store
-                .engine
-                .put_object(bucket, &format!("{prefix}{name}"), Box::pin(body), params)
-                .await
-                .map(|_| ())
-                .map_err(|_| PlaceError::Failed)
+            let person = as_grantor(instance, bucket, grant)?;
+            match person.put(bucket, &key_of(prefix, name), bytes).await {
+                Ok(Ok(())) => Ok(()),
+                Ok(Err(refused)) => Err(refusal(&refused)),
+                Err(_) => Err(PlaceError::Failed),
+            }
         }
     }
 }
 
+/// Whether the person who chose a bucket may still read, or write, the file there. Asked
+/// on every run of what a block keeps from an earlier one, so that what was read for them
+/// is not used once they may not read it.
+pub async fn still_allowed(
+    place: &Place,
+    name: &str,
+    write: bool,
+    grant: Option<Grant<'_>>,
+) -> Result<(), PlaceError> {
+    let Place::Bucket {
+        instance,
+        bucket,
+        prefix,
+    } = place
+    else {
+        return Ok(());
+    };
+    let person = as_grantor(instance, bucket, grant)?;
+    let operation = if write { "PutObject" } else { "GetObject" };
+    match person
+        .may(operation, bucket, Some(&key_of(prefix, name)), None)
+        .await
+    {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(PlaceError::Grantor),
+        Err(_) => Err(PlaceError::Failed),
+    }
+}
+
+/// The name of a file in a bucket: the folder of the block, then the name.
+fn key_of(prefix: &str, name: &str) -> String {
+    match prefix {
+        "" => name.to_string(),
+        folder if folder.ends_with('/') => format!("{folder}{name}"),
+        folder => format!("{folder}/{name}"),
+    }
+}
+
+/// The person who chose the bucket, as a client of the data storage of this node. Nobody
+/// may be, when nobody chose it here, or when their account is closed.
+fn as_grantor(
+    instance: &str,
+    bucket: &str,
+    grant: Option<Grant<'_>>,
+) -> Result<Person, PlaceError> {
+    let grant = grant.ok_or(PlaceError::Grantor)?;
+    let account = crate::db::repository::get_user_account_by_id(grant.db, grant.by)
+        .map_err(|_| PlaceError::Failed)?;
+    if !account.is_some_and(|account| account.is_active) {
+        return Err(PlaceError::Grantor);
+    }
+    let row = crate::db::repository::s3::s3_bucket_get(grant.db, instance, bucket)
+        .map_err(|_| PlaceError::Failed)?
+        .filter(|row| row.home_node == crate::s3::local_node_id())
+        .ok_or(PlaceError::NoBucket)?;
+    let cipher = grant.cipher.ok_or(PlaceError::NotRunning)?;
+    let kept = Some((row.bucket.clone(), row.bucket_id.clone()));
+    let person = Person::open(grant.db, cipher, instance, &row.org_id, grant.by, kept)
+        .map_err(|_| PlaceError::Failed)?
+        .ok_or(PlaceError::NotRunning)?;
+    Ok(person.on_behalf_of(format!("TentaFlow flow {}", grant.flow)))
+}
+
+/// Why the data storage refused the person.
+fn refusal(refused: &Refused) -> PlaceError {
+    match (refused.code.as_str(), refused.status) {
+        ("NoSuchBucket", _) => PlaceError::NoBucket,
+        ("NoSuchKey" | "NoSuchVersion", _) | ("", 404) => PlaceError::Missing,
+        ("AccessDenied", _) | ("", 403) => PlaceError::Grantor,
+        _ if refused.delete_marker => PlaceError::Missing,
+        _ => PlaceError::Failed,
+    }
+}
+
 fn write_file(root: &Path, inside: &Path, bytes: &[u8]) -> Result<(), PlaceError> {
-    let root = root.canonicalize().map_err(|_| PlaceError::Unknown)?;
+    let root = root.canonicalize().map_err(|_| PlaceError::Failed)?;
     let target = root.join(inside);
     let folder = target.parent().ok_or(PlaceError::Name)?;
     std::fs::create_dir_all(folder).map_err(|_| PlaceError::Failed)?;
@@ -342,14 +336,9 @@ fn write_file(root: &Path, inside: &Path, bytes: &[u8]) -> Result<(), PlaceError
 mod tests {
     use super::*;
 
-    fn folder(path: &Path, writable: bool) -> Place {
-        Place {
-            id: "p1".into(),
-            name: "Wyniki".into(),
-            at: Where::Folder {
-                path: path.to_string_lossy().into_owned(),
-            },
-            writable,
+    fn folder(path: &Path) -> Place {
+        Place::Folder {
+            path: path.to_string_lossy().into_owned(),
         }
     }
 
@@ -358,7 +347,7 @@ mod tests {
         let outside = tempfile::tempdir().unwrap();
         std::fs::write(outside.path().join("tajne.txt"), "x").unwrap();
         let dir = tempfile::tempdir().unwrap();
-        let place = folder(dir.path(), true);
+        let place = folder(dir.path());
         for name in [
             "../tajne.txt",
             "/etc/passwd",
@@ -368,12 +357,12 @@ mod tests {
             "a\\b",
         ] {
             assert_eq!(
-                read(&place, name, LARGEST).await,
+                read(&place, name, LARGEST, None).await,
                 Err(PlaceError::Name),
                 "{name}"
             );
             assert_eq!(
-                write(&place, name, vec![1]).await,
+                write(&place, name, vec![1], None).await,
                 Err(PlaceError::Name),
                 "{name}"
             );
@@ -381,55 +370,78 @@ mod tests {
         #[cfg(unix)]
         {
             std::os::unix::fs::symlink(outside.path(), dir.path().join("link")).unwrap();
-            let led = read(&place, "link/tajne.txt", LARGEST).await;
+            let led = read(&place, "link/tajne.txt", LARGEST, None).await;
             assert_eq!(led, Err(PlaceError::Name));
             assert_eq!(
-                write(&place, "link/nowy.txt", vec![1]).await,
+                write(&place, "link/nowy.txt", vec![1], None).await,
                 Err(PlaceError::Name)
             );
             assert!(!outside.path().join("nowy.txt").exists());
         }
 
-        write(&place, "2026/12/pacjent.json", b"{}".to_vec())
+        write(&place, "2026/12/pacjent.json", b"{}".to_vec(), None)
             .await
             .unwrap();
-        let back = read(&place, "2026/12/pacjent.json", LARGEST).await.unwrap();
+        let back = read(&place, "2026/12/pacjent.json", LARGEST, None)
+            .await
+            .unwrap();
         assert_eq!(back, b"{}");
         assert_eq!(
-            read(&place, "brak.json", LARGEST).await,
+            read(&place, "brak.json", LARGEST, None).await,
             Err(PlaceError::Missing)
         );
         assert_eq!(
-            read(&place, "2026/12/pacjent.json", 1).await,
+            read(&place, "2026/12/pacjent.json", 1, None).await,
             Err(PlaceError::TooLarge(1))
-        );
-        let read_only = folder(dir.path(), false);
-        assert_eq!(
-            write(&read_only, "x.json", vec![1]).await,
-            Err(PlaceError::ReadOnly)
         );
     }
 
-    #[test]
-    fn a_folder_of_this_server_is_not_a_place() {
-        let no_bucket = |_: &str| false;
-        let list = |path: &Path| {
-            serde_json::json!([{ "id": "a", "name": "A", "kind": "folder", "path": path }])
-                .to_string()
-        };
+    #[tokio::test]
+    async fn a_folder_of_this_server_is_not_a_place() {
         let dir = tempfile::tempdir().unwrap();
-        assert_eq!(check_setting(&list(dir.path()), no_bucket), Ok(()));
-        let code = |path: &Path| check_setting(&list(path), no_bucket).unwrap_err().code;
+        assert_eq!(check(&folder(dir.path())), Ok(()));
+        let code = |path: &Path| check(&folder(path)).unwrap_err().0;
         let home = crate::paths::tentaflow_home();
         if home.is_dir() {
             assert_eq!(code(home), "folder_ours");
+            let refused = read(&folder(home), "x.json", LARGEST, None).await;
+            assert!(matches!(refused, Err(PlaceError::Folder(_))), "{refused:?}");
         }
         assert_eq!(code(Path::new("/")), "folder_disk");
         assert_eq!(code(Path::new("wzgledna")), "folder_whole");
-        let bucket = serde_json::json!([
-            { "id": "b", "name": "B", "kind": "bucket", "instance": "s3", "bucket": "wyniki" }
-        ]);
-        assert!(check_setting(&bucket.to_string(), no_bucket).is_err());
-        assert_eq!(check_setting(&bucket.to_string(), |i| i == "s3"), Ok(()));
+        let bucket = |bucket: &str, prefix: &str| Place::Bucket {
+            instance: "s3-1".into(),
+            bucket: bucket.into(),
+            prefix: prefix.into(),
+        };
+        assert_eq!(check(&bucket("wyniki", "2026/")), Ok(()));
+        assert_eq!(check(&bucket("", "")).unwrap_err().0, "bucket");
+        assert_eq!(check(&bucket("wyniki", "../")).unwrap_err().0, "prefix");
+    }
+
+    /// A bucket is used only for the person who chose it, and a name stays under the
+    /// folder of the block whoever chose it.
+    #[tokio::test]
+    async fn a_bucket_nobody_chose_is_not_used_and_a_name_stays_in_its_folder() {
+        let place = Place::Bucket {
+            instance: "s3-1".into(),
+            bucket: "wyniki".into(),
+            prefix: "fhir/".into(),
+        };
+        let unread = read(&place, "wynik.json", LARGEST, None).await;
+        assert_eq!(unread, Err(PlaceError::Grantor));
+        let unwritten = write(&place, "wynik.json", vec![1], None).await;
+        assert_eq!(unwritten, Err(PlaceError::Grantor));
+        for name in ["../wynik.json", "/wynik.json", "a/../../wynik.json"] {
+            assert_eq!(
+                read(&place, name, LARGEST, None).await,
+                Err(PlaceError::Name)
+            );
+            let out = write(&place, name, vec![1], None).await;
+            assert_eq!(out, Err(PlaceError::Name), "{name}");
+        }
+        assert_eq!(key_of("fhir/", "a.json"), "fhir/a.json");
+        assert_eq!(key_of("fhir", "a.json"), "fhir/a.json");
+        assert_eq!(key_of("", "a.json"), "a.json");
     }
 }

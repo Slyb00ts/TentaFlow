@@ -401,6 +401,38 @@ impl Who {
     }
 }
 
+/// Whether the caller may read, or write, the files of a bucket of this node under
+/// `prefix`, by the check every S3 request of theirs goes through: what the console
+/// lets them do there. The save of a flow asks it of a block that reads or writes there;
+/// a bucket of another organization or another node is not theirs to name.
+pub(crate) fn person_may(
+    ctx: &HandlerContext,
+    instance_id: &str,
+    bucket: &str,
+    prefix: &str,
+    write: bool,
+) -> Result<bool, ProtocolError> {
+    if require_files(ctx, instance_id).is_err() {
+        return Ok(false);
+    }
+    let run = app::running(instance_id).ok_or_else(|| not_running(instance_id))?;
+    let org = org_of(ctx)?;
+    let Some(row) = repo::s3_bucket_get(&ctx.state.db, instance_id, bucket)
+        .map_err(db_err)?
+        .filter(|b| b.org_id == org && b.home_node == app::local_node_id())
+    else {
+        return Ok(false);
+    };
+    let who = Who::person(&run, instance_id, org, user_id(ctx)?)?;
+    let operation = if write { "PutObject" } else { "GetObject" };
+    let key = format!("{prefix}{ANY}");
+    let may = about(&row, async {
+        let asked = Asked::new(ctx, &run, instance_id, &row, &who).await?;
+        Ok(asked.ask(operation, Some(&key), None, None).await?.0)
+    })?;
+    Ok(may.unwrap_or(false))
+}
+
 /// The caller's own row of the question, before anything about it is said.
 pub(super) fn require_bucket_rights(
     ctx: &HandlerContext,

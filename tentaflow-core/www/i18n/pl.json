@@ -3780,41 +3780,7 @@
       "toast_stream_error": "Błąd strumienia migracji: {error}"
     },
     "sso_role": "Rola nowych osób",
-    "sso_role_hint": "Osoba, której konto powstanie przy pierwszym logowaniu, dostanie tę rolę.",
-    "file_places": {
-      "title": "Miejsca na pliki dla przepływów",
-      "hint": "Przepływy czytają i zapisują pliki tylko tutaj: w folderze tego serwera albo w buckecie Magazynu danych. Folder nie może zawierać danych samego programu.",
-      "empty": "Nie ma jeszcze żadnego miejsca.",
-      "add": "Dodaj miejsce",
-      "name": "Nazwa",
-      "name_example": "np. Wyniki z laboratorium",
-      "kind": "Gdzie",
-      "kind_folder": "Folder na tym serwerze",
-      "kind_bucket": "Bucket w Magazynie danych",
-      "path": "Folder",
-      "pick": "Wybierz folder",
-      "pick_title": "Folder na pliki przepływów",
-      "storage": "Magazyn danych",
-      "bucket": "Bucket",
-      "prefix": "Folder w buckecie (nieobowiązkowo)",
-      "writable": "Przepływy mogą tu też zapisywać",
-      "remove": "Usuń miejsce",
-      "saved": "Zapisano miejsca na pliki",
-      "save_failed": "Nie udało się zapisać miejsc. Spróbuj ponownie.",
-      "refused": {
-        "list": "Listy miejsc nie da się odczytać. Odśwież stronę i spróbuj ponownie.",
-        "too_many": "Miejsc może być najwyżej 100.",
-        "id": "Dwa miejsca mają ten sam identyfikator. Usuń jedno z nich i dodaj je ponownie.",
-        "name": "Każde miejsce musi mieć nazwę.",
-        "folder_whole": "Miejsce „{name}”: podaj pełną ścieżkę folderu, zaczynając od /.",
-        "folder_missing": "Miejsce „{name}”: takiego folderu nie ma albo nie da się go otworzyć.",
-        "folder_disk": "Miejsce „{name}”: cały dysk nie może być miejscem na pliki. Wybierz folder.",
-        "folder_ours": "Miejsce „{name}”: w tym folderze są dane programu. Wybierz inny folder.",
-        "bucket": "Miejsce „{name}”: wpisz nazwę bucketu.",
-        "not_running": "Miejsce „{name}”: ten Magazyn danych nie działa na tym węźle.",
-        "prefix": "Miejsce „{name}”: folder w buckecie jest źle zapisany."
-      }
-    }
+    "sso_role_hint": "Osoba, której konto powstanie przy pierwszym logowaniu, dostanie tę rolę."
   },
   "settings_environment": {
     "badge_dev": "Rozwój",
@@ -29777,7 +29743,7 @@
     },
     "error": {
       "value": "Blok „{node}”: jedno z ustawień ma niepoprawną wartość. Sprawdź jego pola.",
-      "dictionary_empty": "Blok „{node}”: przy każdym słowniku wybierz miejsce i wpisz nazwę pliku.",
+      "dictionary_empty": "Blok „{node}”: wpisz nazwę pliku każdego słownika kodów.",
       "form": "Blok „{node}”: wybierz, czy zapisać zasób jako JSON, czy jako XML.",
       "nothing": "Blok „{node}”: wybierz, co odczytać z zasobu.",
       "name_empty": "Blok „{node}”: wpisz nazwę w przepływie dla {name}.",
@@ -29788,7 +29754,13 @@
       "place_empty": "Blok „{node}”: w jednym z wierszy brakuje miejsca w zasobie. Wybierz je albo usuń wiersz.",
       "place": "Blok „{node}”: ten rodzaj zasobu nie ma miejsca „{name}”. Wybierz je z listy.",
       "value_empty": "Blok „{node}”: wpisz wartość dla {name}.",
-      "expression": "Blok „{node}”: wartość dla {name} jest źle zapisana. Stały tekst wpisz w apostrofach, np. 'final'."
+      "expression": "Blok „{node}”: wartość dla {name} jest źle zapisana. Stały tekst wpisz w apostrofach, np. 'final'.",
+      "folder_whole": "Blok „{node}”: podaj pełną ścieżkę folderu ze słownikiem kodów, zaczynając od /.",
+      "folder_missing": "Blok „{node}”: folderu ze słownikiem kodów nie ma albo nie da się go otworzyć.",
+      "folder_disk": "Blok „{node}”: cały dysk nie może być miejscem słownika kodów. Wybierz folder.",
+      "folder_ours": "Blok „{node}”: w folderze ze słownikiem kodów są dane programu. Wybierz inny folder.",
+      "bucket": "Blok „{node}”: wybierz bucket ze słownikiem kodów.",
+      "prefix": "Blok „{node}”: folder słownika kodów w buckecie jest źle zapisany."
     },
     "stop": {
       "settings": "Ustawienia bloku są niepoprawne. Otwórz przepływ i popraw je.",
@@ -29799,10 +29771,10 @@
       "value": "Nie udało się obliczyć wartości dla {place}. Sprawdź, czy przepływ ma to pole.",
       "not_written": "Nie da się wpisać wartości do zasobu. {problems}",
       "dictionary": "Nie da się wczytać słownika kodów z pliku. Sprawdź, czy plik jest w wybranym miejscu.",
+      "unfinished": "Sprawdzanie zasobu nie skończyło się w wyznaczonym czasie, więc nie wiadomo, czy zasób jest zgodny z FHIR R4. Zasób jest zbyt duży albo zbyt złożony.",
       "other": "Blok „Zasób FHIR” nie wykonał zadania. Spróbuj ponownie.",
       "at": "{place}: {rule}",
-      "line": "linia {number}",
-      "unfinished": "Sprawdzanie zasobu nie skończyło się w wyznaczonym czasie, więc nie wiadomo, czy zasób jest zgodny z FHIR R4. Zasób jest zbyt duży albo zbyt złożony."
+      "line": "linia {number}"
     },
     "rule": {
       "too_large": "zasób jest za duży",
@@ -29846,25 +29818,31 @@
     "action": "Co zrobić",
     "action_read": "Odczytaj plik",
     "action_write": "Zapisz plik",
-    "place": "Miejsce na pliki",
-    "place_hint": "Miejsca wskazuje administrator w Ustawieniach, w zakładce Magazyn danych",
+    "where": "Gdzie",
     "name": "Nazwa pliku",
     "name_hint": "Zmienną część wpisz w nawiasach klamrowych, np. wynik-{payload.numer}.json",
     "error": {
       "value": "Blok „{node}”: jedno z ustawień ma niepoprawną wartość. Sprawdź jego pola.",
-      "place_empty": "Blok „{node}”: wybierz miejsce na pliki.",
+      "place_empty": "Blok „{node}”: wybierz folder albo bucket.",
+      "folder_whole": "Blok „{node}”: podaj pełną ścieżkę folderu, zaczynając od /.",
+      "folder_missing": "Blok „{node}”: takiego folderu nie ma albo nie da się go otworzyć.",
+      "folder_disk": "Blok „{node}”: cały dysk nie może być miejscem na pliki. Wybierz folder.",
+      "folder_ours": "Blok „{node}”: w tym folderze są dane programu. Wybierz inny folder.",
+      "bucket": "Blok „{node}”: wybierz bucket.",
+      "prefix": "Blok „{node}”: folder w buckecie jest źle zapisany.",
       "name_empty": "Blok „{node}”: wpisz nazwę pliku.",
       "name": "Blok „{node}”: nazwa pliku nie może wychodzić poza miejsce, np. przez „..”. Popraw ją.",
       "expression": "Blok „{node}”: część nazwy w nawiasach klamrowych jest źle zapisana, np. {payload.numer}."
     },
     "stop": {
       "settings": "Ustawienia bloku są niepoprawne. Otwórz przepływ i popraw je.",
-      "no_place": "Nie ma już miejsca na pliki wybranego w bloku. Wybierz inne albo poproś administratora o jego dodanie.",
-      "read_only": "Do tego miejsca przepływy mogą tylko czytać. Administrator może zezwolić na zapis.",
+      "folder": "Tego folderu przepływy nie mogą już używać, na przykład dlatego, że zniknął. Poproś administratora o wskazanie folderu.",
       "name": "Nazwa pliku jest niepoprawna. Sprawdź wartości, z których jest złożona.",
       "missing": "W wybranym miejscu nie ma takiego pliku.",
       "too_large": "Plik jest za duży dla przepływu.",
       "not_running": "Magazyn danych tego miejsca nie działa.",
+      "no_bucket": "Tego bucketu nie ma w magazynie danych tego serwera.",
+      "grantor": "Osoba, która wskazała bucket w tym bloku, nie ma już do niego prawa. Wskaż bucket ponownie.",
       "failed": "Nie udało się odczytać albo zapisać pliku. Spróbuj ponownie.",
       "no_file": "Do bloku nie przyszło nic, co da się zapisać jako plik.",
       "other": "Blok „Plik” nie wykonał zadania. Spróbuj ponownie."

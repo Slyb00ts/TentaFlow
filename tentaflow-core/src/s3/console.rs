@@ -115,6 +115,15 @@ pub struct Person {
     _guest: cluster::Guest,
 }
 
+/// A whole file read for a person, or why not.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Whole {
+    Read(Vec<u8>),
+    Refused(Refused),
+    /// Larger than the reader takes.
+    TooLarge,
+}
+
 /// An answer that refuses.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Refused {
@@ -160,7 +169,7 @@ impl Person {
                 access_key,
                 secret,
                 region: run.settings.region.clone(),
-                agent: "TentaFlow console",
+                agent: "TentaFlow console".into(),
                 bucket,
             },
             base,
@@ -185,8 +194,18 @@ impl Person {
         body: String,
         expected: Option<Expected>,
     ) -> tentaflow_s3::Result<std::result::Result<Answer, Refused>> {
+        self.answered(call, body.into_bytes(), expected).await
+    }
+
+    /// The person's request with a body of any bytes, as [`Self::send_if`].
+    async fn answered(
+        &self,
+        call: Unsigned<'_>,
+        body: Vec<u8>,
+        expected: Option<Expected>,
+    ) -> tentaflow_s3::Result<std::result::Result<Answer, Refused>> {
         let call = Unsigned { host: HERE, ..call };
-        let answer = self.client.send(&call, body.into_bytes(), expected).await?;
+        let answer = self.client.send(&call, body, expected).await?;
         let xml = || Xml::parse(&answer.body).ok();
         // An operation that answers before it is done may still fail in the
         // body of a 200.
@@ -206,6 +225,71 @@ impl Person {
                 .unwrap_or_default(),
             delete_marker: answer.header("x-amz-delete-marker").as_deref() == Some("true"),
         }))
+    }
+
+    /// The requests go for a program of the person's, named so in the access log, and
+    /// not for the console: a flow whose block they let use the bucket.
+    pub fn on_behalf_of(mut self, program: String) -> Self {
+        self.client.agent = program.into();
+        self
+    }
+
+    /// Writes a whole file in place of one of that name.
+    pub async fn put(
+        &self,
+        bucket: &str,
+        key: &str,
+        body: Vec<u8>,
+    ) -> tentaflow_s3::Result<std::result::Result<(), Refused>> {
+        let call = Unsigned {
+            method: "PUT",
+            bucket,
+            key: Some(key),
+            ..Default::default()
+        };
+        Ok(self.answered(call, body, None).await?.map(|_| ()))
+    }
+
+    /// Reads a whole file of at most `largest` bytes. The body is not held longer than
+    /// that: a larger one ends the reading.
+    pub async fn get(&self, bucket: &str, key: &str, largest: u64) -> tentaflow_s3::Result<Whole> {
+        use http_body_util::BodyExt;
+        let call = Unsigned {
+            host: HERE,
+            method: "GET",
+            bucket,
+            key: Some(key),
+            ..Default::default()
+        };
+        let (parts, body) = self.client.open(&call).await?.into_parts();
+        let header = |name: &str| parts.headers.get(name).and_then(|v| v.to_str().ok());
+        if !parts.status.is_success() {
+            let text = http_body_util::Limited::new(body, 16 * 1024)
+                .collect()
+                .await
+                .map(|read| read.to_bytes())
+                .unwrap_or_default();
+            return Ok(Whole::Refused(Refused {
+                status: parts.status.as_u16(),
+                code: Xml::parse(&text)
+                    .ok()
+                    .and_then(|x| x.text_of("Code").map(str::to_string))
+                    .unwrap_or_default(),
+                delete_marker: header("x-amz-delete-marker") == Some("true"),
+            }));
+        }
+        let size = header("content-length").and_then(|text| text.parse::<u64>().ok());
+        if size.is_some_and(|size| size > largest) {
+            return Ok(Whole::TooLarge);
+        }
+        let limit = usize::try_from(largest).unwrap_or(usize::MAX);
+        match http_body_util::Limited::new(body, limit).collect().await {
+            Ok(read) => Ok(Whole::Read(read.to_bytes().to_vec())),
+            Err(e) if e.is::<http_body_util::LengthLimitError>() => Ok(Whole::TooLarge),
+            Err(e) => Err(tentaflow_s3::Error::Internal(format!(
+                "reading a file: {e}"
+            ))),
+        }
     }
 
     /// Whether the person may run the operation on the file.

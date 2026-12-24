@@ -722,6 +722,212 @@ fn validate_bus_service_accounts(
     )
 }
 
+/// A folder or a bucket one block of a flow reads or writes: the file of a `file` block,
+/// or one dictionary of a `fhir_resource` block (`dictionary` is its index).
+struct PlaceUse {
+    node: String,
+    dictionary: Option<usize>,
+    label: String,
+    place: crate::flow_engine::places::Place,
+    writes: bool,
+    granted_by: Option<String>,
+}
+
+/// The folders and buckets the blocks of a graph read and write. A setting that does
+/// not read gives none: the check of the graph refuses it anyway.
+fn place_uses(graph: &serde_json::Value) -> Vec<PlaceUse> {
+    use crate::flow_engine::node_adapters::{fhir_resource, files};
+    use crate::flow_engine::places::Place;
+    let granted = |config: &serde_json::Value| config["granted_by"].as_str().map(str::to_string);
+    let mut found = Vec::new();
+    for node in graph["nodes"].as_array().into_iter().flatten() {
+        let id = node["id"].as_str().unwrap_or_default().to_string();
+        let label = node["label"]
+            .as_str()
+            .map(str::trim)
+            .filter(|label| !label.is_empty())
+            .or(node["type"].as_str())
+            .unwrap_or_default()
+            .to_string();
+        let config = &node["config"];
+        match node["type"].as_str() {
+            Some(files::NODE_TYPE) => {
+                if let Some((place, action)) = files::place_of(config) {
+                    found.push(PlaceUse {
+                        node: id,
+                        dictionary: None,
+                        label,
+                        place,
+                        writes: action == files::Action::Write,
+                        granted_by: granted(config),
+                    });
+                }
+            }
+            Some(fhir_resource::NODE_TYPE) => {
+                let dictionaries = config["dictionaries"].as_array().into_iter().flatten();
+                for (at, dictionary) in dictionaries.enumerate() {
+                    let Ok(place) = serde_json::from_value::<Place>(dictionary["place"].clone())
+                    else {
+                        continue;
+                    };
+                    found.push(PlaceUse {
+                        node: id.clone(),
+                        dictionary: Some(at),
+                        label: label.clone(),
+                        place,
+                        writes: false,
+                        granted_by: granted(dictionary),
+                    });
+                }
+            }
+            _ => {}
+        }
+    }
+    found
+}
+
+/// Takes out of every "File" block and every dictionary of a FHIR block who chose its
+/// bucket, whatever the block says: only [`settle_file_places`] writes it back.
+fn forget_granted(graph: &mut serde_json::Value) {
+    use crate::flow_engine::node_adapters::{fhir_resource, files};
+    for node in graph["nodes"].as_array_mut().into_iter().flatten() {
+        let configs: Vec<&mut serde_json::Value> = match node["type"].as_str() {
+            Some(files::NODE_TYPE) => vec![&mut node["config"]],
+            Some(fhir_resource::NODE_TYPE) => match node["config"]["dictionaries"].as_array_mut() {
+                Some(dictionaries) => dictionaries.iter_mut().collect(),
+                None => Vec::new(),
+            },
+            _ => Vec::new(),
+        };
+        for config in configs {
+            if let Some(config) = config.as_object_mut() {
+                config.remove("granted_by");
+            }
+        }
+    }
+}
+
+/// Checks the folders and buckets the blocks of a flow read and write, and gives the graph
+/// to store.
+///
+/// A folder of this server is given only by an administrator: a block whose folder is
+/// new, or other than the one it has in `stored_json`, is refused for anybody else, while
+/// the rest of the flow and the name of the file stay theirs to change.
+///
+/// A bucket is read and written, on every run, as the person who chose it, whom the graph
+/// to store names in `granted_by`; what the graph sent says there is never taken. A
+/// block whose bucket, folder in the bucket and action are as stored keeps that person,
+/// whoever saves the rest of the flow or another name of the file. A bucket that is new
+/// or other, or written where it was read, is saved only by somebody who may read it, or
+/// write it, by the rights of the data storage, and from then on it is used as them.
+///
+/// Every way a graph is stored runs it: a new flow (also a copy), a change, a version or
+/// the factory graph put back, an import. `stored_json` is the graph stored before, `None`
+/// for a new flow.
+pub(crate) fn settle_file_places(
+    ctx: &HandlerContext,
+    flow_json: &str,
+    stored_json: Option<&str>,
+) -> Result<String, ProtocolError> {
+    use crate::flow_engine::places::Place;
+    let Ok(sent) = serde_json::from_str::<serde_json::Value>(flow_json) else {
+        return Ok(flow_json.to_string());
+    };
+    let uses = place_uses(&sent);
+    let stored = stored_json
+        .filter(|_| !uses.is_empty())
+        .and_then(|json| serde_json::from_str::<serde_json::Value>(json).ok())
+        .map(|graph| place_uses(&graph))
+        .unwrap_or_default();
+    let is_admin = crate::dispatch::SessionAuthKind::Admin.session_satisfies(&ctx.session);
+    let saver = ctx.org_context.as_ref().map(|org| org.user_id.clone());
+    let mut graph = sent.clone();
+    forget_granted(&mut graph);
+    for one in &uses {
+        let before = stored.iter().find(|before| {
+            before.node == one.node
+                && before.dictionary.is_some() == one.dictionary.is_some()
+                && before.place == one.place
+                && (before.writes == one.writes || matches!(one.place, Place::Folder { .. }))
+        });
+        let label = &one.label;
+        let granted_by = match (&one.place, before) {
+            (Place::Folder { .. }, Some(_)) => None,
+            (Place::Folder { .. }, None) if is_admin => None,
+            (Place::Folder { .. }, None) => {
+                return Err(ProtocolError::new(
+                    ProtocolErrorCode::PolicyDenied,
+                    format!(
+                        "block '{label}': only an administrator may choose a folder of the server"
+                    ),
+                ));
+            }
+            (
+                _,
+                Some(PlaceUse {
+                    granted_by: Some(by),
+                    ..
+                }),
+            ) => Some(by.clone()),
+            (
+                Place::Bucket {
+                    instance,
+                    bucket,
+                    prefix,
+                },
+                before,
+            ) => {
+                let may =
+                    crate::dispatch::s3::person_may(ctx, instance, bucket, prefix, one.writes)?;
+                match (may, before) {
+                    (true, _) => saver.clone(),
+                    // Kept as it was saved before anybody was named: it stays so, and
+                    // waits for somebody who may use the bucket.
+                    (false, Some(_)) => None,
+                    (false, None) if one.writes => {
+                        return Err(ProtocolError::new(
+                            ProtocolErrorCode::PolicyDenied,
+                            format!(
+                                "block '{label}': you may not write files to the bucket '{bucket}'"
+                            ),
+                        ));
+                    }
+                    (false, None) => {
+                        return Err(ProtocolError::new(
+                            ProtocolErrorCode::PolicyDenied,
+                            format!(
+                                "block '{label}': you may not read files from the bucket '{bucket}'"
+                            ),
+                        ));
+                    }
+                }
+            }
+        };
+        let node = graph["nodes"].as_array_mut().and_then(|nodes| {
+            nodes
+                .iter_mut()
+                .find(|node| node["id"] == one.node.as_str())
+        });
+        let config = node.map(|node| &mut node["config"]);
+        let config = match one.dictionary {
+            Some(at) => config.and_then(|config| config["dictionaries"].get_mut(at)),
+            None => config,
+        };
+        if let Some(serde_json::Value::Object(config)) = config {
+            match granted_by {
+                Some(by) => config.insert("granted_by".into(), by.into()),
+                None => config.remove("granted_by"),
+            };
+        }
+    }
+    // A graph that already says what the server would is stored as it was sent, so the
+    // author's own copy still names it.
+    if graph == sent {
+        return Ok(flow_json.to_string());
+    }
+    serde_json::to_string(&graph).map_err(|e| ProtocolError::internal(e.to_string()))
+}
+
 /// [`validate_bus_service_accounts`] with `bundled`: flow documents that are
 /// being stored together with this one (an import), consulted before the
 /// database when the child-flow walk resolves a nested flow id.
@@ -2991,7 +3197,8 @@ pub fn flow_create(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBod
 
     validate_flow_json_str(ctx, &payload.graph_json)?;
     model_rights::require_named_in_flow(ctx, None, &payload.graph_json)?;
-    let bindings = validate_bus_service_accounts(ctx, &payload.graph_json, None)?;
+    let graph_json = settle_file_places(ctx, &payload.graph_json, None)?;
+    let bindings = validate_bus_service_accounts(ctx, &graph_json, None)?;
 
     // Validate the catalog publish name against active aliases and other
     // published flows before writing - guards/D.19 collision detection
@@ -3013,7 +3220,7 @@ pub fn flow_create(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBod
         description: payload.description.as_deref(),
         is_default: false,
         service_type: None,
-        flow_json: &payload.graph_json,
+        flow_json: &graph_json,
         status: "active",
         published_model_name: published,
         actor_user_id: user_id.as_deref(),
@@ -3203,6 +3410,7 @@ pub fn flow_update(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBod
             "the default chat flow must stay active - it is the resolver fallback",
         ));
     }
+    let new_flow_json = settle_file_places(ctx, &new_flow_json, Some(&existing.flow_json))?;
     // A flow that is not active consumes nothing, so deactivating or editing a
     // draft is never blocked; activating it runs the check.
     let bindings = if new_status == "active" {
@@ -3522,6 +3730,7 @@ pub fn flow_version_restore(
     let flow_json = version.flow_json.as_deref().unwrap_or("");
     validate_flow_json_str(ctx, flow_json)?;
     model_rights::require_named_in_flow(ctx, Some(&existing.flow_json), flow_json)?;
+    let flow_json = &settle_file_places(ctx, flow_json, Some(&existing.flow_json))?;
     let bindings = if version.status.as_deref() == Some("active") {
         validate_bus_service_accounts(ctx, flow_json, active_flow_json(&existing))?
     } else {
@@ -3605,6 +3814,7 @@ pub fn flow_factory_restore(
     // disappeared from this build since the seed was written.
     let factory_json = factory_json.as_ref();
     validate_flow_json_str(ctx, factory_json)?;
+    let factory_json = &settle_file_places(ctx, factory_json, Some(&existing.flow_json))?;
     let bindings = validate_bus_service_accounts(ctx, factory_json, active_flow_json(&existing))?;
 
     let user_id_opt = require_user_id(ctx).ok().map(|b| user_id_to_uuid(&b));
@@ -4413,12 +4623,6 @@ pub fn settings_update(
         if entry.key == second_factor::REQUIRED_KEY {
             second_factor::check_required(&entry.value)
                 .map_err(|e| ProtocolError::bad_request(e.to_string()))?;
-        }
-        if entry.key == crate::flow_engine::places::SETTING {
-            crate::flow_engine::places::check_setting(&entry.value, |instance| {
-                crate::s3::running(instance).is_some()
-            })
-            .map_err(|refused| ProtocolError::bad_request(refused.to_string()))?;
         }
     }
 
@@ -15234,5 +15438,171 @@ mod network_config_handler_tests {
         );
         let admin = user_id_to_uuid(&[0u8; 16]);
         assert!(entries.iter().all(|row| row.user_id.as_deref() == Some(admin.as_str())));
+    }
+}
+
+#[cfg(test)]
+mod file_place_save_tests {
+    //! Only an administrator gives a "File" block a folder of the server, on every way a
+    //! graph is saved; an author who may edit the flow changes the rest of it.
+    use std::sync::Arc;
+
+    use super::*;
+    use crate::dispatch::state::AppState;
+    use tentaflow_protocol::SessionAuth;
+
+    const AUTHOR: [u8; 16] = [7u8; 16];
+    const ADMIN: [u8; 16] = [9u8; 16];
+    const ONLY_ADMIN: &str =
+        "block 'Zapisz wynik': only an administrator may choose a folder of the server";
+
+    fn session(state: &Arc<AppState>, user: [u8; 16], role: &str) -> HandlerContext {
+        let ctx = HandlerContext {
+            origin: crate::dispatch::RequestOrigin::Local,
+            session: SessionAuth::UserSession {
+                user_id: user,
+                role: Some(role.to_string()),
+            },
+            correlation_id: 1,
+            connection_id: 0,
+            resume_secret: None,
+            state: state.clone(),
+            org_context: None,
+        };
+        crate::dispatch::seed_session_account(&ctx);
+        ctx
+    }
+
+    fn graph(place: serde_json::Value, action: &str, name: &str) -> String {
+        serde_json::json!({
+            "nodes": [
+                { "id": "t", "type": "trigger", "config": {} },
+                { "id": "f", "type": "file", "label": "Zapisz wynik",
+                  "config": { "action": action, "place": place, "name": name } },
+            ],
+            "edges": [{ "from": "t", "to": "f", "from_port": "text", "to_port": "in" }]
+        })
+        .to_string()
+    }
+
+    fn folder(dir: &tempfile::TempDir) -> serde_json::Value {
+        serde_json::json!({ "kind": "folder", "path": dir.path().to_string_lossy() })
+    }
+
+    async fn save(ctx: &HandlerContext, body: MessageBody) -> Result<MessageBody, String> {
+        match crate::dispatch::dispatch(&body, ctx).await {
+            (answer, false) => Ok(answer),
+            (answer, true) => Err(format!("{answer:?}")),
+        }
+    }
+
+    fn create(graph: &str) -> MessageBody {
+        MessageBody::FlowCreateRequestBody(tentaflow_protocol::FlowCreateRequest {
+            name: "Wyniki do folderu".into(),
+            description: None,
+            graph_json: graph.into(),
+            published_model_name: None,
+        })
+    }
+
+    fn update(flow_id: &str, graph: &str) -> MessageBody {
+        MessageBody::FlowUpdateRequestBody(tentaflow_protocol::FlowUpdateRequest {
+            flow_id: flow_id.into(),
+            name: None,
+            description: None,
+            flow_json: Some(graph.into()),
+            status: None,
+            published_model_name: None,
+        })
+    }
+
+    fn restore(flow_id: &str, version_id: &str) -> MessageBody {
+        MessageBody::FlowVersionRestoreRequestBody(tentaflow_protocol::FlowVersionRestoreRequest {
+            flow_id: flow_id.into(),
+            version_id: version_id.into(),
+        })
+    }
+
+    fn stored(state: &AppState, flow_id: &str) -> String {
+        repository::get_flow(&state.db, flow_id)
+            .unwrap()
+            .unwrap()
+            .flow_json
+    }
+
+    #[tokio::test]
+    async fn only_an_administrator_gives_a_block_a_folder_on_every_save() {
+        let state = AppState::for_test();
+        let admin = session(&state, ADMIN, "admin");
+        let author = session(&state, AUTHOR, "power_user");
+        // The author may edit every flow.
+        let every = repository::resource_permissions::EVERY;
+        let author_id = user_id_to_uuid(&AUTHOR);
+        repository::resource_permissions::set(
+            &state.db, "flow", every, "user", &author_id, "allow",
+        )
+        .unwrap();
+        let (first, second) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let first_path = first.path().to_string_lossy().into_owned();
+        let written = graph(folder(&first), "write", "wynik-{payload.numer}.json");
+
+        // A new flow, and a copy, which is saved as a new flow too.
+        let refused = save(&author, create(&written)).await.unwrap_err();
+        assert!(refused.contains(ONLY_ADMIN), "{refused}");
+        let created = save(&admin, create(&written)).await.unwrap();
+        let MessageBody::FlowCreateResponse { flow_id } = created else {
+            panic!("{created:?}")
+        };
+        let refused = save(&author, create(&stored(&state, &flow_id)))
+            .await
+            .unwrap_err();
+        assert!(refused.contains(ONLY_ADMIN), "{refused}");
+
+        // The author changes the name of the file, what the block does and the rest.
+        let renamed = graph(folder(&first), "read", "wyniki/{payload.numer}.json");
+        save(&author, update(&flow_id, &renamed)).await.unwrap();
+        assert_eq!(stored(&state, &flow_id), renamed);
+
+        // But not the folder.
+        let moved = graph(folder(&second), "read", "wyniki/{payload.numer}.json");
+        let refused = save(&author, update(&flow_id, &moved)).await.unwrap_err();
+        assert!(refused.contains(ONLY_ADMIN), "{refused}");
+        assert_eq!(stored(&state, &flow_id), renamed);
+
+        // A version with another folder is put back only by an administrator.
+        save(&admin, update(&flow_id, &moved)).await.unwrap();
+        let versions = repository::list_flow_versions(&state.db, &flow_id).unwrap();
+        let with_first = versions
+            .iter()
+            .find(|version| {
+                repository::get_flow_version(&state.db, &flow_id, &version.id)
+                    .unwrap()
+                    .and_then(|full| full.flow_json)
+                    .is_some_and(|json| json.contains(&first_path))
+            })
+            .expect("a version with the first folder");
+        let refused = save(&author, restore(&flow_id, &with_first.id))
+            .await
+            .unwrap_err();
+        assert!(refused.contains(ONLY_ADMIN), "{refused}");
+        assert_eq!(stored(&state, &flow_id), moved);
+        save(&admin, restore(&flow_id, &with_first.id))
+            .await
+            .unwrap();
+        assert!(stored(&state, &flow_id).contains(&first_path));
+
+        // A bucket the author may not use is refused as well, administrator or not.
+        let bucket = serde_json::json!({ "kind": "bucket", "instance": "s3-ktorego-nie-ma",
+            "bucket": "wyniki", "prefix": "" });
+        let in_bucket = graph(bucket, "write", "wynik.json");
+        for who in [&author, &admin] {
+            let refused = save(who, create(&in_bucket)).await.unwrap_err();
+            assert!(
+                refused.contains(
+                    "block 'Zapisz wynik': you may not write files to the bucket 'wyniki'"
+                ),
+                "{refused}"
+            );
+        }
     }
 }

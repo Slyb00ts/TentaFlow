@@ -16,7 +16,6 @@ const { blockLine } = await import('/js/modules/flows-builder/cards.js');
 const { explainServiceAccountError } = await import('/js/modules/flows-builder/bus-consumer.js');
 const { messageFields } = await import('/js/modules/flows-builder/message-fields.js');
 const { failureReason } = await import('/js/lib/failure-reason.js');
-const { readPlaces, refusalText, renderFilePlacesCard } = await import('/js/modules/settings-file-places.js');
 
 const LANGUAGES = ['pl', 'en', 'de', 'es', 'fr'];
 const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8');
@@ -137,14 +136,18 @@ test('every refusal of a save and of a run has a sentence of its own', () => {
   const fhir = rust('tentaflow-core/src/flow_engine/node_adapters/fhir_resource.rs').split('#[cfg(test)]')[0];
   const file = rust('tentaflow-core/src/flow_engine/node_adapters/files.rs').split('#[cfg(test)]')[0];
   const rules = found(rust('tentaflow-health/src/fhir/problem.rs').split('pub enum Rule')[1].split('impl Rule')[0], /^ {4}([A-Z]\w+),$/gm);
+  // Both blocks check a folder or a bucket they name the same way, so both refuse with these codes too.
+  const placeCodes = found(rust('tentaflow-core/src/flow_engine/places.rs').split('#[cfg(test)]')[0], /Err\(\(\s*"([a-z_]+)"/g);
+  assert.deepEqual([...placeCodes].sort(), ['bucket', 'folder_disk', 'folder_missing', 'folder_ours', 'folder_whole', 'prefix']);
+  const withPlaces = (codes) => new Set([...codes, ...placeCodes]);
   // `kind` is refused only when a saved flow names a resource this server no longer has.
   const fhirRuns = runs(fhir);
   assert.ok(fhirRuns.delete('kind'));
-  assert.deepEqual([saves(fhir).size, fhirRuns.size, saves(file).size, runs(file).size, rules.size], [13, 9, 5, 9, 35],
+  assert.deepEqual([saves(fhir).size, fhirRuns.size, saves(file).size, runs(file).size, rules.size], [13, 9, 5, 10, 35],
     `${[...saves(fhir)]} | ${[...fhirRuns]} | ${[...saves(file)]} | ${[...runs(file)]}`);
   const keys = (type, words) => [...seeded(type).matchAll(new RegExp(`"${words}\\.([a-z_]+)"`, 'g'))].map((match) => match[1]);
   for (const lang of LANGUAGES) {
-    for (const [words, type, save, run] of [['fhir_resource', 'fhir_resource', saves(fhir), fhirRuns], ['file_block', 'file', saves(file), runs(file)]]) {
+    for (const [words, type, save, run] of [['fhir_resource', 'fhir_resource', withPlaces(saves(fhir)), fhirRuns], ['file_block', 'file', withPlaces(saves(file)), runs(file)]]) {
       const { error, stop, rule, ...labels } = texts(lang)[words];
       assert.deepEqual(keys(type, words).filter((key) => typeof labels[key] !== 'string'), [], `${lang} ${words}`);
       assert.deepEqual(Object.keys(error).sort(), [...save].sort(), `${lang} ${words}`);
@@ -156,27 +159,12 @@ test('every refusal of a save and of a run has a sentence of its own', () => {
   assert.equal(explainServiceAccountError('protocol error BadRequest: flow validation failed: x [sa:fhir_resource {"node":"Utwórz wynik","code":"kind","name":"Pacjent"}]'),
     'Blok „Utwórz wynik”: FHIR R4 nie ma zasobu „Pacjent”. Wybierz rodzaj z listy.');
   assert.equal(explainServiceAccountError('protocol error BadRequest: flow validation failed: x [sa:file {"node":"Zapisz","code":"place_empty","name":""}]'),
-    'Blok „Zapisz”: wybierz miejsce na pliki.');
+    'Blok „Zapisz”: wybierz folder albo bucket.');
   assert.equal(failureReason('node f: fhir_resource.not_valid [{"place":"Patient.gender","rule":"code","level":"error","about":"http://hl7.org/fhir/ValueSet/administrative-gender"}]: the resource breaks the rules of FHIR R4'),
     'Zasób jest niezgodny z FHIR R4. Patient.gender: kodu nie ma w wymaganym słowniku.');
   assert.equal(failureReason('fhir_resource.no_resource []: what came'), I18n.t('fhir_resource.stop.no_resource'));
+  assert.equal(failureReason('node z: file.folder []: the folder is not one flows may use'), I18n.t('file_block.stop.folder'));
   assert.equal(failureReason('node f: fhir_resource.unfinished []: the checking of the resource did not end within 20 s'), I18n.t('fhir_resource.stop.unfinished'));
-  assert.equal(failureReason('node z: file.read_only []: flows may only read from this place'), I18n.t('file_block.stop.read_only'));
-});
-
-test('the list of places is read from the card, and a refusal of the node is said in words', () => {
-  document.body.innerHTML = renderFilePlacesCard('');
-  const rows = document.querySelector('#file-places-rows');
-  rows.innerHTML = `<div class="fp-place" data-id="p1"><tf-input data-role="name" value=" Wyniki "></tf-input>
-    <tf-input data-role="kind" value="bucket"></tf-input><tf-input data-role="instance" value="s3-1"></tf-input>
-    <tf-input data-role="bucket" value="wyniki"></tf-input><tf-input data-role="prefix" value=""></tf-input><tf-toggle data-role="writable" checked></tf-toggle></div>`;
-  rows.querySelector('[data-role="writable"]').checked = true;
-  assert.deepEqual(readPlaces(document), [{ id: 'p1', name: 'Wyniki', writable: true, kind: 'bucket', instance: 's3-1', bucket: 'wyniki', prefix: '' }]);
-  assert.equal(refusalText({ message: 'protocol error BadRequest: refusal:file_places_folder_ours "Wyniki": the folder holds data of this server' }),
-    'Miejsce „Wyniki”: w tym folderze są dane programu. Wybierz inny folder.');
-  assert.equal(refusalText({ message: 'network down' }), I18n.t('settings.file_places.save_failed'));
-  const codes = found(rust('tentaflow-core/src/flow_engine/places.rs'), /\("([a-z_]+)",\s*"/g, /refused\("([a-z_]+)"/g, /whole\("([a-z_]+)"/g);
-  for (const lang of LANGUAGES) assert.deepEqual(Object.keys(texts(lang).settings.file_places.refused).sort(), [...codes].sort(), lang);
 });
 
 function found(source, ...patterns) {

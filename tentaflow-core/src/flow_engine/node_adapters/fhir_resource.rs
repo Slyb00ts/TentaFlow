@@ -25,7 +25,7 @@ use crate::flow_engine::dispatchers::SafeFailure;
 use crate::flow_engine::envelope::{FlowEnvelope, FlowValue, NodeInput};
 use crate::flow_engine::expr::{evaluate, validate_syntax, ExprScope};
 use crate::flow_engine::node_adapter::{ExecutionContext, NodeAdapter, PortSpec};
-use crate::flow_engine::places;
+use crate::flow_engine::places::{self, Grant, Place};
 use crate::flow_engine::types::{FlowDataType, FlowNode};
 
 pub const NODE_TYPE: &str = "fhir_resource";
@@ -83,12 +83,29 @@ struct Entry {
     value: String,
 }
 
-/// A file with a dictionary of codes, in a place for files.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, PartialOrd, Ord, Deserialize)]
-#[serde(default)]
+/// A file with a dictionary of codes, in a folder or a bucket the block names. A bucket is
+/// read as the person who chose it, whom only the save of the flow writes in.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Deserialize)]
 struct Dictionary {
-    place: String,
+    place: Place,
+    #[serde(default)]
     name: String,
+    #[serde(default)]
+    granted_by: Option<String>,
+}
+
+fn grant_of<'a>(
+    db: Option<&'a crate::db::DbPool>,
+    cipher: Option<&'a Arc<crate::crypto::SettingsCipher>>,
+    dictionary: &'a Dictionary,
+    flow: &'a str,
+) -> Option<Grant<'a>> {
+    Some(Grant {
+        db: db?,
+        by: dictionary.granted_by.as_deref()?,
+        flow,
+        cipher,
+    })
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -172,10 +189,12 @@ impl Work {
             .check
             .unwrap_or(matches!(settings.action, Action::Check | Action::Create));
         for dictionary in &settings.dictionaries {
+            places::check(&dictionary.place)
+                .map_err(|(code, says)| SettingsError::new(code, says))?;
             require(
-                !dictionary.place.trim().is_empty() && !dictionary.name.trim().is_empty(),
+                !dictionary.name.trim().is_empty(),
                 "dictionary_empty",
-                "choose the place and the name of every file with a dictionary",
+                "write the name of every file with a dictionary",
             )?;
         }
         let task = match settings.action {
@@ -320,35 +339,50 @@ async fn document(input: &FlowEnvelope, ctx: &ExecutionContext) -> Result<Vec<u8
     }
 }
 
-/// The dictionaries the author chose, read once and kept for a while.
-async fn dictionaries(chosen: &[Dictionary]) -> Result<Arc<Codes>, Refusal> {
+/// The dictionaries the author chose, read once and kept for a while. Whether the person
+/// who chose a bucket may still read it is asked on every run, also of a kept one.
+async fn dictionaries(chosen: &[Dictionary], flow: &str) -> Result<Arc<Codes>, Refusal> {
     static KEPT: LazyLock<Mutex<HashMap<Vec<Dictionary>, (Instant, Arc<Codes>)>>> =
         LazyLock::new(Default::default);
     if chosen.is_empty() {
         return Ok(Arc::new(Codes::default()));
     }
+    let db = crate::db::global_pool();
+    let cipher = crate::addon::native_apps::global_settings_cipher();
     let mut key = chosen.to_vec();
     key.sort();
-    if let Some((at, codes)) = KEPT.lock().get(&key) {
-        if at.elapsed() < DICTIONARY_KEPT {
-            return Ok(codes.clone());
+    let unread = |at: usize, says: &str| Refusal {
+        problems: vec![json!({ "place": format!("dictionaries[{at}]") })],
+        ..Refusal::new(
+            "dictionary",
+            format!("a dictionary could not be read: {says}"),
+        )
+    };
+    let kept = KEPT
+        .lock()
+        .get(&key)
+        .filter(|(at, _)| at.elapsed() < DICTIONARY_KEPT)
+        .map(|(_, codes)| codes.clone());
+    if let Some(codes) = kept {
+        for (at, dictionary) in key.iter().enumerate() {
+            let grant = grant_of(db.as_ref(), cipher.as_ref(), dictionary, flow);
+            places::still_allowed(&dictionary.place, &dictionary.name, false, grant)
+                .await
+                .map_err(|e| unread(at, &e.to_string()))?;
         }
+        return Ok(codes);
     }
-    let db = crate::db::global_pool()
-        .ok_or_else(|| Refusal::new("dictionary", "the database is not open"))?;
     let mut codes = Codes::default();
     for (at, dictionary) in key.iter().enumerate() {
-        let unread = |says: &str| Refusal {
-            problems: vec![json!({ "place": format!("dictionaries[{at}]") })],
-            ..Refusal::new(
-                "dictionary",
-                format!("a dictionary could not be read: {says}"),
-            )
-        };
-        let place = places::find(&db, &dictionary.place).map_err(|e| unread(&e.to_string()))?;
-        let bytes = places::read(&place, &dictionary.name, places::LARGEST_DICTIONARY)
-            .await
-            .map_err(|e| unread(&e.to_string()))?;
+        let unread = |says: &str| unread(at, says);
+        let bytes = places::read(
+            &dictionary.place,
+            &dictionary.name,
+            places::LARGEST_DICTIONARY,
+            grant_of(db.as_ref(), cipher.as_ref(), dictionary, flow),
+        )
+        .await
+        .map_err(|e| unread(&e.to_string()))?;
         let text = String::from_utf8(bytes).map_err(|_| unread("the file is not text"))?;
         codes.load(&text).map_err(|e| unread(&e.to_string()))?;
     }
@@ -450,7 +484,7 @@ async fn run(
     input: &FlowEnvelope,
     ctx: &ExecutionContext,
 ) -> Result<FlowEnvelope, Refusal> {
-    let codes = dictionaries(&work.dictionaries).await?;
+    let codes = dictionaries(&work.dictionaries, &ctx.flow_id).await?;
     let mut out = input.clone();
     let (reading, came) = match &work.task {
         Task::Create { kind, set } => {

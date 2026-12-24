@@ -503,7 +503,7 @@ impl Way {
                 access_key,
                 secret,
                 region: engine.region().to_string(),
-                agent: "tentaflow-s3/archive",
+                agent: "tentaflow-s3/archive".into(),
                 bucket: None,
             },
             archive: archive.to_string(),

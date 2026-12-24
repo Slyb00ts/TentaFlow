@@ -1279,10 +1279,10 @@ pub(crate) fn seed_flow_node_templates(conn: &Connection) -> Result<()> {
             "file",
             "service",
             "Plik",
-            "Odczytuje albo zapisuje plik w miejscu, które wskazał administrator: w folderze albo w Magazynie danych. Gdy się nie uda, wiadomość wychodzi portem „błąd”",
-            r#"{"action":"read","place":"","name":""}"#,
+            "Odczytuje albo zapisuje plik w folderze serwera albo w buckecie Magazynu danych. Folder może wskazać tylko administrator. Gdy się nie uda, wiadomość wychodzi portem „błąd”",
+            r#"{"action":"read","name":""}"#,
             "folder",
-            r#"{"properties":{"action":{"type":"string","title":"Co zrobić","title_key":"file_block.action","enum":[{"value":"read","label":"Odczytaj plik","label_key":"file_block.action_read"},{"value":"write","label":"Zapisz plik","label_key":"file_block.action_write"}],"default":"read"},"place":{"type":"string","title":"Miejsce na pliki","title_key":"file_block.place","description":"Miejsca wskazuje administrator w Ustawieniach, w zakładce Magazyn danych","description_key":"file_block.place_hint","dynamic_enum":{"source":"file_places"}},"name":{"type":"string","title":"Nazwa pliku","title_key":"file_block.name","description":"Zmienną część wpisz w nawiasach klamrowych, np. wynik-{payload.numer}.json","description_key":"file_block.name_hint"}},"required":["action","place","name"],"order":["action","place","name"]}"#,
+            r#"{"properties":{"action":{"type":"string","title":"Co zrobić","title_key":"file_block.action","enum":[{"value":"read","label":"Odczytaj plik","label_key":"file_block.action_read"},{"value":"write","label":"Zapisz plik","label_key":"file_block.action_write"}],"default":"read"},"place":{"type":"object","title":"Gdzie","title_key":"file_block.where","properties":{"kind":{"type":"string","enum":["folder","bucket"]},"path":{"type":"string"},"instance":{"type":"string"},"bucket":{"type":"string"},"prefix":{"type":"string"}}},"name":{"type":"string","title":"Nazwa pliku","title_key":"file_block.name","description":"Zmienną część wpisz w nawiasach klamrowych, np. wynik-{payload.numer}.json","description_key":"file_block.name_hint"}},"required":["action","place","name"],"order":["action","place","name"]}"#,
         ),
     ];
 

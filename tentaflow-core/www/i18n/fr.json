@@ -3747,41 +3747,7 @@
       "toast_stream_error": "Erreur du flux de migration : {error}"
     },
     "sso_role": "Rôle des nouvelles personnes",
-    "sso_role_hint": "Une personne dont le compte est créé à la première connexion reçoit ce rôle.",
-    "file_places": {
-      "title": "Emplacements de fichiers des flux",
-      "hint": "Les flux lisent et écrivent des fichiers uniquement ici : dans un dossier de ce serveur ou dans un bucket du Stockage de données. Un dossier ne peut pas contenir de données du programme lui-même.",
-      "empty": "Il n'y a encore aucun emplacement.",
-      "add": "Ajouter un emplacement",
-      "name": "Nom",
-      "name_example": "p. ex. Résultats du laboratoire",
-      "kind": "Où",
-      "kind_folder": "Dossier sur ce serveur",
-      "kind_bucket": "Bucket dans le Stockage de données",
-      "path": "Dossier",
-      "pick": "Choisir un dossier",
-      "pick_title": "Dossier pour les fichiers des flux",
-      "storage": "Stockage de données",
-      "bucket": "Bucket",
-      "prefix": "Dossier dans le bucket (facultatif)",
-      "writable": "Les flux peuvent aussi écrire ici",
-      "remove": "Supprimer l'emplacement",
-      "saved": "Emplacements de fichiers enregistrés",
-      "save_failed": "Impossible d'enregistrer les emplacements. Réessayez.",
-      "refused": {
-        "list": "Impossible de lire la liste des emplacements. Actualisez la page et réessayez.",
-        "too_many": "Il peut y avoir au plus 100 emplacements.",
-        "id": "Deux emplacements ont le même identifiant. Supprimez-en un et ajoutez-le à nouveau.",
-        "name": "Chaque emplacement doit avoir un nom.",
-        "folder_whole": "Emplacement « {name} » : indiquez le chemin complet du dossier, en commençant par /.",
-        "folder_missing": "Emplacement « {name} » : ce dossier n'existe pas ou ne peut pas être ouvert.",
-        "folder_disk": "Emplacement « {name} » : le disque entier ne peut pas être un emplacement de fichiers. Choisissez un dossier.",
-        "folder_ours": "Emplacement « {name} » : ce dossier contient des données du programme. Choisissez un autre dossier.",
-        "bucket": "Emplacement « {name} » : saisissez le nom du bucket.",
-        "not_running": "Emplacement « {name} » : ce Stockage de données ne fonctionne pas sur ce nœud.",
-        "prefix": "Emplacement « {name} » : le dossier dans le bucket est mal écrit."
-      }
-    }
+    "sso_role_hint": "Une personne dont le compte est créé à la première connexion reçoit ce rôle."
   },
   "settings_environment": {
     "badge_dev": "Dev",
@@ -29777,7 +29743,7 @@
     },
     "error": {
       "value": "Bloc « {node} » : un des réglages a une valeur incorrecte. Vérifiez ses champs.",
-      "dictionary_empty": "Bloc « {node} » : pour chaque dictionnaire, choisissez l'emplacement et saisissez le nom du fichier.",
+      "dictionary_empty": "Bloc « {node} » : saisissez le nom du fichier de chaque dictionnaire de codes.",
       "form": "Bloc « {node} » : choisissez d'écrire la ressource en JSON ou en XML.",
       "nothing": "Bloc « {node} » : choisissez quoi lire dans la ressource.",
       "name_empty": "Bloc « {node} » : saisissez un nom dans le flux pour {name}.",
@@ -29788,7 +29754,13 @@
       "place_empty": "Bloc « {node} » : il manque l'emplacement dans la ressource sur une ligne. Choisissez-le ou supprimez la ligne.",
       "place": "Bloc « {node} » : ce type de ressource n'a pas d'emplacement « {name} ». Choisissez-le dans la liste.",
       "value_empty": "Bloc « {node} » : saisissez une valeur pour {name}.",
-      "expression": "Bloc « {node} » : la valeur de {name} est mal écrite. Mettez le texte fixe entre apostrophes, p. ex. 'final'."
+      "expression": "Bloc « {node} » : la valeur de {name} est mal écrite. Mettez le texte fixe entre apostrophes, p. ex. 'final'.",
+      "folder_whole": "Bloc « {node} » : indiquez le chemin complet du dossier du dictionnaire de codes, en commençant par /.",
+      "folder_missing": "Bloc « {node} » : le dossier du dictionnaire de codes n'existe pas ou ne peut pas être ouvert.",
+      "folder_disk": "Bloc « {node} » : le disque entier ne peut pas être l'emplacement d'un dictionnaire de codes. Choisissez un dossier.",
+      "folder_ours": "Bloc « {node} » : le dossier du dictionnaire de codes contient des données du programme. Choisissez un autre dossier.",
+      "bucket": "Bloc « {node} » : choisissez le bucket du dictionnaire de codes.",
+      "prefix": "Bloc « {node} » : le dossier du dictionnaire de codes dans le bucket est mal écrit."
     },
     "stop": {
       "settings": "Les réglages du bloc sont incorrects. Ouvrez le flux et corrigez-les.",
@@ -29799,10 +29771,10 @@
       "value": "Impossible de calculer la valeur de {place}. Vérifiez que le flux a ce champ.",
       "not_written": "Impossible d'écrire la valeur dans la ressource. {problems}",
       "dictionary": "Impossible de charger le dictionnaire de codes depuis le fichier. Vérifiez que le fichier est dans l'emplacement choisi.",
+      "unfinished": "La vérification de la ressource ne s'est pas terminée dans le temps prévu, on ne sait donc pas si la ressource est conforme à FHIR R4. La ressource est trop grande ou trop complexe.",
       "other": "Le bloc « Ressource FHIR » n'a pas fait son travail. Réessayez.",
       "at": "{place} : {rule}",
-      "line": "ligne {number}",
-      "unfinished": "La vérification de la ressource ne s'est pas terminée dans le temps prévu, on ne sait donc pas si la ressource est conforme à FHIR R4. La ressource est trop grande ou trop complexe."
+      "line": "ligne {number}"
     },
     "rule": {
       "too_large": "la ressource est trop grande",
@@ -29846,25 +29818,31 @@
     "action": "Que faire",
     "action_read": "Lire un fichier",
     "action_write": "Écrire un fichier",
-    "place": "Emplacement de fichiers",
-    "place_hint": "Les emplacements sont choisis par l'administrateur dans Réglages, onglet Stockage des données",
+    "where": "Où",
     "name": "Nom du fichier",
     "name_hint": "Mettez la partie variable entre accolades, p. ex. resultat-{payload.numero}.json",
     "error": {
       "value": "Bloc « {node} » : un des réglages a une valeur incorrecte. Vérifiez ses champs.",
-      "place_empty": "Bloc « {node} » : choisissez un emplacement de fichiers.",
+      "place_empty": "Bloc « {node} » : choisissez un dossier ou un bucket.",
+      "folder_whole": "Bloc « {node} » : indiquez le chemin complet du dossier, en commençant par /.",
+      "folder_missing": "Bloc « {node} » : ce dossier n'existe pas ou ne peut pas être ouvert.",
+      "folder_disk": "Bloc « {node} » : le disque entier ne peut pas être un emplacement de fichiers. Choisissez un dossier.",
+      "folder_ours": "Bloc « {node} » : ce dossier contient des données du programme. Choisissez un autre dossier.",
+      "bucket": "Bloc « {node} » : choisissez un bucket.",
+      "prefix": "Bloc « {node} » : le dossier du bucket est mal écrit.",
       "name_empty": "Bloc « {node} » : saisissez le nom du fichier.",
       "name": "Bloc « {node} » : le nom du fichier ne peut pas sortir de l'emplacement, p. ex. avec « .. ». Corrigez-le.",
       "expression": "Bloc « {node} » : une partie du nom entre accolades est mal écrite, p. ex. {payload.numero}."
     },
     "stop": {
       "settings": "Les réglages du bloc sont incorrects. Ouvrez le flux et corrigez-les.",
-      "no_place": "L'emplacement de fichiers choisi dans le bloc n'existe plus. Choisissez-en un autre ou demandez à l'administrateur de l'ajouter.",
-      "read_only": "Les flux peuvent seulement lire dans cet emplacement. L'administrateur peut autoriser l'écriture.",
+      "folder": "Les flux ne peuvent plus utiliser ce dossier, par exemple parce qu'il a disparu. Demandez à l'administrateur d'indiquer un dossier.",
       "name": "Le nom du fichier n'est pas valide. Vérifiez les valeurs qui le composent.",
       "missing": "Ce fichier n'existe pas dans l'emplacement choisi.",
       "too_large": "Le fichier est trop grand pour un flux.",
       "not_running": "Le stockage de données de cet emplacement ne fonctionne pas.",
+      "no_bucket": "Ce bucket n'existe pas dans le stockage de données de ce serveur.",
+      "grantor": "La personne qui a choisi le bucket dans ce bloc n'y a plus accès. Choisissez de nouveau le bucket.",
       "failed": "Impossible de lire ou d'écrire le fichier. Réessayez.",
       "no_file": "Rien de ce qui est arrivé au bloc ne peut être écrit comme fichier.",
       "other": "Le bloc « Fichier » n'a pas fait son travail. Réessayez."

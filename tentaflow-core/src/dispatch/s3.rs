@@ -105,7 +105,7 @@ mod objects;
 mod objects_tests;
 mod occupancy;
 mod rights;
-pub(crate) use rights::known_files;
+pub(crate) use rights::{known_files, person_may};
 #[cfg(test)]
 mod rights_tests;
 mod search;

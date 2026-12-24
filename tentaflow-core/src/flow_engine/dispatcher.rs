@@ -978,6 +978,7 @@ impl ContextFactory {
             evidence: self.evidence.as_ref().map(|(db,local)|(db.clone(),local())),
             request_id: meta.request_id.clone(),
             execution_id: 0,
+            flow_id: String::new(),
             settle: meta.settle.clone(),
             parent_execution_id: None,
             light: false,
