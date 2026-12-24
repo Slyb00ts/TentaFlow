@@ -196,6 +196,39 @@ fn a_code_of_a_quantity_is_checked_like_a_code_of_a_coding() {
     assert!(found.iter().any(is_the_code), "{found:?}");
 }
 
+/// R4 says an observation with a code of vital signs follows their profile, whether it
+/// names the profile or not, as `validator_cli` checks it.
+#[test]
+fn an_observation_with_a_code_of_vital_signs_follows_its_profile_unnamed() {
+    let unnamed = with(pulse(), json!({ "meta": null }));
+    assert_eq!(errors(&unnamed), []);
+    let per_hour = json!({ "valueQuantity": {
+        "value": 72, "unit": "/h", "system": "http://unitsofmeasure.org", "code": "/h",
+    } });
+    let found = errors(&with(unnamed.clone(), per_hour.clone()));
+    let is_the_unit = |(place, rule): &(String, Rule)| {
+        place.starts_with("Observation.value") && place.ends_with(".code") && *rule == Rule::Value
+    };
+    assert!(found.iter().any(is_the_unit), "{found:?}");
+
+    let glucose =
+        json!({ "code": { "coding": [{ "system": "http://loinc.org", "code": "2339-0" }] } });
+    assert_eq!(errors(&with(with(unnamed.clone(), per_hour), glucose)), []);
+
+    let temperature = json!({
+        "code": { "coding": [{ "system": "http://snomed.info/sct", "code": "386725007" }] },
+        "effectiveDateTime": null,
+        "valueQuantity": {
+            "value": 36.6, "unit": "Cel", "system": "http://unitsofmeasure.org", "code": "Cel",
+        },
+    });
+    let found = errors(&with(unnamed, temperature));
+    let is_the_time = |(place, rule): &(String, Rule)| {
+        place.starts_with("Observation.effective") && *rule == Rule::Missing
+    };
+    assert!(found.iter().any(is_the_time), "{found:?}");
+}
+
 /// A program that cannot wait gets no answer rather than half of one.
 #[test]
 fn a_check_that_runs_out_of_time_gives_no_answer() {

@@ -1,9 +1,9 @@
 // ===== File: fhir/check.rs - whether a resource is what the standard says =====
 //
 // First every element against the definition of its resource and type. Then, on top of
-// it, against the profiles: those the types name, those of known extensions, and those
-// the resource says it follows. A profile only narrows, so its walk goes no deeper than
-// what it says itself.
+// it, against the profiles: those the types name, those of known extensions, those the
+// resource says it follows, and the one of vital signs its code calls for. A profile only
+// narrows, so its walk goes no deeper than what it says itself.
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -19,6 +19,159 @@ use super::references::{self, Reach, Target};
 
 /// The system of an identifier that is an address of its own, RFC 3986.
 const IETF_URI: &str = "urn:ietf:rfc:3986";
+
+const LOINC: &str = "http://loinc.org";
+const SNOMED_CT: &str = "http://snomed.info/sct";
+
+/// The profiles of vital signs, by the codes of an observation that call for them. R4 says
+/// an observation with such a code follows its profile even when it does not name it. The
+/// codes and their order are those of `validator_cli` 7.0.10: the first group with a code
+/// of the observation gives its one profile, LOINC before SNOMED CT.
+const VITAL_SIGNS: &[(&str, &str, &[&str])] = &[
+    (LOINC, "vitalspanel", &["85353-1"]),
+    (
+        LOINC,
+        "resprate",
+        &[
+            "9279-1", "76170-0", "76172-6", "76171-8", "19840-8", "33438-3", "76270-8", "11291-2",
+        ],
+    ),
+    (
+        LOINC,
+        "heartrate",
+        &[
+            "60978-4", "73795-7", "73799-9", "76476-1", "76477-9", "8867-4", "8889-8", "8890-6",
+            "8891-4", "8892-2", "8893-0", "40443-4", "55425-3", "68999-2", "11328-2", "69000-8",
+            "8886-4",
+        ],
+    ),
+    (
+        LOINC,
+        "oxygensat",
+        &[
+            "2708-6", "19224-5", "20564-1", "2709-4", "2710-2", "2713-6", "51733-4", "59408-5",
+            "59417-6", "89276-0", "97549-0",
+        ],
+    ),
+    (
+        LOINC,
+        "bodytemp",
+        &[
+            "8310-5", "60834-9", "60835-6", "60836-4", "60838-0", "60955-2", "61009-7", "75539-7",
+            "75987-8", "76010-8", "76011-6", "76278-1", "8309-7", "8328-7", "8329-5", "8330-3",
+            "8331-1", "8332-9", "8333-7", "8334-5", "91371-5", "98657-0", "98663-8",
+        ],
+    ),
+    (
+        LOINC,
+        "bodyheight",
+        &["8302-2", "3137-7", "3138-5", "8306-3", "8308-9"],
+    ),
+    (LOINC, "headcircum", &["9843-4", "8287-5"]),
+    (
+        LOINC,
+        "bodyweight",
+        &[
+            "29463-7", "3141-9", "3142-7", "75292-3", "79348-9", "8350-1", "8351-9",
+        ],
+    ),
+    (LOINC, "bmi", &["39156-5", "89270-3"]),
+    (
+        LOINC,
+        "bp",
+        &[
+            "85354-9", "35094-2", "8459-0", "76534-7", "55284-4", "8480-6",
+        ],
+    ),
+    (SNOMED_CT, "vitalspanel", &["46680005"]),
+    (
+        SNOMED_CT,
+        "resprate",
+        &["86290005", "271625008", "271306003"],
+    ),
+    (
+        SNOMED_CT,
+        "heartrate",
+        &[
+            "271306003",
+            "249043002",
+            "444981005",
+            "399017001",
+            "251670001",
+            "429525003",
+            "429614003",
+        ],
+    ),
+    (SNOMED_CT, "oxygensat", &["442476006", "431314004"]),
+    (
+        SNOMED_CT,
+        "bodytemp",
+        &[
+            "386725007",
+            "276885007",
+            "300076005",
+            "1222808002",
+            "364246006",
+            "307047009",
+            "708499008",
+            "431598003",
+            "698831002",
+            "698832009",
+            "415882003",
+            "415974002",
+            "415929009",
+            "415945006",
+        ],
+    ),
+    (
+        SNOMED_CT,
+        "bodyheight",
+        &[
+            "1153637007",
+            "1162419008",
+            "50373000",
+            "1162418000",
+            "1230278008",
+            "1162392001",
+            "1162417005",
+        ],
+    ),
+    (
+        SNOMED_CT,
+        "headcircum",
+        &["363812007", "169876006", "1269262007", "363811000"],
+    ),
+    (
+        SNOMED_CT,
+        "bodyweight",
+        &[
+            "735395000",
+            "425024002",
+            "424927000",
+            "784399000",
+            "1162416001",
+            "1162415002",
+        ],
+    ),
+    (SNOMED_CT, "bmi", &["60621009"]),
+    (
+        SNOMED_CT,
+        "bp",
+        &[
+            "251076008",
+            "163033001",
+            "163035008",
+            "386534000",
+            "386536003",
+            "271649006",
+            "271650006",
+            "407556006",
+            "407554009",
+            "716579001",
+            "399304008",
+        ],
+    ),
+];
 
 /// Everything wrong with a resource, and everything nobody could check. `loaded` are the
 /// dictionaries somebody read from files. Nothing when the time ran out first: what was
@@ -46,6 +199,24 @@ fn check_within(budget: &Budget, root: &Node, loaded: &Codes) -> Option<Vec<Prob
     };
     check.element(root, &Trail::start(root.kind()), around);
     (!budget.was_late()).then_some(check.problems)
+}
+
+/// The profile of vital signs the code of an observation calls for.
+fn vital_signs(observation: &Node) -> Option<String> {
+    let codings: Vec<&Node> = observation
+        .child("code")
+        .into_iter()
+        .flat_map(|code| code.all("coding"))
+        .collect();
+    let (_, name, _) = VITAL_SIGNS.iter().find(|(system, _, codes)| {
+        codings.iter().any(|coding| {
+            coding.text("system") == Some(system)
+                && coding
+                    .text("code")
+                    .is_some_and(|code| codes.contains(&code))
+        })
+    })?;
+    Some(format!("http://hl7.org/fhir/StructureDefinition/{name}"))
 }
 
 struct Check<'a> {
@@ -151,12 +322,13 @@ impl<'a> Check<'a> {
                     self.wrong(&place.to("id"), Rule::SameId, "");
                 }
             }
-            for profile in node
+            let declared: Vec<&str> = node
                 .child("meta")
                 .into_iter()
                 .flat_map(|meta| meta.all("profile"))
-            {
-                let url = profile.value().unwrap_or_default();
+                .map(|profile| profile.value().unwrap_or_default())
+                .collect();
+            for &url in &declared {
                 match self.definitions.at(url) {
                     Some(profile) if self.definitions.is_a(node.kind(), &profile.name) => {
                         self.narrow(node, profile, &profile.root, place, around);
@@ -167,6 +339,13 @@ impl<'a> Check<'a> {
                         self.wrong(&place.to("profile"), Rule::ProfileNotChecked, address(url));
                     }
                 }
+            }
+            let called_for = (node.kind() == "Observation")
+                .then(|| vital_signs(node))
+                .flatten()
+                .filter(|url| !declared.contains(&url.as_str()));
+            if let Some(profile) = called_for.and_then(|url| self.definitions.at(&url)) {
+                self.narrow(node, profile, &profile.root, place, around);
             }
         }
     }
