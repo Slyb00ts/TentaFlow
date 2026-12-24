@@ -557,10 +557,23 @@ impl Keeper {
         Trouble::new(code, format!("{service} ({exit_code}): {last}"))
     }
 
+    /// Until the database takes questions. On its first start the image runs
+    /// a server of its own on the socket alone, makes the database `tables`
+    /// in it and stops it: a question in that time made the same database and
+    /// the start failed. The server that stays is the one on 127.0.0.1.
     async fn until_database(&self, up: &Up) -> Result<(), Trouble> {
+        let ready = ["pg_isready", "-q", "-h", "127.0.0.1", "-U", "tables"];
         let end = Instant::now() + ANSWERS_WITHIN;
         loop {
-            match self.sql(up, "SELECT 1;").await {
+            let mut c = self.database((&up.images, &up.settings), &ready);
+            c.stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::piped())
+                .kill_on_drop(true);
+            let answer = match c.output().await.because("docker") {
+                Ok(out) => said(&out).map(|_| ()),
+                Err(t) => Err(t),
+            };
+            match answer {
                 Ok(()) => return Ok(()),
                 Err(t) if Instant::now() > end => return Err(t),
                 Err(_) => tokio::time::sleep(Duration::from_millis(500)).await,
