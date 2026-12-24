@@ -113,6 +113,7 @@ pub struct Status {
 
 enum Order {
     Copy(oneshot::Sender<Result<Copy, Trouble>>),
+    Words(oneshot::Sender<Result<(), Trouble>>),
     Restore(String, oneshot::Sender<Result<(), Trouble>>),
     Take(String, String, oneshot::Sender<Result<(), Trouble>>),
     Leave(oneshot::Sender<Result<(), Trouble>>),
@@ -207,6 +208,12 @@ impl Service {
 
     pub async fn copy_now(&self) -> Result<Copy, Trouble> {
         self.order(Order::Copy).await
+    }
+
+    /// Writes the list of tables in words as the catalog has it now. A copy
+    /// writes it too, once a day; a table made since then is not in it.
+    pub async fn write_words(&self) -> Result<(), Trouble> {
+        self.order(Order::Words).await
     }
 
     /// The copies of the list, the newest first; also while the programs do
@@ -734,6 +741,9 @@ impl Keeper {
                     .await;
                 let _ = reply.send(made);
             }
+            Order::Words(reply) => {
+                let _ = reply.send(self.words(&up.bucket).await);
+            }
             Order::Restore(id, reply) => {
                 let _ = reply.send(self.restore(up, &id).await);
             }
@@ -825,10 +835,15 @@ impl Keeper {
         settings: &str,
     ) -> Result<Copy, Trouble> {
         let copy = self.copy(bucket, images, settings).await?;
+        self.words(bucket).await?;
+        Ok(copy)
+    }
+
+    /// The list in words, as the catalog has it now.
+    async fn words(&self, bucket: &Bucket) -> Result<(), Trouble> {
         let tables = self.catalog.tables().await.because("catalog")?;
         let dropped = self.catalog.dropped().await.because("catalog")?;
-        bucket.write_words(&tables, &dropped).await?;
-        Ok(copy)
+        bucket.write_words(&tables, &dropped).await
     }
 
     async fn restore(&self, up: &Up, id: &str) -> Result<(), Trouble> {

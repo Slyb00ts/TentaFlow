@@ -52,6 +52,9 @@ pub fn take(run: &mut Run, step: i64, source: &Source) -> Result<Value> {
         run.state.miss(step, &place, Lost::NotRunning)?;
         return Ok(note);
     };
+    if source.without.is_some() {
+        fresh_words(run);
+    }
     let engine = store.engine.clone();
     let mut pace = run.pace(Rest::Long, None);
     let mut after = (None, None);
@@ -88,6 +91,18 @@ pub fn take(run: &mut Run, step: i64, source: &Source) -> Result<Value> {
     }
     note["files"] = list(run, step, Group::Files, &place)?.into();
     Ok(note)
+}
+
+/// The list of tables in words is written with the daily copy; the tables
+/// made since then are in it only when it is written now. Without the programs
+/// it stays as the last copy wrote it.
+fn fresh_words(run: &Run) {
+    let Some(tables) = crate::tables::running() else {
+        return;
+    };
+    if let Err(t) = run.runtime.block_on(tables.write_words()) {
+        tracing::warn!("takeout: the list of tables is the one of the last copy: {t}");
+    }
 }
 
 /// Bytes of all versions.
