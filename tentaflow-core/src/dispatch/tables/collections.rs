@@ -272,8 +272,14 @@ pub(super) fn change(
 /// dropped from it can be taken back for a week, and the catalog keeps the
 /// schema for it till then. `None`: nothing holds it.
 fn held_until(schema: &str, dropped: &[Dropped], now_ms: i64) -> Option<i64> {
-    let _ = (schema, dropped, now_ms);
-    None
+    // A time that does not read holds it at most a week from now.
+    let longest = now_ms + catalog::DROPPED_KEPT_SECS as i64 * 1000;
+    let until = |d: &Dropped| d.kept_until_ms().unwrap_or(longest);
+    dropped
+        .iter()
+        .filter(|d| d.schema == schema)
+        .map(until)
+        .max()
 }
 
 pub(super) async fn remove(ctx: &HandlerContext, id: &str) -> Result<P, ProtocolError> {
@@ -290,6 +296,16 @@ pub(super) async fn remove(ctx: &HandlerContext, id: &str) -> Result<P, Protocol
             ProtocolError::new(ProtocolErrorCode::Conflict, "the collection has tables")
                 .because("tables_collection_full", NOTHING),
         );
+    }
+    let dropped = catalog.dropped().await.map_err(of_catalog)?;
+    let now = chrono::Utc::now().timestamp_millis();
+    if let Some(until) = held_until(&there.schema, &dropped, now) {
+        let until = until.to_string();
+        return Err(ProtocolError::new(
+            ProtocolErrorCode::Conflict,
+            "a table dropped from the collection can still be taken back",
+        )
+        .because("tables_collection_dropped", [("until_ms", until.as_str())]));
     }
     let gone = catalog.remove_schema(&there.schema).await;
     gone.map_err(of_catalog)?;

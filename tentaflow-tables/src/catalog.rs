@@ -14,6 +14,7 @@ use http::{header, Method, Request};
 use http_body_util::Full;
 use serde::Deserialize;
 use serde_json::{json, Value};
+use time::format_description::well_known::Rfc3339;
 
 use crate::decide::CATALOG;
 use crate::door::Door;
@@ -25,7 +26,7 @@ pub const NAME: &str = "catalog";
 const PORT: u16 = 8181;
 const MAX_ANSWER: usize = 64 * 1024 * 1024;
 /// A dropped table can be taken back this long.
-const DROPPED_KEPT_SECS: u64 = 7 * 24 * 3600;
+pub const DROPPED_KEPT_SECS: u64 = 7 * 24 * 3600;
 /// The folder of the tables in the bucket; the programs' keys reach no other.
 pub const FOLDER: &str = "tabele";
 
@@ -64,7 +65,9 @@ impl Dropped {
     /// Until when (Unix ms) its files stay and it can be taken back; `None`
     /// when the time the catalog gave does not read.
     pub fn kept_until_ms(&self) -> Option<i64> {
-        None
+        let at = time::OffsetDateTime::parse(&self.at, &Rfc3339).ok()?;
+        let until = at + time::Duration::seconds(DROPPED_KEPT_SECS as i64);
+        i64::try_from(until.unix_timestamp_nanos() / 1_000_000).ok()
     }
 }
 
