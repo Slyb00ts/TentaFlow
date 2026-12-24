@@ -20,6 +20,10 @@ const EDGE: f64 = 8.0;
 /// `--tf-spring-smooth` of the stylesheet.
 const WAY_MS: f64 = 240.0;
 const WAY: &str = "cubic-bezier(0.32, 0.72, 0, 1)";
+/// The longest way that is shown when a node goes to its end.
+const WAY_MOST: f64 = 260.0;
+/// So little below still counts as the end.
+const END: f64 = 24.0;
 /// The same width at which the stylesheet turns an overlay into a sheet.
 pub const PHONE: f64 = 640.0;
 
@@ -38,6 +42,19 @@ struct Spot {
     takes: bool,
 }
 
+/// A node whose end stays in sight while it grows, unless the person went up;
+/// then what they read stays where it is.
+struct Follow {
+    id: u32,
+    at_end: bool,
+    /// How far it was scrolled the last time anybody looked.
+    top: f64,
+    /// What is in it, watched for growing by itself: a picture that came.
+    inside: Option<Element>,
+    /// The first thing in sight, and where it was.
+    holds: Option<(Element, f64)>,
+}
+
 pub struct Screen {
     document: Document,
     root: Element,
@@ -54,6 +71,7 @@ pub struct Screen {
     pub floats: Vec<u32>,
     /// Nodes that lie on another child of their parent, and on which.
     pub over: Vec<(u32, Key)>,
+    follows: Vec<Follow>,
     /// The person asked the computer for less movement.
     calm: bool,
 }
@@ -62,6 +80,27 @@ fn asks_for_calm() -> Option<bool> {
     let window = web_sys::window()?;
     let ask = Reflect::get(&window, &"matchMedia".into()).ok()?.dyn_into::<Function>().ok()?;
     Reflect::get(&ask.call1(&window, &"(prefers-reduced-motion: reduce)".into()).ok()?, &"matches".into()).ok()?.as_bool()
+}
+
+/// What is inside a node that follows its end: a frame that does not let the
+/// movement count as height, and in it the thing that moves.
+fn moved(element: &Element) -> Option<Element> {
+    element.first_element_child()?.first_element_child()
+}
+
+/// The first thing in a scrolled node that can be seen, and how far it is from
+/// the top.
+fn first_in_sight(element: &Element) -> Option<(Element, f64)> {
+    let top = element.get_bounding_client_rect().top();
+    let mut at = moved(element)?.first_element_child();
+    while let Some(own) = at {
+        let rect = own.get_bounding_client_rect();
+        if rect.bottom() > top {
+            return Some((own, rect.top() - top));
+        }
+        at = own.next_element_sibling();
+    }
+    None
 }
 
 pub fn number_of(element: &Element) -> Option<u32> {
@@ -77,7 +116,7 @@ pub fn number_of(element: &Element) -> Option<u32> {
 
 impl Screen {
     pub fn new(document: Document, root: Element, sizes: ResizeObserver) -> Screen {
-        Screen { document, root, spots: Vec::new(), sizes, opened: Vec::new(), back: Vec::new(), filler: None, hosts: Vec::new(), floats: Vec::new(), over: Vec::new(), calm: asks_for_calm().unwrap_or(false) }
+        Screen { document, root, spots: Vec::new(), sizes, opened: Vec::new(), back: Vec::new(), filler: None, hosts: Vec::new(), floats: Vec::new(), over: Vec::new(), follows: Vec::new(), calm: asks_for_calm().unwrap_or(false) }
     }
 
     pub fn element(&self, id: u32) -> Option<&Element> {
@@ -167,6 +206,7 @@ impl Surface for Screen {
             Kind::Area => "textarea",
             Kind::Icon(_) => "svg",
             Kind::Picture => "img",
+            Kind::Link => "a",
         };
         let made = if tag == "svg" { self.document.create_element_ns(Some(SVG), tag) } else { self.document.create_element(tag) };
         let element = made.expect("a known tag");
@@ -192,6 +232,11 @@ impl Surface for Screen {
             Kind::Float => {
                 let _ = element.set_attribute("popover", "manual");
                 self.floats.push(id);
+            }
+            Kind::Link => {
+                for (name, value) in [("target", "_blank"), ("rel", "noopener noreferrer")] {
+                    let _ = element.set_attribute(name, value);
+                }
             }
             Kind::Host => self.hosts.push(id),
             Kind::Picture => {
@@ -242,6 +287,12 @@ impl Surface for Screen {
             "anchor" => spot.anchor = value.filter(|value| !value.is_empty()).map(str::to_owned),
             "at" => spot.at = value.and_then(|value| value.split_once(',')).and_then(|(x, y)| Some((x.parse().ok()?, y.parse().ok()?))),
             "side" => spot.side_end = value == Some("end"),
+            "follows" => {
+                self.follows.retain(|own| own.id != id);
+                if value == Some("end") {
+                    self.follows.push(Follow { id, at_end: true, top: 0.0, inside: None, holds: None });
+                }
+            }
             "fit" => spot.fits = value == Some("anchor"),
             _ => {
                 let name = match name {
@@ -343,6 +394,7 @@ impl Surface for Screen {
         self.hosts.retain(|own| *own != id);
         self.over.retain(|(own, _)| *own != id);
         self.floats.retain(|own| *own != id);
+        self.follows.retain(|own| own.id != id);
     }
 }
 
@@ -357,7 +409,15 @@ impl Screen {
     }
 
     fn play(&self, id: u32, what: &str, from: &str, to: &str, composite: &str) {
-        let Some(element) = self.element(id).filter(|_| !self.calm) else { return };
+        if let Some(element) = self.element(id) {
+            self.animate(element, what, from, to, composite);
+        }
+    }
+
+    fn animate(&self, element: &Element, what: &str, from: &str, to: &str, composite: &str) {
+        if self.calm {
+            return;
+        }
         let options = Object::new();
         let steps = Object::new();
         let _ = Reflect::set(&steps, &what.into(), &Array::of2(&from.into(), &to.into()));
@@ -404,6 +464,77 @@ impl Screen {
         for (name, value) in [("left", on.offset_left()), ("top", on.offset_top()), ("width", on.offset_width()), ("height", on.offset_height())] {
             let _ = own.style().set_property(name, &format!("{value}px"));
         }
+    }
+
+    /// Remembers what the person sees in a node they scrolled up, before the
+    /// tree changes.
+    pub fn hold(&mut self) {
+        for at in 0..self.follows.len() {
+            let own = &self.follows[at];
+            let holds = if own.at_end { None } else { self.element(own.id).and_then(first_in_sight) };
+            self.follows[at].holds = holds;
+        }
+    }
+
+    /// Puts every such node where it belongs after something in it changed.
+    pub fn follow(&mut self) {
+        for at in 0..self.follows.len() {
+            let Some(element) = self.element(self.follows[at].id).cloned() else { continue };
+            let inside = moved(&element);
+            if self.follows[at].inside != inside {
+                if let Some(inside) = &inside {
+                    self.sizes.observe(inside);
+                }
+                self.follows[at].inside = inside.clone();
+            }
+            let own = &mut self.follows[at];
+            let now = f64::from(element.scroll_top());
+            if own.at_end {
+                let end = f64::from(element.scroll_height() - element.client_height());
+                if end - now > 1.0 {
+                    element.set_scroll_top(end as i32);
+                    let begins = own.top == 0.0;
+                    own.top = end;
+                    // A new line pushes the others up; it does not throw them.
+                    if let Some(inside) = inside.filter(|_| !begins) {
+                        self.slide(&inside, (end - now).min(WAY_MOST));
+                    }
+                }
+            } else if let Some((held, was)) = own.holds.take() {
+                let moved = held.get_bounding_client_rect().top() - element.get_bounding_client_rect().top() - was;
+                if moved.abs() > 0.5 && held.is_connected() {
+                    element.set_scroll_top((now + moved).round() as i32);
+                    own.top = now + moved;
+                }
+            }
+        }
+    }
+
+    /// The node was scrolled. Says how much of it is still below.
+    pub fn scrolled(&mut self, id: u32, element: &Element) -> f64 {
+        let top = f64::from(element.scroll_top());
+        let left = (f64::from(element.scroll_height() - element.client_height()) - top).max(0.0);
+        let Some(own) = self.follows.iter_mut().find(|own| own.id == id) else { return left };
+        if left <= END {
+            own.at_end = true;
+        } else if top < own.top - 1.0 {
+            own.at_end = false;
+        }
+        own.top = top;
+        // It has grown since; the end comes back in a moment.
+        if own.at_end { 0.0 } else { left }
+    }
+
+    pub fn to_end(&mut self, id: u32) {
+        if let Some(own) = self.follows.iter_mut().find(|own| own.id == id) {
+            own.at_end = true;
+        }
+        self.follow();
+    }
+
+    /// Seen to come from `by` pixels lower.
+    fn slide(&self, element: &Element, by: f64) {
+        self.animate(element, "translate", &format!("0 {by}px"), "0 0", "add");
     }
 
     /// Follows the size of the node something lies on.

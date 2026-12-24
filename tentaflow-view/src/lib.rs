@@ -7,7 +7,10 @@
 //          text in the tests, wgpu one day).
 // =============================================================================
 
+pub mod agents;
 pub mod apps;
+pub mod code;
+pub mod compose;
 pub mod data;
 pub mod days;
 pub mod files;
@@ -22,11 +25,15 @@ pub mod node;
 #[cfg(test)]
 mod paper;
 pub mod parts;
+pub mod prose;
 pub mod run;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod tests_talk;
+#[cfg(test)]
 mod tests_work;
+pub mod talk;
 pub mod toasts;
 pub mod voice;
 pub mod windows;
@@ -40,4 +47,4 @@ pub use run::{Control, Cx, Effect, Nested, Told};
 pub use toasts::Say;
 
 /// Looks of everything in this crate, for a surface that understands CSS.
-pub const STYLE: &str = concat!(include_str!("../style/tokens.css"), include_str!("../style/parts.css"), include_str!("../style/grid.css"), include_str!("../style/frame.css"), include_str!("../style/work.css"));
+pub const STYLE: &str = concat!(include_str!("../style/tokens.css"), include_str!("../style/parts.css"), include_str!("../style/grid.css"), include_str!("../style/frame.css"), include_str!("../style/work.css"), include_str!("../style/talk.css"));

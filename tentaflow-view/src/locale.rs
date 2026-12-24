@@ -606,6 +606,7 @@ mod tests {
         let keys = |words: &'static str| {
             let mut keys: Vec<&str> = words.lines().filter_map(|line| line.split_once(" = ")).map(|(key, _)| key).collect();
             keys.sort_unstable();
+            assert!(keys.windows(2).all(|two| two[0] != two[1]), "one name for two words: {:?}", keys.windows(2).find(|two| two[0] == two[1]));
             keys
         };
         for (language, words) in WORDS {

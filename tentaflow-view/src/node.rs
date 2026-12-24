@@ -38,7 +38,9 @@ impl From<u64> for Key {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
-    /// A container; everything that is not one of the others.
+    /// A container; everything that is not one of the others. With the attribute
+    /// `follows` = `end` its end stays in sight while it grows, unless the person
+    /// went up; it then has one child, a frame, with the thing that grows in it.
     Box,
     /// A run of text inside a line.
     Text,
@@ -51,6 +53,8 @@ pub enum Kind {
     Icon(&'static str),
     /// A picture from an address (attribute `src`).
     Picture,
+    /// Words that open an address (attribute `href`) beside the program.
+    Link,
     /// Lies above everything, next to the node its `anchor` attribute names.
     /// On a phone it is a sheet that comes from the bottom.
     Overlay,
@@ -147,7 +151,8 @@ pub struct Event {
     /// It happened to the node that listens, not to something inside it.
     pub own: bool,
     pub phase: Phase,
-    /// Pointer on the screen; for `Scroll` how far the node is scrolled.
+    /// Pointer on the screen; for `Scroll` how far the node is scrolled, and in
+    /// `dy` how much of it is still below.
     pub x: f64,
     pub y: f64,
     /// Pointer from the left edge of the node.
@@ -204,7 +209,9 @@ impl<M: 'static> Node<M> {
         self
     }
 
+    /// The last word of one name counts.
     pub fn attr(mut self, name: &'static str, value: impl Into<Str>) -> Self {
+        self.attrs.retain(|(own, _)| *own != name);
         self.attrs.push((name, value.into()));
         self
     }

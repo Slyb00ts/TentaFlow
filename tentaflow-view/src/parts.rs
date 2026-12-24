@@ -295,6 +295,12 @@ pub fn beside<M: 'static>(least: u32, children: impl IntoIterator<Item = Node<M>
     boxed("tv-beside").place(Place::Var("--least", format!("{least}px"))).all(children)
 }
 
+/// Two parts beside each other, the first one wider unless they are `even`; where
+/// there is no room, one under the other.
+pub fn split<M: 'static>(even: bool, first: Node<M>, second: Node<M>) -> Node<M> {
+    boxed("tv-split-box").child(boxed(if even { "tv-split is-even" } else { "tv-split" }).child(first).child(second))
+}
+
 /// A framed part of a screen with its name.
 pub fn card<M: 'static>(title: Str, does: Option<Node<M>>) -> Node<M> {
     boxed("tv-card-frame").child(boxed("tv-card-frame__head").child(text("tv-card-frame__title", title)).maybe(does))

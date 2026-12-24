@@ -16,6 +16,8 @@ use tentaflow_view::toasts::{Toasts, ToastsMsg};
 use tentaflow_view::voice::{Dictation, Hears, VoiceMsg};
 use tentaflow_view::{Control, Cx, Locale, Nested, Node, Say, Str, Told};
 
+use crate::talks::{Talks, TalksMsg};
+
 const TICK_MS: u32 = 90;
 /// A sentence comes after this many ticks.
 const SENTENCE: u32 = 42;
@@ -27,6 +29,7 @@ pub enum Page {
     Voice,
     News,
     Heads,
+    Talks,
 }
 
 impl Page {
@@ -36,6 +39,7 @@ impl Page {
             "voice" => Page::Voice,
             "news" => Page::News,
             "heads" => Page::Heads,
+            "talk" => Page::Talks,
             _ => return None,
         })
     }
@@ -58,6 +62,7 @@ pub enum GalleryMsg {
     Small(usize),
     Fold(usize),
     Act(&'static str),
+    Talks(TalksMsg),
 }
 
 /// A file that is being sent in the picture of it.
@@ -90,6 +95,7 @@ pub struct Gallery {
     tab: Str,
     small: usize,
     folds: [bool; 2],
+    talks: Talks,
 }
 
 fn sample(name: &str, size: f64) -> Taken {
@@ -148,6 +154,7 @@ impl Gallery {
             tab: "data".into(),
             small: 1,
             folds: [true, false],
+            talks: Talks::new(locale.clone(), locale.present().unwrap_or(0)),
             locale,
         };
         gallery.begin();
@@ -358,6 +365,7 @@ impl Control for Gallery {
                 Page::Voice => self.voice(),
                 Page::News => self.news(),
                 Page::Heads => self.heads(),
+                Page::Talks => self.talks.view().map(GalleryMsg::Talks),
             })
             .child(self.toasts.view(GalleryMsg::Toasts))
     }
@@ -404,6 +412,7 @@ impl Control for Gallery {
                 self.ticks += 1;
                 match self.page {
                     Page::Files => self.send_on(cx),
+                    Page::Talks => cx.inside(GalleryMsg::Talks, |cx| self.talks.update(TalksMsg::Tick, cx)),
                     _ => self.hear_on(cx),
                 }
             }
@@ -417,6 +426,7 @@ impl Control for Gallery {
             GalleryMsg::Tab(id) => self.tab = id,
             GalleryMsg::Small(at) => self.small = at,
             GalleryMsg::Fold(at) => self.folds[at] = !self.folds[at],
+            GalleryMsg::Talks(message) => cx.inside(GalleryMsg::Talks, |cx| self.talks.update(message, cx)),
             GalleryMsg::Act(says) => cx.say(Say::new(Tone::Info, says)),
         }
         self.toasts.gather(cx, GalleryMsg::Toasts);

@@ -161,6 +161,7 @@ impl<C: Control + 'static> Running<C> {
             ("pointerover", false),
             ("pointerleave", false),
             ("mousedown", false),
+            ("paste", false),
             ("dragenter", false),
             ("dragover", false),
             ("dragleave", false),
@@ -253,6 +254,7 @@ impl<C: Control + 'static> Running<C> {
                     event.prevent_default();
                 }
             }
+            "paste" => self.pasted(node, event),
             "dragenter" | "dragover" | "dragleave" | "drop" => self.carried(name, node, event),
             "click" => {
                 if self.swallow.replace(false) {
@@ -292,7 +294,8 @@ impl<C: Control + 'static> Running<C> {
                 self.answer(node, On::Blur, Event { text: text_of(&element), ..Event::default() });
             }
             "scroll" => {
-                let at = Event { x: f64::from(element.scroll_left()), y: f64::from(element.scroll_top()), ..Event::default() };
+                let left = self.inside.borrow_mut().screen.scrolled(node, &element);
+                let at = Event { x: f64::from(element.scroll_left()), y: f64::from(element.scroll_top()), dy: left, ..Event::default() };
                 self.answer(node, On::Scroll, at);
             }
             "keydown" => self.key(node, event),
@@ -329,10 +332,13 @@ impl<C: Control + 'static> Running<C> {
             }
         }
         // A pressed button answers Enter and space itself; Enter in a long text
-        // is a new line, with the command key it is what the window is for.
+        // is a new line, with the command key it is what the window is for. Where
+        // a message is written Enter sends it, but not from a screen keyboard,
+        // which has no other way to begin a line.
+        let sends = !pressed.shift && !pressed.alt && Self::target(event).is_some_and(|own| own.get_attribute("enter").as_deref() == Some("sends")) && !is_coarse();
         match (kind, pressed.text.as_str()) {
             (Some(Kind::Button), "Enter" | " ") => return,
-            (Some(Kind::Area), "Enter") if !pressed.command => return,
+            (Some(Kind::Area), "Enter") if !pressed.command && !sends => return,
             _ => {}
         }
         if self.answer(node, On::Key, pressed.clone()) {
@@ -417,6 +423,21 @@ impl<C: Control + 'static> Running<C> {
         let folders = self.inside.borrow().screen.element(over).is_some_and(|element| element.has_attribute("folder"));
         let running = Rc::downgrade(self);
         taken::dropped(&transfer, folders, move |files| {
+            if let Some(running) = running.upgrade().filter(|running| !running.ended.get()) {
+                running.answer(over, On::Files, Event { files, phase: Phase::End, ..Event::default() });
+            }
+        });
+    }
+
+    /// A picture from the clipboard is a file like any other. When there is text
+    /// too, the text is what was meant.
+    fn pasted(self: &Rc<Self>, node: u32, event: &web_sys::Event) {
+        let Some(over) = self.inside.borrow().live.listener(node, On::Files) else { return };
+        let transfer = Reflect::get(event, &"clipboardData".into()).ok().and_then(|own| own.dyn_into::<web_sys::DataTransfer>().ok());
+        let Some(transfer) = transfer.filter(|own| taken::has_files(own) && own.get_data("text/plain").unwrap_or_default().is_empty()) else { return };
+        event.prevent_default();
+        let running = Rc::downgrade(self);
+        taken::dropped(&transfer, false, move |files| {
             if let Some(running) = running.upgrade().filter(|running| !running.ended.get()) {
                 running.answer(over, On::Files, Event { files, phase: Phase::End, ..Event::default() });
             }
@@ -583,7 +604,9 @@ impl<C: Control + 'static> Running<C> {
             return;
         }
         self.lie();
-        if let Some(node) = number_of(element) {
+        self.inside.borrow_mut().screen.follow();
+        // Some are watched only for what lies on them.
+        if let Some(node) = number_of(element).filter(|node| self.inside.borrow().live.listener(*node, On::Resize) == Some(*node)) {
             let size = Event { width: f64::from(element.client_width()), height: f64::from(element.client_height()), ..Event::default() };
             self.answer(node, On::Resize, size);
         }
@@ -616,6 +639,7 @@ impl<C: Control + 'static> Running<C> {
         let opened = {
             let mut inside = self.inside.borrow_mut();
             let Inside { control, live, screen } = &mut *inside;
+            screen.hold();
             live.show(control.view(), screen);
             screen.float();
             std::mem::take(&mut screen.opened)
@@ -639,6 +663,7 @@ impl<C: Control + 'static> Running<C> {
         self.give_back();
         self.fill();
         self.lie();
+        self.inside.borrow_mut().screen.follow();
         if let Some(tip) = &self.tip {
             tip.look_again();
         }
@@ -717,6 +742,12 @@ impl<C: Control + 'static> Running<C> {
                     if let (true, Some(field)) = (select, element.dyn_ref::<HtmlInputElement>()) {
                         field.select();
                     }
+                }
+            }
+            Effect::Scroll { key, y: Some(f64::INFINITY), .. } => {
+                let mut inside = self.inside.borrow_mut();
+                if let Some(id) = inside.live.find(&key) {
+                    inside.screen.to_end(id);
                 }
             }
             Effect::Scroll { key, x, y } => {
@@ -804,9 +835,14 @@ fn choose_beside(own: &Element, step: i32) {
     }
 }
 
+/// The person works with a finger.
+fn is_coarse() -> bool {
+    web_sys::window().and_then(|window| window.match_media("(pointer: coarse)").ok().flatten()).is_some_and(|query| query.matches())
+}
+
 /// A finger opening a menu does not want the keyboard of the phone.
 fn first_focus(overlay: &Element) -> Option<HtmlElement> {
-    let coarse = web_sys::window()?.match_media("(pointer: coarse)").ok().flatten().is_some_and(|query| query.matches());
+    let coarse = is_coarse();
     let find = |selector: &str| overlay.query_selector(selector).ok().flatten().and_then(|element| element.dyn_into::<HtmlElement>().ok());
     let first = if coarse { None } else { find("input, textarea").or_else(|| find("button.is-on")).or_else(|| find("button.tv-item, button:not([disabled])")) };
     first.or_else(|| overlay.clone().dyn_into().ok())

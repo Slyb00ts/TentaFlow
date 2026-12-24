@@ -350,3 +350,18 @@ fn an_application_is_found_by_its_name_or_by_what_it_does() {
     assert_eq!(desk.told, ["go"]);
     assert_eq!(desk.words("tv-app").len(), 4);
 }
+
+/// Two controls that chose the same name for a class spoil each other's looks.
+#[test]
+fn a_class_gets_its_looks_in_one_stylesheet() {
+    let sheets = [("tokens", include_str!("../style/tokens.css")), ("parts", include_str!("../style/parts.css")), ("grid", include_str!("../style/grid.css")), ("frame", include_str!("../style/frame.css")), ("work", include_str!("../style/work.css")), ("talk", include_str!("../style/talk.css"))];
+    let mut owners: std::collections::HashMap<&str, &str> = std::collections::HashMap::new();
+    for (sheet, css) in sheets {
+        // Only the rule that makes the thing; inside @media it stands deeper.
+        let made = css.lines().filter(|line| line.starts_with(".tv-")).filter_map(|line| line.split_once('{')).flat_map(|(names, _)| names.split(','));
+        for name in made.map(str::trim).filter(|name| name.matches('.').count() == 1 && !name.contains([' ', ':', '[', '>'])) {
+            let owner = *owners.entry(name).or_insert(sheet);
+            assert_eq!(owner, sheet, "{name} is made in {owner}.css and in {sheet}.css");
+        }
+    }
+}

@@ -1,0 +1,303 @@
+// =============================================================================
+// File: tentaflow-view/src/tests_talk.rs
+// Purpose: Text with structure, a conversation and agents at work, used through
+//          what stands on the screen.
+// =============================================================================
+
+use std::cell::Cell;
+use std::rc::Rc;
+
+use crate::agents::{Ask, Goes, Run, Runs, RunsMsg};
+use crate::code::{self, Look};
+use crate::compose::ComposeMsg;
+use crate::data::{Taken, Wants};
+use crate::files::{FilesMsg, Went};
+use crate::node::{Event, On, Phase};
+use crate::paper::Desk;
+use crate::prose::{bare, read, runs, Block};
+use crate::talk::{End, Talk, TalkMsg};
+use crate::voice::VoiceMsg;
+use crate::Locale;
+
+// ---- text with structure -------------------------------------------------------
+
+/// The looks of a line in letters: `s` strong, `i` soft, `c` code, `x` crossed,
+/// `l` link.
+fn looks(line: &str) -> Vec<(String, String)> {
+    let all = runs(line, false).into_iter().map(|run| {
+        let marks = [(run.strong, 's'), (run.soft, 'i'), (run.code, 'c'), (run.gone, 'x'), (run.link.is_some(), 'l')];
+        (marks.iter().filter(|(yes, _)| *yes).map(|(_, mark)| *mark).collect(), run.text.to_string())
+    });
+    all.collect()
+}
+
+fn pairs(all: &[(&str, &str)]) -> Vec<(String, String)> {
+    all.iter().map(|(look, text)| ((*look).to_owned(), (*text).to_owned())).collect()
+}
+
+#[test]
+fn marks_in_a_line_change_the_look_and_nothing_else_does() {
+    assert_eq!(looks("ma **1 284 badania** i *trzy* braki"), pairs(&[("", "ma "), ("s", "1 284 badania"), ("", " i "), ("i", "trzy"), ("", " braki")]));
+    assert_eq!(looks("**razem *obie* naraz**"), pairs(&[("s", "razem "), ("si", "obie"), ("s", " naraz")]));
+    assert_eq!(looks("*tylko **obie***"), pairs(&[("i", "tylko "), ("si", "obie")]));
+    assert_eq!(looks("pole `a * b * c` i ~~stare~~"), pairs(&[("", "pole "), ("c", "a * b * c"), ("", " i "), ("x", "stare")]));
+    assert_eq!(looks("2 * 3 * 4 oraz moja_nazwa_pola i __init__"), pairs(&[("", "2 * 3 * 4 oraz moja_nazwa_pola i "), ("s", "init")]));
+    assert_eq!(looks(r"\*bez\* i 5 \% oraz C:\dane"), pairs(&[("", r"*bez* i 5 % oraz C:\dane")]));
+    assert_eq!(looks("jeden<br>dwa &amp; trzy <b>x</b>"), pairs(&[("", "jeden\ndwa & trzy <b>x</b>")]));
+}
+
+#[test]
+fn only_an_address_of_a_page_becomes_a_link() {
+    let link = |line: &str| runs(line, false).into_iter().find_map(|run| run.link.map(|address| (run.text.to_string(), address.to_string())));
+    assert_eq!(link("patrz [normy](https://gov.pl/a)."), Some(("normy".into(), "https://gov.pl/a".into())));
+    assert_eq!(link("patrz https://gov.pl/a, potem"), Some(("https://gov.pl/a".into(), "https://gov.pl/a".into())));
+    for bad in ["[x](javascript:alert(1))", "[x](data:text/html,1)", "[x](/api/admin)", "[x](JaVaScRiPt:alert(1))", "![kot](file:///etc/passwd)"] {
+        assert_eq!(link(bad), None, "{bad}");
+    }
+}
+
+#[test]
+fn blocks_are_told_apart() {
+    let blocks = read("# Raport\nDwa zdania\nw akapicie.\n\n---\n> cytat\n> dalej\n\n```sql\nSELECT 1\n\n-- # nie nagłówek\n```\nKoniec.", false);
+    let kinds: Vec<&str> = blocks
+        .iter()
+        .map(|block| match block {
+            Block::Words(_) => "words",
+            Block::Head(1, _) => "head",
+            Block::Code { .. } => "code",
+            Block::Quote(_) => "quote",
+            Block::Rule => "rule",
+            _ => "other",
+        })
+        .collect();
+    assert_eq!(kinds, ["head", "words", "rule", "quote", "code", "words"]);
+    assert!(matches!(&blocks[4], Block::Code { language, text } if &**language == "sql" && &**text == "SELECT 1\n\n-- # nie nagłówek"));
+    assert_eq!(bare(&blocks), "Raport\nDwa zdania\nw akapicie.\ncytat\ndalej\nSELECT 1\n\n-- # nie nagłówek\nKoniec.");
+}
+
+#[test]
+fn a_list_holds_lists_tasks_and_numbers() {
+    let blocks = read("3. trzy\n   - w środku\n   - drugi\n\n4. cztery\n\nkoniec", false);
+    let Block::List { first: Some(3), items } = &blocks[0] else { panic!("{blocks:?}") };
+    assert_eq!(items.len(), 2);
+    assert!(matches!(&items[0].blocks[1], Block::List { first: None, items } if items.len() == 2));
+    assert_eq!(bare(&blocks[1..]), "koniec");
+    let tasks = read("- [x] zrobione\n- [ ] czeka\n- zwykłe", false);
+    let Block::List { items, .. } = &tasks[0] else { panic!("{tasks:?}") };
+    assert_eq!(items.iter().map(|item| item.done).collect::<Vec<_>>(), [Some(true), Some(false), None]);
+}
+
+#[test]
+fn a_table_knows_its_columns_and_a_cell_may_have_a_bar_in_it() {
+    let blocks = read("| Pole | Ile |\n|:--|--:|\n| a\\|b | **2** |\n| c |\n\npo", false);
+    let Block::Table { head, ends, rows } = &blocks[0] else { panic!("{blocks:?}") };
+    assert_eq!((head.len(), ends.as_slice(), rows.len()), (2, [false, true].as_slice(), 2));
+    assert_eq!(&*rows[0][0][0].text, "a|b");
+    assert!(rows[0][1][0].strong);
+    assert_eq!(bare(&blocks[1..]), "po");
+}
+
+#[test]
+fn what_is_not_closed_yet_looks_as_if_it_were() {
+    let last = |source: &str| match read(source, true).pop() {
+        Some(Block::Words(runs)) => runs.last().map(|run| (run.text.to_string(), run.strong, run.code)),
+        _ => None,
+    };
+    assert_eq!(last("Razem **1 28"), Some(("1 28".into(), true, false)));
+    assert_eq!(last("Pole `daw"), Some(("daw".into(), false, true)));
+    assert_eq!(last("Patrz [normy](https://go"), Some(("normy".into(), false, false)));
+    // Marks of a table wait until there is a table.
+    assert_eq!(read("Oto:\n\n| Pole | Il", true).len(), 1);
+    assert!(matches!(read("```py\nx = 1", true).last(), Some(Block::Code { .. })));
+}
+
+#[test]
+fn any_text_is_read_without_a_mistake() {
+    // Every beginning of a hard text, the way it comes from a model.
+    let hard = "**ż* _ą_ `` ` `` [ę](ó \\ ![] ~~~\n1.\n-\n> \n| |\n|-|\n#\n***\n- [ ] \n  ```\n\t* x ***łódź*** __a_b__ https:// &lt; <br 😀";
+    for (at, _) in hard.char_indices() {
+        for writes in [false, true] {
+            bare(&read(&hard[..at], writes));
+            bare(&read(&hard[at..], writes));
+        }
+    }
+}
+
+#[test]
+fn code_is_coloured_and_stays_the_same_text() {
+    let sql = "SELECT count(*) FROM dawki -- wszystkie\nWHERE rodzaj = 'TK' AND ile > 12.5";
+    let parts = code::parts("sql", sql);
+    assert_eq!(parts.iter().map(|(_, piece)| *piece).collect::<String>(), sql);
+    for (look, piece) in [(Look::Word, "SELECT"), (Look::Remark, "-- wszystkie"), (Look::Text, "'TK'"), (Look::Number, "12.5")] {
+        assert!(parts.contains(&(look, piece)), "{piece}: {parts:?}");
+    }
+    assert!(code::parts("json", "{\"ile\": 3}").contains(&(Look::Name, "\"ile\"")));
+    // A mistake in one line does not colour the next one.
+    assert!(code::parts("python", "x = 'abc\nreturn x").contains(&(Look::Word, "return")));
+}
+
+// ---- a conversation --------------------------------------------------------------
+
+fn talk() -> Desk<Talk> {
+    let talk = Talk::new("Anna Kowalska", "Asystent", Locale::new("pl").now(|| 1_766_588_400_000));
+    Desk::new(talk.compose(|compose| compose.files(Wants::ends(&["pdf", "png"]).most(1e6)).spoken()))
+}
+
+fn write(desk: &mut Desk<Talk>, says: &str) {
+    let area = desk.paper.having("tv-write__area")[0];
+    assert!(desk.event(area, On::Input, Event { text: says.into(), ..Event::default() }));
+}
+
+fn key(desk: &mut Desk<Talk>, text: &str, shift: bool) -> bool {
+    let area = desk.paper.having("tv-write__area")[0];
+    desk.event(area, On::Key, Event { text: text.into(), shift, own: true, ..Event::default() })
+}
+
+#[test]
+fn a_question_gets_an_answer_word_by_word() {
+    let mut desk = talk();
+    write(&mut desk, "  Ile badań?  ");
+    assert!(!key(&mut desk, "Enter", true), "Shift+Enter begins a new line");
+    assert!(key(&mut desk, "Enter", false));
+    assert_eq!(desk.told, ["say"]);
+    assert_eq!(desk.words("tv-said__bubble"), ["Ile badań?"]);
+    let area = desk.paper.having("tv-write__area")[0];
+    assert_eq!(desk.paper.attr(area, "value"), "");
+    // Before the first word there is something to look at.
+    assert_eq!(desk.words("tv-way__says"), ["Myśli"]);
+    let answer = desk.control.writing().expect("an answer");
+    desk.send(TalkMsg::Doing(answer, "Pytam tabelę".into()));
+    desk.send(TalkMsg::More(answer, "Było **12".into()));
+    assert_eq!(desk.words("tv-way__says"), ["Pytam tabelę"]);
+    assert_eq!(desk.words("is-strong"), ["12"]);
+    desk.send(TalkMsg::More(answer, "84** badania.".into()));
+    desk.send(TalkMsg::Over(answer, End::Done));
+    assert_eq!(desk.words("tv-p")[0].split_whitespace().collect::<Vec<_>>(), ["Było", "1284", "badania."]);
+    assert_eq!(desk.words("tv-way__head"), ["1 krok"]);
+    assert!(desk.paper.having("tv-caret").is_empty());
+}
+
+#[test]
+fn while_somebody_answers_the_button_stops_it_and_late_words_are_dropped() {
+    let mut desk = talk();
+    write(&mut desk, "Raz");
+    key(&mut desk, "Enter", false);
+    let answer = desk.control.writing().expect("an answer");
+    desk.send(TalkMsg::More(answer, "Pierw".into()));
+    write(&mut desk, "Dwa");
+    key(&mut desk, "Enter", false);
+    assert_eq!(desk.told, ["say"], "two questions do not go at once");
+    desk.send(TalkMsg::Compose(ComposeMsg::Stop));
+    assert_eq!(desk.told, ["say", "stop"]);
+    desk.send(TalkMsg::More(answer, "sze zdanie".into()));
+    assert_eq!(desk.words("tv-p"), ["Pierw"]);
+    assert_eq!(desk.words("tv-said__note"), ["Zatrzymano"]);
+    // The question that waited is still there.
+    key(&mut desk, "Enter", false);
+    assert_eq!(desk.words("tv-said__bubble"), ["Raz", "Dwa"]);
+}
+
+#[test]
+fn an_answer_that_failed_is_asked_for_again_in_its_place() {
+    let mut desk = talk();
+    write(&mut desk, "Raz");
+    key(&mut desk, "Enter", false);
+    let answer = desk.control.writing().expect("an answer");
+    desk.send(TalkMsg::Over(answer, End::Failed("Model nie odpowiada".into())));
+    assert!(desk.words("tv-notice")[0].starts_with("Nie udało się odpowiedzieć Model nie odpowiada"));
+    desk.send(TalkMsg::Again(answer));
+    assert_eq!(desk.told, ["say", "again"]);
+    assert_eq!(desk.control.writing(), Some(answer));
+    assert!(desk.paper.having("tv-notice").is_empty());
+}
+
+#[test]
+fn a_message_waits_for_its_files_and_takes_them_along() {
+    let mut desk = talk();
+    let place = desk.paper.having("tv-talk")[0];
+    let file = |ticket, name: &str| Taken { ticket, name: name.into(), path: "".into(), size: 2e5, kind: "".into(), picture: None, is_folder: false };
+    // Anywhere on the conversation.
+    assert!(desk.event(place, On::Files, Event { files: vec![file(1, "opis.pdf"), file(2, "wirus.exe")], phase: Phase::End, ..Event::default() }));
+    assert_eq!(desk.told, ["file"]);
+    write(&mut desk, "Przeczytaj");
+    key(&mut desk, "Enter", false);
+    assert_eq!(desk.told, ["file"], "it is not there yet");
+    desk.send(TalkMsg::Compose(ComposeMsg::Files(FilesMsg::Went(1, Went::Done("".into())))));
+    key(&mut desk, "Enter", false);
+    assert_eq!(desk.told, ["file", "say"]);
+    assert!(desk.words("tv-said__files")[0].contains("opis.pdf"), "{:?}", desk.words("tv-said__files"));
+    assert!(desk.paper.having("tv-pieces").is_empty());
+}
+
+#[test]
+fn a_question_of_the_agent_is_answered_with_a_digit_or_in_words() {
+    let ask = |id: &str| Ask { id: id.into(), who: "Asystent".into(), what: "Który okres?".into(), choices: vec!["Grudzień".into(), "Cały rok".into()], leave: None };
+    let mut desk = talk();
+    desk.send(TalkMsg::Ask(Some(ask("a"))));
+    assert_eq!(desk.words("tv-asks__says"), ["Grudzień", "Cały rok"]);
+    assert!(!key(&mut desk, "3", false), "there is no third answer");
+    assert!(key(&mut desk, "2", false));
+    assert_eq!(desk.told, ["answer"]);
+    assert!(desk.paper.having("tv-asks").is_empty());
+    desk.send(TalkMsg::Ask(Some(ask("b"))));
+    write(&mut desk, "Rok 202");
+    assert!(!key(&mut desk, "2", false), "a digit in a sentence is a digit");
+    key(&mut desk, "Enter", false);
+    assert_eq!(desk.told, ["answer", "answer"]);
+    // It is an answer, not a new question.
+    assert!(desk.paper.having("tv-said").is_empty());
+}
+
+#[test]
+fn spoken_sentences_go_into_the_message_and_one_can_be_taken_back() {
+    let mut desk = talk();
+    write(&mut desk, "Notatka:");
+    desk.send(TalkMsg::Compose(ComposeMsg::Speak));
+    desk.send(TalkMsg::Compose(ComposeMsg::Said("Pierwsze.".into())));
+    desk.send(TalkMsg::Compose(ComposeMsg::Said("Drugie.".into())));
+    let says = |desk: &Desk<Talk>| desk.paper.attr(desk.paper.having("tv-write__area")[0], "value").to_owned();
+    assert_eq!(says(&desk), "Notatka: Pierwsze. Drugie.");
+    desk.send(TalkMsg::Compose(ComposeMsg::Voice(VoiceMsg::Undo)));
+    assert_eq!(says(&desk), "Notatka: Pierwsze.");
+    key(&mut desk, "Enter", false);
+    assert_eq!(desk.told, ["speak", "hush", "say"], "sending ends the listening");
+}
+
+#[test]
+fn a_long_conversation_shows_its_end_first() {
+    let mut talk = Talk::new("Ja", "Asystent", Locale::new("pl"));
+    for at in 0..100 {
+        talk = talk.said(at % 2 == 0, None, &format!("wiadomość {at}"), |own| own);
+    }
+    let mut desk = Desk::new(talk);
+    assert_eq!(desk.paper.having("tv-said").len(), 40);
+    let all = desk.paper.having("tv-talk__all")[0];
+    desk.event(all, On::Scroll, Event { y: 900.0, dy: 600.0, ..Event::default() });
+    assert_eq!(desk.paper.having("tv-talk__end").iter().filter(|id| desk.paper.has(**id, "is-on")).count(), 1);
+    desk.event(all, On::Scroll, Event { y: 100.0, dy: 2000.0, ..Event::default() });
+    assert_eq!(desk.paper.having("tv-said").len(), 80);
+}
+
+// ---- agents ------------------------------------------------------------------------
+
+#[test]
+fn runs_stand_under_the_one_that_asked_for_them_and_the_clock_stops_with_them() {
+    let clock = Rc::new(Cell::new(100_000));
+    let now = clock.clone();
+    let run = |id: &str, above: Option<&str>, goes, until| Run { id: id.into(), above: above.map(Into::into), who: format!("Agent {id}").into(), goes, doing: "".into(), since: 40_000, until, tokens: 0 };
+    let mut desk = Desk::new(Runs::new(Locale::new("pl").now(move || now.get())).open().with(run("c", Some("b"), Goes::Works, None)).with(run("a", None, Goes::Works, None)).with(run("b", Some("a"), Goes::Done, Some(45_000))));
+    assert_eq!(desk.words("tv-run__who"), ["Agent a", "Agent b", "Agent c"]);
+    assert_eq!(desk.words("tv-run__facts"), ["1 min 00 s", "5 s", "1 min 00 s"]);
+    clock.set(171_000);
+    desk.send(RunsMsg::Tick);
+    assert_eq!(desk.words("tv-run__facts"), ["2 min 11 s", "5 s", "2 min 11 s"]);
+    desk.send(RunsMsg::Cancel("c".into()));
+    assert_eq!(desk.told, ["cancel"]);
+    for id in ["a", "c"] {
+        desk.send(RunsMsg::Put(run(id, None, Goes::Stopped, Some(171_000))));
+    }
+    assert!(desk.control.is_quiet());
+    // Two that name each other as their parents do not make it go round.
+    desk.send(RunsMsg::Put(run("x", Some("y"), Goes::Works, None)));
+    desk.send(RunsMsg::Put(run("y", Some("x"), Goes::Works, None)));
+}

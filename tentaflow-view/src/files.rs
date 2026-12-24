@@ -173,6 +173,15 @@ impl Files {
         self
     }
 
+    /// Files are held over the place for them.
+    pub fn is_held(&self) -> bool {
+        self.held
+    }
+
+    pub fn wanted(&self) -> &Wants {
+        &self.wants
+    }
+
     /// Nothing is on its way and nothing waits.
     pub fn is_quiet(&self) -> bool {
         !self.lines.iter().any(|line| matches!(line.stage, Stage::Waiting | Stage::Sending | Stage::Checking))
@@ -377,6 +386,48 @@ impl Files {
                 )
                 .child(Button::new(l.t(if quiet { "files.clear" } else { "files.stop.all" })).icon("x").bare().small().weight(Weight::Quiet).sends(FilesMsg::DropAll)),
         )
+    }
+
+    /// The files as small pieces in a line, for a place where something else is
+    /// written: under a message that is not sent yet.
+    pub fn pieces(&self) -> Option<Node<FilesMsg>> {
+        if self.lines.is_empty() && self.refused.is_none() {
+            return None;
+        }
+        let pieces = self.lines.iter().map(|line| {
+            let id = line.id;
+            let share = line.sent / line.file.size.max(1.0);
+            let (says, wrong) = match &line.stage {
+                Stage::Failed { why, .. } => (why.to_string(), true),
+                Stage::Sending => (format!("{:.0}%", share * 100.0), false),
+                Stage::Waiting => (self.locale.t("files.waiting").to_owned(), false),
+                Stage::Checking => (self.locale.t("files.checking").to_owned(), false),
+                Stage::Done => (self.locale.bytes(line.file.size), false),
+            };
+            let class = format!("tv-piece{}{}", if line.leaves { " is-gone" } else { "" }, if wrong { " is-wrong" } else { "" });
+            let name = if line.file.path.is_empty() { line.file.name.clone() } else { line.file.path.clone() };
+            boxed(class).key(id).attr("role", "listitem").child(
+                boxed("tv-piece__in")
+                    .attr_if(wrong, "title", says.clone())
+                    .child(face(&line.file, if wrong { Tone::Bad } else { Tone::Accent }))
+                    .child(boxed("tv-words").child(text("tv-piece__name", name)).child(text("tv-piece__says", says)))
+                    .maybe(matches!(line.stage, Stage::Failed { again: true, .. }).then(|| Button::new(self.locale.t("files.again")).icon("refresh").bare().small().weight(Weight::Quiet).sends(FilesMsg::Again(id))))
+                    .child(Button::new(self.locale.t("remove")).icon("x").bare().small().weight(Weight::Quiet).sends(FilesMsg::Drop(id)))
+                    .maybe((line.stage == Stage::Sending).then(|| boxed("tv-piece__bar").child(parts::progress(share, Tone::Accent, line.file.name.clone())))),
+            )
+        });
+        Some(
+            boxed("tv-pieces")
+                .attr("role", "list")
+                .all(pieces)
+                .maybe(self.refused.clone().map(|says| text("tv-hint is-wrong", says).attr("role", "alert"))),
+        )
+    }
+
+    /// Gives away what arrived and empties the list: it was sent on.
+    pub fn give(&mut self) -> Vec<(u64, Rc<Taken>)> {
+        self.refused = None;
+        std::mem::take(&mut self.lines).into_iter().filter(|line| line.stage == Stage::Done && !line.leaves).map(|line| (line.id, line.file)).collect()
     }
 
     /// The ones to look at first when there are too many to show.
