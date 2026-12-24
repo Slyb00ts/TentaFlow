@@ -510,6 +510,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
 - „Wybierz z OpenAPI” w bloku „Wywołaj usługę” pokazuje listę wywołań z opisu
   usługi (OpenAPI 3.x albo Swagger 2.0, z adresu albo z pliku) i wypełnia blok:
   metodę, ścieżkę, pola z objaśnieniami i pola odpowiedzi dla kolejnych bloków.
+- Blok „Połącz” może oddać jeden dokument JSON z polem na każde wejście, zamiast
+  tekstów jeden pod drugim. Nazwy pól wpisuje się w bloku, program podpowiada je
+  z nazw bloków. Gałąź, która się nie wykonała, nie ma w dokumencie pola. Istniejące
+  przepływy działają bez zmian.
 - Opublikowany przepływ może mieć własny adres REST, `/v1/flows/<nazwa>`: włącza
   się go w „Ustawieniach” przepływu. System zewnętrzny wysyła dane w JSON i dostaje
   wynik przepływu, a dane niezgodne z opisem są odrzucane przed uruchomieniem.

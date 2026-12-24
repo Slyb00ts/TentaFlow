@@ -20,6 +20,7 @@ import { busConsumerText, busGroupProblem } from '/js/modules/flows-builder/bus-
 import { topicNote, topicSuggestions } from '/js/modules/flows-builder/bus-topic.js';
 import { bindCondition, conditionForm } from '/js/modules/flows-builder/condition.js';
 import { celPath, knownFields, loadPatternFields, messageFields, messageOrigin, readMessageFields } from '/js/modules/flows-builder/message-fields.js';
+import { NODE_TYPE as COMBINE, drawFields, givesDocument } from '/js/modules/flows-builder/combine-fields.js';
 import { NODE_TYPE as SERVICE_CALL, mountServiceCall } from '/js/modules/flows-builder/service-call.js';
 import { bindProtection, fixedSetting, protectionForm, protectionMismatches, protectionPatch, protectionPort } from '/js/modules/flows-builder/data-protection.js';
 import { consumerLabel } from '/js/modules/tentabus/format.js';
@@ -1878,7 +1879,7 @@ export class FlowConfig {
     }
 
     for (const key of isCondition ? [] : keys) {
-      if (harnessKeys.has(key)) continue;
+      if (harnessKeys.has(key) || (key === 'separator' && givesDocument(n))) continue;
       const def = props[key];
       if (!def) continue;
       const value = n.config?.[key];
@@ -1887,6 +1888,8 @@ export class FlowConfig {
       if (referenceSource(key, def) === 'prompts') html += promptPinHtml(key);
       if (FIELD_EXPRESSIONS[n.type] === key) html += MESSAGE_FIELDS;
     }
+
+    if (givesDocument(n)) html += '<div class="fb-combine-fields" data-role="combine-fields"></div>';
 
     for (const f of harness) {
       html += this._renderHarnessField(f, n.config?.[f.key]);
@@ -2215,6 +2218,10 @@ export class FlowConfig {
         const pin = body.querySelector(`[data-prompt-pin="${key}"]`);
         this.opts.onConfigChange?.(node.id, pin ? promptPatch(key, v) : { [key]: v });
         if (pin) drawPin(pin);
+        if (node.type === COMBINE && key === 'result' && this.node === node) {
+          this._renderBody();
+          this.root.querySelector('[data-bind="result"]').focus();
+        }
         if (node.type === 'bus_consume' && (key === 'group' || key === 'service_account')) {
           this._refreshBusGroupLine();
           const warning = body.querySelector('[data-role="bus-new-group-warning"]');
@@ -2250,6 +2257,12 @@ export class FlowConfig {
     if (!this.node || !graph || this.mode === 'bpmn') return;
     this._refreshRouteWarnings(graph);
     this._refreshMessageFields(graph);
+    const { node } = this;
+    const fields = this.root.querySelector('[data-role="combine-fields"]');
+    if (fields) {
+      drawFields(fields, node, graph, { readOnly: this.readOnly, refused: graph.refusedBy(node).map((to) => graph.nameOf(to)),
+        change: (patch) => this.opts.onConfigChange?.(node.id, patch) });
+    }
     this.root.querySelectorAll('[data-suggest-source]').forEach((el) => this._fillSuggestions(el, this.node, graph));
   }
 

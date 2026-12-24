@@ -700,10 +700,10 @@ pub(crate) fn seed_flow_node_templates(conn: &Connection) -> Result<()> {
             "combine",
             "logic",
             "Połącz",
-            "Zbiera odpowiedzi z wielu branchy i łączy w jeden tekst",
+            "Zbiera to, co oddały wcześniejsze bloki, w jeden tekst albo w jeden dokument z polami",
             r#"{"separator":"\n\n"}"#,
             "merge",
-            r#"{"properties":{"separator":{"type":"string","title":"Separator","title_key":"flows.fields.separator","description":"Tekst wstawiany między branche","default":"\n\n","known":[{"value":"\n\n","label_key":"flows.choices.blank_line"},{"value":"\n","label_key":"flows.choices.new_line"},{"value":" ","label_key":"flows.choices.space"}]}},"order":["separator"]}"#,
+            r#"{"properties":{"result":{"type":"string","title_key":"flows_config.combine_result","enum":[{"value":"text","label_key":"flows_config.combine_result_text"},{"value":"fields","label_key":"flows_config.combine_result_fields"}],"default":"text"},"separator":{"type":"string","title":"Separator","title_key":"flows.fields.separator","description":"Tekst wstawiany między branche","default":"\n\n","known":[{"value":"\n\n","label_key":"flows.choices.blank_line"},{"value":"\n","label_key":"flows.choices.new_line"},{"value":" ","label_key":"flows.choices.space"}]}},"order":["result","separator"]}"#,
         ),
         (
             "activity_result",

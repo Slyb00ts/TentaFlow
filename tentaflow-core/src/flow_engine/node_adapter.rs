@@ -716,6 +716,12 @@ pub trait NodeAdapter: Send + Sync {
             .unwrap_or(FlowDataType::Any)
     }
 
+    /// The type a port gives for this very node: a block whose settings change
+    /// what it hands on (`combine`) answers from them.
+    fn output_port_type_of(&self, _node: &FlowNode, port: &str) -> FlowDataType {
+        self.output_port_type(port)
+    }
+
     /// Etap 2: ArtifactKey deklaracje - klucze które adapter MOŻE wyprodukować
     /// w `envelope.artifacts`. Etap 2 używa to tylko jako dokumentacji i hint
     /// dla GUI; walidacja R9 (consumer ↔ producent typu artefaktu) zostaje na

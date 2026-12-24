@@ -41,6 +41,8 @@ const FIELDS = 'tf-input, tf-select, tf-toggle, tf-checkbox, tf-segmented';
 
 const RUNS_SHOWN = 20;
 const POLL_MS = 3000;
+/** How soon a run that starts by itself shows on a page left open. */
+const LOOK_AGAIN_MS = 10_000;
 const PREVIEW_PAUSE_MS = 250;
 // A start this long after its time is worth a word: the server was off or busy.
 const LATE_MS = 2 * 60 * 1000;
@@ -490,7 +492,6 @@ async function reopen(id) {
 // ----- the runs of the schedule -----
 
 async function drawRuns() {
-  clearTimeout(timer);
   const id = open?.id;
   let runs = null;
   try {
@@ -500,10 +501,16 @@ async function drawRuns() {
   }
   const box = root?.querySelector('[data-role="runs"]');
   if (!box || open?.id !== id) return;
-  if (!runs) box.innerHTML = `<p class="form-hint">${escapeHtml(T('runs_failed'))}</p>`;
-  else if (!runs.length) box.innerHTML = `<p class="form-hint">${escapeHtml(T('runs_empty'))}</p>`;
-  else box.innerHTML = `<ul class="scheduler-runs">${runs.map(renderRun).join('')}</ul>`;
-  if (runs?.some((run) => run.status === 'running')) timer = setTimeout(drawRuns, POLL_MS);
+  const seen = JSON.stringify(runs);
+  // The same history is left alone, so a link in it keeps the focus.
+  if (box.seen !== seen) {
+    box.seen = seen;
+    if (!runs) box.innerHTML = `<p class="form-hint">${escapeHtml(T('runs_failed'))}</p>`;
+    else if (!runs.length) box.innerHTML = `<p class="form-hint">${escapeHtml(T('runs_empty'))}</p>`;
+    else box.innerHTML = `<ul class="scheduler-runs">${runs.map(renderRun).join('')}</ul>`;
+  }
+  clearTimeout(timer);
+  timer = setTimeout(drawRuns, runs?.some((run) => run.status === 'running') ? POLL_MS : LOOK_AGAIN_MS);
 }
 
 function renderRun(run) {

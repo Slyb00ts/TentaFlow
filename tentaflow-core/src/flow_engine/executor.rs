@@ -3978,6 +3978,49 @@ mod concurrent_executor_tests {
         assert_eq!(outcome.finish_reason, FinishReason::Stop);
     }
 
+    /// The same flow with one document: the skipped branch has no field at all,
+    /// and the document goes only where JSON is taken.
+    #[tokio::test]
+    async fn one_document_has_no_field_for_a_skipped_branch() {
+        let flow = |port: &str| {
+            serde_json::json!({
+                "nodes": [
+                    {"id":"t","type":"trigger"},
+                    {"id":"live","type":"sleep"},
+                    {"id":"cond","type":"condition","config":{"field":"input","operator":"equals","value":"go"}},
+                    {"id":"dead_in","type":"sleep"},
+                    {"id":"c","type":"combine","config":{"result":"fields","fields":[
+                        {"from":"live","port":"full","name":"laboratorium"},
+                        {"from":"dead_in","port":"full","name":"zdjecia"}
+                    ]}},
+                    {"id":"o","type":"output"}
+                ],
+                "edges": [
+                    {"from":"t","to":"live","from_port":"text"},
+                    {"from":"t","to":"cond","from_port":"text"},
+                    {"from":"cond","to":"dead_in","from_port":"true"},
+                    {"from":"live","to":"c"},
+                    {"from":"dead_in","to":"c"},
+                    {"from":"c","to":"o","to_port":port}
+                ]
+            })
+            .to_string()
+        };
+        let document = |outcome: FlowExecutionOutcome| match outcome.final_envelope.payload {
+            FlowValue::Json(document) => document,
+            other => panic!("one document is JSON, not {other:?}"),
+        };
+        assert_eq!(
+            document(run_with_input(&flow("json"), "nope").await),
+            serde_json::json!({"laboratorium": "live"})
+        );
+        assert_eq!(
+            document(run_with_input(&flow("json"), "go").await),
+            serde_json::json!({"laboratorium": "live", "zdjecia": "dead_in"})
+        );
+        assert!(CompiledFlow::from_json("0", &flow("text"), &registry()).is_err());
+    }
+
     fn run_finished_statuses(
         capture: &crate::flow_engine::node_adapter::test_support::CapturingProgress,
     ) -> Vec<String> {
