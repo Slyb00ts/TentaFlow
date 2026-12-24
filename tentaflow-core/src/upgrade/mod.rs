@@ -28,6 +28,7 @@
 
 pub mod backup;
 pub mod inventory;
+pub mod journal;
 
 use std::path::{Path, PathBuf};
 
