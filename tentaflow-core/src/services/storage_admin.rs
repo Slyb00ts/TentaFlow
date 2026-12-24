@@ -129,31 +129,42 @@ fn dir_size(path: &Path) -> u64 {
     total
 }
 
-/// Total and available bytes of the filesystem holding `path`, by longest
-/// matching mount point. `pub(crate)` because TentaVM's environment probe asks
-/// the same question about the directory the machine disks land in, and a
-/// third private copy of this loop (there is already one in
-/// `sync/storage_monitor.rs`) would be a third place to fix the mount-prefix
-/// rule.
-/// Returns `(total_bytes, available_bytes)` for the filesystem mounted at (or
-/// above) `path`. `pub(crate)` so `services::metrics_export` can report disk
-/// usage without duplicating the mount-point resolution logic below.
+/// Total and available bytes of the disk that holds `path`, or will hold it
+/// once the folder is made.
+#[cfg(target_os = "linux")]
+pub(crate) fn disk_space(path: &Path) -> Option<(u64, u64)> {
+    use std::os::unix::ffi::OsStrExt;
+    // `sysinfo` leaves out memory and most network file systems, and would
+    // answer with the disk they are mounted on.
+    let there = path.ancestors().find(|path| path.exists())?;
+    let there = std::ffi::CString::new(there.as_os_str().as_bytes()).ok()?;
+    let mut found = std::mem::MaybeUninit::<libc::statvfs>::uninit();
+    // SAFETY: `there` ends with a zero and `found` has room for the answer,
+    // which is read only after the call says it was written.
+    let found = unsafe {
+        if libc::statvfs(there.as_ptr(), found.as_mut_ptr()) != 0 {
+            return None;
+        }
+        found.assume_init()
+    };
+    #[allow(clippy::unnecessary_cast)] // u32 on 32-bit systems
+    let bytes = |blocks: libc::fsblkcnt_t| blocks as u64 * found.f_frsize as u64;
+    Some((bytes(found.f_blocks), bytes(found.f_bavail)))
+}
+
+/// Total and available bytes of the disk that holds `path`, by longest
+/// matching mount point.
+#[cfg(not(target_os = "linux"))]
 pub(crate) fn disk_space(path: &Path) -> Option<(u64, u64)> {
     let path = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
     let disks = sysinfo::Disks::new_with_refreshed_list();
-    let mut best: Option<(u64, u64)> = None;
-    let mut best_len = 0usize;
-    for disk in disks.list() {
-        let mount = disk.mount_point();
-        if path.starts_with(mount) {
-            let mount_len = mount.components().count();
-            if mount_len >= best_len {
-                best_len = mount_len;
-                best = Some((disk.total_space(), disk.available_space()));
-            }
-        }
-    }
-    best
+    let holds = disks
+        .list()
+        .iter()
+        .filter(|disk| path.starts_with(disk.mount_point()));
+    holds
+        .max_by_key(|disk| disk.mount_point().components().count())
+        .map(|disk| (disk.total_space(), disk.available_space()))
 }
 
 // =============================================================================
@@ -727,4 +738,18 @@ fn copy_tree_with_progress(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::disk_space;
+
+    #[test]
+    fn a_folder_not_made_yet_has_the_space_of_the_one_above_it() {
+        let above = tempfile::tempdir().unwrap();
+        let (total, free) = disk_space(above.path()).unwrap();
+        assert!(total > 0 && free <= total);
+        let (same, _) = disk_space(&above.path().join("not/there")).unwrap();
+        assert_eq!(same, total);
+    }
 }

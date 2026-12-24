@@ -56,7 +56,7 @@ impl Fixture {
     fn service(&self, name: &str) -> i64 {
         use crate::services::transport::Transport;
         use crate::services_repo::services::DeployMethod;
-        let mut service = NewService::minimal("vllm", DeployMethod::Docker, Transport::Http);
+        let mut service = NewService::minimal("vllm", DeployMethod::Docker, Transport::HttpDirect);
         service.display_name = name.into();
         service.status = ServiceStatus::Running;
         services::insert(&self.db.write().unwrap(), &service).unwrap()

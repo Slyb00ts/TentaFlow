@@ -6,12 +6,14 @@ podłączony blokiem „Usługa zewnętrzna”.
 
 ## Jak ją zrobić
 
-1. Otwórz przepływ i kliknij „Ustawienia”.
+1. Otwórz przepływ, po prawej wybierz „Udostępnianie” i „Zmień udostępnianie”.
 2. Włącz „Udostępnij jako aplikację z formularzem” i dodaj pola. Pole ma nazwę,
    rodzaj i może być wymagane.
 3. W blokach używaj wartości pod nazwą podaną przy polu, np. `payload.wiek_pacjenta`.
    Zmiana nazwy zapisanego pola nie zmienia tego, pod czym widzą je bloki.
 4. Opublikuj przepływ i na ekranie „Użytkownicy” nadaj ludziom prawo do niego.
+   Gdy przepływ wywołuje usługę zewnętrzną, wskaż te same osoby przy tej usłudze
+   („Ustawienia” → „Usługi zewnętrzne”): przepływ działa z prawami tego, kto go użył.
 
 | Rodzaj pola | Co dostaje przepływ |
 |---|---|
