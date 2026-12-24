@@ -53,7 +53,8 @@ const UsersScreen = {
     await loadData();
     if (params.group) openGroupDetail(params.group);
     else if (params.user) openUserDetail(params.user);
-    else renderActive();
+    // The menu leads to the list, also from the page of a person.
+    else { view = 'list'; renderActive(); }
   },
   unmount() {
     me = null; users = []; groups = [];
