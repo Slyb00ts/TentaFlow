@@ -152,10 +152,12 @@ export function queryPage(ctx, route) {
     const said = ended?.code === 'more_rows' ? '' : endingText(ended, { minutes: limits?.minutes || 0 });
     if (said && !state.columns) { answer.innerHTML = alertBox(ended.code === 'stopped' ? 'info' : 'danger', esc(said)); return; }
     const columns = state.columns || [];
+    // A file runs the query again: worth it only for an answer that came whole.
+    const filed = columns.length && ['whole', 'more_rows'].includes(ended?.code);
     const head = ended?.code === 'more_rows' ? T('query.rows_first', { n: fmtNumber(SCREEN_ROWS) }) : T('query.rows', { n: state.rows.length, count: fmtNumber(state.rows.length) });
     answer.innerHTML = `<div class="section-card tq-answer">
       <div class="tq-answer-head"><div><div class="tq-strong">${esc(head)}</div><div class="tq-muted">${esc(T('query.took', { time: fmtDuration(state.ms) }))}</div></div>
-        <span class="tq-spacer"></span><span class="tq-muted" data-role="file"></span>${columns.length ? btn(T('table.download'), { act: 'download', icon: 'download', size: 'sm' }) : ''}</div>
+        <span class="tq-spacer"></span><span class="tq-muted" data-role="file"></span>${filed ? btn(T('table.download'), { act: 'download', icon: 'download', size: 'sm' }) : ''}</div>
       ${said ? alertBox(ended.code === 'stopped' ? 'info' : 'danger', esc(said)) : ''}
       ${ended?.code === 'more_rows' ? alertBox('info', esc(T('query.more_in_file'))) : ''}
       ${columns.length ? `<tf-table data-role="grid" empty-message="${attr(T('table.no_rows'))}">${columns.map((c, i) => `<tf-column key="c${i}" label="${attr(c.name)}"></tf-column>`).join('')}</tf-table>` : ''}
