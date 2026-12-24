@@ -96,7 +96,7 @@ test('every reason of the server has a sentence of its own', () => {
     assert.match(explainServiceAccountError(refused), /^Blok „Poczta”: /, code);
   }
   const stops = [...new Set([...block.matchAll(/refusal\(\s*"([a-z_]+)"/g)].map(([, code]) => code))];
-  assert.equal(stops.length, 9);
+  assert.equal(stops.length, 11);
   const other = failureReason('send_email.of_the_future ["x"]: text');
   assert.equal(other, 'Wiadomość nie została wysłana.');
   for (const code of stops) assert.notEqual(failureReason(`node 'm': send_email.${code} ["x"]: text`), other, code);
