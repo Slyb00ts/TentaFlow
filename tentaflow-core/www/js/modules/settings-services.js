@@ -11,35 +11,22 @@
 
 import { escapeAttr, escapeHtml, toast } from '/js/utils.js';
 import { I18n } from '/js/i18n.js';
-import { ApiBinary } from '/js/protocol/api-binary-shim.js';
 import { confirmDialog } from '/js/lib/confirm-dialog.js';
+import {
+  bindAuthority, bindLogin, card, codeOf, input, readLogin, readSecret, renderAuthority, renderLogin, send, serviceErrorText, t, toggle, valuesOf,
+} from './settings-service-fields.js';
+import { bindSource, renderSource, sourceOf, withPort } from './settings-service-source.js';
 import '/js/components/tf-alert.js';
 import '/js/components/tf-button.js';
 import '/js/components/tf-chip.js';
 import '/js/components/tf-combobox.js';
 import '/js/components/tf-disclosure.js';
 import '/js/components/tf-empty-state.js';
-import '/js/components/tf-file-input.js';
-import '/js/components/tf-input.js';
 import '/js/components/tf-select.js';
 import '/js/components/tf-table.js';
-import '/js/components/tf-toggle.js';
 
-const t = (key, vars) => I18n.t(`external_services.${key}`, vars);
-
-// Far above any bundle of authorities; a wrong file of gigabytes is not read.
-const MAX_PEM_BYTES = 256 * 1024;
 const DEFAULT_ANSWER_KIB = 1024;
 const SEARCH_PAUSE_MS = 250;
-
-// What each way to sign in asks for; `secret` names the text of the secret field.
-const LOGINS = {
-  none: { fields: [] },
-  header_key: { fields: ['header'], secret: 'secret_key' },
-  password: { fields: ['username'], secret: 'secret_password' },
-  bearer: { fields: [], secret: 'secret_token' },
-  client_credentials: { fields: ['tokenUrl', 'clientId', 'scope', 'secretInForm'], secret: 'secret_client' },
-};
 
 // Which field of the page a refusal of the server is about.
 const FIELD_OF = {
@@ -51,22 +38,15 @@ const FIELD_OF = {
 
 const BLANK = {
   name: '', description: '', baseUrl: '', internalNetwork: false, login: { method: 'none' }, caPem: '',
-  checkPath: '', maxResponseKib: 0, callbackBaseUrl: '', openapiUrl: '', enabled: true,
+  checkPath: '', maxResponseKib: 0, callbackBaseUrl: '', openapiUrl: '', enabled: true, soap: null,
 };
 
 let services = [];
 let failed = false;
 // The service on its page: { id, updatedAtMs, form, secretSet, secretMissing, allowed, usedBy }; null shows the list.
+// `source` is the step that reads the description, `loaded` the description just read and `secret` a password typed
+// on the way: the page has them until it is saved.
 let open = null;
-
-const send = async (action, fields) => ApiBinary.action('externalServiceRequest', { action, fields });
-const codeOf = (error) => /external_service\.([a-z_]+)/.exec(error?.message ?? '')?.[1] ?? '';
-
-/** Why the server refused, in words. */
-export function serviceErrorText(error) {
-  const code = codeOf(error);
-  return code ? t(`error.${code}`) : t('error.unavailable');
-}
 
 export async function loadServicesTab() {
   open = null;
@@ -133,8 +113,9 @@ function bindList(host) {
   });
   host.querySelector('[data-act="add"]')?.addEventListener('click', () => {
     open = { id: null, updatedAtMs: 0, form: structuredClone(BLANK), secretSet: false, secretMissing: false, allowed: [], usedBy: [] };
+    open.source = sourceOf({ ...open, kept: '' }, true);
     redraw(host);
-    host.querySelector('[data-f="name"]')?.focus();
+    host.querySelector('[data-f="source"]')?.focus();
   });
   const table = host.querySelector('[data-role="services"]');
   if (!table) return;
@@ -161,50 +142,81 @@ function shown(service) {
   return {
     id: service.serviceId, updatedAtMs: service.updatedAtMs, form: service.form, secretSet: service.secretSet,
     secretMissing: service.secretMissing, allowed: service.allowed, usedBy: service.usedBy,
+    savedName: service.form.name, savedLogin: service.form.login.method,
   };
 }
 
 // ----- one service -----
 
-const input = (field, label, value, { hint = '', type = 'text', attrs = '' } = {}) => `
-  <tf-input data-f="${field}" type="${type}" label="${escapeAttr(label)}" value="${escapeAttr(String(value ?? ''))}"
-    ${hint ? `hint="${escapeAttr(hint)}"` : ''} ${attrs}></tf-input>`;
+/** The method whose secret the server has. */
+const keptLogin = () => (open.secretSet ? open.savedLogin : '');
 
-const toggle = (field, label, hint, on) => `
-  <div class="svc-toggle"><tf-toggle data-f="${field}" aria-label="${escapeAttr(label)}" ${on ? 'checked' : ''}></tf-toggle>
-    <div><div class="tf-label">${escapeHtml(label)}</div><div class="form-hint">${escapeHtml(hint)}</div></div></div>`;
+/** What kind of service it is and where that is known from. */
+function renderKind() {
+  const { form, loaded } = open;
+  if (!loaded && !form.soap) return '';
+  const kind = t(form.soap ? 'kind_soap' : 'kind_rest', { address: form.baseUrl || '-' });
+  const title = loaded ? t('source.loaded', { count: loaded.operations }) : t('source.saved');
+  return `<tf-alert tone="${loaded ? 'success' : 'info'}" title="${escapeAttr(title)}" message="${escapeAttr(kind)}">
+    <div slot="actions"><tf-button data-write variant="ghost" size="sm" data-act="source">${escapeHtml(t('source.other'))}</tf-button></div></tf-alert>`;
+}
 
-const card = (title, body, attrs = '') => `
-  <div class="card" ${attrs}><div class="card-header"><h3>${escapeHtml(title)}</h3></div><div class="card-body svc-body">${body}</div></div>`;
+const currentPort = () => open.loaded?.ports.find((port) => port.port === open.form.soap?.port);
+
+/** The ways into a SOAP service, when its description names more than one. */
+function renderPorts() {
+  const ports = open.loaded?.ports ?? [];
+  const skipped = currentPort()?.skipped ?? [];
+  return `${ports.length > 1 ? `<tf-select data-f="port" label="${escapeAttr(t('port'))}" hint="${escapeAttr(t('port_hint'))}" value="${escapeAttr(open.form.soap.port)}">
+      ${ports.map(({ port, version, operations }) => `<option value="${escapeAttr(port)}" ${port === open.form.soap.port ? 'selected' : ''}>${escapeHtml(t('port_name', { port, version, count: operations }))}</option>`).join('')}
+    </tf-select>` : ''}
+    ${skipped.length ? `<tf-alert tone="info" message="${escapeAttr(t('skipped', { names: skipped.join(', ') }))}"></tf-alert>` : ''}`;
+}
+
+/** What the service asks of a message beyond its content. */
+function renderSecurity({ addressing, timestamp }) {
+  const { signature = false, encryption = false, other = [] } = currentPort() ?? {};
+  const asked = [signature && t('needs_signature'), encryption && t('needs_encryption'), ...other].filter(Boolean);
+  return `<tf-disclosure label="${escapeAttr(t('security'))}" note="${escapeAttr(addressing || timestamp ? '' : t('security_off'))}" ${asked.length ? 'open' : ''}>
+      <div class="svc-body">
+        ${asked.length ? `<tf-alert tone="warning" message="${escapeAttr(t('needs_unmet', { needs: asked.join(', ') }))}"></tf-alert>` : ''}
+        ${toggle('timestamp', t('timestamp'), t('timestamp_hint'), timestamp)}
+        ${toggle('addressing', t('addressing'), t('addressing_hint'), addressing)}
+      </div>
+    </tf-disclosure>`;
+}
 
 function renderService() {
-  const { form, id } = open;
-  return `
+  const { form, id, source } = open;
+  const { soap } = form;
+  const address = input('address', t('address'), form.baseUrl, { attrs: 'placeholder="https://"' });
+  // An address from the description is right as a rule; a server behind another one describes itself wrongly.
+  const addressFolded = soap && form.baseUrl;
+  const internal = toggle('internal', t('internal'), t('internal_hint'), form.internalNetwork);
+  const head = `
     <div class="svc-head">
       <tf-button variant="ghost" size="sm" icon="chevron-left" data-act="back">${escapeHtml(t('title'))}</tf-button>
-      <h2>${escapeHtml(id ? form.name : t('new'))}</h2>
-    </div>
+      <h2>${escapeHtml(id ? open.savedName : t('new'))}</h2>
+    </div>`;
+  if (source) return `${head}${renderSource(source)}`;
+  return `${head}
     <div data-role="problem"></div>
     ${card(t('connection'), `
+      ${renderKind()}
       ${input('name', t('name'), form.name, { hint: t('name_hint') })}
-      ${input('address', t('address'), form.baseUrl, { attrs: 'placeholder="https://"' })}
-      ${toggle('internal', t('internal'), t('internal_hint'), form.internalNetwork)}
-      <tf-select data-f="login" label="${escapeAttr(t('login'))}" value="${escapeAttr(form.login.method)}">
-        ${Object.keys(LOGINS).map((method) => `<option value="${method}" ${method === form.login.method ? 'selected' : ''}>${escapeHtml(t(`login_${method}`))}</option>`).join('')}
-      </tf-select>
-      <div class="svc-body" data-role="login">${renderLogin(form.login)}</div>
+      ${soap ? renderPorts() : ''}
+      ${addressFolded ? '' : `${address}${internal}`}
+      ${renderLogin({ login: form.login, soap: !!soap, kept: keptLogin(), secret: open.secret ?? '' })}
+      ${soap ? renderSecurity(soap) : ''}
       <tf-disclosure label="${escapeAttr(t('more'))}" data-role="more">
         <div class="svc-body">
           ${toggle('enabled', t('enabled'), t('enabled_hint'), form.enabled)}
+          ${addressFolded ? `${address}${internal}` : ''}
           ${input('description', I18n.t('common.description'), form.description)}
-          <div>
-            <div class="tf-label">${escapeHtml(t('ca'))}</div>
-            <div data-role="ca">${renderAuthority(form.caPem)}</div>
-            <div class="form-hint">${escapeHtml(t('ca_hint'))}</div>
-          </div>
+          ${renderAuthority()}
           ${input('max-answer', t('max_answer'), form.maxResponseKib || DEFAULT_ANSWER_KIB, { type: 'number', hint: t('max_answer_hint'), attrs: 'min="1" max="16384"' })}
-          ${input('check-path', t('check_path'), form.checkPath, { hint: t('check_path_hint'), attrs: 'placeholder="/"' })}
-          ${input('openapi', t('openapi'), form.openapiUrl, { hint: t('openapi_hint'), attrs: 'placeholder="https://"' })}
+          ${soap ? '' : input('check-path', t('check_path'), form.checkPath, { hint: t('check_path_hint'), attrs: 'placeholder="/"' })}
+          ${soap ? '' : input('openapi', t('openapi'), form.openapiUrl, { hint: t('openapi_hint'), attrs: 'placeholder="https://"' })}
           ${input('callback', t('callback'), form.callbackBaseUrl, { hint: t('callback_hint'), attrs: 'placeholder="https://"' })}
         </div>
       </tf-disclosure>
@@ -223,28 +235,6 @@ function renderService() {
     : `<p class="form-hint">${escapeHtml(t('used_by_none'))}</p>`) : ''}`;
 }
 
-function renderLogin(login) {
-  const { fields, secret } = LOGINS[login.method] ?? LOGINS.none;
-  const parts = fields.map((field) => (field === 'secretInForm'
-    ? toggle('secretInForm', t('secret_in_form'), t('secret_in_form_hint'), login.secretInForm)
-    : input(field, t(`login_field.${field}`), login[field], field === 'header' ? { attrs: 'placeholder="X-Api-Key"' } : {})));
-  if (secret) {
-    const kept = open.secretSet && login.method === open.form.login.method;
-    const field = input('secret', t(secret), '', {
-      type: 'password', hint: kept ? t('secret_kept') : t('secret_hint'), attrs: 'autocomplete="new-password"',
-    });
-    // An optional switch goes last, after everything that has to be filled in.
-    parts.splice(fields.includes('secretInForm') ? 2 : parts.length, 0, field);
-  }
-  return parts.join('');
-}
-
-function renderAuthority(pem) {
-  if (!pem) return `<tf-file-input data-write data-role="ca-file" accept=".pem,.crt,.cer" label="${escapeAttr(t('ca_pick'))}"></tf-file-input>`;
-  return `<div class="svc-actions"><tf-chip status="ok" icon="check">${escapeHtml(t('ca_set'))}</tf-chip>
-    <tf-button data-write variant="ghost" size="sm" icon="trash" data-act="ca-remove">${escapeHtml(t('ca_remove'))}</tf-button></div>`;
-}
-
 function renderAllowed() {
   if (!open.allowed.length) return `<tf-alert tone="info" message="${escapeAttr(t('access_none'))}"></tf-alert>`;
   return `<ul class="svc-list">${open.allowed.map((subject, index) => `
@@ -254,30 +244,46 @@ function renderAllowed() {
 
 function bindService(host) {
   const at = (selector) => host.querySelector(selector);
-  const field = (name) => at(`[data-f="${name}"]`);
-  const text = (name) => field(name)?.value?.trim() ?? '';
-  const on = (name) => !!field(name)?.checked;
-  let caPem = open.form.caPem;
+  const { field, text, on } = valuesOf(host);
+
+  at('[data-act="back"]').addEventListener('click', async () => {
+    // From the description back to the settings it was opened from.
+    if (open.source && !open.source.fresh) open.source = null;
+    else {
+      open = null;
+      await readList();
+    }
+    redraw(host);
+  });
+  if (open.source) {
+    bindSource(host, open.source, {
+      redraw: () => redraw(host),
+      done: (form, description) => {
+        open = { ...open, form, loaded: description, secret: open.source.secret, source: null };
+        redraw(host);
+        field('name')?.focus();
+      },
+    });
+    return;
+  }
 
   const readForm = () => {
-    const login = { method: field('login').value };
-    for (const name of LOGINS[login.method].fields) login[name] = name === 'secretInForm' ? on(name) : text(name);
     const limit = Number(text('max-answer'));
     return {
       name: text('name'), description: text('description'), baseUrl: text('address'), internalNetwork: on('internal'),
-      login, caPem, checkPath: text('check-path'), callbackBaseUrl: text('callback'), openapiUrl: text('openapi'), enabled: on('enabled'),
-      maxResponseKib: limit === DEFAULT_ANSWER_KIB ? 0 : limit,
+      login: readLogin(host), caPem: authority(), checkPath: text('check-path'), callbackBaseUrl: text('callback'), openapiUrl: text('openapi'),
+      enabled: on('enabled'), maxResponseKib: limit === DEFAULT_ANSWER_KIB ? 0 : limit,
+      soap: open.form.soap && { ...open.form.soap, addressing: on('addressing'), timestamp: on('timestamp') },
     };
   };
-  // A password is sent as it was typed: a space may be a part of it.
-  const readSecret = () => field('secret')?.value || null;
 
   const showProblem = (error) => {
     const code = codeOf(error);
     const wrong = field(FIELD_OF[code]);
     const words = serviceErrorText(error);
     if (wrong) {
-      if (wrong.closest('tf-disclosure')) at('[data-role="more"]').open = true;
+      const fold = wrong.closest('tf-disclosure');
+      if (fold) fold.open = true;
       wrong.setAttribute('error', words);
       wrong.focus();
       return;
@@ -303,37 +309,24 @@ function bindService(host) {
     }
   };
 
-  at('[data-act="back"]').addEventListener('click', async () => {
-    open = null;
-    await readList();
+  bindLogin(host, { login: open.form.login, kept: keptLogin() });
+  const authority = bindAuthority(host, open.form.caPem, showProblem);
+
+  const keep = () => { open = { ...open, form: readForm(), secret: readSecret(host) ?? '' }; };
+  at('[data-act="source"]')?.addEventListener('click', () => {
+    keep();
+    open.source = { ...sourceOf({ ...open, kept: keptLogin() }, false), secret: open.secret };
+    redraw(host);
+    field('source')?.focus();
+  });
+  field('port')?.addEventListener('change', () => {
+    keep();
+    open.form = withPort(open.form, open.loaded.ports.find((port) => port.port === field('port').value));
     redraw(host);
   });
 
-  field('login').addEventListener('change', () => {
-    at('[data-role="login"]').innerHTML = renderLogin({ ...open.form.login, method: field('login').value });
-  });
-
-  const bindAuthority = () => {
-    at('[data-role="ca-file"]')?.addEventListener('change', async (event) => {
-      const file = event.detail?.files?.[0];
-      if (!file) return;
-      if (file.size > MAX_PEM_BYTES) {
-        showProblem(new Error('external_service.ca_pem'));
-        return;
-      }
-      drawAuthority(await file.text());
-    });
-    at('[data-act="ca-remove"]')?.addEventListener('click', () => drawAuthority(''));
-  };
-  const drawAuthority = (pem) => {
-    caPem = pem;
-    at('[data-role="ca"]').innerHTML = renderAuthority(pem);
-    bindAuthority();
-  };
-  bindAuthority();
-
   at('[data-act="save"]').addEventListener('click', (event) => busy(event.currentTarget, async () => {
-    const fields = { serviceId: open.id, expectedUpdatedAtMs: open.updatedAtMs, form: readForm(), secret: readSecret() };
+    const fields = { serviceId: open.id, expectedUpdatedAtMs: open.updatedAtMs, form: readForm(), secret: readSecret(host) };
     open = shown((await send('Save', fields)).service);
     toast(I18n.t('common.saved'), 'success');
     redraw(host);
@@ -343,7 +336,7 @@ function bindService(host) {
     at('[data-role="check"]').innerHTML = `<p class="form-hint">${escapeHtml(t('checking'))}</p>`;
     let html = '';
     try {
-      const { check } = await send('Check', { serviceId: open.id, form: readForm(), secret: readSecret() });
+      const { check } = await send('Check', { serviceId: open.id, form: readForm(), secret: readSecret(host) });
       // An answer that is an error still proves the address, the network and the certificate.
       const [tone, title] = { ok: ['success', 'check_good'], status: ['warning', 'check_answered'] }[check.outcome] ?? ['danger', 'check_bad'];
       html = `<tf-alert tone="${tone}" title="${escapeAttr(t(title))}"

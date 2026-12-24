@@ -6,6 +6,7 @@ use url::Url;
 use zeroize::Zeroizing;
 
 pub const KIND_REST: &str = "rest";
+pub const KIND_SOAP: &str = "soap";
 
 const MAX_NAME: usize = 100;
 const MAX_DESCRIPTION: usize = 1_000;
@@ -48,6 +49,7 @@ pub fn secret_name(login: &ExternalServiceLogin) -> Option<&'static str> {
         ExternalServiceLogin::None => None,
         ExternalServiceLogin::HeaderKey { .. } => Some("key"),
         ExternalServiceLogin::Password { .. } => Some("password"),
+        ExternalServiceLogin::MessagePassword { .. } => Some("message_password"),
         ExternalServiceLogin::Bearer => Some("token"),
         ExternalServiceLogin::ClientCredentials { .. } => Some("client_secret"),
     }
@@ -97,7 +99,13 @@ pub fn check(mut form: ExternalServiceForm) -> Result<ExternalServiceForm, FormE
     if form.description.chars().count() > MAX_DESCRIPTION {
         return Err(FormError("description"));
     }
+    let closed = form.soap.is_some() && form.base_url.trim().ends_with('/');
     form.base_url = address(&form.base_url, form.internal_network)?;
+    if closed {
+        // A SOAP service is called at the address itself, and some servers
+        // know it only with the slash.
+        form.base_url.push('/');
+    }
     form.callback_base_url = form.callback_base_url.trim().to_string();
     if !form.callback_base_url.is_empty() {
         form.callback_base_url =
@@ -105,18 +113,10 @@ pub fn check(mut form: ExternalServiceForm) -> Result<ExternalServiceForm, FormE
     }
     form.openapi_url = form.openapi_url.trim().to_string();
     if !form.openapi_url.is_empty() {
-        let bad = FormError("openapi_address");
-        // Only here may an address carry a query: some systems choose the
-        // format of the description with it.
-        let (plain, query) = match form.openapi_url.split_once('?') {
-            Some((plain, query)) => (plain, Some(query)),
-            None => (form.openapi_url.as_str(), None),
-        };
-        address(plain, form.internal_network).map_err(|_| bad)?;
-        if query.is_some_and(|query| query.contains('#')) {
-            return Err(bad);
-        }
+        description_address(&form.openapi_url, form.internal_network)
+            .map_err(|_| FormError("openapi_address"))?;
     }
+    soap(&mut form)?;
     form.check_path = form.check_path.trim().to_string();
     if !form.check_path.is_empty() {
         if !form.check_path.starts_with('/') {
@@ -139,8 +139,25 @@ pub fn check(mut form: ExternalServiceForm) -> Result<ExternalServiceForm, FormE
     Ok(form)
 }
 
+fn soap(form: &mut ExternalServiceForm) -> Result<(), FormError> {
+    let Some(soap) = &mut form.soap else {
+        return Ok(());
+    };
+    soap.wsdl_url = soap.wsdl_url.trim().to_string();
+    if !soap.wsdl_url.is_empty() {
+        description_address(&soap.wsdl_url, form.internal_network)
+            .map_err(|_| FormError("wsdl_address"))?;
+    }
+    if soap.description.is_empty() || soap.port.is_empty() {
+        return Err(FormError("soap_description"));
+    }
+    form.openapi_url.clear();
+    Ok(())
+}
+
 fn login(form: &mut ExternalServiceForm) -> Result<(), FormError> {
     let internal = form.internal_network;
+    let is_soap = form.soap.is_some();
     match &mut form.login {
         ExternalServiceLogin::None | ExternalServiceLogin::Bearer => {}
         ExternalServiceLogin::HeaderKey { header } => {
@@ -155,6 +172,17 @@ fn login(form: &mut ExternalServiceForm) -> Result<(), FormError> {
             // The user name ends at the first colon (RFC 7617).
             if username.is_empty() || username.contains(':') || has_control(username) {
                 return Err(FormError("username"));
+            }
+        }
+        ExternalServiceLogin::MessagePassword { username, digest } => {
+            if !is_soap {
+                return Err(FormError("login"));
+            }
+            if username.trim().is_empty() || has_control(username) {
+                return Err(FormError("username"));
+            }
+            if !*digest && !form.base_url.starts_with("https:") {
+                return Err(FormError("password_https"));
             }
         }
         ExternalServiceLogin::ClientCredentials {
@@ -207,6 +235,19 @@ pub fn is_transport_header(name: &str) -> bool {
     ) || name.starts_with("proxy-")
 }
 
+/// Address of a description. Only here may an address carry a query: some
+/// systems choose the format of the description with it.
+pub(super) fn description_address(text: &str, internal: bool) -> Result<Url, FormError> {
+    let bad = FormError("address");
+    let plain = text.split_once('?').map_or(text, |(plain, _)| plain);
+    address(plain, internal)?;
+    let url = Url::parse(text).map_err(|_| bad)?;
+    if text.contains('#') {
+        return Err(bad);
+    }
+    Ok(url)
+}
+
 /// An address without credentials, query or fragment, and without the closing
 /// slash. Outside the organization's network only `https`: the login and the
 /// data would otherwise cross the internet readable.
@@ -236,6 +277,7 @@ fn address(text: &str, internal: bool) -> Result<String, FormError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tentaflow_protocol::ExternalServiceSoap;
 
     fn form(base_url: &str) -> ExternalServiceForm {
         ExternalServiceForm {
@@ -280,6 +322,35 @@ mod tests {
             };
             assert_eq!(check(form), Err(FormError("key_header")), "{header}");
         }
+    }
+
+    #[test]
+    fn a_password_inside_the_message_is_readable_only_over_tls() {
+        let soap = |address: &str, digest| {
+            let mut form = form(address);
+            form.internal_network = true;
+            form.login = ExternalServiceLogin::MessagePassword {
+                username: "rejestracja".into(),
+                digest,
+            };
+            form.soap = Some(ExternalServiceSoap {
+                description: "d".into(),
+                port: "p".into(),
+                ..Default::default()
+            });
+            form
+        };
+        let refused = |form| check(form).unwrap_err().0;
+        assert_eq!(
+            refused(soap("http://rejestr.example", false)),
+            "password_https"
+        );
+        check(soap("http://rejestr.example", true)).unwrap();
+        check(soap("https://rejestr.example", false)).unwrap();
+        // A service without messages of its own has no place for it.
+        let mut rest = soap("https://rejestr.example", false);
+        rest.soap = None;
+        assert_eq!(refused(rest), "login");
     }
 
     #[test]

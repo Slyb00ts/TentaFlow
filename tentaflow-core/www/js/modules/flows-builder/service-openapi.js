@@ -8,6 +8,7 @@
 
 import { I18n } from '/js/i18n.js';
 import { ApiBinary } from '/js/protocol/api-binary-shim.js';
+import { serverText } from '/js/protocol/server-words.js';
 import { TfWindow } from '/js/components/tf-window.js';
 import { escapeAttr, escapeHtml } from '/js/utils.js';
 import { celPath } from './message-fields.js';
@@ -27,6 +28,24 @@ const SHOWN = 200;
 /** The parts of a call a document describes: the setting each fills and where the document keeps it. */
 export const DESCRIBED = { path_params: 'pathParams', query: 'query', headers: 'headers', body_fields: 'bodyFields' };
 
+/** What the block may keep about its call: a process step takes 64 KB of settings in all. */
+const MAX_KEPT_BYTES = 32 * 1024;
+
+/** `operation` without the end of its longest lists when it is too large to keep; `cut` says that fields to send are missing. */
+function kept(operation) {
+  const next = { ...operation };
+  const tooLarge = () => new TextEncoder().encode(JSON.stringify(next)).length > MAX_KEPT_BYTES;
+  while (next.answer.length && tooLarge()) next.answer = next.answer.slice(0, Math.floor(next.answer.length / 2));
+  while (tooLarge()) {
+    const [longest] = Object.keys(DESCRIBED).sort((a, b) => next[b].length - next[a].length);
+    // What the service demands goes first, so it goes last from here.
+    const wanted = [...next[longest]].sort((a, b) => Number(b.required) - Number(a.required));
+    next[longest] = wanted.slice(0, Math.floor(wanted.length / 2));
+    next.cut = true;
+  }
+  return next;
+}
+
 /**
  * The settings a chosen call stands for. A field gets the message field of the
  * same name when the message has one; a required one without it stays empty, and
@@ -40,6 +59,7 @@ export function operationPatch(operation, messagePaths = []) {
     path: operation.path,
     body_mode: { none: 'none', json_whole: 'payload' }[operation.body] ?? 'fields',
     body_format: operation.body === 'form' ? 'form' : 'json',
+    skip_empty: undefined,
     operation: { summary: operation.summary, answer: operation.answer },
   };
   for (const [setting, source] of Object.entries(DESCRIBED)) {
@@ -48,21 +68,22 @@ export function operationPatch(operation, messagePaths = []) {
       .map(({ name, required }) => [name, known.get(name.toLowerCase()) ?? (required ? '' : null)])
       .filter(([, value]) => value !== null));
   }
+  patch.operation = kept(patch.operation);
   return patch;
 }
 
-/** The calls whose path, method or summary holds every word of `query`. */
+/** The calls whose name, path, method or summary holds every word of `query`. */
 export function findOperations(operations, query) {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-  return operations.filter(({ method, path, summary }) => {
-    const text = `${method} ${path} ${summary}`.toLowerCase();
+  return operations.filter(({ operation = '', method, path, summary }) => {
+    const text = `${operation || `${method} ${path}`} ${summary}`.toLowerCase();
     return words.every((word) => text.includes(word));
   });
 }
 
 /** Why there is no list, in words. */
 export function openapiErrorText(error) {
-  const [, code, fault] = /external_service\.openapi_([a-z]+)(?::([a-z_]+))?/.exec(error?.message ?? '') ?? [];
+  const [, code, fault] = /external_service\.openapi_([a-z]+)(?::([a-z_]+))?/.exec(serverText(error)) ?? [];
   if (!code) return t('error.failed');
   const cause = fault && fault !== 'status' ? ` ${I18n.t(`external_services.check.${fault}`)}` : '';
   return t(`error.${code}`) + cause;

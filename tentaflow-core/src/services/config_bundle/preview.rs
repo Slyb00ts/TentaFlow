@@ -406,6 +406,11 @@ impl<'a> Here<'a> {
                             let input = &self.filled_item(item).data["input"];
                             needs.extend(secrets::missing_in(input, "", ""));
                         }
+                        if kind == items::SERVICE {
+                            // They change with the name of the description,
+                            // which is a setting of its own.
+                            changes.retain(|change| change.field != items::SERVICE_FILES);
+                        }
                         Some(changes)
                     }
                 };

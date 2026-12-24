@@ -28,7 +28,7 @@
 .modal-shell .modal-head .dot.warn { background: var(--warning); }
 .modal-shell .modal-head .dot.ok { background: var(--success); }
 .modal-shell .modal-head h3 { font-size: 15px; font-weight: 700; color: var(--text); flex: 1; }
-.modal-shell .modal-head .modal-close { padding: 4px 10px; min-height: 0; font-size: 18px; }
+.modal-shell .modal-head .head-meta { font-size: 11px; color: var(--text-3); font-family: 'JetBrains Mono', monospace; }
 .modal-shell .modal-body {
   padding: 20px 24px;
   flex: 1 1 auto;
@@ -43,23 +43,57 @@
 }
 .modal-shell .modal-foot .spacer { flex: 1; }
 
+.modal-shell .step-heading h2 { font-size: 17px; font-weight: 800; color: var(--text); margin-bottom: 4px; }
+.modal-shell .step-heading p { color: var(--text-2); font-size: 13px; line-height: 1.55; margin-bottom: 14px; }
+
+.modal-shell .step-warn {
+  background: rgba(245,158,11,0.08); border: 1px solid rgba(245,158,11,0.25);
+  border-radius: var(--radius); padding: 11px 14px;
+  display: flex; align-items: flex-start; gap: 10px; margin-bottom: 18px;
+}
+.modal-shell .step-warn svg { stroke: var(--warning); flex-shrink: 0; margin-top: 1px; }
+.modal-shell .step-warn .txt { font-size: 12px; color: var(--text-2); line-height: 1.55; }
+.modal-shell .step-warn .txt strong { color: var(--warning); }
+
 .modal-shell .body-section { margin-bottom: 18px; }
 .modal-shell .body-section .body-section-title {
   font-size: 11px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase;
   color: var(--accent-2); margin-bottom: 10px;
 }
 
-/* ===== the model: one row, and the choice behind "Change" ===== */
-.modal-shell .model-now {
-  display: flex; align-items: center; justify-content: space-between; gap: 12px;
-  padding: 10px 14px; background: var(--bg-input); border: 1px solid var(--border); border-radius: var(--radius);
-  color: var(--text); font-size: 13px; font-weight: 700; overflow-wrap: anywhere;
+/* ===== opt-cards ===== */
+.modal-shell .opt-cards { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 14px; }
+.modal-shell .opt-card {
+  position: relative; background: var(--bg-input); border: 1px solid var(--border);
+  border-radius: var(--radius); padding: 14px; cursor: pointer;
+  transition: all 0.18s cubic-bezier(0.32, 0.72, 0, 1);
+  display: flex; flex-direction: column; gap: 6px; min-height: 88px;
 }
-.modal-shell .model-choice { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
-.modal-shell .model-choice[hidden] { display: none; }
-.modal-shell .model-choice .form-row { margin: 6px 0 0; }
+.modal-shell .opt-card:hover { border-color: var(--border-hover); background: var(--bg-card-hover); }
+.modal-shell .opt-card.active {
+  border-color: var(--accent-1); background: rgba(99,102,241,0.08);
+  box-shadow: 0 0 0 1px var(--accent-1), 0 4px 14px rgba(99,102,241,0.25);
+}
+.modal-shell .opt-card.active::before {
+  content: ''; position: absolute; top: 10px; right: 10px;
+  width: 16px; height: 16px; border-radius: 50%;
+  background: linear-gradient(135deg, #6366f1 0%, #a78bfa 100%);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='20 6 9 17 4 12'/%3E%3C/svg%3E");
+  background-repeat: no-repeat; background-position: center; box-shadow: 0 0 0 3px rgba(99,102,241,0.2);
+}
+.modal-shell .opt-card .opt-icon {
+  width: 34px; height: 34px; border-radius: 9px;
+  background: rgba(99,102,241,0.12); color: var(--accent-2);
+  display: flex; align-items: center; justify-content: center;
+}
+.modal-shell .opt-card .opt-icon svg { width: 16px; height: 16px; stroke: currentColor; fill: none; stroke-width: 2; }
+.modal-shell .opt-card .opt-title { font-size: 13px; font-weight: 700; color: var(--text); }
+.modal-shell .opt-card .opt-desc { font-size: 11.5px; color: var(--text-3); line-height: 1.45; }
+
+/* ===== preset list ===== */
+.modal-shell .preset-list { display: flex; flex-direction: column; gap: 8px; }
 .modal-shell .preset-card {
-  display: flex; align-items: center; gap: 12px; width: 100%; font: inherit; text-align: left;
+  display: flex; align-items: center; gap: 12px;
   padding: 12px 14px; background: var(--bg-input);
   border: 1px solid var(--border); border-radius: var(--radius);
   cursor: pointer; transition: all 0.15s;
@@ -69,17 +103,11 @@
 .modal-shell .preset-radio { width: 18px; height: 18px; border-radius: 50%; border: 2px solid var(--border-hover); background: var(--bg-3); flex-shrink: 0; position: relative; }
 .modal-shell .preset-card.selected .preset-radio { border-color: var(--accent-1); }
 .modal-shell .preset-card.selected .preset-radio::after { content: ''; position: absolute; inset: 3px; border-radius: 50%; background: linear-gradient(135deg, #6366f1 0%, #a78bfa 100%); }
-.modal-shell .preset-info { flex: 1; min-width: 0; display: flex; flex-direction: column; overflow-wrap: anywhere; }
+.modal-shell .preset-info { flex: 1; min-width: 0; }
 .modal-shell .preset-name { font-size: 13px; font-weight: 700; color: var(--text); display: flex; align-items: baseline; gap: 6px; }
 .modal-shell .preset-rec { font-size: 10px; padding: 2px 7px; background: rgba(34,197,94,0.14); color: var(--success); border-radius: 999px; letter-spacing: 0.04em; }
-.modal-shell .preset-meta { font-size: 11px; color: var(--text-3); margin-top: 2px; }
-.modal-shell .hf-results { display: flex; flex-direction: column; gap: 6px; max-height: 240px; overflow-y: auto; font-size: 12px; color: var(--text-3); }
-.modal-shell .hf-item {
-  display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; font: inherit; font-size: 12.5px; text-align: left;
-  background: var(--bg-input); color: var(--text); border: 1px solid var(--border); border-radius: var(--radius-sm); cursor: pointer;
-}
-.modal-shell .hf-item:hover { border-color: var(--border-hover); }
-.modal-shell .hf-item small { color: var(--text-3); }
+.modal-shell .preset-meta { font-size: 11px; color: var(--text-3); margin-top: 2px; display: flex; gap: 10px; flex-wrap: wrap; }
+.modal-shell .preset-meta .sep { opacity: 0.5; }
 
 /* ===== adv-extern (GPU bar) ===== */
 .modal-shell .adv-extern {
@@ -155,21 +183,5 @@
   margin-top: -7px; cursor: grab; box-shadow: 0 0 0 1px var(--accent-1);
 }
 
-/* ===== limits and saving ===== */
-.modal-shell .limit-hint { font-size: 12px; line-height: 1.5; color: var(--text-2); }
-.modal-shell .limit-error { font-size: 12px; line-height: 1.5; color: var(--danger); }
-.modal-shell .check-row { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--text-2); cursor: pointer; }
-.modal-shell .check-row input { accent-color: var(--accent-1); }
-.modal-shell .save-note { font-size: 12.5px; line-height: 1.4; color: var(--text-2); text-align: right; }
-.modal-shell .save-error {
-  padding: 10px 14px; margin-bottom: 14px; font-size: 12.5px; color: var(--danger);
-  background: rgba(239,68,68,0.08); border: 1px solid rgba(239,68,68,0.3); border-radius: var(--radius);
-}
-.modal-shell .save-error[hidden] { display: none; }
-
-/* On a phone the fields stand one under another and the note above the buttons. */
-@media (max-width: 480px) {
-  .modal-shell .adv-row-2.limits-grid { grid-template-columns: 1fr; }
-  .modal-shell .modal-foot { flex-wrap: wrap; }
-  .modal-shell .save-note { order: -1; flex-basis: 100%; text-align: left; }
-}
+/* The two limit labels wrap differently on a phone, so stack them there. */
+@media (max-width: 480px) { .modal-shell .adv-row-2.limits-grid { grid-template-columns: 1fr; } }

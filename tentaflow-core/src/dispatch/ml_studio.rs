@@ -3419,13 +3419,13 @@ pub async fn ml_studio_classifier_train_start(
     // whitelist znaków, bez pustych i `.`/`..`/separatorów ścieżek (path traversal).
     if !is_valid_ml_name(&payload.attribute) {
         return Err(ProtocolError::bad_request(
-            "attribute zawiera niedozwolone znaki (dozwolone: [A-Za-z0-9_.- ], 1-64 znaki)",
+            "attribute zawiera niedozwolone znaki (dozwolone: litery, cyfry, spacja oraz _ . -, 1-64 znaki)",
         ));
     }
     for value in &payload.values {
         if !is_valid_ml_name(value) {
             return Err(ProtocolError::bad_request(
-                "wartość atrybutu zawiera niedozwolone znaki (dozwolone: [A-Za-z0-9_.- ], 1-64 znaki)",
+                "wartość atrybutu zawiera niedozwolone znaki (dozwolone: litery, cyfry, spacja oraz _ . -, 1-64 znaki)",
             ));
         }
     }
@@ -3619,7 +3619,7 @@ fn is_valid_ml_name(s: &str) -> bool {
     n >= 1
         && n <= 64
         && s.chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-' | ' '))
+            .all(|c| c.is_alphanumeric() || matches!(c, '_' | '.' | '-' | ' '))
 }
 
 #[handler(variant = "MlStudioOcrTrainStartRequest", since = (1, 0))]
@@ -3648,12 +3648,12 @@ pub async fn ml_studio_ocr_train_start(
     // whitelist znaków, bez pustych i `.`/`..`/separatorów ścieżek.
     if !is_valid_ml_name(&payload.attribute) {
         return Err(ProtocolError::bad_request(
-            "attribute zawiera niedozwolone znaki (dozwolone: [A-Za-z0-9_.- ], 1-64 znaki)",
+            "attribute zawiera niedozwolone znaki (dozwolone: litery, cyfry, spacja oraz _ . -, 1-64 znaki)",
         ));
     }
     if !payload.source_class.is_empty() && !is_valid_ml_name(&payload.source_class) {
         return Err(ProtocolError::bad_request(
-            "source_class zawiera niedozwolone znaki (dozwolone: [A-Za-z0-9_.- ], 1-64 znaki)",
+            "source_class zawiera niedozwolone znaki (dozwolone: litery, cyfry, spacja oraz _ . -, 1-64 znaki)",
         ));
     }
     let hp = &payload.hyperparams;
@@ -6891,6 +6891,18 @@ pub fn ml_studio_recog_import_recordings_status(
 
 #[cfg(test)]
 mod policy_tests {
+    /// Classes are named in the language of the people who label the pictures;
+    /// what could step out of a folder is still refused.
+    #[test]
+    fn a_class_may_be_named_with_letters_of_any_language() {
+        for name in ["prawidłowa", "próbka 1", "größe_2", "v1.0-b"] {
+            assert!(super::is_valid_ml_name(name), "{name}");
+        }
+        for name in ["", " ", "..", "a/b", "..\\a", "a\nb", "<b>"] {
+            assert!(!super::is_valid_ml_name(name), "{name:?}");
+        }
+    }
+
     /// No ML Studio handler may bypass the matrix: every `#[handler]` body in
     /// this file must call `require_read`, `require_write` or (for handlers
     /// with no org-facing surface) at least one of them via a helper. Checked

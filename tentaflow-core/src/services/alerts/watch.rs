@@ -28,8 +28,10 @@ const GUESSES: i64 = 10;
 const GUESSES_WITHIN: &str = "-20 minutes";
 const CERTIFICATE_DAYS: i64 = 14;
 const DAY_MS: i64 = 86_400_000;
-/// A failure from before this is no news.
-const FLOWS_SINCE: &str = "-7 days";
+/// A failure from before this is no news. One that was told of lasts until a run ends well.
+const RUNS_SINCE: &str = "-7 days";
+/// A server that was busy or restarted starts a little later; more than this is late.
+const LATE_MS: i64 = 5 * 60_000;
 
 /// What a look at the node says.
 #[derive(Default)]
@@ -77,7 +79,11 @@ pub fn all(watcher: &Watcher, open: &HashSet<String>, now_ms: i64) -> Seen {
     seen.take(&[DiskFull], Ok(full_disks(open)));
     seen.take(&[StorageDown], storage(db));
     seen.take(&[DiskTrouble], disks(db));
-    seen.take(&[FlowFailed], flows(db));
+    seen.take(&[FlowFailed], flows(db, open));
+    seen.take(
+        &[ScheduleFailed, ScheduleSkipped, ScheduleLate],
+        schedules(watcher, open),
+    );
     seen.take(&[ProcessStuck], processes(db));
     seen.take(&[MailStuck], letters(db, now_ms));
     seen.take(&[GuessingAccount, GuessingAddress], guessing(db, open));
@@ -303,22 +309,86 @@ fn disks(db: &DbPool) -> Result<Vec<Found>> {
 
 /// Flows whose last run failed. Who talks to a flow on a screen saw it fail and
 /// needs no letter.
-fn flows(db: &DbPool) -> Result<Vec<Found>> {
+fn flows(db: &DbPool, open: &HashSet<String>) -> Result<Vec<Found>> {
     let conn = db.read()?;
     let mut stmt = conn.prepare_cached(
-        "SELECT f.id, f.name FROM flows f \
+        "SELECT f.id, f.name, e.started_at >= datetime('now', ?1) FROM flows f \
          JOIN flow_executions e ON e.id = ( \
              SELECT MAX(r.id) FROM flow_executions r \
              WHERE r.flow_id = f.id AND r.parent_execution_id IS NULL \
                AND r.status IN ('completed', 'success', 'error') \
                AND COALESCE(r.origin, '') NOT IN ('chat', 'dashboard', 'code_studio')) \
-         WHERE e.status = 'error' AND e.started_at >= datetime('now', ?1)",
+         WHERE e.status = 'error'",
     )?;
-    let found = stmt.query_map([FLOWS_SINCE], |row| {
+    let found = stmt.query_map([RUNS_SINCE], |row| {
         let (id, name): (String, String) = (row.get(0)?, row.get(1)?);
-        Ok(Found::new(Kind::FlowFailed, id, &[("name", name)]))
+        Ok((
+            Found::new(Kind::FlowFailed, id, &[("name", name)]),
+            row.get(2)?,
+        ))
     })?;
-    Ok(found.collect::<rusqlite::Result<_>>()?)
+    news(found.collect::<rusqlite::Result<_>>()?, open)
+}
+
+/// What is recent, and what is not but was told of and has not changed since.
+fn news(found: Vec<(Found, bool)>, open: &HashSet<String>) -> Result<Vec<Found>> {
+    Ok(found
+        .into_iter()
+        .filter(|(found, recent)| *recent || open.contains(&found.key()))
+        .map(|(found, _)| found)
+        .collect())
+}
+
+/// Schedules of this server whose last start failed, was left out or came late. A flow
+/// that started and ended with an error is told of by `flows`. Nobody planned the jobs
+/// the program makes for itself.
+fn schedules(watcher: &Watcher, open: &HashSet<String>) -> Result<Vec<Found>> {
+    let conn = watcher.db.read()?;
+    let mut stmt = conn.prepare_cached(
+        "SELECT j.id, j.name, j.schedule_kind, r.status, r.scheduled_for, \
+                COALESCE(r.started_at, r.scheduled_for), \
+                j.target_type = 'flow' AND EXISTS ( \
+                    SELECT 1 FROM flow_executions e \
+                    WHERE e.flow_id = j.target_action_id AND e.status = 'error' \
+                      AND e.started_at >= datetime(r.started_at)), \
+                datetime(r.scheduled_for) >= datetime('now', ?2) \
+         FROM scheduled_jobs j \
+         JOIN scheduled_runs r ON r.rowid = ( \
+             SELECT MAX(x.rowid) FROM scheduled_runs x \
+             WHERE x.job_id = j.id AND x.status <> 'running') \
+         WHERE j.node_id = ?1 AND COALESCE(j.created_by_user_id, '') <> ?3 \
+           AND (j.enabled = 1 OR j.schedule_kind = 'once')",
+    )?;
+    let system = crate::scheduler::store::SYSTEM;
+    let mut rows = stmt.query(params![watcher.node_id, RUNS_SINCE, system])?;
+    let mut found = Vec::new();
+    while let Some(row) = rows.next()? {
+        let (id, name, rule, status): (String, String, String, String) =
+            (row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?);
+        let (planned, started) = (instant(row.get(4)?)?, instant(row.get(5)?)?);
+        let (flow_told, recent): (bool, bool) = (row.get(6)?, row.get(7)?);
+        let params = [
+            ("name", name),
+            ("planned_ms", planned.to_string()),
+            ("started_ms", started.to_string()),
+        ];
+        let mut is = |kind: Kind| found.push((Found::new(kind, &id, &params), recent));
+        match status.as_str() {
+            "skipped" => is(Kind::ScheduleSkipped),
+            "failed" if flow_told => {}
+            "failed" | "timeout" | "interrupted" => is(Kind::ScheduleFailed),
+            _ => {}
+        }
+        // What starts every so often has started again by the time anybody reads of it.
+        if rule != "interval" && started - planned > LATE_MS {
+            is(Kind::ScheduleLate);
+        }
+    }
+    news(found, open)
+}
+
+fn instant(text: String) -> Result<i64> {
+    Ok(chrono::DateTime::parse_from_rfc3339(&text)?.timestamp_millis())
 }
 
 /// Processes with cases that wait for somebody to repair them.
@@ -360,7 +430,7 @@ fn guessing(db: &DbPool, open: &HashSet<String>) -> Result<Vec<Found>> {
     let mut stmt = conn.prepare_cached(
         "SELECT COALESCE(ip_address, ''), \
                 CASE WHEN action IN ('user.login_failed', 'sso.login_refused') \
-                          AND resource LIKE 'user:%' \
+                          AND resource_type = 'user' \
                      THEN COALESCE(json_extract(details, '$.name'), '') ELSE '' END, \
                 SUM(COALESCE(json_extract(details, '$.count'), 1)) \
          FROM audit_log \

@@ -86,6 +86,9 @@ pub enum Kind {
     StorageQuota,
     DiskTrouble,
     FlowFailed,
+    ScheduleFailed,
+    ScheduleSkipped,
+    ScheduleLate,
     ProcessStuck,
     MailStuck,
     GuessingAccount,
@@ -96,7 +99,7 @@ pub enum Kind {
 }
 
 impl Kind {
-    pub const ALL: [Self; 22] = [
+    pub const ALL: [Self; 25] = [
         Self::ServiceDown,
         Self::ServiceWeak,
         Self::SlaSlow,
@@ -112,6 +115,9 @@ impl Kind {
         Self::StorageQuota,
         Self::DiskTrouble,
         Self::FlowFailed,
+        Self::ScheduleFailed,
+        Self::ScheduleSkipped,
+        Self::ScheduleLate,
         Self::ProcessStuck,
         Self::MailStuck,
         Self::GuessingAccount,
@@ -138,6 +144,9 @@ impl Kind {
             Self::StorageQuota => "storage_quota",
             Self::DiskTrouble => "disk_trouble",
             Self::FlowFailed => "flow_failed",
+            Self::ScheduleFailed => "schedule_failed",
+            Self::ScheduleSkipped => "schedule_skipped",
+            Self::ScheduleLate => "schedule_late",
             Self::ProcessStuck => "process_stuck",
             Self::MailStuck => "mail_stuck",
             Self::GuessingAccount => "guessing_account",
@@ -166,7 +175,12 @@ impl Kind {
             Self::DiskFull | Self::StorageDown | Self::StorageQuota | Self::DiskTrouble => {
                 About::Storage
             }
-            Self::FlowFailed | Self::ProcessStuck | Self::MailStuck => About::Flows,
+            Self::FlowFailed
+            | Self::ScheduleFailed
+            | Self::ScheduleSkipped
+            | Self::ScheduleLate
+            | Self::ProcessStuck
+            | Self::MailStuck => About::Flows,
             Self::GuessingAccount
             | Self::GuessingAddress
             | Self::NewAdministrator
@@ -324,7 +338,7 @@ pub fn spawn(watcher: Watcher, mut shutdown: tokio::sync::watch::Receiver<bool>)
                 Err(e) => tracing::error!("alerts: {e}"),
             }
             tokio::select! {
-                sent = post::deliver(&db, &cipher, &node) => {
+                sent = post::deliver(&db, &cipher, &node, chrono::Utc::now().timestamp_millis()) => {
                     if let Err(e) = sent {
                         tracing::warn!("alerts: the letters were not sent: {e:#}");
                     }

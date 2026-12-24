@@ -86,8 +86,9 @@ impl Fixture {
 
     /// Looks at the node `minute` minutes after the start and sends what waits.
     async fn minute(&mut self, minute: i64) {
-        self.watcher.look(START + minute * MINUTE_MS).unwrap();
-        post::deliver(&self.db, &self.watcher.cipher, "serwerownia")
+        let now = START + minute * MINUTE_MS;
+        self.watcher.look(now).unwrap();
+        post::deliver(&self.db, &self.watcher.cipher, "serwerownia", now)
             .await
             .unwrap();
     }
@@ -319,6 +320,134 @@ async fn a_flow_that_nobody_watches_is_told_of() {
     runs(&nightly, "success", "schedule");
     node.minute(2).await;
     assert!(!node.known()[0].2);
+}
+
+/// A run that failed is no better for being a week old.
+#[tokio::test]
+async fn a_flow_that_failed_and_did_not_run_since_is_not_told_to_work() {
+    let mut node = fixture();
+    let run = "INSERT INTO flows(id, name, flow_json) VALUES('f', 'Archiwum', '{}');
+               INSERT INTO flow_executions(flow_id, status, origin, started_at)
+               VALUES('f', 'error', 'schedule', datetime('now'));";
+    let db = node.db.clone();
+    db.write().unwrap().execute_batch(run).unwrap();
+    node.minute(0).await;
+    assert!(node.known()[0].2);
+    let days_pass = "UPDATE flow_executions SET started_at = datetime('now', '-8 days')";
+    db.write().unwrap().execute(days_pass, []).unwrap();
+    node.minute(1).await;
+    assert!(node.known()[0].2, "nothing ran, so nothing works again");
+}
+
+#[tokio::test]
+async fn a_schedule_that_does_not_go_as_planned_is_told_of() {
+    let mut node = fixture();
+    let db = node.db.clone();
+    let sql = |sql: &str, values: &[&str]| {
+        let values = rusqlite::params_from_iter(values);
+        db.write().unwrap().execute(sql, values).unwrap();
+    };
+    let job = |id: &str, name: &str, kind: &str, by: &str, on: &str| {
+        sql(
+            "INSERT INTO scheduled_jobs(id, name, enabled, target_type, target_addon_id, \
+                 target_action_id, payload_json, schedule_kind, schedule_expr, timezone, \
+                 max_runtime_seconds, retry_policy_json, concurrency_policy, \
+                 created_by_user_id, node_id, created_at, updated_at) \
+             VALUES(?1, ?2, 1, 'flow', '', 'f-' || ?1, 'null', ?3, '0 2 * * *', 'UTC', 60, \
+                 '{}', 'skip', ?4, ?5, datetime('now'), datetime('now'))",
+            &[id, name, kind, by, on],
+        );
+    };
+    let now = chrono::Utc::now();
+    let ago = |minutes: i64| (now - chrono::Duration::minutes(minutes)).to_rfc3339();
+    let run = |job: &str, status: &str, planned: i64, started: i64| {
+        sql(
+            "INSERT INTO scheduled_runs(id, job_id, status, scheduled_for, started_at) \
+             VALUES(?1, ?2, ?3, ?4, ?5)",
+            &[
+                &uuid::Uuid::new_v4().to_string(),
+                job,
+                status,
+                &ago(planned),
+                &ago(started),
+            ],
+        );
+    };
+    let known = |node: &Fixture| -> BTreeSet<(String, bool)> {
+        let known = node.known().into_iter();
+        known.map(|(text, _, lasts)| (text, lasts)).collect()
+    };
+    let told = |all: &[(&str, bool)]| -> BTreeSet<(String, bool)> {
+        all.iter()
+            .map(|(text, lasts)| (text.to_string(), *lasts))
+            .collect()
+    };
+    job("export", "Nocny eksport", "cron", &node.boss, NODE);
+    job("often", "Co minutę", "interval", &node.boss, NODE);
+    job("own", "Porządki programu", "cron", "system", NODE);
+    job("other", "Na innym serwerze", "cron", &node.boss, "node-c");
+    for of_nobody in ["own", "other"] {
+        run(of_nobody, "failed", 9, 9);
+    }
+    run("export", "failed", 9, 9);
+    run("export", "running", 1, 1);
+    // An interval that waited for the server is over with its next start.
+    run("often", "success", 60, 9);
+    node.minute(0).await;
+    let failed = "Zadanie z harmonogramu „Nocny eksport” nie skończyło się poprawnie.";
+    assert_eq!(known(&node), told(&[(failed, true)]));
+
+    // The server was off at the hour of the start, and the run after that was still going on
+    // at the hour of the next.
+    run("export", "success", 60, 5);
+    node.minute(1).await;
+    let clock = words::Clock::of(&db);
+    let at = |minutes: i64| {
+        clock.time(
+            "pl",
+            (now - chrono::Duration::minutes(minutes)).timestamp_millis(),
+        )
+    };
+    let late = format!(
+        "Zadanie z harmonogramu „Nocny eksport” miało ruszyć {}, a ruszyło dopiero {}.",
+        at(60),
+        at(5)
+    );
+    assert_eq!(known(&node), told(&[(failed, false), (&late, true)]));
+    run("export", "skipped", 4, 4);
+    node.minute(2).await;
+    let skipped = format!(
+        "Zadanie z harmonogramu „Nocny eksport” nie ruszyło, choć miało ruszyć {}. \
+         Poprzednie uruchomienie jeszcze trwało.",
+        at(4)
+    );
+    assert_eq!(
+        known(&node),
+        told(&[(failed, false), (&late, false), (&skipped, true)])
+    );
+
+    // The flow itself is told of, so its schedule is not.
+    sql(
+        "INSERT INTO flows(id, name, flow_json) VALUES('f-export', 'Eksport', '{}')",
+        &[],
+    );
+    sql(
+        "INSERT INTO flow_executions(flow_id, status, origin, started_at) \
+         VALUES('f-export', 'error', 'schedule', datetime('now'))",
+        &[],
+    );
+    run("export", "failed", 2, 2);
+    node.minute(3).await;
+    let flow = "Przepływ „Eksport” zakończył się błędem.";
+    assert_eq!(
+        known(&node),
+        told(&[
+            (failed, false),
+            (&late, false),
+            (&skipped, false),
+            (flow, true)
+        ])
+    );
 }
 
 #[tokio::test]

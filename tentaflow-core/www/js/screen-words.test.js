@@ -33,6 +33,11 @@ const SHARED = `
   swap symbol system tablet tag terminal test tester tok token trend web
 `.trim().split(/\s+/);
 
+// Screens the owner wants to keep under their English names, and the words that come from them.
+const SCREENS = `
+  addon addons builder clusters dashboard flow mesh playground router scheduler skills
+`.trim().split(/\s+/);
+
 function* flatten(node, path = '') {
   for (const [key, value] of Object.entries(node)) {
     if (value && typeof value === 'object') yield* flatten(value, `${path}${key}.`);
@@ -48,8 +53,9 @@ const wordsOf = (text) => (text
   .map((word) => word.toLowerCase());
 
 test('a Polish text equal to the English one holds only names and shared words', () => {
-  const known = new Set([...NAMES, ...SHARED]);
-  const same = [...pl].filter(([key, text]) => en.get(key) === text);
+  const known = new Set([...NAMES, ...SHARED, ...SCREENS]);
+  // The edit window of a service keeps its own words on the owner's request.
+  const same = [...pl].filter(([key, text]) => en.get(key) === text && !key.startsWith('services_edit.'));
   assert.deepEqual(same.filter(([, text]) => wordsOf(text).some((word) => !known.has(word))), []);
   const used = new Set(same.flatMap(([, text]) => wordsOf(text)));
   assert.deepEqual([...known].filter((word) => !used.has(word)), [], 'a word no text needs is off the list');

@@ -10,7 +10,8 @@ import './_test-setup.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { atPartitionLeader, refusalLeader } = await import('./unprocessed.js');
+const { atPartitionLeader, refusalLeader, plainCheckError } = await import('./unprocessed.js');
+const { readFileSync } = await import('node:fs');
 
 const LEADER = 'a1b2c3d4e5f60718';
 const refusal = (code, leader) => new Error(`protocol error Conflict: bus.${code}: ${leader ? `leader_node_id=${leader} ` : ''}leader_epoch=4`);
@@ -66,4 +67,14 @@ test('a leader code quoted later in the message, as the cause of a change alread
   const sent = [];
   await assert.rejects(atPartitionLeader(async (node) => { sent.push(node); throw new Error(quoted[0]); }), /partial_publish/);
   assert.deepEqual(sent, [null]);
+});
+
+test('whatever makes a message no HL7 message is said in plain words', () => {
+  const rules = readFileSync(new URL('../../../../../tentaflow-health/src/hl7v2/problem.rs', import.meta.url), 'utf8');
+  const said = (rule) => new RegExp(`Self::${rule} => (?:\\{\\s*)?"([^"]+)"`).exec(rules)[1];
+  for (const [rule, place] of [['NotAMessage', ''], ['Segment', ': #4'], ['Separators', ': MSH-2'], ['CharacterSet', ': MSH-18'], ['Letters', ': MSH-18'], ['TooLarge', '']]) {
+    const plain = plainCheckError(`hl7: ${said(rule)}${place}`);
+    assert.ok(plain && !plain.includes('unprocessed.plain'), `${rule}: ${plain}`);
+  }
+  assert.ok(plainCheckError('hl7: segment id is not valid'), 'kept by an earlier version');
 });
