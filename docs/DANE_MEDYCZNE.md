@@ -73,6 +73,89 @@ UTF-16 blok odrzuca. „Odbiór z magistrali” zamienia litery na tekst, a „P
 magistrali” z powrotem, gdy topik ma rodzaj zawartości HL7. Gdy litery nie da się
 zapisać w zestawie z MSH-18, blok zgłasza błąd i niczego nie wysyła.
 
+## Połączenie z systemem szpitala (MLLP)
+
+Systemy szpitala wysyłają wiadomości HL7 v2 przez MLLP: jedno połączenie TCP, wiadomość,
+odpowiedź i dopiero następna wiadomość. W TentaFlow robi to mostek w TentaBus:
+„Mostki” → „Dodaj mostek” → „HL7 v2 (MLLP)”. Wiadomości trafiają na topik, a z topiku
+bierze je przepływ. Topik musi mieć rodzaj zawartości HL7 v2.
+
+Mostek jest po utworzeniu wstrzymany. Port otwiera się i wiadomości wychodzą dopiero po
+„Włącz mostek”. Każdy mostek robi jedno z dwóch:
+
+- **Szpital łączy się z nami.** Program czeka na porcie i zapisuje wiadomości w jednym
+  topiku. Port jest otwarty tylko na nodzie, który prowadzi ten topik. Po awarii
+  otwiera go node, który topik przejął, więc szpital musi znać adresy obu.
+- **My łączymy się ze szpitalem.** Program wysyła wiadomości z topiku po kolei, każdą po
+  potwierdzeniu poprzedniej.
+
+### Kto może się łączyć
+
+| Zabezpieczenie | Co jest potrzebne |
+|---|---|
+| „Szyfrowane, z certyfikatami obu stron” | nasz certyfikat z kluczem i certyfikat urzędu (CA) szpitala; lista adresów jest dodatkowa |
+| „Szyfrowane” | nasz certyfikat z kluczem i lista adresów |
+| „Bez szyfrowania” | lista adresów i osobna zgoda administratora; dane pacjentów idą wtedy jawnym tekstem |
+
+„Kto może się łączyć” to adresy IP albo sieci, np. `10.1.0.0/16`. Kto jest spoza listy,
+zostaje rozłączony przed pierwszą wiadomością.
+
+Przy łączeniu się ze szpitalem program sprawdza jego certyfikat, a „z certyfikatami obu
+stron” pokazuje także swój.
+
+### Co odpowiadamy szpitalowi
+
+| Odpowiedź | Kiedy | Co ma zrobić szpital |
+|---|---|---|
+| `AA` | wiadomość jest zapisana w topiku i skopiowana tak, jak każe topik | wysłać następną |
+| `AE` | wiadomości nie da się odczytać, brakuje w niej MSH-10 albo topik jej nie przyjął | poprawić ją; ponowienie nic nie da |
+| `AR` | program nie zdążył jej zapisać albo kończy pracę | wysłać ją jeszcze raz |
+| `AR` bez numeru wiadomości | to nie jest wiadomość HL7 albo jest za duża | poprawić ją; ponowienie nic nie da |
+
+Przy odmowie odpowiedź podaje w segmencie ERR miejsce, np. `PID-7`, kod z tabeli HL7 0357
+i opis reguły po angielsku, bez wartości z wiadomości (do wersji 2.4 pierwszy opis jest
+w MSA-3). Dziennik programu zapisuje to samo. Nadawca, który wypełnia MSH-15, dostaje
+`CA`, `CE` i `CR` albo nic, zależnie od tego, o co poprosił.
+
+„Odrzucaj wiadomości niezgodne ze standardem HL7” dokłada sprawdzenie z rozdziału
+„Zgodność z normą”. Domyślnie jest wyłączone. „Zapis liter” mówi, jak czytać wiadomość,
+która nie ma nic w MSH-18.
+
+### Ta sama wiadomość drugi raz
+
+Szpital, który nie dostał odpowiedzi, wysyła wiadomość jeszcze raz. Program ją poznaje,
+odpowiada `AA` i nie zapisuje drugi raz. Pamięta to topik, więc działa to także po
+restarcie i po przejęciu topiku przez inny node, tak długo, jak długo topik trzyma
+pierwszą wiadomość.
+
+Za tę samą uznaje się wiadomość o tej samej treści, także MSH-10 i nadawcy. Czas
+wysłania (MSH-7) i zapis liter (MSH-18) mogą być inne. Wiadomość z tym samym numerem,
+ale z inną treścią, jest nowa: część systemów po restarcie liczy numery od początku
+i wynik badania nie może wtedy zginąć.
+
+### Gdy szpital nie przyjmie naszej wiadomości
+
+- `AA` albo `CA`: wysłane, idzie następna.
+- `AE` albo `CE`: wiadomość trafia do „Nieprzetworzonych”, idzie następna.
+- `AR` albo `CR`, które mówią, że typ, wersja lub zdarzenie nie są obsługiwane: tak samo.
+- Inne `AR` i `CR`, brak odpowiedzi albo zerwane połączenie: ta sama wiadomość jest
+  wysyłana ponownie, a następne czekają. Gdy zginęła sama odpowiedź, szpital dostanie wiadomość
+  dwa razy i powinien poznać ją po MSH-10.
+
+### Ograniczenia mostka
+
+| Ustawienie | Domyślnie | Zakres |
+|---|---|---|
+| „Połączenia naraz” | 16 | 1-256 |
+| „Czas na odpowiedź (ms)” | 30000 | 1000-300000 |
+| „Czas na połączenie (ms)” (tylko wysyłanie) | 10000 | 1000-120000 |
+| „Największa wiadomość (bajty)” | 8388608 | do 33554432 |
+
+Wiadomość musi dojść w całości w ciągu 120 s od pierwszego bajtu, a szyfrowanie musi się
+uzgodnić w ciągu 10 s. Kto milczy, nie jest rozłączany. Kolejność jest zachowana
+w obrębie nadawcy (MSH-3 i MSH-4). Wiadomości odłożone na „Nieprzetworzone” zawierają
+dane pacjentów, tak samo jak topik, i mają jego prawa dostępu.
+
 ## Źródła danych i licencje
 
 Pochodzenie definicji i teksty licencji są w `tentaflow-health/data/NOTICE.md`.
