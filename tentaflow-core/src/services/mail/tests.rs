@@ -208,25 +208,33 @@ fn read(from: &str, to: &str, letter: &str) -> Got {
     Got {
         from: from.into(),
         to: to.into(),
-        subject: header("Subject")
-            .split(' ')
-            .map(word)
-            .collect::<Vec<_>>()
-            .join(" "),
+        subject: words(&header("Subject")),
         head,
         text: text.replace("\r\n", "\n"),
     }
 }
 
-/// One word of a header: `=?utf-8?b?…?=`, or as it stands.
-fn word(word: &str) -> String {
-    let packed = word
-        .strip_prefix("=?utf-8?b?")
-        .and_then(|rest| rest.strip_suffix("?="));
-    match packed {
-        Some(packed) => String::from_utf8(STANDARD.decode(packed).unwrap()).unwrap(),
-        None => word.to_string(),
+/// The text of a header, each word as it stands or as `=?utf-8?b?…?=`. The space
+/// between two packed words is no part of the text (RFC 2047, 6.2).
+fn words(header: &str) -> String {
+    let mut text = String::new();
+    let mut after_packed = false;
+    for (at, word) in header.split(' ').enumerate() {
+        let packed = word
+            .strip_prefix("=?utf-8?b?")
+            .and_then(|rest| rest.strip_suffix("?="));
+        if at > 0 && !(after_packed && packed.is_some()) {
+            text.push(' ');
+        }
+        match packed {
+            Some(packed) => {
+                text.push_str(&String::from_utf8(STANDARD.decode(packed).unwrap()).unwrap())
+            }
+            None => text.push_str(word),
+        }
+        after_packed = packed.is_some();
     }
+    text
 }
 
 fn unquoted(text: &str) -> String {

@@ -324,7 +324,7 @@ pub fn spawn(watcher: Watcher, mut shutdown: tokio::sync::watch::Receiver<bool>)
                 Err(e) => tracing::error!("alerts: {e}"),
             }
             tokio::select! {
-                sent = post::deliver(&db, &cipher, &node) => {
+                sent = post::deliver(&db, &cipher, &node, chrono::Utc::now().timestamp_millis()) => {
                     if let Err(e) = sent {
                         tracing::warn!("alerts: the letters were not sent: {e:#}");
                     }

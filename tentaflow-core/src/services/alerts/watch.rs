@@ -360,7 +360,7 @@ fn guessing(db: &DbPool, open: &HashSet<String>) -> Result<Vec<Found>> {
     let mut stmt = conn.prepare_cached(
         "SELECT COALESCE(ip_address, ''), \
                 CASE WHEN action IN ('user.login_failed', 'sso.login_refused') \
-                          AND resource LIKE 'user:%' \
+                          AND resource_type = 'user' \
                      THEN COALESCE(json_extract(details, '$.name'), '') ELSE '' END, \
                 SUM(COALESCE(json_extract(details, '$.count'), 1)) \
          FROM audit_log \
