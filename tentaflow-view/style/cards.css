@@ -94,8 +94,8 @@ button.tv-figure:focus-visible { border-color: var(--tf-accent-1); box-shadow: v
 .tv-people:not(:focus-within) .tv-who.is-at:not(:hover) { background: none; }
 .tv-who__words { display: flex; flex: 1 1 0; align-items: baseline; gap: 0 8px; min-width: 0; }
 .tv-who__words > .tv-tag { margin-left: auto; }
-.tv-who__name { min-width: 0; overflow: hidden; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
-.tv-who__about { flex: 0 10 auto; min-width: 0; overflow: hidden; color: var(--tf-text-3); font: var(--tf-font-small); text-overflow: ellipsis; white-space: nowrap; }
+.tv-who__name { flex: 0 1 auto; min-width: 0; overflow: hidden; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.tv-who__about { flex: 0 1000 auto; min-width: 0; overflow: hidden; color: var(--tf-text-3); font: var(--tf-font-small); text-overflow: ellipsis; white-space: nowrap; }
 .tv-who__sign { flex: none; width: 16px; height: 16px; }
 .tv-who__sign > .tv-icon { color: var(--tf-accent-2); animation: tv-pop 260ms var(--tf-spring-snappy); }
 .tv-people__foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 5px; padding: 8px 4px 3px 9px; border-top: 1px solid var(--tf-border); }
