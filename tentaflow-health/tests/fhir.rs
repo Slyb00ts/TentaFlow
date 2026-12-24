@@ -2,7 +2,8 @@
 
 use serde_json::{json, Value};
 use tentaflow_health::fhir::{
-    read, schemas, Codes, Draft, Expression, Level, NotADictionary, Problem, Rule, Schema,
+    kinds, parts, read, schemas, Codes, Draft, Expression, Level, NotADictionary, Problem, Rule,
+    Schema,
 };
 use tentaflow_health::LARGEST;
 
@@ -455,6 +456,78 @@ fn values_are_found_by_expressions() {
     assert_eq!(find("birthDate < @2000-01-01"), ["true"]);
     assert!(Expression::read("name.nieznane()").is_err());
     assert!(Expression::read("name.").is_err());
+}
+
+#[test]
+fn values_keep_their_types_and_a_resource_stays_a_document() {
+    let mut draft = Draft::of("Bundle").unwrap();
+    draft.put("type", &json!("collection")).unwrap();
+    draft.put("entry[0].resource", &patient()).unwrap();
+    draft.put("entry[1].resource", &pulse()).unwrap();
+    let bundle = draft.done();
+    let find = |text: &str| bundle.values(&Expression::read(text).unwrap()).unwrap();
+    assert_eq!(
+        find("Bundle.entry.resource.birthDate"),
+        [json!("1980-03-14")]
+    );
+    let documents = find("entry.resource");
+    let kinds: Vec<String> = documents
+        .iter()
+        .map(|document| {
+            let read = read(document.as_str().unwrap().as_bytes()).unwrap();
+            read.root.kind().to_string()
+        })
+        .collect();
+    assert_eq!(kinds, ["Patient", "Observation"]);
+
+    let pulse = read(
+        with(
+            pulse(),
+            json!({
+                "valueQuantity": { "value": 72.5, "unit": "1/min" },
+                "effectiveDateTime": null,
+                "_issued": { "extension": [{ "url": "http://example.org/brak", "valueBoolean": true }] },
+            }),
+        )
+        .to_string()
+        .as_bytes(),
+    )
+    .unwrap();
+    let find = |text: &str| pulse.values(&Expression::read(text).unwrap()).unwrap();
+    assert_eq!(find("value"), [json!({ "value": 72.5, "unit": "1/min" })]);
+    assert_eq!(find("value.value"), [json!(72.5)]);
+    assert_eq!(find("value.value.toString()"), [json!("72.5")]);
+    assert_eq!(find("value.exists()"), [json!(true)]);
+    assert_eq!(find("issued"), [Value::Null]);
+    assert_eq!(find("effective"), [] as [Value; 0]);
+}
+
+/// What the console offers must be what the program then takes.
+#[test]
+fn every_part_of_every_resource_can_be_written_and_read() {
+    let all = kinds();
+    assert_eq!(all.len(), 146, "{all:?}");
+    for kind in all {
+        let parts = parts(kind).unwrap();
+        assert!(parts.len() < 2_000, "{kind} has {}", parts.len());
+        let mut draft = Draft::of(kind).unwrap();
+        for part in &parts {
+            draft.put(&part.place, &Value::Null).unwrap();
+            Expression::read(&part.expression).unwrap();
+        }
+    }
+    let of_the_result = parts("Observation").unwrap();
+    let place = |place: &str| of_the_result.iter().find(|part| part.place == place);
+    let quantity = place("valueQuantity.value").unwrap();
+    assert_eq!(
+        (quantity.expression.as_str(), quantity.kind),
+        ("value.value", "decimal")
+    );
+    assert!(place("status").unwrap().is_required);
+    assert!(!place("code.text").unwrap().is_required);
+    assert!(place("category.coding.code").is_some());
+    assert!(place("subject.reference").is_some());
+    assert!(parts("Pacjent").is_none());
 }
 
 #[test]

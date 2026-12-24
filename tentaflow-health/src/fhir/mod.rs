@@ -17,17 +17,20 @@ mod from_xml;
 mod json;
 mod narrative;
 mod node;
+mod parts;
 mod primitive;
 mod problem;
 mod raw;
 mod references;
 mod schemas;
+mod values;
 
 pub use codes::{Codes, NotADictionary};
 pub use definitions::Definitions;
 pub use draft::Draft;
 pub use fhirpath::{Expression, Item, NoAnswer, Unread};
 pub use node::Node;
+pub use parts::{kinds, parts, Part};
 pub use problem::{Level, Problem, Rule};
 pub use schemas::{schemas, Schema};
 
