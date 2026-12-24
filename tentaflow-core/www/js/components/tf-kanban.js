@@ -11,8 +11,8 @@
 //   Keyboard is a first-class path: Space grabs/drops, arrows move the card
 //   between columns and positions, Escape cancels; column counts and grab state
 //   are announced through an aria-live region.
-//   The component is i18n-agnostic - every user-visible string comes from the
-//   host through `labels` (English fallbacks only).
+//   Its own words are `components.kanban_*`; `empty-text` replaces the text of
+//   an empty column.
 //
 //   Attributes: empty-text, card-min-width, dense, readonly, variant.
 //   `variant="stages"` is the board of a funnel: a column wears its accent (top
@@ -20,7 +20,7 @@
 //   and `share` 0..1 as a bar under it; a card has a `kicker` and a `corner` in
 //   its first row ({icon, text, tone}) and a `value` ({text, unit}) under its
 //   title. A `{person, color, title}` bit is an avatar with those initials.
-//   Properties: columns (optional authoritative count), cards, readOnly, labels.
+//   Properties: columns (optional authoritative count), cards, readOnly.
 //   Methods   : setCards(cards), patchCard(id, partial), revertMove(cardId).
 //   Events    : "card-move"   {cardId, from, to, index} - emitted BEFORE the
 //                 host persists anything; the board already shows the new
@@ -40,6 +40,7 @@
 //   b.addEventListener('card-move', (e) => persist(e.detail));
 // =============================================================================
 
+import { I18n } from '/js/i18n.js';
 import { adoptControlsInto, injectSpriteIntoShadow } from './shared-styles.js';
 import './tf-avatar.js';
 import './tf-menu.js';
@@ -51,20 +52,7 @@ const EDGE_ZONE = 56;            // px from a scroll edge where auto-scroll kick
 const EDGE_SPEED = 22;           // px per frame at the very edge
 const DEFAULT_CARD_MIN_WIDTH = 248;
 
-const DEFAULT_LABELS = {
-  empty: 'No cards',
-  dragHint: 'Press Space to pick up the card, arrow keys to move it, Space to drop, Escape to cancel.',
-  countLabel: '{n}',
-  limitLabel: '{n}/{limit}',
-  cardsLabel: '{n} cards',
-  limitExceeded: 'WIP limit exceeded: {n} of {limit}',
-  addCard: 'Add card',
-  cardMenu: 'Card actions',
-  grabbed: '{title} picked up. {column}, position {index} of {count}.',
-  moved: '{column}, position {index} of {count}.',
-  dropped: '{title} dropped in {column}, position {index}.',
-  cancelled: 'Move cancelled.',
-};
+const T = (key, vars) => I18n.t(`components.kanban_${key}`, vars);
 
 // Tone name -> design token. Anything outside this map falls back to neutral,
 // so a stray value from the host can never inject arbitrary CSS.
@@ -81,12 +69,6 @@ const TONES = {
 
 const HEX_RE = /^#(?:[0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
 const ICON_RE = /^[a-z0-9_-]{1,64}$/i;
-
-function fmt(tpl, vars) {
-  return String(tpl ?? '').replace(/\{(\w+)\}/g, (m, k) => (
-    vars && vars[k] !== undefined ? String(vars[k]) : m
-  ));
-}
 
 // Accepts a tone name or a plain hex colour; everything else yields null so the
 // caller keeps the default styling instead of writing an unvalidated value.
@@ -434,7 +416,6 @@ export class TfKanban extends HTMLElement {
     this._byId = new Map();          // card id -> card object
     this._cardEls = new Map();       // card id -> element
     this._colEls = new Map();        // column id -> { root, body, count, empty, add, label }
-    this._labels = { ...DEFAULT_LABELS };
 
     this._drag = null;               // pointer drag state
     this._grab = null;               // keyboard grab state
@@ -496,12 +477,6 @@ export class TfKanban extends HTMLElement {
   set readOnly(v) {
     if (v) this.setAttribute('readonly', '');
     else this.removeAttribute('readonly');
-  }
-
-  get labels() { return this._labels; }
-  set labels(dict) {
-    this._labels = { ...DEFAULT_LABELS, ...(dict || {}) };
-    if (this._built) this._render();
   }
 
   // ---------------------------------------------------------------- methods
@@ -592,7 +567,7 @@ export class TfKanban extends HTMLElement {
   _applyAttrs() {
     const w = parseInt(this.getAttribute('card-min-width') || '', 10);
     this.style.setProperty('--k-col-w', `${Number.isFinite(w) && w > 80 ? w : DEFAULT_CARD_MIN_WIDTH}px`);
-    if (this._hint) this._hint.textContent = this.readOnly ? '' : this._labels.dragHint;
+    if (this._hint) this._hint.textContent = this.readOnly ? '' : T('drag_hint');
     if (this.readOnly) {
       this._cancelDrag();
       this._cancelGrab(false);
@@ -641,8 +616,8 @@ export class TfKanban extends HTMLElement {
       add.type = 'button';
       add.className = 'col-add';
       add.dataset.add = column.id;
-      add.setAttribute('aria-label', this._labels.addCard);
-      add.title = this._labels.addCard;
+      add.setAttribute('aria-label', T('add'));
+      add.title = T('add');
       const plus = iconSvg('plus');
       if (plus) add.appendChild(plus);
       else add.textContent = '+';
@@ -669,7 +644,7 @@ export class TfKanban extends HTMLElement {
 
       const empty = document.createElement('div');
       empty.className = 'col-empty';
-      empty.textContent = this.getAttribute('empty-text') || this._labels.empty;
+      empty.textContent = this.getAttribute('empty-text') || T('empty');
 
       root.append(head, body);
       this._board.appendChild(root);
@@ -733,8 +708,8 @@ export class TfKanban extends HTMLElement {
       btn.type = 'button';
       btn.className = 'card-menu-btn';
       btn.dataset.menu = card.id;
-      btn.setAttribute('aria-label', this._labels.cardMenu);
-      btn.title = this._labels.cardMenu;
+      btn.setAttribute('aria-label', T('menu'));
+      btn.title = T('menu');
       // The icon sprite has no ellipsis symbol, so the glyph is the trigger
       // (same choice as the SDK table row-actions menu).
       btn.textContent = '⋯';
@@ -824,21 +799,21 @@ export class TfKanban extends HTMLElement {
 
   // Column counters, WIP-limit warning and empty placeholders.
   _updateColumnStates() {
-    const emptyText = this.getAttribute('empty-text') || this._labels.empty;
+    const emptyText = this.getAttribute('empty-text') || T('empty');
     this._colEls.forEach((col, id) => {
       const cards = this._visibleCards(col.body);
       const supplied = this._columns.find((column) => column.id === id)?.count;
       const n = Number.isInteger(supplied) && supplied >= 0 ? supplied : cards.length;
       const limit = this._columnLimit(id);
       col.count.textContent = limit
-        ? fmt(this._labels.limitLabel, { n, limit })
-        : fmt(this._labels.countLabel, { n });
+        ? `${n}/${limit}`
+        : String(n);
       const over = !!limit && n > limit;
       col.root.classList.toggle('over-limit', over);
-      col.count.title = over ? fmt(this._labels.limitExceeded, { n, limit }) : '';
+      col.count.title = over ? T('limit_exceeded', { n, limit }) : '';
       col.empty.textContent = emptyText;
       col.empty.hidden = cards.length > 0 || !!this._drag;
-      col.root.setAttribute('aria-label', `${col.label}, ${fmt(this._labels.cardsLabel, { n })}`);
+      col.root.setAttribute('aria-label', `${col.label}, ${T('cards', { n })}`);
       col.body.setAttribute('aria-label', col.label);
     });
   }
@@ -1133,7 +1108,7 @@ export class TfKanban extends HTMLElement {
     e.preventDefault();
     e.stopPropagation();
     this._cancelDrag();
-    this._announce(this._labels.cancelled);
+    this._announce(T('cancelled'));
   }
 
   _cancelDrag() {
@@ -1300,7 +1275,7 @@ export class TfKanban extends HTMLElement {
     this._grab = { cardId, el, from: pos.columnId, fromIndex: pos.index };
     el.classList.add('is-grabbed');
     el.setAttribute('aria-grabbed', 'true');
-    this._announceGrabState(this._labels.grabbed, card, pos);
+    this._announceGrabState('grabbed', card, pos);
   }
 
   _moveGrab(dir) {
@@ -1323,7 +1298,7 @@ export class TfKanban extends HTMLElement {
     g.el.focus();
     g.el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     const after = this._cardPosition(g.cardId);
-    this._announceGrabState(this._labels.moved, this._byId.get(g.cardId), after);
+    this._announceGrabState('moved', this._byId.get(g.cardId), after);
   }
 
   _dropGrab() {
@@ -1336,7 +1311,7 @@ export class TfKanban extends HTMLElement {
     this._lastMove = { cardId: g.cardId, from: g.from, fromIndex: g.fromIndex, to: pos.columnId, toIndex: pos.index };
     this._emit('card-move', { cardId: g.cardId, from: g.from, to: pos.columnId, index: pos.index });
     const col = this._colEls.get(pos.columnId);
-    this._announce(fmt(this._labels.dropped, {
+    this._announce(T('dropped', {
       title: this._byId.get(g.cardId)?.title ?? g.cardId,
       column: col?.label ?? pos.columnId,
       index: pos.index + 1,
@@ -1350,7 +1325,7 @@ export class TfKanban extends HTMLElement {
     this._grab = null;
     this._applyMove(g.cardId, g.from, g.fromIndex);
     g.el.focus();
-    if (announce) this._announce(this._labels.cancelled);
+    if (announce) this._announce(T('cancelled'));
   }
 
   _clearGrabVisuals() {
@@ -1359,11 +1334,11 @@ export class TfKanban extends HTMLElement {
     this._grab.el.removeAttribute('aria-grabbed');
   }
 
-  _announceGrabState(template, card, pos) {
+  _announceGrabState(key, card, pos) {
     if (!pos) return;
     const col = this._colEls.get(pos.columnId);
     const count = col ? this._visibleCards(col.body).length : 0;
-    this._announce(fmt(template, {
+    this._announce(T(key, {
       title: card?.title ?? '',
       column: col?.label ?? pos.columnId,
       index: pos.index + 1,

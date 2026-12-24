@@ -1017,7 +1017,7 @@ function renderRun() {
         <div class="r-name">${escapeHtml(state.runBenchmarkName)} <span class="chip running" id="run-status-chip"><span class="dot"></span>${escapeHtml(T('running'))}</span></div>
         <div class="r-sub">${escapeHtml(T('run_started', { date: fmtDate(new Date(state.runStartedMs || Date.now()).toISOString()) }))}</div>
       </div>
-      <div><div class="elapsed" id="run-elapsed">00:00</div><div class="text-3 text-xs center">elapsed</div></div>
+      <div><div class="elapsed" id="run-elapsed">00:00</div><div class="text-3 text-xs center">${escapeHtml(I18n.t('common.wait_elapsed'))}</div></div>
       <tf-button variant="danger" icon="stop" id="run-stop">${escapeHtml(T('stop'))}</tf-button>
     </div>
     <div class="prog-row">

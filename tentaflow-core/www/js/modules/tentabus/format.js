@@ -8,6 +8,7 @@
 
 import { I18n } from '/js/i18n.js';
 import { fmtExact } from '/js/utils.js';
+import { serverText } from '/js/protocol/server-words.js';
 
 export const T = (key, params) => I18n.t(`tentabus.${key}`, params);
 
@@ -234,7 +235,7 @@ export function contentKind(contentType) {
 export function loadErrorKind(err) {
   const code = String(err?.code || '');
   if (code === 'stats_stream_outdated') return 'outdated';
-  const message = String(err?.message || err || '');
+  const message = serverText(err);
   // Refused for the node, not for the reader: the protocol code alone would say the reader has no right.
   if (/\bbus\.environment_mismatch\b/.test(message)) return 'environment';
   // The binary client carries the code only in the message ("protocol error AuthRequired: org context required").

@@ -152,7 +152,7 @@ function renderShell() {
 
   return `
     <div class="profile-permissions">
-      <nav class="pr-breadcrumb" aria-label="Breadcrumb">
+      <nav class="pr-breadcrumb" aria-label="${escapeHtml(I18n.t('components.breadcrumb_aria'))}">
         <a href="#" data-action="back-mesh">${escapeHtml(I18n.t('profiling.permissions.breadcrumb_mesh'))}</a>
         <span class="sep">/</span>
         <span>${escapeHtml(I18n.t('profiling.permissions.breadcrumb_profiling'))}</span>

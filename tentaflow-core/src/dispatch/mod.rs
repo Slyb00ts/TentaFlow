@@ -282,10 +282,24 @@ pub(crate) fn ask_owner(message: impl Into<String>) -> ProtocolError {
         .because("ask_owner", [("", ""); 0])
 }
 
-/// Writes in the audit log that this session was refused `operation`. An answer
-/// that is no refusal of a right is left out, also the one that only sends the
-/// person to change their password first.
-pub(crate) fn record_refusal(ctx: &HandlerContext, operation: &str, error: &ProtocolError) {
+/// What a request is for, as the audit log names it, where the request says so.
+fn asked_about(body: &MessageBody) -> Option<String> {
+    match body {
+        #[cfg(not(any(target_os = "ios", target_os = "android")))]
+        MessageBody::S3Body(request) => s3::asked_about(request),
+        _ => None,
+    }
+}
+
+/// Writes in the audit log that this session was refused `operation` on
+/// `about`. An answer that is no refusal of a right is left out, also the one
+/// that only sends the person to change their password first.
+pub(crate) fn record_refusal(
+    ctx: &HandlerContext,
+    operation: &str,
+    about: Option<String>,
+    error: &ProtocolError,
+) {
     if error.code != ProtocolErrorCode::PolicyDenied || error.message == PASSWORD_CHANGE_REQUIRED {
         return;
     }
@@ -303,7 +317,8 @@ pub(crate) fn record_refusal(ctx: &HandlerContext, operation: &str, error: &Prot
     crate::audit::access::refused(
         &ctx.state.db,
         user.as_deref(),
-        format!("operation:{operation}"),
+        operation,
+        about,
         reason,
         &error.message,
     );
@@ -437,7 +452,7 @@ pub async fn dispatch(body: &MessageBody, ctx: &HandlerContext) -> (MessageBody,
             "{} requires {:?} session",
             variant_name, handler.required_auth
         ));
-        record_refusal(ctx, variant_name, &error);
+        record_refusal(ctx, variant_name, asked_about(body), &error);
         return (MessageBody::Error(error), true);
     }
 
@@ -477,7 +492,7 @@ pub async fn dispatch(body: &MessageBody, ctx: &HandlerContext) -> (MessageBody,
     };
     timer.finish(result.1);
     if let MessageBody::Error(error) = &result.0 {
-        record_refusal(ctx, variant_name, error);
+        record_refusal(ctx, variant_name, asked_about(body), error);
     }
 
     if let Some(rec) = recorder::global() {

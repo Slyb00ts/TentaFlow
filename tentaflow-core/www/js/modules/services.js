@@ -2079,7 +2079,7 @@ async function stopService(id, name, nodeId, nodeName, clusterDep) {
         nodeId: nodeId || undefined,
       }, { timeoutMs: 75000 });
       if (resp && resp.success === false) {
-        throw new Error(resp.error || 'Unknown error');
+        throw new Error(resp.error || I18n.t('common.error'));
       }
     }
     toast(I18n.t('services.deleted', { name }), 'success');

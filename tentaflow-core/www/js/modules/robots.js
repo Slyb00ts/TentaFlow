@@ -733,19 +733,19 @@ function renderMapSidePanel() {
     <div class="robots-map-card">
       <h3>${escapeHtml(I18n.t('robots.map_render'))}</h3>
       <dl class="robots-map-kv">
-        <dt>FPS</dt><dd><tf-badge tone="${fpsTone}" value="${perfStats.fps}"></tf-badge></dd>
+        <dt>${escapeHtml(I18n.t('common.frames_per_second'))}</dt><dd><tf-badge tone="${fpsTone}" value="${perfStats.fps}"></tf-badge></dd>
         <dt>${escapeHtml(I18n.t('robots.map_lidar_voxels'))}</dt><dd>${fmt(mapN)}</dd>
         <dt>${escapeHtml(I18n.t('robots.map_camera_voxels'))}</dt><dd>${fmt(ovN)}</dd>
         <dt>${escapeHtml(I18n.t('robots.map_gpu_total'))}</dt><dd>${fmt(mapN + ovN)}</dd>
-        <dt>Decode</dt><dd>${perfStats.decodeMs.toFixed(1)} ms</dd>
-        <dt>Upload</dt><dd>${perfStats.uploadMs.toFixed(2)} ms</dd>
+        <dt>${escapeHtml(I18n.t('robots.map_decode'))}</dt><dd>${perfStats.decodeMs.toFixed(1)} ms</dd>
+        <dt>${escapeHtml(I18n.t('robots.map_upload'))}</dt><dd>${perfStats.uploadMs.toFixed(2)} ms</dd>
       </dl>
     </div>
     <div class="robots-map-card">
       <h3>${escapeHtml(I18n.t('robots.map_scene'))}</h3>
       <dl class="robots-map-kv">
         <dt>${escapeHtml(I18n.t('robots.title'))}</dt><dd>${robots.length}</dd>
-        <dt>Georef</dt><dd>${escapeHtml(I18n.t('robots.map_georef_local'))}</dd>
+        <dt>${escapeHtml(I18n.t('robots.map_georef'))}</dt><dd>${escapeHtml(I18n.t('robots.map_georef_local'))}</dd>
         <dt>${escapeHtml(I18n.t('robots.map_update'))}</dt><dd>${escapeHtml(I18n.t('robots.live'))}</dd>
       </dl>
     </div>
@@ -935,7 +935,7 @@ function cardMarkup(r) {
 
       <div class="robots-kpis">
         <div class="robots-kpi"><div class="robots-kpi-l">${escapeHtml(I18n.t('robots.battery'))}</div><div class="robots-kpi-v" data-kpi="battery">-</div></div>
-        <div class="robots-kpi"><div class="robots-kpi-l">RTT</div><div class="robots-kpi-v" data-kpi="rtt">-</div></div>
+        <div class="robots-kpi"><div class="robots-kpi-l">${escapeHtml(I18n.t('mesh.rtt'))}</div><div class="robots-kpi-v" data-kpi="rtt">-</div></div>
         <div class="robots-kpi"><div class="robots-kpi-l">${escapeHtml(I18n.t('common.status'))}</div><div class="robots-kpi-v robots-kpi-status" data-kpi="status">-</div></div>
       </div>
 
@@ -986,7 +986,7 @@ function buildCardQuickControls(el, r) {
   // Hello - a friendly wave, when advertised.
   const hello = byKind('hello');
   if (hello && actionParams(hello).length === 0) {
-    host.appendChild(quickButton(id, hello, 'sparkle', hello.label || 'Hello'));
+    host.appendChild(quickButton(id, hello, 'sparkle', hello.label || I18n.t('robots.hello')));
   }
 
   // 4-way dpad - only when "move" is advertised. Spacer-grid layout via CSS.
@@ -1184,7 +1184,7 @@ function detailMarkup(r) {
 
       <div class="robots-detail-kpis">
         <div class="robots-dkpi"><div class="robots-dkpi-l">${sprite('zap')} ${escapeHtml(I18n.t('robots.battery'))}</div><div class="robots-dkpi-v" data-dkpi="battery">-</div><div class="robots-dkpi-d" data-dkpi="battery-sub">-</div></div>
-        <div class="robots-dkpi"><div class="robots-dkpi-l">${sprite('bolt')} RTT</div><div class="robots-dkpi-v" data-dkpi="rtt">-</div><div class="robots-dkpi-d" data-dkpi="rtt-sub">-</div></div>
+        <div class="robots-dkpi"><div class="robots-dkpi-l">${sprite('bolt')} ${escapeHtml(I18n.t('robots.latency'))}</div><div class="robots-dkpi-v" data-dkpi="rtt">-</div><div class="robots-dkpi-d" data-dkpi="rtt-sub">-</div></div>
         <div class="robots-dkpi"><div class="robots-dkpi-l">${sprite('globe-grid')} LiDAR</div><div class="robots-dkpi-v" data-dkpi="lidar">-</div><div class="robots-dkpi-d" data-dkpi="lidar-sub">-</div></div>
         <div class="robots-dkpi"><div class="robots-dkpi-l">${sprite('cpu')} ${escapeHtml(I18n.t('robots.mode'))}</div><div class="robots-dkpi-v robots-dkpi-mode" data-dkpi="mode">-</div><div class="robots-dkpi-d" data-dkpi="mode-sub">-</div></div>
       </div>
@@ -1260,8 +1260,8 @@ function bindDetailActionRow(shell, id) {
     b.setAttribute('variant', 'ghost');
     b.setAttribute('icon', 'sparkle');
     b.dataset.control = hello.kind;
-    b.textContent = hello.label || 'Hello';
-    b.addEventListener('click', () => handleControl(id, hello.kind, b, null, hello.label || 'Hello', isHighRisk(hello)));
+    b.textContent = hello.label || I18n.t('robots.hello');
+    b.addEventListener('click', () => handleControl(id, hello.kind, b, null, hello.label || I18n.t('robots.hello'), isHighRisk(hello)));
     host.appendChild(b);
   }
 }
@@ -3233,7 +3233,7 @@ function buildPadSection(host, r) {
           <li><b>2</b> - ${escapeHtml(I18n.t('robots.pad_btn_look_up'))}</li>
           <li><b>3</b> - ${escapeHtml(I18n.t('robots.pad_btn_stand'))}</li>
           <li><b>4</b> - ${escapeHtml(I18n.t('robots.pad_btn_faster', { step: PAD_SPEED_STEP.toFixed(1) }))}</li>
-          <li><b>5</b> - Hello</li>
+          <li><b>5</b> - ${escapeHtml(I18n.t('robots.hello'))}</li>
           <li><b>6</b> - ${escapeHtml(I18n.t('robots.pad_btn_slower', { step: PAD_SPEED_STEP.toFixed(1) }))}</li>
           <li><b>7</b> - ${escapeHtml(I18n.t('robots.pad_btn_front_jump'))}</li>
           <li><b>${PAD_BUTTONS.estop}</b> - ${escapeHtml(I18n.t('robots.pad_btn_estop'))}</li>

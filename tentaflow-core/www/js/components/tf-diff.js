@@ -13,7 +13,8 @@
 //              Attributes: mode (unified|split), gutters (both|old|new),
 //                reviewable, wrap, aria-label.
 //              Properties: hunks, summary, conflict, mode, gutters, reviewable, wrap,
-//                labels (i18n dict - English fallbacks only).
+//                labels (host wordings; a key it leaves out is read from
+//                `code_studio.panes.diff.*`).
 //              Methods : setHunkStatus(hunkId, status) - rewrites ONLY that hunk.
 //              Events  : "hunk-decide" (cancelable; detail {hunkId, decision})
 //                - decision is accept|reject|revert; calling preventDefault()
@@ -26,6 +27,8 @@
 //                       lines: [{ kind: 'add', oldLn: null, newLn: 2, text: 'use serde;' }] }];
 //          d.addEventListener('hunk-decide', (e) => save(e.detail));
 // =============================================================================
+
+import { I18n } from '/js/i18n.js';
 
 const MODES = new Set(['unified', 'split']);
 // Which line-number columns a unified body carries. A diff needs both sides; a
@@ -40,34 +43,7 @@ const STATUS_CLASS = {
   conflicted: 'tf-diff__hunk--conflicted',
 };
 
-const CHANGE_LABEL_KEY = {
-  add: 'change_add', modify: 'change_modify', delete: 'change_delete', rename: 'change_rename',
-};
-
-const DEFAULT_LABELS = {
-  diff: 'Diff',
-  accept: 'Accept',
-  reject: 'Reject',
-  revert: 'Revert',
-  state_accepted: 'accepted',
-  state_rejected: 'rejected',
-  state_conflicted: 'conflict',
-  resolved: '{done}/{total} hunks resolved',
-  empty: 'No changes',
-  change_add: 'added',
-  change_modify: 'modified',
-  change_delete: 'deleted',
-  change_rename: 'renamed',
-  side_base: 'Base',
-  side_result: 'Accepted result',
-  conflict_title: 'The file changed after these edits were prepared',
-  conflict_body: 'This patch set was built on content {base}; the file now holds {current}. '
-    + 'Nothing is overwritten silently - decide what happens with the agent changes.',
-};
-
-function fmt(template, vars) {
-  return String(template).replace(/\{(\w+)\}/g, (m, k) => (k in vars ? String(vars[k]) : m));
-}
+const CHANGE_KINDS = new Set(['add', 'modify', 'delete', 'rename']);
 
 // Fills a `{placeholder}` template into `parent`, where a value may be a DOM
 // node. Keeps user text out of innerHTML while still allowing markup inside a
@@ -111,7 +87,7 @@ class TfDiff extends HTMLElement {
     this._hunks = [];
     this._summary = null;
     this._conflict = null;
-    this._labels = { ...DEFAULT_LABELS };
+    this._labels = {};
     this._hunkEls = new Map();   // hunkId -> { section, actions, statusIndex }
   }
 
@@ -171,9 +147,13 @@ class TfDiff extends HTMLElement {
 
   get labels() { return this._labels; }
   set labels(dict) {
-    this._labels = { ...DEFAULT_LABELS, ...(dict || {}) };
+    this._labels = { ...(dict || {}) };
     this._syncLabel();
     if (this._root) this._render();
+  }
+
+  _label(key, vars) {
+    return this._labels[key] ?? I18n.t(`code_studio.panes.diff.${key}`, vars);
   }
 
   // Surgical state change: rewrites the one hunk's chrome, never the diff body
@@ -227,7 +207,7 @@ class TfDiff extends HTMLElement {
   }
 
   _syncLabel() {
-    this._root?.setAttribute('aria-label', this.getAttribute('aria-label') || this._labels.diff);
+    this._root?.setAttribute('aria-label', this.getAttribute('aria-label') || this._label('diff'));
   }
 
   _render() {
@@ -258,11 +238,10 @@ class TfDiff extends HTMLElement {
       head.appendChild(from);
     }
 
-    const kindKey = CHANGE_LABEL_KEY[s.changeKind];
-    if (kindKey) {
+    if (CHANGE_KINDS.has(s.changeKind)) {
       const kind = document.createElement('span');
       kind.className = `tf-diff__kind tf-diff__kind--${s.changeKind}`;
-      kind.textContent = this._labels[kindKey];
+      kind.textContent = I18n.t(`code_studio.panes.change.${s.changeKind}`);
       head.appendChild(kind);
     }
 
@@ -295,7 +274,7 @@ class TfDiff extends HTMLElement {
     if (!el) return;
     if (!this.reviewable || !this._hunks.length) { el.textContent = ''; return; }
     const done = this._hunks.filter((h) => h.status !== 'pending').length;
-    el.textContent = fmt(this._labels.resolved, { done, total: this._hunks.length });
+    el.textContent = this._label('resolved', { done, total: this._hunks.length });
   }
 
   // --------------------------------------------------------------- conflict
@@ -311,7 +290,7 @@ class TfDiff extends HTMLElement {
 
     const title = document.createElement('h4');
     title.className = 'tf-diff__conflict-title';
-    title.textContent = this._labels.conflict_title;
+    title.textContent = this._label('conflict_title');
     el.appendChild(title);
 
     const body = document.createElement('p');
@@ -322,7 +301,7 @@ class TfDiff extends HTMLElement {
     const current = document.createElement('code');
     current.className = 'tf-diff__sha';
     current.textContent = c.currentSha ? String(c.currentSha) : '';
-    fillTemplate(body, this._labels.conflict_body, { base, current });
+    fillTemplate(body, this._label('conflict_body'), { base, current });
     el.appendChild(body);
 
     if (c.message) {
@@ -343,7 +322,7 @@ class TfDiff extends HTMLElement {
     if (!this._hunks.length) {
       const empty = document.createElement('div');
       empty.className = 'tf-diff__empty';
-      empty.textContent = this._labels.empty;
+      empty.textContent = this._label('empty');
       list.appendChild(empty);
       return;
     }
@@ -386,16 +365,16 @@ class TfDiff extends HTMLElement {
     if (hunk.status !== 'pending') {
       const pill = document.createElement('span');
       pill.className = `tf-diff__state tf-diff__state--${hunk.status}`;
-      pill.textContent = this._labels[`state_${hunk.status}`] || hunk.status;
+      pill.textContent = this._label(`state_${hunk.status}`);
       container.appendChild(pill);
     }
     if (!this.reviewable || hunk.status === 'conflicted') return;
 
     if (hunk.status === 'pending') {
-      container.appendChild(this._actionButton(hunk.id, 'reject', this._labels.reject, 'tf-btn-danger'));
-      container.appendChild(this._actionButton(hunk.id, 'accept', this._labels.accept, 'tf-btn-primary'));
+      container.appendChild(this._actionButton(hunk.id, 'reject', this._label('reject'), 'tf-btn-danger'));
+      container.appendChild(this._actionButton(hunk.id, 'accept', this._label('accept'), 'tf-btn-primary'));
     } else {
-      container.appendChild(this._actionButton(hunk.id, 'revert', this._labels.revert, 'tf-btn-ghost'));
+      container.appendChild(this._actionButton(hunk.id, 'revert', this._label('revert'), 'tf-btn-ghost'));
     }
   }
 
@@ -448,8 +427,8 @@ class TfDiff extends HTMLElement {
     split.className = 'tf-diff__split';
 
     const sides = [
-      { caption: this._labels.side_base, keep: new Set(['ctx', 'del']), side: 'old', num: (l) => l.oldLn, cls: 'tf-diff__pane--base' },
-      { caption: this._labels.side_result, keep: new Set(['ctx', 'add']), side: 'new', num: (l) => l.newLn, cls: 'tf-diff__pane--result' },
+      { caption: this._label('side_base'), keep: new Set(['ctx', 'del']), side: 'old', num: (l) => l.oldLn, cls: 'tf-diff__pane--base' },
+      { caption: this._label('side_result'), keep: new Set(['ctx', 'add']), side: 'new', num: (l) => l.newLn, cls: 'tf-diff__pane--result' },
     ];
 
     for (const side of sides) {

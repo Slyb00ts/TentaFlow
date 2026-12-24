@@ -182,7 +182,7 @@ export class RecordsScreen {
     // The column of a closing stage says it already.
     const ended = (row) => ['Completed', 'Cancelled'].includes(row.status) && !stageOf(form, row.stage)?.closed;
     const date = form.columns.find((id) => form.fields.find((field) => field.id === id)?.kind === 'Date');
-    board.labels = { empty: t('stage_empty') };
+    board.setAttribute('empty-text', t('stage_empty'));
     board.columns = [...(loose ? [{ id: '', label: t('no_stage'), accent: 'neutral' }] : []), ...stages.map((stage) => ({ id: stage.id, label: stage.name, accent: STAGE_ACCENT[stage.tone] }))]
       .map((column) => { const sum = sums.get(column.id); return { ...column, count: sum?.count ?? 0, note: form.amountField ? amountText(form, sum?.amount ?? 0) : '', share: most ? (sum?.amount ?? 0) / most : 0 }; });
     board.setCards(page.rows.map((row) => ({

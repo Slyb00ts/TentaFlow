@@ -184,7 +184,7 @@ test('a node whose password has not arrived yet waits for it instead of reportin
   assert.equal(b.state, 'waiting_for_secret');
   assert.equal(M.stateLabel(b.state), 'Czeka na sekret');
   assert.equal(M.stateTone(b.state), 'warn');
-  assert.equal(b.detail, 'Sekret „hasło” jeszcze nie dotarł na ten node. Sekrety docierają na pozostałe nody chwilę po mostku.');
+  assert.equal(b.detail, 'Sekret „hasło” jeszcze nie dotarł na ten węzeł. Sekrety docierają na pozostałe węzły chwilę po mostku.');
   assert.equal(M.isProblem(b), false);
   assert.equal(quiet.state, 'idle');
   // The list row of a bridge that no node can start yet reads the same; a refusal stays a refusal.

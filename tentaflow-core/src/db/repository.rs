@@ -13736,7 +13736,9 @@ pub struct OrgGroupRow {
 /// column - groups are platform-global - so org scoping is membership-based:
 /// a group is returned ONLY when at least one active member of the org
 /// belongs to it (otherwise a tenant would see other tenants' group names
-/// with a zero count), and `member_count` counts only those members.
+/// with a zero count), and `member_count` counts only those members. The
+/// groups of the ready roles are the same everywhere and are always returned:
+/// a role is given its rights before anybody has it.
 pub fn list_org_groups(pool: &DbPool, org_id: &str) -> Result<Vec<OrgGroupRow>> {
     let conn = acquire_read(pool)?;
     let mut stmt = conn.prepare_cached(
@@ -13748,10 +13750,14 @@ pub fn list_org_groups(pool: &DbPool, org_id: &str) -> Result<Vec<OrgGroupRow>> 
                      JOIN org_memberships m ON m.user_id = u.id AND m.org_id = ?1 \
                      WHERE gm.group_id = g.id) AS org_members \
              FROM user_groups g) \
-         WHERE org_members > 0 ORDER BY name",
+         WHERE org_members > 0 OR id IN (SELECT value FROM json_each(?2)) ORDER BY name",
     )?;
+    let roles: Vec<&str> = crate::auth::ready_roles::groups()
+        .map(|(_, group)| group.id)
+        .collect();
+    let roles = serde_json::json!(roles).to_string();
     let rows = stmt
-        .query_map(rusqlite::params![org_id], |row| {
+        .query_map(rusqlite::params![org_id, roles], |row| {
             Ok(OrgGroupRow {
                 id: row.get(0)?,
                 name: row.get(1)?,

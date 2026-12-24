@@ -9,6 +9,7 @@
 import { I18n } from '/js/i18n.js';
 import { buildField } from '/js/lib/actions/fields.js';
 import '/js/components/tf-toggle.js';
+import { serverText } from '/js/protocol/server-words.js';
 
 // The same rule the server applies (agents::flow_tools::validate): the name is
 // typed into allowlists and written by models.
@@ -61,7 +62,7 @@ export function declarationOf(flowJson) {
 }
 
 /** True when the server refused the tool name because another flow holds it. */
-export const isToolNameClash = (err) => /agent tool name .* already used/i.test(String(err?.message ?? ''));
+export const isToolNameClash = (err) => /agent tool name .* already used/i.test(serverText(err));
 
 /**
  * The fields of the declaration for the settings window. `el` is appended to

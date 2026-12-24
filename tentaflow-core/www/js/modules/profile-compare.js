@@ -21,10 +21,7 @@ import { I18n } from '/js/i18n.js';
 import '/js/components/tf-button.js';
 import '/js/components/tf-chip.js';
 
-function ti(key, vars, fallback) {
-  const v = I18n.t(key, vars || null);
-  return v === key && fallback != null ? fallback : v;
-}
+const ti = (key, vars) => I18n.t(key, vars);
 
 const FIXTURE_PATH = '/js/modules/__fixtures__/profile-report.json';
 
@@ -80,7 +77,7 @@ export class ProfileCompareView {
   static async render(container, { nodeId, sessionA, sessionB } = {}) {
     if (!container) throw new Error('container is required');
     if (!sessionA || !sessionB) {
-      container.innerHTML = renderError(new Error(ti('profiling.report.err_compare_two_required', null, 'Two session IDs are required for comparison')));
+      container.innerHTML = renderError(new Error(ti('profiling.report.err_compare_two_required')));
       bindBack(container);
       return;
     }
@@ -98,7 +95,7 @@ export class ProfileCompareView {
     const repA = unpackReport(deepSnakeKeys(raw.a));
     const repB = unpackReport(deepSnakeKeys(raw.b));
     if (!repA || !repB) {
-      container.innerHTML = renderError(new Error(ti('profiling.report.err_compare_v2_required', null, 'Compare requires both reports in V2 schema.')));
+      container.innerHTML = renderError(new Error(ti('profiling.report.err_compare_v2_required')));
       bindBack(container);
       return;
     }
@@ -124,12 +121,12 @@ function buildOne(report) {
 function renderShell(ctx) {
   return `
     <div class="profile-compare compare-screen">
-      <nav class="pr-breadcrumb" aria-label="Breadcrumb">
-        <a href="#" data-action="back-mesh">${escape(ti('profiling.compare.breadcrumb_mesh', null, 'Mesh'))}</a>
+      <nav class="pr-breadcrumb" aria-label="${escape(I18n.t('components.breadcrumb_aria'))}">
+        <a href="#" data-action="back-mesh">${escape(ti('profiling.compare.breadcrumb_mesh'))}</a>
         <span class="sep">/</span>
-        <span>${escape(ti('profiling.compare.breadcrumb_profiling', null, 'Profiling'))}</span>
+        <span>${escape(ti('profiling.compare.breadcrumb_profiling'))}</span>
         <span class="sep">/</span>
-        <span>${escape(ti('profiling.compare.breadcrumb_compare', null, 'Compare'))}</span>
+        <span>${escape(ti('profiling.compare.breadcrumb_compare'))}</span>
       </nav>
 
       ${renderHeader(ctx)}
@@ -151,13 +148,13 @@ function renderSkeleton() {
 }
 
 function renderError(err) {
-  const msg = err?.message || String(err || ti('profiling.compare.fail_unknown', null, 'Unknown error'));
+  const msg = err?.message || String(err || ti('profiling.compare.fail_unknown'));
   return `
     <div class="profile-compare pc-error">
       <div class="pc-error-card">
-        <h2>${escape(ti('profiling.compare.fail_title', null, 'Compare failed'))}</h2>
+        <h2>${escape(ti('profiling.compare.fail_title'))}</h2>
         <pre class="mono">${escape(msg)}</pre>
-        <tf-button variant="ghost" size="sm" data-action="back-mesh">${escape(ti('profiling.compare.back', null, 'Back'))}</tf-button>
+        <tf-button variant="ghost" size="sm" data-action="back-mesh">${escape(ti('profiling.compare.back'))}</tf-button>
       </div>
     </div>
   `;
@@ -195,17 +192,17 @@ function renderHeader(ctx) {
   return `
     <header class="compare-header">
       <div class="compare-title-block">
-        <h1 class="compare-title">${escape(ti('profiling.compare.title', null, 'Compare sessions'))}</h1>
+        <h1 class="compare-title">${escape(ti('profiling.compare.title'))}</h1>
         <div class="compare-sub">
-          <span class="status-pill local">${escape(ti('profiling.compare.baseline', null, 'Baseline'))}</span>
+          <span class="status-pill local">${escape(ti('profiling.compare.baseline'))}</span>
           <strong>${labelA}</strong>
-          <span class="compare-vs">${escape(ti('profiling.compare.vs', null, 'vs'))}</span>
-          <span class="status-pill sso">${escape(ti('profiling.compare.compared', null, 'Compared'))}</span>
+          <span class="compare-vs">${escape(ti('profiling.compare.vs'))}</span>
+          <span class="status-pill sso">${escape(ti('profiling.compare.compared'))}</span>
           <strong>${labelB}</strong>
         </div>
       </div>
       <div class="compare-actions">
-        <tf-button variant="ghost" size="sm" data-action="back-mesh">${escape(ti('profiling.compare.back', null, 'Back'))}</tf-button>
+        <tf-button variant="ghost" size="sm" data-action="back-mesh">${escape(ti('profiling.compare.back'))}</tf-button>
       </div>
     </header>
   `;
@@ -214,7 +211,7 @@ function renderHeader(ctx) {
 function sessionLabel(report) {
   if (report.scope?.label) return report.scope.label;
   if (report.session_id) return report.session_id.slice(0, 8);
-  return ti('profiling.compare.session_default', null, 'session');
+  return ti('profiling.compare.session_default');
 }
 
 // =============================================================================
@@ -224,7 +221,7 @@ function sessionLabel(report) {
 function renderSummaryGrid(ctx) {
   return `
     <section class="tf-section-card compare-section">
-      <h3 class="compare-section-h3">${escape(ti('profiling.compare.side_by_side', null, 'Side-by-side'))}</h3>
+      <h3 class="compare-section-h3">${escape(ti('profiling.compare.side_by_side'))}</h3>
       <div class="compare-grid">
         ${renderSummaryCard(ctx.a, ctx.b, 'baseline')}
         ${renderSummaryCard(ctx.b, ctx.a, 'compared')}
@@ -238,7 +235,7 @@ function renderSummaryGrid(ctx) {
 function renderSummaryCard(self, other, side) {
   const isCompared = side === 'compared';
   const pillClass = isCompared ? 'sso' : 'local';
-  const pillText = isCompared ? ti('profiling.compare.compared', null, 'Compared') : ti('profiling.compare.baseline', null, 'Baseline');
+  const pillText = isCompared ? ti('profiling.compare.compared') : ti('profiling.compare.baseline');
   const sourcesCount = countSources(self.report);
   const dur = formatDurationShort(self.report.duration_ns || 0);
   const label = escape(sessionLabel(self.report));
@@ -257,7 +254,7 @@ function renderSummaryCard(self, other, side) {
       <div class="compare-card-head">
         <span class="status-pill ${pillClass}">${escape(pillText)}</span>
         <strong class="compare-card-title">${label}</strong>
-        <span class="compare-card-meta">${dur} · ${escape(ti('profiling.compare.sources_count', { n: sourcesCount }, `${sourcesCount} sources`))} · ${date}</span>
+        <span class="compare-card-meta">${dur} · ${escape(ti('profiling.compare.sources_count', { n: sourcesCount }))} · ${date}</span>
       </div>
       <div class="kpi-grid kpi-grid-2">
         ${tilesHtml}
@@ -274,28 +271,28 @@ function buildSummaryTiles(self, other, repSelf, repOther) {
 
   const tiles = [];
   tiles.push({
-    label: ti('profiling.compare.kpi_cpu_avg', null, 'CPU avg'),
+    label: ti('profiling.compare.kpi_cpu_avg'),
     value: Number.isFinite(cpuVal) ? `${cpuVal.toFixed(0)}%` : '-',
     deltaHtml: other ? deltaPctPill(other.cpu.avgUtil, cpuVal, { suffix: 'pp', lowerIsBetter: true }) : '',
   });
   if (gpu0) {
     const otherGpu0 = other ? other.gpu.get(0) : null;
     tiles.push({
-      label: ti('profiling.compare.kpi_gpu0_sm_peak', null, 'GPU0 SM peak'),
+      label: ti('profiling.compare.kpi_gpu0_sm_peak'),
       value: Number.isFinite(gpu0.peakCompute) ? `${gpu0.peakCompute.toFixed(0)}%` : '-',
       deltaHtml: otherGpu0 ? deltaPctPill(otherGpu0.peakCompute, gpu0.peakCompute, { suffix: 'pp', lowerIsBetter: false }) : '',
     });
   } else {
-    tiles.push({ label: ti('profiling.compare.kpi_gpu0_sm_peak', null, 'GPU0 SM peak'), value: '-', deltaHtml: '' });
+    tiles.push({ label: ti('profiling.compare.kpi_gpu0_sm_peak'), value: '-', deltaHtml: '' });
   }
   tiles.push({
-    label: ti('profiling.compare.kpi_power_avg', null, 'Power avg'),
+    label: ti('profiling.compare.kpi_power_avg'),
     value: Number.isFinite(pwrVal) ? formatPower(pwrVal) : '-',
     deltaHtml: other ? deltaAbsPill(other.power.avgW, pwrVal, ' W', 0, true) : '',
   });
   const otherNs = repOther ? (repOther.duration_ns || 0) : 0;
   tiles.push({
-    label: ti('profiling.compare.kpi_total_time', null, 'Total time'),
+    label: ti('profiling.compare.kpi_total_time'),
     value: formatDurationShort(totalNs),
     deltaHtml: other ? deltaTimePill(otherNs, totalNs) : '',
   });
@@ -367,8 +364,8 @@ function renderDifferentialFlamegraph(ctx) {
   if (!layout || layout.rects.length === 0) {
     return `
       <section class="tf-section-card compare-section">
-        <h3 class="compare-section-h3">${escape(ti('profiling.compare.diff_h', null, 'Differential flamegraph'))}</h3>
-        <div class="pc-empty diff-flamegraph-empty">${escape(ti('profiling.compare.diff_no_data', null, 'No CPU sample data available in either session.'))}</div>
+        <h3 class="compare-section-h3">${escape(ti('profiling.compare.diff_h'))}</h3>
+        <div class="pc-empty diff-flamegraph-empty">${escape(ti('profiling.compare.diff_no_data'))}</div>
       </section>
     `;
   }
@@ -391,7 +388,7 @@ function renderDifferentialFlamegraph(ctx) {
   const pct = (DELTA_FRAME * 100).toFixed(0);
   return `
     <section class="tf-section-card compare-section">
-      <h3 class="compare-section-h3">${escape(ti('profiling.compare.diff_h', null, 'Differential flamegraph'))}</h3>
+      <h3 class="compare-section-h3">${escape(ti('profiling.compare.diff_h'))}</h3>
       <div class="flame-wrap diff-flamegraph">
         <svg class="flame-svg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">
           <g font-family="JetBrains Mono, ui-monospace, monospace" font-size="9">
@@ -400,9 +397,9 @@ function renderDifferentialFlamegraph(ctx) {
         </svg>
       </div>
       <div class="diff-legend">
-        <span><span class="sw slower-red"></span>${escape(ti('profiling.compare.diff_legend_slower', { pct }, `slower in compared (≥${pct}%)`))}</span>
-        <span><span class="sw faster-green"></span>${escape(ti('profiling.compare.diff_legend_faster', { pct }, `faster in compared (≥${pct}%)`))}</span>
-        <span><span class="sw unchanged"></span>${escape(ti('profiling.compare.diff_legend_unchanged', null, '~unchanged'))}</span>
+        <span><span class="sw slower-red"></span>${escape(ti('profiling.compare.diff_legend_slower', { pct }))}</span>
+        <span><span class="sw faster-green"></span>${escape(ti('profiling.compare.diff_legend_faster', { pct }))}</span>
+        <span><span class="sw unchanged"></span>${escape(ti('profiling.compare.diff_legend_unchanged'))}</span>
       </div>
     </section>
   `;
@@ -545,14 +542,14 @@ function renderMetaTable(ctx) {
   const a = ctx.a.report;
   const b = ctx.b.report;
   const rows = [
-    { label: ti('profiling.compare.meta_session_id', null, 'Session ID'), a: (a.session_id || '').slice(0, 16) || '-', b: (b.session_id || '').slice(0, 16) || '-', mono: true },
-    { label: ti('profiling.compare.meta_started', null, 'Started at'), a: formatDateTime(a.t0_wallclock_unix_ns), b: formatDateTime(b.t0_wallclock_unix_ns) },
-    { label: ti('profiling.compare.meta_duration', null, 'Duration'), a: formatDurationNs(a.duration_ns), b: formatDurationNs(b.duration_ns) },
-    { label: ti('profiling.compare.meta_source_kinds', null, 'Source kinds'), a: String(countSources(a)), b: String(countSources(b)) },
-    { label: ti('profiling.compare.meta_cpu_samples', null, 'CPU samples'), a: countSamples(a).toLocaleString('en-US'), b: countSamples(b).toLocaleString('en-US') },
-    { label: ti('profiling.compare.meta_gpu_devices', null, 'GPU devices'), a: String(ctx.a.kpis.gpu.size), b: String(ctx.b.kpis.gpu.size) },
-    { label: ti('profiling.compare.meta_ram_peak', null, 'RAM peak'), a: formatBytes(ctx.a.kpis.ram.peakUsedBytes), b: formatBytes(ctx.b.kpis.ram.peakUsedBytes) },
-    { label: ti('profiling.compare.meta_power_avg', null, 'Power avg'), a: formatPower(ctx.a.kpis.power.avgW), b: formatPower(ctx.b.kpis.power.avgW) },
+    { label: ti('profiling.compare.meta_session_id'), a: (a.session_id || '').slice(0, 16) || '-', b: (b.session_id || '').slice(0, 16) || '-', mono: true },
+    { label: ti('profiling.compare.meta_started'), a: formatDateTime(a.t0_wallclock_unix_ns), b: formatDateTime(b.t0_wallclock_unix_ns) },
+    { label: ti('profiling.compare.meta_duration'), a: formatDurationNs(a.duration_ns), b: formatDurationNs(b.duration_ns) },
+    { label: ti('profiling.compare.meta_source_kinds'), a: String(countSources(a)), b: String(countSources(b)) },
+    { label: ti('profiling.compare.meta_cpu_samples'), a: countSamples(a).toLocaleString(I18n.getLanguage()), b: countSamples(b).toLocaleString(I18n.getLanguage()) },
+    { label: ti('profiling.compare.meta_gpu_devices'), a: String(ctx.a.kpis.gpu.size), b: String(ctx.b.kpis.gpu.size) },
+    { label: ti('profiling.compare.meta_ram_peak'), a: formatBytes(ctx.a.kpis.ram.peakUsedBytes), b: formatBytes(ctx.b.kpis.ram.peakUsedBytes) },
+    { label: ti('profiling.compare.meta_power_avg'), a: formatPower(ctx.a.kpis.power.avgW), b: formatPower(ctx.b.kpis.power.avgW) },
   ];
 
   const body = rows.map((r) => `
@@ -565,13 +562,13 @@ function renderMetaTable(ctx) {
 
   return `
     <section class="tf-section-card compare-section">
-      <h3 class="compare-section-h3">${escape(ti('profiling.compare.meta_h', null, 'Sessions metadata'))}</h3>
+      <h3 class="compare-section-h3">${escape(ti('profiling.compare.meta_h'))}</h3>
       <table class="compare-meta-table">
         <thead>
           <tr>
             <th></th>
-            <th><span class="status-pill local">${escape(ti('profiling.compare.baseline', null, 'Baseline'))}</span> A</th>
-            <th><span class="status-pill sso">${escape(ti('profiling.compare.compared', null, 'Compared'))}</span> B</th>
+            <th><span class="status-pill local">${escape(ti('profiling.compare.baseline'))}</span> A</th>
+            <th><span class="status-pill sso">${escape(ti('profiling.compare.compared'))}</span> B</th>
           </tr>
         </thead>
         <tbody>${body}</tbody>

@@ -19,6 +19,7 @@
 import { ApiBinary } from '/js/protocol/api-binary-shim.js';
 import { escapeHtml, escapeAttr, toast } from '/js/utils.js';
 import { I18n } from '/js/i18n.js';
+import { confirmDialog } from '/js/lib/confirm-dialog.js';
 import { Router } from '/js/router.js';
 import { revokeConfirmMessage } from '/js/lib/service-account-usage.js';
 import { modelBundleScopeResources } from '/js/modules/catalog/camera-cv-bundles.js';
@@ -249,7 +250,7 @@ function renderKeysTab(body) {
         const status = k.isActive === false
           ? `<span class="tf-chip danger">${escapeHtml(k.bridgeLocked === true ? TBB('integ.keys.disabled_chip') : I18n.t('access_keys.revoked'))}</span>`
           : `<span class="tf-chip success">${escapeHtml(I18n.t('access_keys.active'))}</span>`;
-        const last = k.lastUsedAtEpoch ? new Date(Number(k.lastUsedAtEpoch) * 1000).toLocaleString() : '-';
+        const last = k.lastUsedAtEpoch ? new Date(Number(k.lastUsedAtEpoch) * 1000).toLocaleString(I18n.getLanguage()) : '-';
         const locked = k.bridgeLocked === true;
         const topicsLine = k.keyType === 'general' ? topicRightsHtml(k) : '';
         const bridgeChip = locked ? ` <span class="tf-chip">${escapeHtml(TBB('integ.keys.bridge_chip', { name: k.bridge?.name || '' }))}</span>` : '';
@@ -327,7 +328,12 @@ async function revokeKey(keyId, body) {
     revokeLookups.delete(keyId);
     button?.removeAttribute('disabled');
   }
-  if (!window.confirm(message)) return;
+  const sure = await confirmDialog({
+    title: I18n.t('access_keys.revoke_title'),
+    lead: message,
+    confirmLabel: I18n.t('access_keys.revoke'),
+  });
+  if (!sure) return;
   try {
     await ApiBinary.action('apiKeyRevokeRequest', { keyId });
     toast(I18n.t('access_keys.revoked_ok'), 'success');
@@ -364,7 +370,12 @@ async function toggleBridgeKey(keyId, body) {
 }
 
 async function rotateKey(keyUid) {
-  if (!window.confirm(I18n.t('access_keys.rotate_confirm'))) return;
+  const sure = await confirmDialog({
+    title: I18n.t('access_keys.rotate_title'),
+    lead: I18n.t('access_keys.rotate_confirm'),
+    confirmLabel: I18n.t('access_keys.rotate'),
+  });
+  if (!sure) return;
   try {
     const resp = await ApiBinary.action('apiKeyRotateRequest', { keyUid });
     showToken(resp.token);

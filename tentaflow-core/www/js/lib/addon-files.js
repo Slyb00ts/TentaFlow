@@ -14,6 +14,7 @@
 // =============================================================================
 
 import { ApiBinary } from '/js/protocol/api-binary-shim.js';
+import { serverText } from '/js/protocol/server-words.js';
 
 /// The largest piece one read returns (ADDON_FILE_READ_MAX_BYTES) and the
 /// upload piece of the editor: a binary WebSocket frame holds 1 MiB with its
@@ -71,7 +72,7 @@ function uploadId() {
 export function uploadErrorReason(error) {
   const code = typeof error?.code === 'string' ? error.code : '';
   if (code === 'RateLimited') return 'rate_limited';
-  if (/too large/i.test(String(error?.message || ''))) return 'too_large';
+  if (/too large/i.test(serverText(error))) return 'too_large';
   if (code === 'PolicyDenied' || code === 'AuthRequired') return 'denied';
   return 'failed';
 }

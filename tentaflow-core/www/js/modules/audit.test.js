@@ -63,6 +63,10 @@ test('an entry says what happened, to whom, from what to what and why', () => {
   assert.equal(operation('ServiceListRequest'), 'Serwisy: podgląd');
   assert.equal(operation('SettingsUpdateRequest'), 'Ustawienia: zmiana');
   assert.equal(operation('SomethingNewRequest'), 'SomethingNew');
+  assert.equal(operation('S3ObjectDeleteRequest'), 'Magazyn danych: usunięcie');
+  assert.equal(operation('IamDeleteUserRequest'), 'Użytkownicy: usunięcie');
+  const file = entry('access.denied', { operation: 'S3ObjectDeleteRequest', reason: 'no_right', count: 1 }, { resource: 's3_object:wyniki/opisy/rtg.csv' });
+  assert.equal(whatAbout(file), 'wyniki/opisy/rtg.csv · Magazyn danych: usunięcie · brak uprawnienia');
   const byKey = entry('access.denied', { by: 'Klucz A', reason: 'no_right', count: 1 }, { resource: 'model:bielik' });
   assert.equal(whatAbout(byKey), 'bielik · brak uprawnienia');
   assert.equal(whoDidIt(byKey), 'klucz Klucz A');
@@ -79,7 +83,7 @@ test('an entry says what happened, to whom, from what to what and why', () => {
   // An action without words of its own is told by its place, what was done and to what.
   const happened = (action) => whatHappened(entry(action, null));
   assert.equal(happened('s3.bucket.create'), 'Magazyn danych: dodanie (bucket)');
-  assert.equal(happened('cluster.add_member'), 'Clusters: dodanie (uczestnik)');
+  assert.equal(happened('cluster.add_member'), 'Klastry: dodanie (uczestnik)');
   assert.equal(happened('alias.list_owned'), 'Modele: podgląd');
   assert.equal(happened('nas.approval.expired'), 'TentaNas');
   assert.equal(whatAbout(entry('settings.update', null, { details: '1 keys', resource: 'mesh:abc' })), 'abc');

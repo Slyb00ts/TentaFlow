@@ -11,6 +11,7 @@ import {
   registerComponentRenderer,
   lookupComponentRenderer,
 } from './component-renderer.js';
+import { I18n } from '../i18n.js';
 import { resolveBindRef, subscribeBindRef, assertBindRef } from './bind-resolver.js';
 import {
   requireEnum, requireBool, requireU8, requireU16, requireString,
@@ -420,7 +421,7 @@ function renderLiveCameraTile(component, ctx) {
     const fsBtn = document.createElement('button');
     fsBtn.type = 'button';
     fsBtn.classList.add('tf-live-camera__fullscreen');
-    fsBtn.setAttribute('aria-label', 'Fullscreen');
+    fsBtn.setAttribute('aria-label', I18n.t('sdk_runtime.fullscreen'));
     fsBtn.textContent = '⛶';
     const onFs = () => {
       wrapper.dispatchEvent(new (globalThis.CustomEvent || globalThis.Event)('fullscreen_request', {
@@ -479,7 +480,7 @@ function renderMapView(component, ctx) {
 
   const placeholder = document.createElement('div');
   placeholder.classList.add('tf-map-view__placeholder');
-  placeholder.textContent = 'Map';
+  placeholder.textContent = I18n.t('sdk_runtime.map');
   wrapper.appendChild(placeholder);
 
   return wrapper;
@@ -717,7 +718,7 @@ function renderIFrame(component, ctx) {
   if (!validateIFrameSrc(src)) {
     const err = document.createElement('div');
     err.classList.add('tf-iframe__blocked');
-    err.textContent = 'Blocked: only http/https URLs are allowed.';
+    err.textContent = I18n.t('sdk_runtime.blocked_url');
     wrapper.appendChild(err);
     return wrapper;
   }

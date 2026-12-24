@@ -1565,7 +1565,7 @@ async function onOpenDiag() {
     toolbar.appendChild(dl);
     const img = document.createElement('img');
     img.src = url;
-    img.alt = 'screenshot';
+    img.alt = I18n.t('meeting.live.screenshot_alt');
     result.append(toolbar, img);
   };
 
@@ -1584,7 +1584,7 @@ async function onOpenDiag() {
         await navigator.clipboard.writeText(html);
         toast(I18n.t('meeting.live.diag_copy_ok'), 'success');
       } catch (err) {
-        toast(err?.message || 'Clipboard error', 'error');
+        toast(I18n.t('chat.copy_failed'), 'error');
       }
     });
     const dlBtn = document.createElement('tf-button');

@@ -8,6 +8,7 @@
 // Spec ref: tentaflow-sdk-spec/src/protocol/ui/form/datetime.rs.
 // =============================================================================
 
+import { I18n } from '../i18n.js';
 import {
   registerComponentRenderer,
   lookupComponentRenderer,
@@ -466,8 +467,8 @@ function renderDateRangePicker(component, ctx) {
     const applyAria = () => {
       const v = resolveBindRef(component.a11y.label, ctx.store);
       if (typeof v === 'string' && v.trim().length > 0) {
-        fromPicker.setAttribute('aria-label', `${v} (from)`);
-        toPicker.setAttribute('aria-label', `${v} (to)`);
+        fromPicker.setAttribute('aria-label', I18n.t('sdk_runtime.range_from', { label: v }));
+        toPicker.setAttribute('aria-label', I18n.t('sdk_runtime.range_to', { label: v }));
       } else {
         fromPicker.removeAttribute('aria-label');
         toPicker.removeAttribute('aria-label');

@@ -172,7 +172,7 @@ function renderStepContent() {
 function renderStep1() {
   return `
     <div class="form-group">
-      <tf-input id="cw-name" label="${escapeAttr(I18n.t('clusters.name'))}" value="${escapeAttr(fName)}" placeholder="np. GPU-Farm" maxlength="80"></tf-input>
+      <tf-input id="cw-name" label="${escapeAttr(I18n.t('clusters.name'))}" value="${escapeAttr(fName)}" placeholder="${escapeAttr(I18n.t('clusters.name_placeholder'))}" maxlength="80"></tf-input>
     </div>
     <div class="form-group">
       <tf-input id="cw-desc" label="${escapeAttr(I18n.t('clusters.description'))}" value="${escapeAttr(fDesc)}" placeholder="${escapeAttr(I18n.t('common.optional'))}" maxlength="200"></tf-input>

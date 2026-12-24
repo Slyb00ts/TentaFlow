@@ -54,12 +54,12 @@ function formatRelative(unixNs) {
   if (diff < 3600_000) return I18n.t('profiling.sessions.rel_min_ago', { n: Math.floor(diff / 60_000) });
   if (diff < 86400_000) return I18n.t('profiling.sessions.rel_hours_ago', { n: Math.floor(diff / 3600_000) });
   if (diff < 7 * 86400_000) return I18n.t('profiling.sessions.rel_days_ago', { n: Math.floor(diff / 86400_000) });
-  return new Date(ms).toLocaleDateString();
+  return new Date(ms).toLocaleDateString(I18n.getLanguage());
 }
 
 function formatAbsolute(unixNs) {
   if (!Number.isFinite(unixNs) || unixNs <= 0) return '-';
-  return new Date(Math.floor(unixNs / 1_000_000)).toLocaleString();
+  return new Date(Math.floor(unixNs / 1_000_000)).toLocaleString(I18n.getLanguage());
 }
 
 // Mockup-style "started" - top line w kolumnie Started.
@@ -87,7 +87,7 @@ function formatStarted(unixNs) {
   }
   const daysAgo = Math.floor((startOfToday - ms) / 86400_000) + 1;
   if (daysAgo < 7) return I18n.t('profiling.sessions.rel_days_ago', { n: daysAgo });
-  return date.toLocaleDateString();
+  return date.toLocaleDateString(I18n.getLanguage());
 }
 
 // Bottom "lc-sub" line - pokazujemy zegarek HH:MM dla starszych wpisow,

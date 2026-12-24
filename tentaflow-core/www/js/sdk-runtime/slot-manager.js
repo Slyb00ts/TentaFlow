@@ -9,6 +9,7 @@
 // elements with data-slot-id as they enter/leave the DOM.
 // =============================================================================
 
+import { I18n } from '../i18n.js';
 import { placeChildren, setAttr } from '../lib/dom-patch.js';
 import {
   containerOf,
@@ -933,7 +934,7 @@ export class SlotManager {
       const spinner = document.createElement('div');
       spinner.classList.add('tf-slot-loading');
       spinner.setAttribute('role', 'status');
-      spinner.setAttribute('aria-label', 'Loading');
+      spinner.setAttribute('aria-label', I18n.t('common.loading'));
       return [spinner];
     }
     if (ds.kind === 'static' && ds.fragment != null) {

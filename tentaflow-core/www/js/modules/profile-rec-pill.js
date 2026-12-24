@@ -151,9 +151,9 @@ export class ProfileRecPill {
   _render() {
     const sess = this.session;
     if (!sess || !this.root) return;
-    const recLabel = I18n.t('profiling.banner.rec') || 'REC';
-    const stopLabel = I18n.t('mesh.profile_rec_stop') || I18n.t('profiling.banner.stop_now') || 'Stop';
-    const sessLabel = sess.label || (I18n.t('profiling.banner.default_label') || 'profiling session');
+    const recLabel = I18n.t('profiling.banner.rec');
+    const stopLabel = I18n.t('mesh.profile_rec_stop') || I18n.t('profiling.banner.stop_now');
+    const sessLabel = sess.label || (I18n.t('profiling.banner.default_label'));
 
     this.root.innerHTML = `
       <span class="rp-rec" title="${escapeHtml(sessLabel)}">

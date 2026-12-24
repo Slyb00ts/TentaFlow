@@ -14,6 +14,7 @@
 // Spec ref: tentaflow-sdk-spec/src/protocol/ui/data/tables.rs.
 // =============================================================================
 
+import { I18n } from '../i18n.js';
 import {
   registerComponentRenderer,
   lookupComponentRenderer,
@@ -498,8 +499,7 @@ function renderEmptyCell(component, ctx) {
     case 'dash':    el.textContent = '–'; break;
     case 'em_dash': el.textContent = '-'; break;
     case 'n_a':
-      el.textContent = 'N/A';
-      el.setAttribute('aria-label', 'Not available');
+      el.textContent = I18n.t('sdk_runtime.not_available');
       break;
     case 'none':
       el.setAttribute('aria-hidden', 'true');
@@ -507,7 +507,7 @@ function renderEmptyCell(component, ctx) {
       break;
     case 'loading':
       el.setAttribute('role', 'status');
-      el.setAttribute('aria-label', 'Loading');
+      el.setAttribute('aria-label', I18n.t('common.loading'));
       el.textContent = '…';
       break;
   }

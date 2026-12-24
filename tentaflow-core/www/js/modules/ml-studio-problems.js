@@ -2,6 +2,7 @@
 
 import { I18n } from '/js/i18n.js';
 import { protectionStop, withoutIds } from '/js/lib/protection-stop.js';
+import { sentenceOf, serverText } from '/js/protocol/server-words.js';
 
 const t = (key, vars) => I18n.t(`ml_studio.${key}`, vars);
 
@@ -68,7 +69,7 @@ const values = (groups = {}) => Object.fromEntries(
 export function mlProblem(error, none = t('unknown_error')) {
   const code = error?.reason?.code;
   if (REFUSALS.includes(code)) return t(`problem.${code}`);
-  const text = String(error?.message ?? error ?? '').replace(/^protocol error \w+: */, '').trim();
+  const text = serverText(error).replace(/^protocol error \w+: */, '').trim();
   if (!text) return none;
   const stopped = protectionStop(text);
   if (stopped) return stopped;
@@ -76,7 +77,7 @@ export function mlProblem(error, none = t('unknown_error')) {
     const found = pattern.exec(text);
     if (found) return t(`problem.${key}`, values(found.groups));
   }
-  return withoutIds(text);
+  return withoutIds(sentenceOf(text, error?.code));
 }
 
 // Training copies were once named by the start of their own id, a UUIDv7, which holds

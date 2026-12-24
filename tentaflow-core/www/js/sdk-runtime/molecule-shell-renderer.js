@@ -16,6 +16,7 @@ import {
   registerComponentRenderer,
   lookupComponentRenderer,
 } from './component-renderer.js';
+import { I18n } from '../i18n.js';
 import { resolveBindRef, subscribeBindRef, assertBindRef } from './bind-resolver.js';
 import {
   requireEnum, requireBool, requireString,
@@ -105,7 +106,7 @@ function renderAppShell(component, ctx) {
     toggle.setAttribute('variant', 'ghost');
     toggle.setAttribute('size', 'sm');
     toggle.setAttribute('label', '☰');
-    toggle.setAttribute('aria-label', 'Toggle sidebar');
+    toggle.setAttribute('aria-label', I18n.t('sdk_runtime.toggle_sidebar'));
     toggle.addEventListener('click', () => {
       const collapsed = wrapper.classList.toggle('tf-app-shell--sidebar-collapsed');
       toggle.setAttribute('aria-expanded', String(!collapsed));
@@ -211,7 +212,7 @@ function renderWizardShell(component, ctx) {
   if (Array.isArray(stepsRaw) && stepsRaw.length > 0) {
     const nav = document.createElement('nav');
     nav.classList.add('tf-wizard-shell__steps');
-    nav.setAttribute('aria-label', 'Wizard steps');
+    nav.setAttribute('aria-label', I18n.t('sdk_runtime.wizard_steps'));
 
     const applyStepHighlight = () => {
       const currentId = resolveBindRef(currentStepBind, ctx.store);
@@ -390,7 +391,7 @@ function renderErrorBoundary(component, ctx) {
     const details = document.createElement('details');
     details.classList.add('tf-error-boundary__details');
     const summary = document.createElement('summary');
-    summary.textContent = 'Technical details';
+    summary.textContent = I18n.t('common.technical_details');
     details.appendChild(summary);
     const pre = document.createElement('pre');
     pre.classList.add('tf-error-boundary__details-text');

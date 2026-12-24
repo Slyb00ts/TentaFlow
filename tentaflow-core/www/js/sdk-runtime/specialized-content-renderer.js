@@ -13,6 +13,7 @@ import {
   lookupComponentRenderer,
   renderEffect,
 } from './component-renderer.js';
+import { I18n } from '../i18n.js';
 import { resolveBindRef, subscribeBindRef, assertBindRef } from './bind-resolver.js';
 import {
   TONES,
@@ -154,7 +155,7 @@ function renderCarousel(component, ctx) {
       const slide = document.createElement('div');
       slide.classList.add('tf-carousel__slide');
       slide.setAttribute('aria-roledescription', 'slide');
-      slide.setAttribute('aria-label', `Slide ${i + 1} of ${items.length}`);
+      slide.setAttribute('aria-label', I18n.t('sdk_runtime.slide_of', { n: i + 1, total: items.length }));
       if (i !== currentIdx) slide.classList.add('tf-carousel__slide--hidden');
 
       const item = items[i];
@@ -169,7 +170,7 @@ function renderCarousel(component, ctx) {
         const img = document.createElement('img');
         img.classList.add('tf-carousel__img');
         if (!/^javascript:/i.test(item.trim())) renderEffect(() => { img.src = item; });
-        img.alt = `Slide ${i + 1}`;
+        img.alt = I18n.t('sdk_runtime.slide_of', { n: i + 1, total: items.length });
         slide.appendChild(img);
       }
       viewport.appendChild(slide);
@@ -212,7 +213,7 @@ function renderCarousel(component, ctx) {
         dot.type = 'button';
         dot.classList.add('tf-carousel__indicator');
         if (i === currentIdx) dot.classList.add('tf-carousel__indicator--active');
-        dot.setAttribute('aria-label', `Go to slide ${i + 1}`);
+        dot.setAttribute('aria-label', I18n.t('sdk_runtime.slide_go', { n: i + 1 }));
         const idx = i;
         dot.addEventListener('click', () => setIndex(idx));
         indicatorBar.appendChild(dot);
@@ -265,7 +266,7 @@ function renderPdfViewer(component, ctx) {
   if (/^javascript:/i.test(srcRef.trim())) {
     const err = document.createElement('div');
     err.classList.add('tf-pdf-viewer__blocked');
-    err.textContent = 'Blocked: invalid PDF source.';
+    err.textContent = I18n.t('sdk_runtime.blocked_pdf');
     wrapper.appendChild(err);
     return wrapper;
   }
@@ -310,7 +311,7 @@ function renderFpsCounter(component, ctx) {
   if (variant === 'detailed') {
     const labelEl = document.createElement('span');
     labelEl.classList.add('tf-fps-counter__label');
-    labelEl.textContent = 'FPS';
+    labelEl.textContent = I18n.t('common.frames_per_second');
     wrapper.appendChild(labelEl);
   }
 

@@ -350,10 +350,10 @@ test('the age of the last reading in the header grows while the page stays open,
   stubTransport({ ...fixtures, tentaNasTargetsListRequest: () => ({ ...fixtures.tentaNasTargetsListRequest, targets }) });
   const root = await mountScreen({ node: LOCAL });
   const sub = () => root.querySelector('#nas-head-sub').textContent;
-  assert.match(sub(), /uptime 1 h 0 min .*1 min temu/, 'the node says its uptime of now beside an older probe');
+  assert.match(sub(), /działa od 1 h 0 min .*1 min temu/, 'the node says its uptime of now beside an older probe');
   t.mock.timers.setTime(Date.parse('2026-09-02T09:21:00Z'));
   await Screen.watchDisks();
-  assert.match(sub(), /uptime 1 h 20 min .*21 min temu/);
+  assert.match(sub(), /działa od 1 h 20 min .*21 min temu/);
 
   const count = () => root.querySelector('#nas-tabs tf-tab#shares').getAttribute('count');
   assert.equal(count(), '1');

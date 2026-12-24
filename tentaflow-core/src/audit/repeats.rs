@@ -44,6 +44,8 @@ pub struct Event {
     pub reason: String,
     /// The name to show for `resource`, when it has one.
     pub name: String,
+    /// The request, where `resource` is what it was about. Empty elsewhere.
+    pub operation: String,
     /// The key or the group it was done with, by name.
     pub by: String,
     pub ip: Option<String>,
@@ -130,6 +132,7 @@ fn place(open: &HashMap<Key, Counted>, db: usize, event: Event) -> Event {
             "many_different".into()
         },
         name: String::new(),
+        operation: String::new(),
         by: String::new(),
         ip: event.ip.filter(|_| !everywhere),
     }
@@ -244,6 +247,9 @@ fn write(entry: &Entry) -> anyhow::Result<()> {
     if !event.name.is_empty() {
         details.insert("name".into(), event.name.clone().into());
     }
+    if !event.operation.is_empty() {
+        details.insert("operation".into(), event.operation.clone().into());
+    }
     if !event.by.is_empty() {
         details.insert("by".into(), event.by.clone().into());
     }
@@ -334,6 +340,7 @@ mod tests {
             resource: resource.into(),
             reason: "wrong_password".into(),
             name: String::new(),
+            operation: String::new(),
             by: String::new(),
             ip: Some(ip.into()),
         }
