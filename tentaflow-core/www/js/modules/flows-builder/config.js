@@ -21,6 +21,7 @@ import { topicNote, topicSuggestions } from '/js/modules/flows-builder/bus-topic
 import { bindCondition, conditionForm } from '/js/modules/flows-builder/condition.js';
 import { celPath, knownFields, loadPatternFields, messageFields, messageOrigin, readMessageFields } from '/js/modules/flows-builder/message-fields.js';
 import { NODE_TYPE as COMBINE, drawFields, givesDocument } from '/js/modules/flows-builder/combine-fields.js';
+import { NODE_TYPE as HL7_MESSAGE, mountHl7Message } from '/js/modules/flows-builder/hl7-message.js';
 import { NODE_TYPE as SERVICE_CALL, mountServiceCall } from '/js/modules/flows-builder/service-call.js';
 import { bindProtection, fixedSetting, protectionForm, protectionMismatches, protectionPatch, protectionPort } from '/js/modules/flows-builder/data-protection.js';
 import { consumerLabel } from '/js/modules/tentabus/format.js';
@@ -1869,6 +1870,7 @@ export class FlowConfig {
       return html + protectionForm(n.config, (key, def, needed) => this._renderField(key, { ...props[key], ...def }, n.config[key], needed));
     }
     if (n.type === SERVICE_CALL) return `${html}<div data-role="service-call"></div>${MESSAGE_FIELDS}`;
+    if (n.type === HL7_MESSAGE) return `${html}<div data-role="hl7-message"></div>`;
     const harness = HARNESS_FIELDS[n.type] || [];
     const harnessKeys = new Set(harness.map((f) => f.key));
     const isCondition = n.type === 'condition' && !!props.operator;
@@ -2157,6 +2159,15 @@ export class FlowConfig {
         config: () => node.config ?? {},
         change: (patch) => this.opts.onConfigChange?.(node.id, patch),
         messagePaths: () => this._messageFieldsAt(this.opts.getCanvas()).fields.map(({ path }) => path),
+      });
+    }
+    const message = body.querySelector('[data-role="hl7-message"]');
+    if (message) {
+      mountHl7Message(message, {
+        config: () => node.config ?? {},
+        change: (patch) => this.opts.onConfigChange?.(node.id, patch),
+        drawn: () => this.refreshContext(),
+        readOnly: this.readOnly,
       });
     }
     const drawPin = (host) => drawPromptPin(host, node, {

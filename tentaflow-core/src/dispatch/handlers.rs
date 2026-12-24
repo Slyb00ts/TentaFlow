@@ -216,9 +216,9 @@ pub(super) fn validate_flow_json_str(
                 );
             }
         }
-        if let FlowSaveValidationError::ExternalServiceConfig { node_id, error } = &e {
+        if let FlowSaveValidationError::BlockSettings { node_id, error } = &e {
             if let Some(node) = parsed.nodes.iter().find(|n| &n.id == node_id) {
-                return external_service_refusal(
+                return block_refusal(
                     ProtocolErrorCode::BadRequest,
                     node,
                     error.code,
@@ -257,7 +257,7 @@ fn require_external_services(
     })?;
     for node in calls {
         let refused = |code: &str, name: &str, detail: &str| {
-            external_service_refusal(ProtocolErrorCode::BadRequest, node, code, name, detail)
+            block_refusal(ProtocolErrorCode::BadRequest, node, code, name, detail)
         };
         let settings = Settings::parse(&node.config)
             .map_err(|error| refused(error.code, &error.name, &error.to_string()))?;
@@ -265,7 +265,7 @@ fn require_external_services(
             Ok(service) => service,
             Err(OpenError::Denied | OpenError::NotFound) => {
                 let denied = OpenError::Denied.to_string();
-                return Err(external_service_refusal(
+                return Err(block_refusal(
                     ProtocolErrorCode::PolicyDenied, node, "denied", "", &denied,
                 ));
             }
@@ -282,9 +282,9 @@ fn require_external_services(
     Ok(())
 }
 
-/// A "call a service" block refused at save. `code` says why in the words of the
-/// editor (`service_call.error.<code>`).
-fn external_service_refusal(
+/// A block whose settings are refused at save. `code` says why; the editor words it in
+/// the author's language, by the type of the block.
+fn block_refusal(
     kind: ProtocolErrorCode,
     node: &crate::flow_engine::types::FlowNode,
     code: &str,
@@ -294,7 +294,7 @@ fn external_service_refusal(
     let label = node_label(node);
     sa_error(
         kind,
-        "external_service",
+        &node.node_type,
         serde_json::json!({"node": label, "code": code, "name": name}),
         format!("flow validation failed: node '{label}': {detail}"),
     )

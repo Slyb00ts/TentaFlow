@@ -296,6 +296,8 @@ pub fn release_replication_waits() {
 /// property, since no code path here forwards a caller-uncontrollable
 /// header we can't already trust.
 const RESERVED_HEADER_PREFIX: &str = "tf.";
+/// The content type the topic had when the record was written.
+pub(crate) const CONTENT_TYPE_HEADER: &str = "tf.content_type";
 
 /// Window size for `AuditWindows` : "one `audit_log`
 /// entry per (org, event kind) per 60 s window".
@@ -5550,6 +5552,18 @@ impl BusService {
         self.topic_config(org_id, topic).map(|c| c.max_inline_bytes)
     }
 
+    /// What the records of `topic` are written in.
+    pub fn topic_payload_format(
+        &self,
+        org_id: &str,
+        topic: &str,
+    ) -> Result<payload_format::PayloadFormat, BusServiceError> {
+        let config = self.topic_config(org_id, topic)?;
+        Ok(payload_format::PayloadFormat::from_content_type(
+            &config.content_type,
+        ))
+    }
+
     /// The environment `topic` was created for; `None` when it cannot be read
     /// (no such topic, or the database is not answering).
     pub fn topic_environment(&self, org_id: &str, topic: &str) -> Option<NodeEnvironment> {
@@ -8835,7 +8849,7 @@ impl BusService {
                     );
                 }
                 rec = rec.with_header("tf.origin", ctx.origin.clone());
-                rec = rec.with_header("tf.content_type", cfg.content_type.clone());
+                rec = rec.with_header(CONTENT_TYPE_HEADER, cfg.content_type.clone());
                 // The environment `check_environment` let through, not a
                 // second read of the node's: that one may have changed since.
                 rec = rec.with_header("tf.env", cfg.environment.as_str());

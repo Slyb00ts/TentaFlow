@@ -612,6 +612,8 @@ pub(crate) const MODALITY_PASSTHROUGH_NODE_TYPES: &[&str] = &[
     "bus_transform",
     // Sends and receives whatever the called system takes, as JSON.
     "external_service",
+    // Reads and writes a document of a hospital, which is text or fields.
+    "hl7_message",
 ];
 
 /// Best-effort capability inference from a stored flow graph. Walks

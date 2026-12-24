@@ -66,6 +66,7 @@ impl Effect {
             "trigger"
             | "bus_consume"
             | "bus_transform"
+            | "hl7_message"
             | "on_subagent_complete"
             | "output"
             | "flow_result"

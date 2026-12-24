@@ -339,6 +339,7 @@ tentaflow-wrappers = { workspace = true, optional = true }
 # Generic WebRTC channel for robot/device transport. Always compiled - webrtc is
 # core transport (robot/camera), not an opt-in feature, on every platform.
 tentaflow-hardware = { workspace = true, default-features = true }
+tentaflow-health = { workspace = true }
 
 # STT - Whisper (optional)
 # dlopen: libMLXBridge.dylib (inference-mlx-*), libgstcuda for the NVDEC stream

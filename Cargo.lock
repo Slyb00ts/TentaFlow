@@ -16143,6 +16143,7 @@ dependencies = [
  "tentaflow-addon-wasm-check",
  "tentaflow-bus",
  "tentaflow-hardware",
+ "tentaflow-health",
  "tentaflow-macros",
  "tentaflow-privacy",
  "tentaflow-protocol",
@@ -16266,6 +16267,19 @@ dependencies = [
  "socket2 0.6.3",
  "tokio",
  "webrtc",
+]
+
+[[package]]
+name = "tentaflow-health"
+version = "0.6.0-beta"
+dependencies = [
+ "encoding_rs",
+ "quick-xml 0.41.0",
+ "regex",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.18",
+ "zstd 0.13.3",
 ]
 
 [[package]]
