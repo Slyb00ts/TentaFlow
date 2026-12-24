@@ -5699,6 +5699,7 @@
       "tentabus_data_dir": "Directorio de datos de la instancia: log/ (temas, particiones y segmentos) más tentabus.db (grupos de consumidores: {groups} {groups|grupo de consumidores|grupos de consumidores}, estado de pausa). Las filas principales se rastrean por separado en la base de datos de la plataforma: {topics} {topics|tema|temas}, {assignments} {assignments|asignación de partición|asignaciones de partición}, {field_policies} {field_policies|política de campo|políticas de campo}, {schema_subjects} {schema_subjects|asunto de esquema|asuntos de esquema}, {schema_versions} {schema_versions|versión de esquema|versiones de esquema}, {acl_rows} {acl_rows|fila ACL de tema|filas ACL de tema}, {org_quotas} {org_quotas|cuota de organización|cuotas de organización}.",
       "s3_volume": "Volumen S3 con los objetos de esta instancia. Se conserva con todos sus datos; los objetos cifrados solo se leen con las claves de la instancia. Elimínelo a mano cuando los datos ya no sean necesarios.",
       "s3_instance_keys": "Claves de cifrado de la instancia. Se conservan en cada nodo como claves de una instancia eliminada hasta que un administrador las exporte y las purgue; sin ellas, los objetos cifrados del volumen no se pueden leer.",
+      "tables_bucket": "Bucket con los archivos de las tablas y las copias de su lista. Permanece en el almacén de datos. Tras una nueva instalación se pueden restaurar las tablas desde él.",
       "tentanas_elastic_arrays": "{n} Elastic {n|Array|Arrays} bajo supervisión de TentaNas: disuélvelos o muévelos primero",
       "tentanas_smb_config_plain": "Secciones de recursos SMB propias de la app en la configuración de Samba (línea include en smb.conf)",
       "tentanas_nfs_exports_plain": "Exportaciones NFS propias de la app (los datos compartidos no se tocan)",
@@ -20491,7 +20492,9 @@
       "s3_programs_cut_off": "Los programas y las personas no podrán conectarse al almacén de este nodo.",
       "s3_buckets_stop": "{n|Dejará de estar disponible este bucket|Dejarán de estar disponibles estos buckets}: {names}.",
       "s3_buckets_stop_other": "También {n|dejará de estar disponible|dejarán de estar disponibles} {n} {n|bucket de otra organización|buckets de otras organizaciones}.",
-      "s3_no_files_here": "Este nodo no guarda archivos del almacén."
+      "s3_no_files_here": "Este nodo no guarda archivos del almacén.",
+      "tables_queries_stop": "Las consultas no funcionarán hasta que alguien vuelva a activar la aplicación.",
+      "tables_files_kept": "Las tablas y sus archivos permanecen en el almacén de datos."
     },
     "col_effects": "Efectos",
     "node_unpaired": "separado de la flota - la desactivación no le llegará",
@@ -27264,7 +27267,8 @@
       "no_grant": "nadie ha dado acceso",
       "person_only": "solo puede hacerlo una persona, no un programa",
       "not_administrator": "no administra el bucket",
-      "compliance_never": "nadie puede quitar esta protección"
+      "compliance_never": "nadie puede quitar esta protección",
+      "tables_bucket": "son archivos de tablas, solo los abre la aplicación «Tablas y consultas»"
     },
     "policy": {
       "title": "Reglas de acceso (JSON)",
@@ -27642,7 +27646,8 @@
       "copy_name_too_long": "El nombre del archivo es demasiado largo para el archivo histórico.",
       "file_came_back": "Este archivo vino de ese archivo histórico, así que no vuelve allí.",
       "copy_refused": "El archivo histórico no aceptó este archivo. Comprueba qué nombres y sumas de verificación exige.",
-      "keeping_failed": "Se ha producido un error en el servidor de este bucket, así que los archivos se quedan aquí. El servidor lo intenta otra vez a la hora en punto. Si se repite, avisa al administrador del almacén."
+      "keeping_failed": "Se ha producido un error en el servidor de este bucket, así que los archivos se quedan aquí. El servidor lo intenta otra vez a la hora en punto. Si se repite, avisa al administrador del almacén.",
+      "tables_bucket": "Esto pertenece a la aplicación «Tablas y consultas» y solo cambia con ella."
     },
     "field": {
       "name": "nombre",

@@ -51,6 +51,7 @@ pub mod sla;
 pub mod s3;
 pub mod storage;
 pub mod stream;
+pub mod tables;
 pub mod takeout;
 pub mod tentanas;
 pub mod tentavm;

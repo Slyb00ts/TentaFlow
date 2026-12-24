@@ -1,0 +1,142 @@
+# =============================================================================
+# File: stack.yml
+# Description: The programs behind "Tabele i zapytania" (tables and queries on
+# the files of "Magazyn danych"): PostgreSQL keeps the list of tables, Lakekeeper
+# is the Iceberg catalog, Trino answers queries, Spark runs our own jobs.
+#
+# TentaFlow starts this stack itself (`tentaflow-tables/src/stack.rs`): it writes
+# this file, the settings and the secrets into a directory of its own and gives
+# the variables below. There is no tile for it in the service catalog and nobody
+# starts it by hand.
+#
+# Nothing here has a port on the host, and the network has no way out: neither
+# to the internet, nor to the local network, nor to the host
+# (`gateway_mode_ipv4: isolated`, Docker 28 or newer). `door` opens listening
+# sockets inside this network and hands them to TentaFlow over a unix socket;
+# behind them TentaFlow serves the store and the programs' own small address
+# (tokens, decisions about rights). See door.py.
+#
+# TentaFlow watches the containers and starts them again, so Docker does not
+# (`restart: "no"`): without TentaFlow they refuse everything anyway.
+# =============================================================================
+
+x-closed: &closed
+  networks: [inside]
+  user: "${TABLES_USER}"
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  pids_limit: 512
+  restart: "no"
+  logging:
+    driver: local
+    options: { max-size: 10m, max-file: "3" }
+  # A change of the settings on disk makes Compose start the program anew.
+  labels:
+    tentaflow.tables.settings: "${TABLES_SETTINGS}"
+
+services:
+  door:
+    <<: *closed
+    image: ${TABLES_IMAGE_SPARK_BASE}
+    entrypoint: ["python3", "-u", "/door.py"]
+    networks:
+      inside:
+        aliases: [tentaflow]
+    # It keeps nothing, and as the first process of its container it would not
+    # hear a polite request to end.
+    stop_signal: SIGKILL
+    mem_limit: 128m
+    volumes:
+      - ${TABLES_RUN}/door.py:/door.py:ro,Z
+      - ${TABLES_RUN}/door:/run/tentaflow:Z
+
+  database:
+    <<: *closed
+    image: ${TABLES_IMAGE_DATABASE}
+    environment:
+      POSTGRES_USER: tables
+      POSTGRES_DB: tables
+      POSTGRES_PASSWORD_FILE: /run/secrets/database
+      POSTGRES_INITDB_ARGS: --data-checksums
+    volumes:
+      - ${TABLES_DATA}/database:/var/lib/postgresql/data:Z
+      - ${TABLES_RUN}/database:/run/secrets:ro,Z
+    tmpfs: [/tmp, /var/run/postgresql]
+    shm_size: 128m
+    mem_limit: 512m
+    stop_grace_period: 30s
+    healthcheck:
+      test: ["CMD", "pg_isready", "-q", "-h", "127.0.0.1", "-U", "tables"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  # Brings the database to the shape this version of the catalog needs.
+  catalog-shape:
+    <<: *closed
+    image: ${TABLES_IMAGE_CATALOG}
+    command: ["migrate"]
+    env_file: ["${TABLES_RUN}/catalog.env"]
+    mem_limit: 512m
+    depends_on:
+      database: { condition: service_healthy }
+
+  catalog:
+    <<: *closed
+    image: ${TABLES_IMAGE_CATALOG}
+    command: ["serve"]
+    env_file: ["${TABLES_RUN}/catalog.env"]
+    mem_limit: 512m
+    depends_on:
+      catalog-shape: { condition: service_completed_successfully }
+    healthcheck:
+      test: ["CMD", "/home/nonroot/lakekeeper", "healthcheck", "-s"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  queries:
+    <<: *closed
+    image: ${TABLES_IMAGE_QUERIES}
+    mem_limit: ${TABLES_QUERIES_MEMORY}
+    # A heavy query leaves the processors to whatever else runs here.
+    cpu_shares: 256
+    pids_limit: 4096
+    ulimits:
+      nofile: { soft: 131072, hard: 131072 }
+    volumes:
+      - ${TABLES_RUN}/queries:/etc/trino:ro,Z
+    tmpfs:
+      - /tmp:exec,mode=1777
+      - /data/trino:mode=1777
+    # TentaFlow asks it itself, over TLS.
+    healthcheck: { disable: true }
+
+  # Runs only for one of our jobs, never with a program of a user: it sees
+  # every file of the tables.
+  jobs:
+    <<: *closed
+    profiles: [jobs]
+    image: ${TABLES_IMAGE_JOBS}
+    pull_policy: never
+    build:
+      context: ${TABLES_RUN}/build
+      args: { BASE: "${TABLES_IMAGE_SPARK_BASE}" }
+    entrypoint: ["/opt/spark/bin/spark-submit"]
+    mem_limit: ${TABLES_JOBS_MEMORY}
+    cpu_shares: 256
+    pids_limit: 4096
+    environment:
+      HOME: /tmp
+      SPARK_CONF_DIR: /etc/spark
+    volumes:
+      - ${TABLES_RUN}/jobs:/etc/spark:ro,Z
+      - ${TABLES_RUN}/jobs/passwd:/etc/passwd:ro,Z
+    tmpfs: ["/tmp:exec,mode=1777"]
+
+networks:
+  inside:
+    internal: true
+    driver_opts:
+      com.docker.network.bridge.gateway_mode_ipv4: isolated

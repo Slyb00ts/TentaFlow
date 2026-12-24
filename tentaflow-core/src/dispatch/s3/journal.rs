@@ -212,6 +212,7 @@ fn entry(
         bytes_in: row.bytes_in,
         bytes_out: row.bytes_out,
         node: node.clone(),
+        trace: row.trace,
     }
 }
 

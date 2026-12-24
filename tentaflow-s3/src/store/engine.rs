@@ -2088,6 +2088,7 @@ impl Engine {
             session_name: None,
             session_issued: None,
             forwarded_by: None,
+            trace: None,
         });
     }
 

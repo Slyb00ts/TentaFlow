@@ -168,16 +168,18 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   początku nie ma. Jeśli projekt miał już własną funkcję o tym identyfikatorze,
   zostaje ona z tą samą nazwą i osobami pod identyfikatorem `customer-2`. Baza
   projektów i baza każdego projektu mają nowe tabele na zgłoszenia serwisowe.
+- Migracja v267 (`tables_collections`) dodaje zbiory tabel, prawa do nich i zapisane
+  zapytania aplikacji „Tabele i zapytania”.
 - Migracja v268 (`bus_bridges_mllp_kind`) pozwala zapisać mostek HL7 v2. Taki
   mostek da się utworzyć dopiero wtedy, gdy nową wersję mają wszystkie nody
   z TentaBus.
-- Migracja v270 (`system_alerts`) dodaje listę tego, co się zepsuło, i kolejkę
+- Migracja v269 (`system_alerts`) dodaje listę tego, co się zepsuło, i kolejkę
   wiadomości o tym. Dopóki nikt nie jest wpisany w „Ustawieniach” na karcie
   „Powiadomienia”, nic nie wychodzi z serwera.
-- Migracja v271 (`mail_outbox`) dodaje kolejkę listów z bloku „Wyślij e-mail”.
+- Migracja v270 (`mail_outbox`) dodaje kolejkę listów z bloku „Wyślij e-mail”
   i potwierdzeń zgłoszeń. Dopóki administrator nie wpisze domen, na które wolno
   pisać, przepływy, procesy i projekty nie wysyłają wiadomości.
-- Migracja v272 (`audit_data_switch`) dodaje przełącznik zapisu działań na danych,
+- Migracja v271 (`audit_data_switch`) dodaje przełącznik zapisu działań na danych,
   po aktualizacji włączony. Ustawienie `[middleware] audit_logging_enabled`
   w pliku, które niczego nie robiło, zniknęło.
 
@@ -447,6 +449,25 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   i zmiana konta czyszczą cały widok. O zmianie listy dostępu, reguły folderu albo
   składu grupy widok dowiaduje się od razu, a zmiana z innego węzła dociera po
   synchronizacji.
+
+### Tabele i zapytania
+
+- Nowa aplikacja trzyma tabele jako pliki w Magazynie danych i odpowiada na zapytania
+  SQL. Te same tabele, bez kopiowania, czytają i zapisują Trino i Spark przez jeden spis
+  tabel (Lakekeeper z PostgreSQL). Część serwerowa jest gotowa, ekrany konsoli powstają,
+  więc aplikacji nie ma jeszcze w spisie do włączenia. Wymaga Linuksa z Dockerem
+  (`docs/TABELE_I_ZAPYTANIA.md`).
+- Program sam zakłada bucket, hasła i osobny klucz do magazynu dla każdej usługi.
+  Kontenery nie mają portów na serwerze ani wyjścia do sieci, a zapytanie nie sięga do
+  plików serwera, adresów wewnętrznych ani obcych kluczy.
+- O każdym zapytaniu decydują prawa w TentaFlow: osobno do każdego zbioru, a zbiór
+  z danymi osobowymi otwierają tylko osoby wymienione z imienia. Odebranie prawa, wyłączenie
+  konta i wylogowanie zatrzymują też zapytanie, które już trwa.
+- Dziennik zapytań: kto, kiedy, które tabele, ile wierszy, bez treści danych. Numer
+  zapytania jest też w dzienniku Magazynu danych.
+- Codzienna kopia spisu tabel w buckecie, przywracanie i lista tabel, które mają w plikach
+  nowszy stan niż kopia. Plik `spis-tabel.json` wskazuje ostatni stan każdej tabeli, więc
+  odczyta je też inny program zgodny z Iceberg, bez TentaFlow.
 
 ### TentaNas
 

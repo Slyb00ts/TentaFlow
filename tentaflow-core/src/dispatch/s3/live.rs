@@ -301,7 +301,7 @@ impl Drop for Live {
 }
 
 /// The reason code of a refusal.
-pub(super) fn why<T: std::fmt::Debug>(r: Result<T, ProtocolError>) -> String {
+pub(crate) fn why<T: std::fmt::Debug>(r: Result<T, ProtocolError>) -> String {
     let e = r.unwrap_err();
     e.reason.map(|r| r.code).unwrap_or(e.message)
 }
