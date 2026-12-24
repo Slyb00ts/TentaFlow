@@ -5989,6 +5989,10 @@ pub struct DeployVllmRecommendRequest {
     /// podgladzie (`launch_command`). None → docker. Wire-additive.
     #[serde(default)]
     pub deploy_method: Option<String>,
+    /// The model's place on the answering node, for a model that is on no hub:
+    /// everything is then read from there and `model` is only its name.
+    #[serde(default)]
+    pub local_model: Option<String>,
 }
 
 #[derive(SerdeSerialize, SerdeDeserialize, Debug, Clone, PartialEq)]
@@ -9801,6 +9805,8 @@ pub enum MessageBody {
     // Appended at the END of the enum (ciborium tags by variant NAME). ONE
     // variant for the family (request+response) in `TablesPayload`.
     TablesBody(crate::tables::TablesPayload),
+    /// The deploy wizard's own models: a folder of the server, or files from the browser.
+    LocalModelBody(crate::local_model::Payload),
 }
 
 /// Most bytes one `MessageBody::AddonClientModuleChunk` carries.

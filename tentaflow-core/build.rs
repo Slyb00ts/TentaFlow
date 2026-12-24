@@ -2186,6 +2186,9 @@ mod services_manifest_build {
         /// Mirror of runtime `Engine.local_bearer`.
         #[serde(default)]
         pub local_bearer: bool,
+        /// Mirror of runtime `Engine.model_from_disk`; the wizard reads it.
+        #[serde(default)]
+        pub model_from_disk: Option<String>,
         /// Mirror of runtime `Engine.accepted_request_fields`.
         #[serde(default)]
         pub accepted_request_fields: Option<AcceptedRequestFields>,

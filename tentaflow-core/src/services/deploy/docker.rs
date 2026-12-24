@@ -1731,7 +1731,15 @@ impl DeployStrategy for DockerDeploy {
         if !vllm_mp {
             env.insert("VLLM_PORT".into(), vllm_port.to_string());
         }
-        if let Some(model) = super::resolve_model_repo(&self.manifest, &self.user_config) {
+        let local_model = crate::services::local_model::of_config(&self.user_config)
+            .map(|path| crate::services::local_model::in_container(&path))
+            .transpose()
+            .map_err(DeployError::Manifest)?;
+        let model = match &local_model {
+            Some((path, _)) => Some(path.clone()),
+            None => super::resolve_model_repo(&self.manifest, &self.user_config),
+        };
+        if let Some(model) = model {
             env.insert("MODEL".into(), model);
         }
         // vLLM featured presets (Bielik NVFP4 + draft, Qwen MTP): NVFP4
@@ -1937,6 +1945,10 @@ impl DeployStrategy for DockerDeploy {
                 false,
             ),
         ];
+        if let Some((_, Some(folder))) = &local_model {
+            let at = crate::services::local_model::CONTAINER_PATH.to_string();
+            binds.push((folder.clone(), at, true));
+        }
         if let Some((file, _)) = &local_bearer {
             binds.push((file.clone(), CONTAINER_CREDENTIAL_FILE.to_string(), true));
         }
@@ -1974,12 +1986,18 @@ impl DeployStrategy for DockerDeploy {
             }
         }
 
+        if docker_section.gguf_model_mount || docker_section.ggml_model_mount {
+            if let Some((path, _)) = &local_model {
+                env.insert("MODEL_PATH".into(), path.clone());
+            }
+        }
+
         // Silniki llama-server (gguf_model_mount): entrypoint laduje pojedynczy
         // GGUF z `/data/models/model.gguf` i pada gdy pliku brak. Pobieramy GGUF
         // wybranego presetu na host cache modeli (juz zamontowany pod
         // CONTAINER_MODELS_PATH) i wskazujemy `MODEL_PATH` na jego sciezke w
         // kontenerze - bez osobnego binda. Odpowiednik ComfyUI `checkpoint_file`.
-        if docker_section.gguf_model_mount {
+        if docker_section.gguf_model_mount && local_model.is_none() {
             let repo =
                 super::resolve_model_repo(&self.manifest, &self.user_config).ok_or_else(|| {
                     DeployError::Manifest(
@@ -2050,7 +2068,7 @@ impl DeployStrategy for DockerDeploy {
 
         // whisper.cpp's server (ggml_model_mount): one GGML file, fetched
         // here into the node's hub cache and named in `MODEL_PATH`.
-        if docker_section.ggml_model_mount {
+        if docker_section.ggml_model_mount && local_model.is_none() {
             let repo =
                 super::resolve_model_repo(&self.manifest, &self.user_config).ok_or_else(|| {
                     DeployError::Manifest(

@@ -13,6 +13,7 @@ description_en = "NVIDIA Llama-Nemotron multimodal embeddings (text and image) s
 homepage = "https://huggingface.co/nvidia"
 license = "nvidia-open-model-license"
 icon = "vllm"
+model_from_disk = "folder"
 default_port = 8000
 api = "openai-compatible"
 version = "v2"

@@ -197,6 +197,7 @@ const READ_ONLY_VARIANTS: &[&str] = &[
     "ImageAppsGroupsRequest",
     "ImageAppsModelsRequest",
     "LegalDocumentsListRequest",
+    "LocalModelCheckRequest",
     "MapDeviceListRequest",
     "MapSceneListRequest",
     "MapSiteListRequest",

@@ -31,6 +31,7 @@ pub mod features;
 pub mod flow_apps;
 pub mod image_apps;
 pub mod legal;
+pub mod local_model;
 pub mod mesh;
 pub mod message_body;
 pub mod model_conversion;

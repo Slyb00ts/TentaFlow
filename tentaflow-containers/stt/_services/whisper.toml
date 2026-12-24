@@ -9,6 +9,7 @@ description_en = "OpenAI's STT engine. Multilingual audio-to-text transcription.
 homepage = "https://github.com/openai/whisper"
 license = "MIT"
 icon = "whisper"
+model_from_disk = "ggml"
 default_port = 5030
 api = "openai-compatible"
 version = "1.7.4"

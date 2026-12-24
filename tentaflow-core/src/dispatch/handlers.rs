@@ -7129,13 +7129,25 @@ pub async fn deploy_vllm_recommend(
 
     let hf_token = effective_hf_token(ctx, payload.hf_token.as_deref());
 
+    // A model of the node's own disk is on no hub: the wizard names its place, and the edit
+    // window of its service names only the model.
+    let local_model = match payload.local_model.as_deref().map(str::trim).filter(|p| !p.is_empty()) {
+        Some(path) => Some(std::path::PathBuf::from(path)),
+        None => crate::services::local_model::served_as(&ctx.state.db, payload.model.trim()),
+    };
+
     // Sciezka GGUF (llama.cpp): repo GGUF nie ma config.json - metadane czytamy
     // z naglowka pliku .gguf, a rozmiar pliku JEST dokladnym footprintem wag.
     // Aktywna gdy frontend poda `gguf_file` albo gdy sama nazwa modelu wskazuje GGUF.
     let model_lower = payload.model.to_lowercase();
-    let raw_gguf = payload.gguf_file.is_some()
-        || model_lower.ends_with("-gguf")
-        || model_lower.contains("gguf");
+    let raw_gguf = match &local_model {
+        Some(place) => place.is_file(),
+        None => {
+            payload.gguf_file.is_some()
+                || model_lower.ends_with("-gguf")
+                || model_lower.contains("gguf")
+        }
+    };
 
     // Silnik: jawny `engine=llama-cpp`/`mlx` z requestu albo wykryty GGUF ->
     // llama.cpp. GGUF deployuje sie wylacznie na llama.cpp, wiec jego fizyka VRAM
@@ -7160,7 +7172,17 @@ pub async fn deploy_vllm_recommend(
     // config.json nawet gdy nazwa repo zawiera "gguf" - inaczej zadalyby gguf_file.
     let use_gguf_path = raw_gguf && engine == DeployEngine::LlamaCpp;
 
-    let (spec, weights_override) = if use_gguf_path {
+    let (spec, weights_override) = if let Some(place) = &local_model {
+        let quantization = payload.quantization_override.as_deref();
+        let (spec, weights) = crate::services::local_model::spec(place, &payload.model, quantization)
+            .map_err(|e| {
+                ProtocolError::bad_request(format!(
+                    "the model at {} cannot be read: {e}",
+                    place.display()
+                ))
+            })?;
+        (spec, Some(weights))
+    } else if use_gguf_path {
         // A preset names only a quantization. The file is then the one its deploy will download.
         let (gguf_file, all_parts) = match (&payload.gguf_file, &payload.quantization_override) {
             (Some(file), _) => (file.clone(), None),
@@ -7318,7 +7340,10 @@ pub async fn deploy_vllm_recommend(
         let recipe = vllm_recipes::resolve_embedded(&payload.model).map(|(entry, _)| entry);
         let template = match &recipe {
             Some(recipe) if vllm_recipes::settles_tool_calls(recipe) => None,
-            _ => fetch_chat_template(&client, &payload.model, hf_token.as_deref()).await,
+            _ => match &local_model {
+                Some(place) => crate::services::local_model::chat_template(place),
+                None => fetch_chat_template(&client, &payload.model, hf_token.as_deref()).await,
+            },
         };
         let entry =
             vllm_recipes::complete_flags(recipe, family_defaults(), template.as_deref());
@@ -7370,7 +7395,12 @@ pub async fn deploy_vllm_recommend(
                 };
                 let template = match &entry {
                     Some(recipe) if vllm_recipes::settles_tool_calls(recipe) => None,
-                    _ => fetch_chat_template(&client, &payload.model, hf_token.as_deref()).await,
+                    _ => match &local_model {
+                        Some(place) => crate::services::local_model::chat_template(place),
+                        None => {
+                            fetch_chat_template(&client, &payload.model, hf_token.as_deref()).await
+                        }
+                    },
                 };
                 let entry = vllm_recipes::complete_flags(
                     entry,

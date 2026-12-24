@@ -630,8 +630,26 @@ pub async fn deploy(
         crate::mesh::gpu_class::local_machine_has,
     )?;
 
+    // Before a port is taken or an image built: the folder may have changed since the
+    // wizard looked at it, or since the service last ran.
+    let local_model = match crate::services::local_model::settle(manifest, &mut sanitized_config) {
+        Ok(place) => place,
+        Err(reason) => {
+            if let Some(s) = &sink {
+                s.emit("error", &format!("[prepare-failed] {reason}"));
+            }
+            mark_finished(db, job.deployment_id, DeploymentStatus::Failed, Some(&reason));
+            mark_worker_deploy_failed(db, &job, &slug, &reason);
+            return Err(DeployError::Manifest(reason));
+        }
+    };
+
     if let Some(repo) = unlisted_model_repo(manifest, &sanitized_config) {
-        let takes_images = model_takes_images(&repo, hf_token.as_deref()).await;
+        let takes_images = match &local_model {
+            Some(place) => crate::services::local_model::spec(place, &repo, None)
+                .map(|(spec, _)| spec.has_vision),
+            None => model_takes_images(&repo, hf_token.as_deref()).await,
+        };
         if let (Err(error), Some(s)) = (&takes_images, &sink) {
             s.info(&format!(
                 "[prepare] could not read the configuration of {repo}, it will take text only: {error}"
@@ -1805,6 +1823,10 @@ pub(crate) fn engine_uses_hf_model(
     // spreparowanym `model_repo` w config_json przeszedlby bramke i dostal
     // HF_TOKEN do env. Sam `model_repo` w configu NIE wystarcza.
 
+    // A model of the node's own disk is asked about nowhere.
+    if crate::services::local_model::of_config(user_config).is_some() {
+        return false;
+    }
     // Silniki bez rejestru modeli NIGDY nie dostaja tokenu -
     // ten sam predykat co przy budowie wierszy modeli (single source).
     if manifest.engine.is_model_less() {
@@ -1827,6 +1849,16 @@ pub(crate) fn engine_uses_hf_model(
     }
     // I dopiero gdy faktycznie da sie rozwiazac repo modelu do sciagniecia.
     resolve_model_repo(manifest, user_config).is_some()
+}
+
+/// What an engine on the host is told to load: a place on the disk, or a repository.
+pub(crate) fn resolve_model_source(
+    manifest: &ServiceManifest,
+    user_config: &serde_json::Value,
+) -> Option<String> {
+    crate::services::local_model::of_config(user_config)
+        .map(|path| path.to_string_lossy().into_owned())
+        .or_else(|| resolve_model_repo(manifest, user_config))
 }
 
 pub(crate) fn resolve_model_repo(
@@ -2884,6 +2916,7 @@ mod tests {
                 provider: None,
                 resource_kind: None,
                 requires_model: None,
+                model_from_disk: None,
                 gpu_supported: None,
                 reverse_requests: false,
                 default_port: 8000,

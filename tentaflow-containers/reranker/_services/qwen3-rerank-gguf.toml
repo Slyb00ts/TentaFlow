@@ -18,6 +18,7 @@ description_en = "Light Qwen3 reranker via llama.cpp (GGUF, --reranking). CPU/AM
 homepage = "https://huggingface.co/Qwen/Qwen3-Reranker-0.6B"
 license = "Apache-2.0"
 icon = "llama-cpp"
+model_from_disk = "gguf"
 default_port = 8080
 api = "openai-compatible"
 version = "v3"

@@ -58,6 +58,7 @@ pub mod ml_studio;
 pub mod ml_studio_remote_import;
 pub mod model_conversion;
 pub mod model_metrics;
+pub mod local_model;
 pub mod model_register;
 pub(crate) mod model_rights;
 pub(crate) mod read_rights;
@@ -1459,6 +1460,21 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
                 "ModelRegisterGetResponse"
             }
         },
+        MessageBody::LocalModelBody(p) => {
+            use tentaflow_protocol::local_model::Payload;
+            match p {
+                Payload::CheckRequest { .. } => "LocalModelCheckRequest",
+                Payload::CheckResponse(_) => "LocalModelCheckResponse",
+                Payload::UploadStartRequest { .. } => "LocalModelUploadStartRequest",
+                Payload::UploadStartResponse { .. } => "LocalModelUploadStartResponse",
+                Payload::UploadChunkRequest { .. } => "LocalModelUploadChunkRequest",
+                Payload::UploadChunkResponse { .. } => "LocalModelUploadChunkResponse",
+                Payload::UploadFinishRequest { .. } => "LocalModelUploadFinishRequest",
+                Payload::UploadFinishResponse(_) => "LocalModelUploadFinishResponse",
+                Payload::UploadCancelRequest { .. } => "LocalModelUploadCancelRequest",
+                Payload::UploadCancelResponse {} => "LocalModelUploadCancelResponse",
+            }
+        }
         MessageBody::DeploymentBody(p) => match p {
             tentaflow_protocol::DeploymentPayload::ReqStart(_) => "ServiceManifestDeployRequest",
             tentaflow_protocol::DeploymentPayload::ResStart(_) => "ServiceManifestDeployResponse",

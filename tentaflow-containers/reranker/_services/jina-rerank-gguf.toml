@@ -19,6 +19,7 @@ description_en = "Light jina-reranker-v3 via llama.cpp (GGUF). CPU/AMD/phone, qu
 homepage = "https://huggingface.co/jinaai/jina-reranker-v3-GGUF"
 license = "cc-by-nc-4.0"
 icon = "llama-cpp"
+model_from_disk = "gguf"
 default_port = 8080
 api = "openai-compatible"
 version = "v3"

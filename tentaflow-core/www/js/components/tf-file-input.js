@@ -3,7 +3,9 @@
 // Description: <tf-file-input> - styled file upload component.
 //   Attributes: accept, multiple, label, disabled, capture (user/environment),
 //   hint (a line under the label), icon="<sprite-id>" (above the label),
-//   no-drop (disables drag-and-drop, click-to-pick only), variant="icon" with
+//   no-drop (disables drag-and-drop, click-to-pick only), folder (picks and takes a whole
+//   folder; detail.paths then tells for each file its path, beginning with that folder),
+//   variant="icon" with
 //   icon="<sprite-id>" (an icon-only trigger for a toolbar or composer; `label`
 //   becomes its accessible name and tooltip, there is no drop target).
 //   Events: change (detail: {files: FileList}).
@@ -16,9 +18,22 @@
 import { I18n } from '/js/i18n.js';
 import { setAttr, setText } from '../lib/dom-patch.js';
 
+/** The files of a dropped folder. A browser hands its entries out in batches, so it is asked until none is left. */
+async function filesUnder(entry, above = '') {
+  const path = above + entry.name;
+  if (entry.isFile) return [{ path, file: await new Promise((resolve, reject) => { entry.file(resolve, reject); }) }];
+  const reader = entry.createReader();
+  const found = [];
+  for (;;) {
+    const batch = await new Promise((resolve, reject) => { reader.readEntries(resolve, reject); });
+    if (!batch.length) return found;
+    for (const inner of batch) found.push(...await filesUnder(inner, `${path}/`));
+  }
+}
+
 class TfFileInput extends HTMLElement {
   static get observedAttributes() {
-    return ['accept', 'multiple', 'label', 'hint', 'disabled', 'capture', 'no-drop'];
+    return ['accept', 'multiple', 'label', 'hint', 'disabled', 'capture', 'no-drop', 'folder'];
   }
 
   constructor() {
@@ -94,11 +109,7 @@ class TfFileInput extends HTMLElement {
       // on <tf-file-input> receive a second detail-less `change` right after our
       // CustomEvent and would treat it as an empty selection.
       e.stopPropagation();
-      this._showFiles(input.files);
-      this.dispatchEvent(new CustomEvent('change', {
-        bubbles: true,
-        detail: { files: input.files },
-      }));
+      this._picked(input.files, [...input.files].map((file) => file.webkitRelativePath || file.name));
     });
 
     wrap.appendChild(input);
@@ -122,6 +133,7 @@ class TfFileInput extends HTMLElement {
     setAttr(this._input, 'accept', accept);
     setAttr(this._input, 'multiple', multiple);
     setAttr(this._input, 'capture', this.getAttribute('capture'));
+    setAttr(this._input, 'webkitdirectory', this.hasAttribute('folder'));
     setText(this._labelEl, label);
     const hint = this.getAttribute('hint') || '';
     setText(this._hintEl, hint);
@@ -174,13 +186,21 @@ class TfFileInput extends HTMLElement {
     if (this.hasAttribute('disabled') || this.hasAttribute('no-drop') || this._iconOnly) return;
     e.preventDefault();
     this._dropzone.classList.remove('tf-file-input-over');
-    if (e.dataTransfer?.files) {
-      this._showFiles(e.dataTransfer.files);
-      this.dispatchEvent(new CustomEvent('change', {
-        bubbles: true,
-        detail: { files: e.dataTransfer.files },
-      }));
+    if (this.hasAttribute('folder')) {
+      // The entries are gone once this handler returns, the files under them are not.
+      const entries = [...(e.dataTransfer?.items ?? [])].map((item) => item.webkitGetAsEntry?.()).filter(Boolean);
+      Promise.all(entries.map((entry) => filesUnder(entry)))
+        .then((found) => found.flat(), () => [])
+        .then((found) => this._picked(found.map(({ file }) => file), found.map(({ path }) => path)));
+    } else if (e.dataTransfer?.files) {
+      this._picked(e.dataTransfer.files);
     }
+  }
+
+  _picked(files, paths) {
+    this._showFiles(files);
+    const detail = this.hasAttribute('folder') ? { files, paths } : { files };
+    this.dispatchEvent(new CustomEvent('change', { bubbles: true, detail }));
   }
 
   _showFiles(files) {

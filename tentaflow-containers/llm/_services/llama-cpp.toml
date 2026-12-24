@@ -9,6 +9,7 @@ description_en = "Lightweight C/C++ LLM engine. Supports GGUF and embeddings."
 homepage = "https://github.com/ggerganov/llama.cpp"
 license = "MIT"
 icon = "llama-cpp"
+model_from_disk = "gguf"
 default_port = 8080
 api = "openai-compatible"
 version = "b3974"

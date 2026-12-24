@@ -508,6 +508,7 @@ mod tests {
                 provider: None,
                 resource_kind: None,
                 requires_model: None,
+                model_from_disk: None,
                 gpu_supported: None,
                 reverse_requests: false,
                 default_port: 0,

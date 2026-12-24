@@ -19,6 +19,7 @@ description_en = "Polish cross-encoder reranker (RoBERTa, 443M). Fast and accura
 homepage = "https://huggingface.co/sdadas/polish-reranker-roberta-v3"
 license = "gemma"
 icon = "mlx"
+model_from_disk = "folder"
 default_port = 8000
 api = "openai-compatible"
 version = "v3"

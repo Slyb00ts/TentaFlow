@@ -16,6 +16,7 @@ description_en = "Jina v5 text embeddings (Qwen3-0.6B, 1024d, last-token) via vL
 homepage = "https://huggingface.co/jinaai"
 license = "cc-by-nc-4.0"
 icon = "vllm"
+model_from_disk = "folder"
 default_port = 8000
 api = "openai-compatible"
 version = "v5"

@@ -17,6 +17,10 @@ test('an engine that did not start tells its reason and sends nobody to a file o
   assert.match(deployProblem(stopped('(later): Something new')), /„Something new”$/);
 });
 
+test('a model that is no longer in its folder is told with the folder', () => {
+  assert.equal(deployProblem('manifest: there is no model vLLM can load at /dane/modele/final'), 'Pod ścieżką /dane/modele/final nie ma już modelu, który wczyta vLLM. Sprawdź, czy pliki nadal tam są.');
+});
+
 test('any other error of a deployment stays as it is', () => {
   assert.equal(deployProblem('docker error: no such image'), 'docker error: no such image');
   assert.equal(deployProblem(null), null);
