@@ -7,6 +7,7 @@
 // no such field. The rules here are pure; the window only draws the answer.
 
 import { I18n } from '/js/i18n.js';
+import { serverText } from '/js/protocol/server-words.js';
 
 const tk = (key, vars) => I18n.t(`services_edit.${key}`, vars);
 const escapeHtml = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
@@ -114,7 +115,7 @@ export function showLimitProblems(root, problems) {
 export function limitRefusal(err, limits) {
   const code = typeof err?.code === 'string' ? err.code.toLowerCase() : err?.code;
   if (code !== 10 && code !== 'bad_request' && code !== 'badrequest') return null;
-  const text = String(err?.message ?? '');
+  const text = serverText(err);
   if (/too old/i.test(text)) return { field: null, message: tk('limits_old_node') };
   const field = Object.keys(LIMITS).find((name) => text.includes(name));
   return field ? { field, message: problem(field, limits) } : null;

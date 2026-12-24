@@ -1445,7 +1445,7 @@ async function renderOverviewTab(panel, p, { tabs, selectTab }) {
         table.setAttribute('variant', 'lined');
         table.innerHTML = `
           <tf-column key="resource" label="${trh('col_resource')}"></tf-column>
-          <tf-column key="node" label="Node"></tf-column>
+          <tf-column key="node" label="${trh('col_node')}"></tf-column>
           <tf-column key="quota" label="${trh('col_limit')}"></tf-column>
           <tf-column key="status" label="${escapeAttr(I18n.t('common.status'))}" renderer="html"></tf-column>
         `;
@@ -2126,19 +2126,18 @@ const FT_OBJECTIVES = [
 // Hiperparametry: domyślne + zakres dla tf-input type=number. lora=true → pole
 // chowane przy method=full (nie ma adapterów LoRA przy pełnym fine-tunie).
 const FT_HYPERPARAMS = [
-  { key: 'learningRate', label: 'learning rate', def: 2e-4, step: '0.00001', min: 0 },
-  { key: 'batchSize', label: 'batch size', def: 8, step: '1', min: 1 },
-  { key: 'gradAccumSteps', label: 'grad accum', def: 4, step: '1', min: 1 },
+  { key: 'learningRate', labelKey: 'hp.learning_rate', def: 2e-4, step: '0.00001', min: 0 },
+  { key: 'batchSize', labelKey: 'hp.batch_size', def: 8, step: '1', min: 1 },
+  { key: 'gradAccumSteps', labelKey: 'hp.grad_accum', def: 4, step: '1', min: 1 },
   { key: 'epochs', labelKey: 'hp.epochs', def: 3, step: '1', min: 1 },
-  { key: 'loraR', label: 'LoRA r (rank)', def: 16, step: '1', min: 1, lora: true },
-  { key: 'loraAlpha', label: 'LoRA alpha', def: 32, step: '1', min: 1, lora: true },
-  { key: 'loraDropout', label: 'LoRA dropout', def: 0.05, step: '0.01', min: 0, lora: true },
-  { key: 'maxSeqLen', label: 'max seq len', def: 512, step: '1', min: 1 },
+  { key: 'loraR', labelKey: 'hp.lora_rank', def: 16, step: '1', min: 1, lora: true },
+  { key: 'loraAlpha', labelKey: 'hp.lora_alpha', def: 32, step: '1', min: 1, lora: true },
+  { key: 'loraDropout', labelKey: 'hp.lora_dropout', def: 0.05, step: '0.01', min: 0, lora: true },
+  { key: 'maxSeqLen', labelKey: 'hp.max_seq_len', def: 512, step: '1', min: 1 },
 ];
 
-// A hyperparameter row carries either a technical `label` or a translatable `labelKey`.
 function hpLabel(h) {
-  return h.labelKey ? tr(h.labelKey) : h.label;
+  return tr(h.labelKey);
 }
 
 // Domyślna konfiguracja FT dla projektu, w którym jej jeszcze nie ma.
@@ -3027,8 +3026,8 @@ function startFtLive(host, runId, { selectTab }) {
         <div class="ml-studio-ft-chart-head">
           <span class="ml-studio-ft-chart-title">${trh('train.loss_curve')}</span>
           <span class="ml-studio-ft-chart-legend">
-            <span class="lg"><span class="sw train"></span>train</span>
-            <span class="lg"><span class="sw eval"></span>eval</span>
+            <span class="lg"><span class="sw train"></span>${trh('train.line_train')}</span>
+            <span class="lg"><span class="sw eval"></span>${trh('train.line_eval')}</span>
           </span>
         </div>
         <div id="ml-studio-ft-chart"></div>
@@ -3086,8 +3085,8 @@ function startFtLive(host, runId, { selectTab }) {
     const kpi = byId('ml-studio-ft-kpi');
     if (kpi) {
       kpi.innerHTML = `
-        <div class="ml-studio-ft-kpi"><div class="lbl">train loss</div><div class="val">${trainLoss != null ? Number(trainLoss).toFixed(4) : '-'}</div></div>
-        <div class="ml-studio-ft-kpi"><div class="lbl">eval loss</div><div class="val">${evalLoss != null ? Number(evalLoss).toFixed(4) : '-'}</div></div>
+        <div class="ml-studio-ft-kpi"><div class="lbl">${trh('train.loss_train')}</div><div class="val">${trainLoss != null ? Number(trainLoss).toFixed(4) : '-'}</div></div>
+        <div class="ml-studio-ft-kpi"><div class="lbl">${trh('train.loss_eval')}</div><div class="val">${evalLoss != null ? Number(evalLoss).toFixed(4) : '-'}</div></div>
         <div class="ml-studio-ft-kpi"><div class="lbl">${trh('train.kpi_step')}</div><div class="val">${progress.steps}</div></div>
       `;
     }
@@ -3215,9 +3214,9 @@ function renderLossChart(curve) {
 
 const RECOG_HP = [
   { key: 'epochs', labelKey: 'hp.epochs', def: 50, step: '1', min: 1 },
-  { key: 'batchSize', label: 'batch size', def: 4, step: '1', min: 1 },
-  { key: 'gradAccum', label: 'grad accum', def: 4, step: '1', min: 1 },
-  { key: 'learningRate', label: 'learning rate', def: 1e-4, step: '0.00001', min: 0 },
+  { key: 'batchSize', labelKey: 'hp.batch_size', def: 4, step: '1', min: 1 },
+  { key: 'gradAccum', labelKey: 'hp.grad_accum', def: 4, step: '1', min: 1 },
+  { key: 'learningRate', labelKey: 'hp.learning_rate', def: 1e-4, step: '0.00001', min: 0 },
   { key: 'resolution', labelKey: 'hp.resolution', def: 576, step: '32', min: 224 },
 ];
 
@@ -3225,8 +3224,8 @@ const RECOG_HP = [
 // przełącznikiem bool i trzymany jest poza tą listą (renderowany jako tf-toggle).
 const CLF_HP = [
   { key: 'epochs', labelKey: 'hp.epochs', def: 40, step: '1', min: 1 },
-  { key: 'batchSize', label: 'batch size', def: 32, step: '1', min: 1 },
-  { key: 'learningRate', label: 'learning rate', def: 0.0003, step: '0.0001', min: 0 },
+  { key: 'batchSize', labelKey: 'hp.batch_size', def: 32, step: '1', min: 1 },
+  { key: 'learningRate', labelKey: 'hp.learning_rate', def: 0.0003, step: '0.0001', min: 0 },
   { key: 'imageSize', labelKey: 'hp.image_size', def: 224, step: '32', min: 96 },
 ];
 
@@ -3236,8 +3235,8 @@ const CLF_HP = [
 // syntetyk by je zdominował.
 const OCR_HP = [
   { key: 'epochs', labelKey: 'hp.epochs', def: 30, step: '1', min: 1 },
-  { key: 'batchSize', label: 'batch size', def: 64, step: '1', min: 1 },
-  { key: 'learningRate', label: 'learning rate', def: 0.001, step: '0.0001', min: 0 },
+  { key: 'batchSize', labelKey: 'hp.batch_size', def: 64, step: '1', min: 1 },
+  { key: 'learningRate', labelKey: 'hp.learning_rate', def: 0.001, step: '0.0001', min: 0 },
   { key: 'syntheticPerEpoch', labelKey: 'hp.synthetic_per_epoch', def: 20000, step: '1000', min: 0 },
   { key: 'realRepeat', labelKey: 'hp.real_repeat', def: 8, step: '1', min: 1 },
 ];
@@ -4424,8 +4423,12 @@ function renderRecogAnnotateTab(panel, p) {
     drawBoxes(); renderAttrPanel();
   }
 
-  function maybeLeave(fn) {
-    if (S.dirty && !confirm(tr('annotate.discard_confirm'))) return;
+  async function maybeLeave(fn) {
+    if (S.dirty && !(await confirmDialog({
+      title: tr('annotate.discard_title'),
+      lead: tr('annotate.discard_confirm'),
+      confirmLabel: tr('annotate.discard'),
+    }))) return;
     fn();
   }
 
@@ -4973,8 +4976,12 @@ function renderRecogSchemaTab(panel, p, { selectTab }) {
     `;
 
     keepOnlyLooking(host, p);
-    byId('ml-studio-schema-del-class')?.addEventListener('click', () => {
-      if (!confirm(tr('schema.delete_class_confirm', { name: c.name }))) return;
+    byId('ml-studio-schema-del-class')?.addEventListener('click', async () => {
+      if (!(await confirmDialog({
+        title: tr('schema.delete_class_confirm', { name: c.name }),
+        confirmLabel: tr('schema.delete_class'),
+        confirmIcon: 'trash',
+      }))) return;
       S.classes.splice(S.selected, 1);
       S.selected = Math.max(0, S.selected - 1);
       S.adding = null;
@@ -5571,14 +5578,14 @@ function renderRecogTrainTab(panel, p, { selectTab, focusRunId = '', focusKind =
         </section>
         <section class="ml-studio-data-card">
           <div class="ml-studio-data-head">${sprite('database')} ${trh('train.dataset_coco')}</div>
-          <tf-select id="ml-studio-recog-dataset" label="Dataset" placeholder="${trh('train.dataset_coco_placeholder')}"></tf-select>
+          <tf-select id="ml-studio-recog-dataset" label="${trh('col_dataset')}" placeholder="${trh('train.dataset_coco_placeholder')}"></tf-select>
           <div id="ml-studio-recog-classes" class="ml-studio-data-origin-text" style="margin-top:8px"></div>
         </section>
         <section class="ml-studio-data-card">
           <div class="ml-studio-data-head">${sprite('services')} ${trh('train.node_mesh')}
             <span class="ml-studio-data-hint">${trh('train.node_mesh_hint')}</span>
           </div>
-          <tf-select id="ml-studio-recog-node" label="Node"></tf-select>
+          <tf-select id="ml-studio-recog-node" label="${trh('col_node')}"></tf-select>
         </section>
         <div id="ml-studio-train-form"></div>
         <div class="ml-studio-ft-actions">
@@ -6161,7 +6168,7 @@ function startRecogLive(host, runId, { selectTab, metricLabel = 'mAP@50', status
         <div class="ml-studio-ft-chart-head">
           <span class="ml-studio-ft-chart-title">${trh('train.curve_title', { metric: metricLabel })}</span>
           <span class="ml-studio-ft-chart-legend">
-            <span class="lg"><span class="sw train"></span>train loss</span>
+            <span class="lg"><span class="sw train"></span>${trh('train.loss_train')}</span>
             <span class="lg"><span class="sw eval"></span>${escapeHtml(metricLabel)}</span>
           </span>
         </div>
@@ -6310,7 +6317,7 @@ function startRecogLive(host, runId, { selectTab, metricLabel = 'mAP@50', status
         return `<div class="ml-studio-ft-kpi"><div class="lbl">${escapeHtml(m.label)}</div><div class="val">${Number.isFinite(v) ? Number(v).toFixed(4) : '-'}</div></div>`;
       }).join('');
       kpi.innerHTML = `
-        <div class="ml-studio-ft-kpi"><div class="lbl">train loss</div><div class="val">${loss != null ? Number(loss).toFixed(4) : '-'}</div></div>
+        <div class="ml-studio-ft-kpi"><div class="lbl">${trh('train.loss_train')}</div><div class="val">${loss != null ? Number(loss).toFixed(4) : '-'}</div></div>
         <div class="ml-studio-ft-kpi"><div class="lbl">${escapeHtml(metricLabel)}</div><div class="val">${metricVal != null ? Number(metricVal).toFixed(4) : '-'}</div></div>
         ${extra}
         <div class="ml-studio-ft-kpi"><div class="lbl">${trh('train.kpi_epoch')}</div><div class="val">${epoch}${total > 0 ? ' / ' + total : ''}</div></div>
@@ -6686,7 +6693,7 @@ function renderModelsTab(panel, p) {
       const table = document.createElement('tf-table');
       table.setAttribute('variant', 'lined');
       table.innerHTML = `
-        <tf-column key="model" label="Model"></tf-column>
+        <tf-column key="model" label="${trh('col_model')}"></tf-column>
         <tf-column key="framework" label="${trh('models.col_engine')}"></tf-column>
         <tf-column key="baseModel" label="${trh('tab.base_model')}"></tf-column>
         <tf-column key="status" label="${escapeAttr(I18n.t('common.status'))}" renderer="html"></tf-column>
@@ -6925,7 +6932,11 @@ function renderVisionRegistrySection(panel, p) {
         del.textContent = I18n.t('common.delete');
         del.addEventListener('click', async () => {
           const modelName = live()._modelName;
-          if (!(await confirmDialog({ title: tr('vision.delete_confirm', { name: modelName }), confirmLabel: I18n.t('common.delete'), variant: 'danger' }))) return;
+          if (!(await confirmDialog({
+            title: tr('vision.delete_confirm', { name: modelName }),
+            confirmLabel: I18n.t('common.delete'),
+            confirmIcon: 'trash',
+          }))) return;
           try {
             const resp = await ApiBinary.one('mlStudioVisionModelDeleteRequest', { modelName });
             if (!resp.ok) throw new Error(resp.error || tr('vision.delete_rejected'));
@@ -8072,7 +8083,7 @@ function openProjectImportModal() {
         const table = document.createElement('tf-table');
         table.setAttribute('variant', 'lined');
         table.innerHTML = `
-          <tf-column key="name" label="Dataset"></tf-column>
+          <tf-column key="name" label="${trh('col_dataset')}"></tf-column>
           <tf-column key="images" label="${trh('pimport.col_images')}" renderer="num"></tf-column>
           <tf-column key="annotations" label="${trh('pimport.col_annotations')}" renderer="num"></tf-column>
         `;
@@ -8611,16 +8622,16 @@ function renderRunDetail(host, runId, name) {
           </div>
           ${progress.steps === '-' && progress.label ? `<div class="ml-studio-ft-progress-meta">${escapeHtml(progress.label)}</div>` : ''}
           <div class="ml-studio-ft-kpi-grid">
-            <div class="ml-studio-ft-kpi"><div class="lbl">train loss</div><div class="val">${trainLoss != null ? Number(trainLoss).toFixed(4) : '-'}</div></div>
-            <div class="ml-studio-ft-kpi"><div class="lbl">eval loss</div><div class="val">${evalLoss != null ? Number(evalLoss).toFixed(4) : '-'}</div></div>
+            <div class="ml-studio-ft-kpi"><div class="lbl">${trh('train.loss_train')}</div><div class="val">${trainLoss != null ? Number(trainLoss).toFixed(4) : '-'}</div></div>
+            <div class="ml-studio-ft-kpi"><div class="lbl">${trh('train.loss_eval')}</div><div class="val">${evalLoss != null ? Number(evalLoss).toFixed(4) : '-'}</div></div>
             <div class="ml-studio-ft-kpi"><div class="lbl">${trh('train.kpi_step')}</div><div class="val">${progress.steps}</div></div>
           </div>
           <div class="ml-studio-ft-chart-wrap">
             <div class="ml-studio-ft-chart-head">
               <span class="ml-studio-ft-chart-title">${trh('train.loss_curve')}</span>
               <span class="ml-studio-ft-chart-legend">
-                <span class="lg"><span class="sw train"></span>train</span>
-                <span class="lg"><span class="sw eval"></span>eval</span>
+                <span class="lg"><span class="sw train"></span>${trh('train.line_train')}</span>
+                <span class="lg"><span class="sw eval"></span>${trh('train.line_eval')}</span>
               </span>
             </div>
             ${renderLossChart(curve)}
@@ -8694,7 +8705,7 @@ function renderTrainContent(panel, pid, datasets) {
               <p class="ml-studio-train-engine-text">${trh('tab_train.engine_rust_text')}</p>
               <div class="ml-studio-train-engine-tags">
                 <tf-chip status="accent" label="Rust"></tf-chip>
-                <tf-chip status="info" label="on-device"></tf-chip>
+                <tf-chip status="info" label="${trh('train.on_device')}"></tf-chip>
                 <tf-chip status="info" label="${trh('tab_train.no_gpu')}"></tf-chip>
               </div>
             </div>
@@ -8720,7 +8731,7 @@ function renderTrainContent(panel, pid, datasets) {
       </section>
 
       <section class="ml-studio-data-card" id="ml-studio-train-result-card" hidden>
-        <div class="ml-studio-data-head">${sprite('star')} Leaderboard
+        <div class="ml-studio-data-head">${sprite('star')} ${trh('train.leaderboard')}
           <span class="ml-studio-data-hint" id="ml-studio-train-result-meta"></span>
         </div>
         <div id="ml-studio-train-best" class="ml-studio-detail-stats"></div>
@@ -9029,13 +9040,13 @@ function renderLeaderboard(resp, state) {
   table.setAttribute('variant', 'lined');
   table.innerHTML = isRegression
     ? `
-      <tf-column key="model" label="Model" renderer="html"></tf-column>
+      <tf-column key="model" label="${trh('col_model')}" renderer="html"></tf-column>
       <tf-column key="framework" label="${trh('models.col_engine')}"></tf-column>
       <tf-column key="rmse" label="RMSE" renderer="num"></tf-column>
       <tf-column key="trainSecs" label="${trh('col_time')}" renderer="num"></tf-column>
     `
     : `
-      <tf-column key="model" label="Model" renderer="html"></tf-column>
+      <tf-column key="model" label="${trh('col_model')}" renderer="html"></tf-column>
       <tf-column key="framework" label="${trh('models.col_engine')}"></tf-column>
       <tf-column key="accuracy" label="${trh('tab_train.accuracy')}" renderer="num"></tf-column>
       <tf-column key="f1Macro" label="F1 (macro)" renderer="num"></tf-column>
@@ -9477,7 +9488,7 @@ function renderResourcesAdmin(host, nodes, grants) {
           <option value="project">${trh('col_project')}</option>
         </tf-select>
         <div id="ml-studio-res-subject-field"></div>
-        <tf-select id="ml-studio-res-node" label="Node"></tf-select>
+        <tf-select id="ml-studio-res-node" label="${trh('col_node')}"></tf-select>
         <tf-select id="ml-studio-res-kind" label="${trh('res.resource_kind')}" value="gpu">
           <option value="gpu">GPU</option>
           <option value="cpu">CPU</option>

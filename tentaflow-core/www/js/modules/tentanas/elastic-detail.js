@@ -1306,7 +1306,7 @@ function paneSkeletonHtml(name, admin) {
         <div class="disk-cells" data-part="data-cells"></div>
         <div ${SLOT} data-slot="add-disk-pending"></div>
         <div ${SLOT} data-slot="add-disk-reason"></div></div>
-      <div class="vdev-group" data-group="parity"><div class="vg-head"><span class="vg-type">PARITY · SNAPRAID</span></div><div class="disk-cells" data-part="parity-cells"></div><div ${SLOT} data-slot="no-parity"></div></div>
+      <div class="vdev-group" data-group="parity"><div class="vg-head"><span class="vg-type">${escapeHtml(T('elastic.parity'))}</span></div><div class="disk-cells" data-part="parity-cells"></div><div ${SLOT} data-slot="no-parity"></div></div>
       <div class="vdev-group" data-group="cache"><div class="vg-head"><span class="vg-type">${escapeHtml(T('elastic.cache'))}</span><span class="hint">${escapeHtml(T('elastic.cache_no_protection'))}</span></div><div class="disk-cells" data-part="cache-cells"></div><div ${SLOT} data-slot="cache-foot"></div></div>
     </div>
     ${foldersSkeletonHtml(admin)}

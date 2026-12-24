@@ -30,7 +30,6 @@ let nodesById = new Map();
 let refresher = null;
 
 const ClustersScreen = {
-  title: 'Clusters',
   render() {
     return `
       <div class="clusters-shell">

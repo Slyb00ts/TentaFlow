@@ -169,7 +169,7 @@ test('a parked request keeps its coded detail through the real decoder and is wo
   assert.equal(schedule.detailReasons[0].params.cache_min_free_pct, '35');
 
   const scheduleText = approvalDetail(schedule);
-  assert.match(scheduleText.text, /^Uzbraja harmonogram: mover, co 1 h\. /);
+  assert.match(scheduleText.text, /^Uzbraja harmonogram: przenoszenie danych, co 1 h\. /);
   assert.match(scheduleText.text, /Pliki starsze niż 30 min, próg wolnego cache 35%, sprzężony Sync: nie\.$/);
   assert.match(scheduleText.title, /^arms the schedule/, 'the node’s sentence is the tooltip');
   const fixText = approvalDetail(fix);
@@ -194,10 +194,10 @@ test('an Elastic preview keeps its coded refusals and warnings through the real 
   const [refusal] = body.plan.refusals;
   assert.deepEqual({ ...refusal.params }, { size: '4000000000000', largest: '8000000000000' });
   const worded = elasticRefusalText(refusal);
-  assert.match(worded.text, /^sde \(3\.6 TiB\) nie może być parity - jest mniejszy niż największy dysk danych \(7\.3 TiB\)\.$/);
+  assert.match(worded.text, /^sde \(3\.6 TiB\) nie może być dyskiem parzystości - jest mniejszy niż największy dysk danych \(7\.3 TiB\)\.$/);
   assert.ok(!worded.text.includes('wwn-'), worded.text);
   assert.equal(worded.title, refusal.detail);
-  assert.deepEqual(elasticPlanWarnings(body.plan), ['Bez dysku cache: mover nie ma nic do roboty, a nowe pliki trafiają od razu na dyski danych.']);
+  assert.deepEqual(elasticPlanWarnings(body.plan), ['Bez dysku na pamięć podręczną nie ma czego przenosić: nowe pliki trafiają od razu na dyski danych.']);
 });
 
 test('a target, its services and the capabilities keep their coded reasons through the real decoder', { skip }, async () => {
@@ -228,14 +228,14 @@ test('a target, its services and the capabilities keep their coded reasons throu
   assert.equal(t.stateReasons[0].params.elsewhere, 'bond0');
   // N19b in the reader's language, the node's English as the tooltip.
   const text = targetStateText(t);
-  assert.match(text, /^Portal targetu nie jest już tam, gdzie go przypięto\. Adres 10\.10\.0\.7 należał do interfejsu storage1 \(który ma teraz 10\.10\.0\.9\)\./);
-  assert.match(text, /Target nie jest w jądrze, więc pod tym adresem nic nie nasłuchuje - eksport nie jest osiągalny na bond0 i nie zostanie tam przepięty automatycznie\./);
+  assert.match(text, /^Portal celu nie jest już tam, gdzie go przypięto\. Adres 10\.10\.0\.7 należał do interfejsu storage1 \(który ma teraz 10\.10\.0\.9\)\./);
+  assert.match(text, /Cel nie jest w jądrze, więc pod tym adresem nic nie nasłuchuje - eksport nie jest osiągalny na bond0 i nie zostanie tam przepięty automatycznie\./);
   assert.equal(targetStateTitle(t), t.stateDetail);
 
   const [service] = body.services;
-  assert.equal(kernelSupportText(service.reasons, service.detail), 'to jądro nie ma modułów nvmet, nvmet-tcp - nie zbudowano go z targetem NVMe-oF');
+  assert.equal(kernelSupportText(service.reasons, service.detail), 'to jądro nie ma modułów nvmet, nvmet-tcp - nie obsługuje celów NVMe-oF');
   assert.match(kernelSupportText(body.capabilities.dhchapReasons, body.capabilities.dhchapDetail), /^to jądro nie publikuje swojej konfiguracji/);
-  assert.equal(kernelSupportText(body.capabilities.nvmetReasons, body.capabilities.nvmetDetail), 'to jądro nie ma modułów nvmet - nie zbudowano go z targetem NVMe-oF');
+  assert.equal(kernelSupportText(body.capabilities.nvmetReasons, body.capabilities.nvmetDetail), 'to jądro nie ma modułów nvmet - nie obsługuje celów NVMe-oF');
 });
 
 test('an Elastic Array keeps its coded state through the real decoder, members by name or number', { skip }, async () => {
@@ -257,7 +257,7 @@ test('an Elastic Array keeps its coded state through the real decoder, members b
   const body = await throughTheClient('tentaNasElasticArraysListRequest', {}, 'ElasticArraysListResponse', { arrays: [array] });
   const [a] = body.arrays;
   assert.equal(a.stateReasons[0].code, 'branches_mountable');
-  assert.equal(elasticStateDetail(a), 'Obecne i jeszcze niezamontowane: dysk danych nr 1, dysk danych sdh, dysk parity sdj. Następne uzgodnienie zamontuje je, a potem unię.');
+  assert.equal(elasticStateDetail(a), 'Obecne i jeszcze niezamontowane: dysk danych nr 1, dysk danych sdh, dysk parzystości sdj. Następne uzgodnienie zamontuje je, a potem unię.');
   assert.equal(elasticStateTitle(a), a.stateDetail);
 });
 

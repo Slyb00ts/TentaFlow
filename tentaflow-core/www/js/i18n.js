@@ -32,6 +32,9 @@ export const SUPPORTED_LANGS = [
 let currentLang = DEFAULT_LANG;
 let translations = {};
 let fallbackTranslations = null;
+// The languages that say the English texts of the server in their own words (protocol/server-words.js).
+const SERVER_WORDS = new Set(['pl']);
+let serverSentences = null;
 const listeners = new Set();
 
 function detectLanguage() {
@@ -52,9 +55,19 @@ async function fetchTranslation(lang) {
   return response.json();
 }
 
+async function loadServerWords(lang) {
+  if (!SERVER_WORDS.has(lang)) return null;
+  try {
+    return await fetchTranslation(`server/${lang}`);
+  } catch (e) {
+    console.warn('[i18n] sentences for the server failed to load', e);
+    return null;
+  }
+}
+
 async function loadTranslations(lang) {
   try {
-    translations = await fetchTranslation(lang);
+    [translations, serverSentences] = await Promise.all([fetchTranslation(lang), loadServerWords(lang)]);
     currentLang = lang;
     localStorage.setItem(STORAGE_KEY, lang);
     document.documentElement.lang = lang;
@@ -212,6 +225,8 @@ function subscribe(callback) {
 export const I18n = {
   init,
   t,
+  /** `{ kinds, sentences }` for what the server says in English; null where it is shown as it is. */
+  serverWords: () => serverSentences,
   setLanguage,
   getLanguage,
   subscribe,

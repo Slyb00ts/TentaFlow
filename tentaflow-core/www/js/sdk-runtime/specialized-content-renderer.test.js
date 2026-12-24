@@ -5,7 +5,7 @@
 // VirtualizedLog (0x0611) - chunk 3.3g.
 // =============================================================================
 
-import './_dom-test-harness.js';
+import { speakPolish } from './_dom-test-harness.js';
 import { StateStore } from './state-store.js';
 import {
   ComponentRenderer,
@@ -17,6 +17,8 @@ import {
   FPS_COUNTER_TAG, STEP_PROGRESS_TAG, STOPWATCH_TAG,
   VIRTUALIZED_LOG_TAG,
 } from './specialized-content-renderer.js';
+
+await speakPolish();
 
 const results = [];
 function test(name, fn) {
@@ -241,7 +243,7 @@ test('FpsCounter renders value from state path', () => {
   assertEq(value.textContent, '60');
   const label = el.querySelector('.tf-fps-counter__label');
   assert(label != null, 'FPS label in detailed variant');
-  assertEq(label.textContent, 'FPS');
+  assertEq(label.textContent, 'Klatki/s');
 });
 
 test('FpsCounter minimal variant has no label', () => {

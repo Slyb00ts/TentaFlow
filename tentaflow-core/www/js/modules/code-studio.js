@@ -1031,7 +1031,7 @@ function openWizard() {
       <div id="cs-wz-local" hidden>
         <div class="cs-field">
           <tf-input id="cs-wz-local-path" label="${escapeAttr(t('local_path_label'))}"
-            placeholder="/Users/critix/repos/rust/TentaFlow"
+            placeholder="/home/jan/projekt"
             hint="${escapeAttr(t('local_path_hint'))}"></tf-input>
         </div>
         <div class="cs-step-note cs-local-path-notice">${escapeHtml(t('local_path_warning'))}</div>

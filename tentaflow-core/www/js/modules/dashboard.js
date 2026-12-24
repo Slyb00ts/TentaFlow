@@ -85,7 +85,7 @@ const DashboardScreen = {
       </div>
 
       <div class="mesh-section-title">${sprite('dashboard')} ${escapeHtml(I18n.t('home.section_metrics'))}
-        <span class="section-count" id="metrics-rtt">- ms RTT</span>
+        <span class="section-count" id="metrics-rtt"></span>
       </div>
       <div class="stat-grid" style="grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));">
         <div class="stat-card">
@@ -291,7 +291,7 @@ function updateActiveFlow(flows) {
       <span style="width: 6px; height: 6px; border-radius: 50%; background: var(--success); box-shadow: 0 0 8px currentColor;"></span>
       <div style="flex: 1; min-width: 0;">
         <div style="font-size: 13px; font-weight: 600;">${escapeHtml(it.name ?? it.id)}</div>
-        <div style="font-size: 11px; color: var(--text-3);">updated ${formatDate(it.updatedAtEpoch)}</div>
+        <div style="font-size: 11px; color: var(--text-3);">${escapeHtml(I18n.t('home.updated_at', { date: formatDate(it.updatedAtEpoch) }))}</div>
       </div>
     </div>
   `).join('');

@@ -646,6 +646,13 @@ async fn people_are_found_by_whoever_may_give_access() {
         ("group", Some(1))
     );
     assert_eq!(find(&owner, "jk").unwrap().0.len(), 1, "by login");
+    // A ready role is given its rights before anybody has it.
+    let role = &find(&owner, "badacz").unwrap().0[0];
+    let researcher = crate::auth::ready_roles::RESEARCHER_GROUP;
+    assert_eq!(
+        (role.subject_id.as_str(), role.members),
+        (researcher, Some(0))
+    );
     assert!(find(&l.admin.clone(), "now").is_ok());
 
     for short in ["", "n", " n "] {

@@ -15,7 +15,7 @@ use std::time::Duration;
 use tentaflow_macros::{handler, observed, policy};
 use tentaflow_protocol::request_log::{
     RequestLogDatabase, RequestLogEntry, RequestLogFilters, RequestLogNode, RequestLogPayload as P,
-    RequestLogResult, RequestLogStore, REQUEST_LOG_COUNTED,
+    RequestLogStore, REQUEST_LOG_COUNTED,
 };
 use tentaflow_protocol::{MessageBody, ProtocolError, ProtocolErrorCode};
 

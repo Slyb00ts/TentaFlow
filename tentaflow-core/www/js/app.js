@@ -93,7 +93,6 @@ import S3Screen from '/js/modules/s3.js';
 // podczas gdy Router oczekuje `show(params)`. Owijamy je w minimalny screen
 // object zeby Router.navigate('profile-report', ...) zadzialalo.
 const ProfileReportScreen = {
-  title: 'Profile Report',
   async show(params = {}) {
     const main = document.getElementById('main');
     if (!main) return;
@@ -102,7 +101,6 @@ const ProfileReportScreen = {
 };
 
 const ProfileCompareScreen = {
-  title: 'Compare Profile Sessions',
   async show(params = {}) {
     const main = document.getElementById('main');
     if (!main) return;
@@ -111,7 +109,6 @@ const ProfileCompareScreen = {
 };
 
 const ProfilePermissionsScreen = {
-  title: 'Profile Permissions',
   async show() {
     const main = document.getElementById('main');
     if (!main) return;
@@ -447,7 +444,7 @@ async function renderApp() {
     root.innerHTML = `
       <div class="app">
         <header class="mobile-header" id="mobile-header">
-          <button class="mobile-menu-btn" id="mobile-menu-btn" aria-label="Menu">
+          <button class="mobile-menu-btn" id="mobile-menu-btn" aria-label="${escapeHtml(I18n.t('common.menu'))}">
             <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
           </button>
           <div class="mobile-header-logo">
@@ -665,7 +662,7 @@ async function renderApp() {
       if (kind === 'native') item.dataset.instance = addonId;
       const disabledBadge = enabled
         ? ''
-        : `<span class="badge soon">${escapeHtml(I18n.t('addon.disabled') || 'disabled')}</span>`;
+        : `<span class="badge soon">${escapeHtml(I18n.t('addon.disabled'))}</span>`;
       item.innerHTML =
         `<svg class="icon"><use href="#i-${iconId}"/></svg>` +
         `<span>${escapeHtml(title)}</span>${disabledBadge}`;
@@ -964,5 +961,5 @@ window.addEventListener('error', (e) => {
 
 bootstrap().catch((err) => {
   console.error('[app] bootstrap failed', err);
-  document.body.innerHTML = `<div style="padding: 2rem; color: #ef4444;">Bootstrap error: ${escapeHtml(err.message)}</div>`;
+  document.body.innerHTML = `<div style="padding: 2rem; color: #ef4444;">${escapeHtml(I18n.t('common.start_failed'))}</div>`;
 });

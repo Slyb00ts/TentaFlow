@@ -15,9 +15,12 @@ const t = (key, vars) => I18n.t(`audit.${key}`, vars);
 
 export function operationName(request) {
   const { place, tried } = aboutOperation(request);
-  if (!place) return String(request).replace(/Request$/, '');
+  const asked = String(request).replace(/Request$/, '');
+  if (!place) return asked;
   const name = I18n.t(place);
-  return tried ? t('done_in', { place: name, did: t(`did.${tried}`) }) : name;
+  const verb = verbOf((asked.match(/[A-Z][a-z]+/g) ?? []).map((word) => word.toLowerCase()));
+  const did = DONE.get(verb) ?? tried;
+  return did ? t('done_in', { place: name, did: t(`did.${did}`) }) : name;
 }
 
 /** How the operations of a place begin, for events that begin differently. The first match wins. */
@@ -37,7 +40,7 @@ const BEGINS = [
   [/^(app|config|directory|event|file|http|image|ingest|lidar|net|oauth|policy|secret|sensor|sql|state|stt|tool|ui|vector|web_research|webrtc)\./, 'Addon'],
 ];
 
-/** What was done, by the last word of the event, or by the one before it. */
+/** What was done, by the word that says it. */
 const DID = {
   refuse: 'denied refused rejected reject exceeded deny',
   fail: 'failed error conflict blocked',
@@ -58,6 +61,9 @@ const DID = {
 };
 const DONE = new Map(Object.entries(DID).flatMap(([did, words]) => words.split(' ').map((word) => [word, did])));
 
+/** The word that says what was done: the last of a name, or the one before it. The place stands first. */
+const verbOf = (words) => words.slice(1).reverse().slice(0, 2).find((word) => DONE.has(word));
+
 /** What it was done to, where the console has a word for it. */
 const THINGS = new Set([
   'bridge', 'bucket', 'certificate', 'credential', 'file', 'group', 'instance', 'key', 'link', 'member', 'model', 'node',
@@ -73,7 +79,7 @@ export function eventName(action) {
   const { place } = aboutOperation(begins ?? pascal(words));
   if (!place) return '';
   const name = I18n.t(place);
-  const verb = words.slice(1).reverse().slice(0, 2).find((word) => DONE.has(word));
+  const verb = verbOf(words);
   if (!verb) return name;
   const said = t('done_in', { place: name, did: t(`did.${DONE.get(verb)}`) });
   const thing = words.slice(1).reverse().find((word) => word !== verb && THINGS.has(word));

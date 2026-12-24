@@ -34,6 +34,7 @@
 //          w.addEventListener('agent-cancel', e => cancel(e.detail.runId));
 // =============================================================================
 
+import { I18n } from '/js/i18n.js';
 import '/js/components/tf-chip.js';
 import '/js/components/tf-button.js';
 import '/js/components/tf-input.js';
@@ -74,7 +75,7 @@ const STATUS_TONE = {
 // A run with no agent name is named by when it started: an id prefix means
 // nothing to the person looking at the list.
 function runLabel(run) {
-  return run.agent || new Date(run.startedAt).toLocaleTimeString();
+  return run.agent || new Date(run.startedAt).toLocaleTimeString(I18n.getLanguage());
 }
 
 // child_finished status → run status (the run row updates from lifecycle events).
@@ -451,7 +452,7 @@ class TfAgentActivity extends HTMLElement {
     run.lastEventAt = Date.now();
 
     const step = eventToStep(ev, this._labels);
-    step.ts = new Date().toLocaleTimeString();
+    step.ts = new Date().toLocaleTimeString(I18n.getLanguage());
     run.steps.push(step);
     run.currentStep = step.detail ? `${step.kind} · ${step.detail}` : step.kind;
 

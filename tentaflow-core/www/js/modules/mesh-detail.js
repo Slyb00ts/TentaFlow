@@ -52,7 +52,6 @@ const ico = (id, extraClass = '') =>
   `<svg viewBox="0 0 24 24"${extraClass ? ` class="${extraClass}"` : ''} fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><use href="#${id}"/></svg>`;
 
 const MeshDetailScreen = {
-  title: 'Node',
   async show(nodeId) {
     if (!nodeId) return;
     currentNodeId = nodeId;
@@ -225,7 +224,7 @@ function renderSkeleton() {
       <div class="nd-head">
         <div class="nd-head__crumbs">
           <div class="nd-breadcrumb">
-            <span class="crumb nd-back-crumb">Mesh</span>
+            <span class="crumb nd-back-crumb">${escapeHtml(I18n.t('mesh.title'))}</span>
             <span class="sep">${ico('i-chevron-right')}</span>
             <span class="crumb current">…</span>
           </div>
@@ -260,7 +259,7 @@ function renderDetail() {
           </div>
         </div>
         <div class="nd-body">
-          <div class="nd-empty">${escapeHtml(I18n.t('mesh.load_error') || 'Nie udalo sie zaladowac danych noda')}</div>
+          <div class="nd-empty">${escapeHtml(I18n.t('mesh.load_error'))}</div>
         </div>
       </div>
     `;
@@ -339,11 +338,11 @@ function ensureActiveBanner(root, n) {
       onSessionEnded: (sessionId) => {
         const t = document.createElement('div');
         t.style.cssText = 'position:fixed;bottom:24px;left:50%;transform:translateX(-50%);background:var(--tf-bg-2,#0a0d24);color:var(--tf-text,#e8ebf5);border:1px solid var(--tf-border,#1f2548);border-radius:8px;padding:10px 14px;font-size:13px;z-index:9999;display:flex;gap:10px;align-items:center;box-shadow:0 12px 32px rgba(0,0,0,0.5);';
-        t.innerHTML = `<span>${escapeHtml(I18n.t('profiling.banner.session_finished') || 'Profiling session finished')}</span>`;
+        t.innerHTML = `<span>${escapeHtml(I18n.t('profiling.banner.session_finished'))}</span>`;
         const reportBtn = document.createElement('tf-button');
         reportBtn.setAttribute('size', 'sm');
         reportBtn.setAttribute('variant', 'primary');
-        reportBtn.textContent = I18n.t('profiling.banner.view_report') || 'View report';
+        reportBtn.textContent = I18n.t('profiling.banner.view_report');
         reportBtn.addEventListener('click', () => {
           if (window.Router) window.Router.navigate('profile-report', { nodeId, sessionId });
           t.remove();
@@ -351,7 +350,7 @@ function ensureActiveBanner(root, n) {
         const listBtn = document.createElement('tf-button');
         listBtn.setAttribute('size', 'sm');
         listBtn.setAttribute('variant', 'ghost');
-        listBtn.textContent = I18n.t('profiling.banner.all_sessions') || 'All sessions';
+        listBtn.textContent = I18n.t('profiling.banner.all_sessions');
         listBtn.addEventListener('click', () => {
           if (window.Router) window.Router.navigate('profiling-sessions', { nodeId, nodeName: bannerNodeId ? null : null });
           t.remove();
@@ -418,7 +417,7 @@ function renderHead(n, hostname, online) {
     <header class="nd-head">
       <nav class="nd-head__crumbs">
         <div class="nd-breadcrumb">
-          <span class="crumb nd-back-crumb">${escapeHtml(I18n.t('mesh.title') || 'Mesh')}</span>
+          <span class="crumb nd-back-crumb">${escapeHtml(I18n.t('mesh.title'))}</span>
           <span class="sep">${ico('i-chevron-right')}</span>
           <span class="crumb current">${escapeHtml(hostname)}</span>
         </div>
@@ -454,14 +453,14 @@ function renderSystemInfo(n) {
   const stats = [];
   if (n.cpuCount) {
     stats.push({
-      label: I18n.t('mesh.cores') || 'Cores',
+      label: I18n.t('mesh.cores'),
       icon: ico('i-grid-rows'),
       value: `${n.cpuCount} ${I18n.t('mesh.cpu_cores')}`,
     });
   }
   if (n.ramTotalMb) {
     stats.push({
-      label: I18n.t('mesh.memory') || 'RAM',
+      label: I18n.t('mesh.memory'),
       icon: ico('i-ram'),
       value: formatMb(n.ramTotalMb),
     });
@@ -506,8 +505,8 @@ function renderSystemInfo(n) {
     <div class="nd-section">
       <h3>
         ${ico('i-clock-glance')}
-        ${escapeHtml(I18n.t('mesh.info') || 'System info')}
-        <span class="h-actions">${escapeHtml(I18n.t('mesh.last_fetch') || 'Ostatnia aktualizacja')}: <strong style="color:var(--text-2);">${ageSec} s</strong></span>
+        ${escapeHtml(I18n.t('mesh.info'))}
+        <span class="h-actions">${escapeHtml(I18n.t('mesh.last_fetch'))}: <strong style="color:var(--text-2);">${ageSec} s</strong></span>
       </h3>
       <div class="nd-stat-grid">${cells}</div>
     </div>
@@ -536,9 +535,9 @@ function renderResources(n) {
     ? Math.round((swapUsed / swapTotal) * 100) : null;
 
   const cpuMini = [];
-  if (cpuTemp != null) cpuMini.push({ l: I18n.t('mesh.temperature') || 'Temp', v: `${Math.round(cpuTemp)}°C` });
-  if (n.cpuCount) cpuMini.push({ l: I18n.t('mesh.cores') || 'Cores', v: `${n.cpuCount}` });
-  if (n.load_avg_1) cpuMini.push({ l: 'Load', v: Number(n.load_avg_1).toFixed(2) });
+  if (cpuTemp != null) cpuMini.push({ l: I18n.t('mesh.temperature'), v: `${Math.round(cpuTemp)}°C` });
+  if (n.cpuCount) cpuMini.push({ l: I18n.t('mesh.cores'), v: `${n.cpuCount}` });
+  if (n.load_avg_1) cpuMini.push({ l: I18n.t('mesh.cpu_load'), v: Number(n.load_avg_1).toFixed(2) });
 
   const cpuCard = cpuPct != null ? `
     <div class="nd-rcard">
@@ -551,7 +550,7 @@ function renderResources(n) {
       </div>
       <div class="nd-meter">
         <div class="nd-meter-bar ${cpuLevel}"><div class="fill" style="width:${cpuFill}%;"></div></div>
-        <div class="nd-meter-foot"><span>${100 - cpuFill}% idle</span>${cpuTemp != null ? `<span>${Math.round(cpuTemp)}°C</span>` : ''}</div>
+        <div class="nd-meter-foot"><span>${escapeHtml(I18n.t('mesh.cpu_idle', { pct: 100 - cpuFill }))}</span>${cpuTemp != null ? `<span>${Math.round(cpuTemp)}°C</span>` : ''}</div>
       </div>
       ${cpuMini.length ? `<div class="mini-stats">${cpuMini.map(m => `<div class="mini-stat"><div class="ml">${escapeHtml(m.l)}</div><div class="mv">${escapeHtml(m.v)}</div></div>`).join('')}</div>` : ''}
     </div>
@@ -562,7 +561,7 @@ function renderResources(n) {
       <div class="rc-head">
         <div class="title">
           ${ico('i-ram')}
-          ${escapeHtml(I18n.t('mesh.ram') || 'RAM')}
+          ${escapeHtml(I18n.t('mesh.ram'))}
         </div>
         <div class="big">${escapeHtml(ramBig)}</div>
       </div>
@@ -572,7 +571,7 @@ function renderResources(n) {
       </div>
       ${swapTotal && swapTotal > 0 ? `
         <div class="nd-meter">
-          <div class="nd-meter-head"><span class="t">${escapeHtml(I18n.t('mesh.swap') || 'Swap')}</span><span class="v">${formatMb(swapUsed || 0)} / ${formatMb(swapTotal)}${swapPct != null ? ` · ${swapPct}%` : ''}</span></div>
+          <div class="nd-meter-head"><span class="t">${escapeHtml(I18n.t('mesh.swap'))}</span><span class="v">${formatMb(swapUsed || 0)} / ${formatMb(swapTotal)}${swapPct != null ? ` · ${swapPct}%` : ''}</span></div>
           <div class="nd-meter-bar ${gaugeLevel(swapPct)}"><div class="fill" style="width:${swapPct || 0}%;"></div></div>
         </div>
       ` : ''}
@@ -583,8 +582,8 @@ function renderResources(n) {
     <div class="nd-section">
       <h3>
         ${ico('i-trend')}
-        ${escapeHtml(I18n.t('mesh.resources') || 'Resource usage')}
-        <span class="h-actions"><span class="nd-stat-pill ok dot live">live</span></span>
+        ${escapeHtml(I18n.t('mesh.resources'))}
+        <span class="h-actions"><span class="nd-stat-pill ok dot live">${escapeHtml(I18n.t('mesh.live'))}</span></span>
       </h3>
       <div class="nd-resource-grid">${cpuCard}${ramCard}</div>
     </div>
@@ -637,7 +636,7 @@ function renderGpus(n) {
         </div>
         <div class="gc-meters">
           <div class="nd-meter">
-            <div class="nd-meter-head"><span class="t">${escapeHtml(I18n.t('mesh.usage') || 'Usage')}</span><span class="v">${usagePct}%</span></div>
+            <div class="nd-meter-head"><span class="t">${escapeHtml(I18n.t('mesh.usage'))}</span><span class="v">${usagePct}%</span></div>
             <div class="nd-meter-bar ${gaugeLevel(usagePct)}"><div class="fill" style="width:${usagePct}%;"></div></div>
           </div>
           <div class="nd-meter">
@@ -646,9 +645,9 @@ function renderGpus(n) {
           </div>
         </div>
         <div class="gc-foot">
-          <div class="stat"><div class="l">${escapeHtml(I18n.t('mesh.gpu_temp') || 'Temp')}</div><div class="v">${escapeHtml(temp)}</div></div>
-          <div class="stat"><div class="l">${escapeHtml(I18n.t('mesh.gpu_power') || 'Power')}</div><div class="v">${escapeHtml(power)}</div></div>
-          <div class="stat"><div class="l">Fan</div><div class="v">${escapeHtml(fan)}</div></div>
+          <div class="stat"><div class="l">${escapeHtml(I18n.t('mesh.gpu_temp'))}</div><div class="v">${escapeHtml(temp)}</div></div>
+          <div class="stat"><div class="l">${escapeHtml(I18n.t('mesh.gpu_power'))}</div><div class="v">${escapeHtml(power)}</div></div>
+          <div class="stat"><div class="l">${escapeHtml(I18n.t('mesh.gpu_fan'))}</div><div class="v">${escapeHtml(fan)}</div></div>
         </div>
       </div>
     `;
@@ -682,16 +681,16 @@ function renderProfilingWrap(n) {
     <div class="nd-section">
       <h3>
         ${ico('i-trend')}
-        ${escapeHtml(I18n.t('mesh.profiling_section') || 'Profiling')}
+        ${escapeHtml(I18n.t('mesh.profiling_section'))}
       </h3>
       <div class="nd-profiling-hint">
-        <p>${escapeHtml(I18n.t('mesh.profiling_hint') || 'Capture multi-source profiling sessions for this node and review reports in the dedicated screen.')}</p>
+        <p>${escapeHtml(I18n.t('mesh.profiling_hint'))}</p>
         <div class="nd-row-actions">
           <tf-button data-write size="sm" variant="primary" data-action="profile-node-open">
-            ${escapeHtml(I18n.t('mesh.profile_start') || 'Start profiling…')}
+            ${escapeHtml(I18n.t('mesh.profile_start'))}
           </tf-button>
           <tf-button data-write size="sm" variant="ghost" data-action="profile-view-sessions">
-            ${escapeHtml(I18n.t('mesh.profile_view_sessions') || 'View sessions')}
+            ${escapeHtml(I18n.t('mesh.profile_view_sessions'))}
           </tf-button>
         </div>
       </div>
@@ -706,7 +705,7 @@ function renderNetwork(n) {
   const rows = ifaces.map((i, idx) => {
     const up = i.linkUp;
     const speed = speedLabel(i.speedMbps);
-    const ipv4 = i.ipv4Address || (up ? '-' : (I18n.t('mesh.network_no_link') || '-'));
+    const ipv4 = i.ipv4Address || (up ? '-' : (I18n.t('mesh.network_no_link')));
     const ipv6 = i.ipv6_address || '';
     const rx = i.rxBytesPerSec || 0;
     const tx = i.txBytesPerSec || 0;
@@ -720,8 +719,8 @@ function renderNetwork(n) {
     if (i.numaNode != null && i.numaNode >= 0) badges.push(`<span class="nd-net-badge numa">NUMA${i.numaNode}</span>`);
 
     const statusPill = up
-      ? '<span class="nd-stat-pill ok dot">UP</span>'
-      : '<span class="nd-stat-pill off">DOWN</span>';
+      ? `<span class="nd-stat-pill ok dot">${escapeHtml(I18n.t('mesh.link_up'))}</span>`
+      : `<span class="nd-stat-pill off">${escapeHtml(I18n.t('mesh.link_down'))}</span>`;
 
     return `
       <tr data-key="iface-${escapeAttr(i.name || idx)}">
@@ -753,7 +752,9 @@ function renderNetwork(n) {
     const ipv4 = i.ipv4Address || '-';
     const rx = i.rxBytesPerSec || 0;
     const tx = i.txBytesPerSec || 0;
-    const statusPill = up ? '<span class="nd-stat-pill ok dot">UP</span>' : '<span class="nd-stat-pill off">DOWN</span>';
+    const statusPill = up
+      ? `<span class="nd-stat-pill ok dot">${escapeHtml(I18n.t('mesh.link_up'))}</span>`
+      : `<span class="nd-stat-pill off">${escapeHtml(I18n.t('mesh.link_down'))}</span>`;
     return `
       <div class="nd-net-card-m" data-key="iface-card-${escapeAttr(i.name || idx)}">
         <div class="nh">
@@ -766,7 +767,7 @@ function renderNetwork(n) {
         </div>
         <div class="nb">
           <div><div class="k">IPv4</div><div class="v">${escapeHtml(ipv4)}</div></div>
-          <div><div class="k">Speed</div><div class="v">${escapeHtml(speed)}</div></div>
+          <div><div class="k">${escapeHtml(I18n.t('mesh.speed'))}</div><div class="v">${escapeHtml(speed)}</div></div>
           <div><div class="k">↓</div><div class="v">${formatBytes(rx)}/s</div></div>
           <div><div class="k">↑</div><div class="v">${formatBytes(tx)}/s</div></div>
         </div>
@@ -778,20 +779,20 @@ function renderNetwork(n) {
     <div class="nd-section flush">
       <h3>
         ${ico('i-iface-lan')}
-        ${escapeHtml(I18n.t('mesh.network_section') || 'Network')}
+        ${escapeHtml(I18n.t('mesh.network_section'))}
         <span class="count-pill">${ifaces.length}</span>
       </h3>
       <div class="nd-table-wrap">
         <table class="nd-table">
           <thead>
             <tr>
-              <th>${escapeHtml(I18n.t('mesh.iface') || 'Interfejs')}</th>
-              <th>${escapeHtml(I18n.t('mesh.ip') || 'IP')}</th>
-              <th>${escapeHtml(I18n.t('mesh.role') || 'Rodzaj')}</th>
-              <th>Speed</th>
-              <th>Bandwidth</th>
-              <th>Capabilities</th>
-              <th>Status</th>
+              <th>${escapeHtml(I18n.t('mesh.iface'))}</th>
+              <th>${escapeHtml(I18n.t('mesh.ip'))}</th>
+              <th>${escapeHtml(I18n.t('mesh.role'))}</th>
+              <th>${escapeHtml(I18n.t('mesh.speed'))}</th>
+              <th>${escapeHtml(I18n.t('mesh.traffic'))}</th>
+              <th>${escapeHtml(I18n.t('mesh.features'))}</th>
+              <th>${escapeHtml(I18n.t('common.status'))}</th>
             </tr>
           </thead>
           <tbody>${rows}</tbody>
@@ -809,8 +810,8 @@ function renderModels(n) {
   const rows = models.map((m, idx) => {
     const loaded = !!m.loaded;
     const statusPill = loaded
-      ? `<span class="nd-stat-pill ok dot">${escapeHtml(I18n.t('mesh.loaded') || 'loaded')}</span>`
-      : `<span class="nd-stat-pill off">${escapeHtml(I18n.t('mesh.unloaded') || 'unloaded')}</span>`;
+      ? `<span class="nd-stat-pill ok dot">${escapeHtml(I18n.t('mesh.loaded'))}</span>`
+      : `<span class="nd-stat-pill off">${escapeHtml(I18n.t('mesh.unloaded'))}</span>`;
     return `
       <div class="nd-model" data-key="model-${escapeAttr(m.alias || idx)}">
         <span class="kind">${escapeHtml(m.kind || '-')}</span>
@@ -826,7 +827,7 @@ function renderModels(n) {
     <div class="nd-section">
       <h3>
         ${ico('i-models')}
-        ${escapeHtml(I18n.t('mesh.models_section') || 'Models')}
+        ${escapeHtml(I18n.t('mesh.models_section'))}
         <span class="count-pill">${models.length}</span>
       </h3>
       <div class="nd-models">${rows}</div>
@@ -843,8 +844,8 @@ function renderContainers(n) {
     const running = statusLower.includes('up') || statusLower.includes('running');
     const exited = statusLower.includes('exited');
     let statusPill;
-    if (running) statusPill = `<span class="nd-stat-pill ok dot live">${escapeHtml(c.status || 'Running')}</span>`;
-    else if (exited) statusPill = `<span class="nd-stat-pill off">${escapeHtml(c.status || 'Exited')}</span>`;
+    if (running) statusPill = `<span class="nd-stat-pill ok dot live">${escapeHtml(c.status || I18n.t('mesh.container_running'))}</span>`;
+    else if (exited) statusPill = `<span class="nd-stat-pill off">${escapeHtml(c.status || I18n.t('mesh.container_exited'))}</span>`;
     else statusPill = `<span class="nd-stat-pill warn">${escapeHtml(c.status || '-')}</span>`;
 
     const cpuPct = c.cpuPercent != null ? `${c.cpuPercent.toFixed(1)}%` : '-';
@@ -930,9 +931,9 @@ function buildLaunchSources(node) {
 function gpuProfileButtonHtml(node, _gpu, idx) {
   if (!hasProfilingCapability(node)) return '';
   return `
-    <tf-button data-write size="sm" variant="ghost" data-action="profile-gpu-card" data-gpu-idx="${idx}" title="${escapeAttr(I18n.t('mesh.profile_gpu_btn') || 'Profile this GPU')}">
+    <tf-button data-write size="sm" variant="ghost" data-action="profile-gpu-card" data-gpu-idx="${idx}" title="${escapeAttr(I18n.t('mesh.profile_gpu_btn'))}">
       <svg width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-record"/></svg>
-      <span>${escapeHtml(I18n.t('mesh.profile_gpu_btn') || 'Profile')}</span>
+      <span>${escapeHtml(I18n.t('mesh.profile_gpu_btn'))}</span>
     </tf-button>
   `;
 }
@@ -945,13 +946,13 @@ function profileTopbarHtml(node) {
   if (!hasProfilingCapability(node)) return '';
   return `
     <span class="rec-pill-host" data-rec-pill-host></span>
-    <tf-button data-write size="sm" variant="ghost" data-action="profile-node-open" title="${escapeAttr(I18n.t('mesh.profile_node_btn') || 'Profile this node')}">
+    <tf-button data-write size="sm" variant="ghost" data-action="profile-node-open" title="${escapeAttr(I18n.t('mesh.profile_node_btn'))}">
       <svg width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-record"/></svg>
-      <span>${escapeHtml(I18n.t('mesh.profile_node_btn') || 'Profile')}</span>
+      <span>${escapeHtml(I18n.t('mesh.profile_node_btn'))}</span>
     </tf-button>
-    <tf-button data-write size="sm" variant="ghost" data-action="profile-view-sessions" title="${escapeAttr(I18n.t('mesh.profile_view_sessions') || 'View profiling sessions')}">
+    <tf-button data-write size="sm" variant="ghost" data-action="profile-view-sessions" title="${escapeAttr(I18n.t('mesh.profile_view_sessions'))}">
       <svg width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-trend"/></svg>
-      <span>${escapeHtml(I18n.t('mesh.profile_view_sessions') || 'Sessions')}</span>
+      <span>${escapeHtml(I18n.t('mesh.profile_view_sessions'))}</span>
     </tf-button>
   `;
 }
@@ -975,7 +976,7 @@ async function openLaunchModal(node, { gpuIndex = null } = {}) {
     sources = buildLaunchSources(node);
   }
   if (sources.length === 0) {
-    toast(I18n.t('mesh.profile_unavailable') || 'Profiling is not available on this node.', 'error');
+    toast(I18n.t('mesh.profile_unavailable'), 'error');
     return;
   }
   let preselectGpu = null;
@@ -993,11 +994,11 @@ async function openLaunchModal(node, { gpuIndex = null } = {}) {
       preselectGpu,
     });
     if (result && result.launched) {
-      toast(I18n.t('mesh.profile_started') || 'Profiling session started', 'success');
+      toast(I18n.t('mesh.profile_started'), 'success');
       pokeActiveBanner();
     }
   } catch (err) {
-    toast(`${I18n.t('mesh.profile_error') || 'Profiling error'}: ${err.message || err}`, 'error');
+    toast(`${I18n.t('mesh.profile_error')}: ${err.message || err}`, 'error');
   }
 }
 

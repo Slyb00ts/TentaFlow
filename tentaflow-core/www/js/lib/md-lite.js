@@ -6,7 +6,8 @@
 // All non-markup text is HTML-escaped. Output is a sanitized HTML string.
 // =============================================================================
 
-import { escapeHtml } from '/js/utils.js';
+import { I18n } from '/js/i18n.js';
+import { escapeAttr, escapeHtml } from '/js/utils.js';
 
 // btoa cannot encode raw UTF-16 directly; this round-trip preserves bytes.
 function b64encode(str) {
@@ -28,8 +29,8 @@ function renderThinkingBlock(inner, isOpen, key) {
         `<path d="M12 2a7 7 0 0 0-4 12.7V17a2 2 0 0 0 2 2h4a2 2 0 0 0 2-2v-2.3A7 7 0 0 0 12 2z"/>` +
         `<path d="M9 22h6"/>` +
       `</svg>` +
-      `<span class="label">Thinking</span>` +
-      `<span class="meta">${charCount} chars</span>` +
+      `<span class="label">${escapeHtml(I18n.t('chat.thinking'))}</span>` +
+      `<span class="meta">${escapeHtml(I18n.t('chat.thinking_chars', { count: charCount }))}</span>` +
       `<svg class="icon chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>` +
     `</summary>` +
     `<div class="thinking-body">${escaped}</div>` +
@@ -41,12 +42,13 @@ function renderCodeBlock(lang, filename, code) {
   const langLabel = lang ? escapeHtml(lang) : 'text';
   const fileLabel = filename ? `<span class="filename mono">${escapeHtml(filename)}</span>` : '';
   const encoded = b64encode(code);
+  const copy = escapeAttr(I18n.t('common.copy'));
   return `<div class="code-block">` +
     `<div class="code-head">` +
       `<span class="lang mono">${langLabel}</span>` +
       fileLabel +
       `<div class="actions">` +
-        `<tf-button variant="ghost" size="sm" icon="copy" class="copy-btn" data-code="${encoded}" title="Kopiuj" label="Kopiuj"></tf-button>` +
+        `<tf-button variant="ghost" size="sm" icon="copy" class="copy-btn" data-code="${encoded}" title="${copy}" label="${copy}"></tf-button>` +
       `</div>` +
     `</div>` +
     `<pre><code>${escaped}</code></pre>` +

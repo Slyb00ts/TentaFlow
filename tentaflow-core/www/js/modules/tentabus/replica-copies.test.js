@@ -107,7 +107,7 @@ test('Przegląd shows both alerts in words, the topic one opening the topic wher
   });
   const text = norm(body.querySelector('[data-role="alerts"]').textContent);
   assert.match(text, /Replikacja tej instancji nie wystartowała/);
-  assert.match(text, /2 nieudane próby, node próbuje dalej/);
+  assert.match(text, /2 nieudane próby, węzeł próbuje dalej/);
   assert.match(text, /Topik hl7-adt ma mniej kopii, niż ustawiono/);
   assert.match(text, /2 partycje: 1 z 3 kopii/);
   body.querySelector('[data-alert="short:hl7-adt"] tf-button').click();
@@ -319,8 +319,8 @@ test('"Uzupełnij kopie" says why a partition waits and offers nothing to send',
   await tick();
   const win = document.querySelector('tf-window.tb-fill-window');
   const text = norm(win.textContent);
-  assert.match(text, /Partycja 0: nie wiadomo jeszcze, w jakim środowisku jest jej node prowadzący\. Odśwież widok/);
-  assert.match(text, /Partycja 1 nie ma przydziału ani node.a prowadzącego/);
+  assert.match(text, /Partycja 0: nie wiadomo jeszcze, w jakim środowisku jest jej węzeł prowadzący\. Odśwież widok/);
+  assert.match(text, /Partycja 1 nie ma przydziału ani węzła prowadzącego/);
   assert.ok(win.querySelector('[data-act="fill"]').hasAttribute('disabled'));
   closeAll();
 });
@@ -351,7 +351,7 @@ test('"Uzupełnij kopie" warns, sends one change per partition to its leader and
   const win = document.querySelector('tf-window.tb-fill-window');
   const text = norm(win.textContent);
   assert.match(text, /Partycja 0: nowa kopia na Serwer B/);
-  assert.match(text, /Partycja 3: żaden node nie może teraz przyjąć kopii/);
+  assert.match(text, /Partycja 3: żaden węzeł nie może teraz przyjąć kopii/);
   assert.match(norm(win.querySelector('[data-role="warning"]').getAttribute('message')), /gdy zapiszą wszystkie zgodne kopie/);
 
   win.querySelector('[data-act="fill"]').click();
@@ -415,7 +415,7 @@ test('a node whose replication has not started raises no copies alert and says i
     go: () => {},
   });
   assert.equal(norm(body.querySelector('[data-role="nodes-sub"]').textContent), T('overview.nodes_sub_cut_off'));
-  assert.match(norm(body.querySelector('[data-role="alerts"]').textContent), /połączenie z innymi nodami nie wystartowało/);
+  assert.match(norm(body.querySelector('[data-role="alerts"]').textContent), /połączenie z innymi węzłami nie wystartowało/);
   assert.equal(body.querySelector('[data-alert^="short:"]'), null);
   body.remove();
 
@@ -482,8 +482,8 @@ test('Przegląd of an instance without topics still says that replication does n
   const card = body.querySelector('[data-role="alerts-card"]');
   assert.equal(card.hidden, false);
   const text = norm(card.textContent);
-  assert.match(text, /Replikacja nie działa: połączenie z innymi nodami nie wystartowało/);
-  assert.match(text, /5 nieudanych prób, node próbuje dalej/);
+  assert.match(text, /Replikacja nie działa: połączenie z innymi węzłami nie wystartowało/);
+  assert.match(text, /5 nieudanych prób, węzeł próbuje dalej/);
   assert.match(norm(body.textContent), new RegExp(T('overview.first_steps')));
   replication = { state: 'up' };
   drawOverview(body, ctx);
@@ -533,20 +533,20 @@ test('Stan of a topic short of copies says how many, where they are, where the m
 
   const nowhere = document.createElement('div');
   paintStateSection(nowhere, view({ nodes: nodes.map((n) => (n.nodeId === 'B' ? { ...n, reachable: false } : n)) }));
-  assert.equal(texts(nowhere)[0].m2, 'Teraz żaden node nie może przyjąć brakujących kopii. „Uzupełnij kopie” pokaże powód.');
+  assert.equal(texts(nowhere)[0].m2, 'Teraz żaden węzeł nie może przyjąć brakujących kopii. „Uzupełnij kopie” pokaże powód.');
 
   // A node cut off from the others says that replication does not run, not that copies are missing.
   const cut = document.createElement('div');
   const own = (partition) => ({ partition, leaderNodeId: null, leaderEpoch: 0, replicas: ['A'], isr: ['A'], unavailableReason: 'replication_not_started', configuredReplicas: 2 });
   paintStateSection(cut, view({ replicaTopics: [{ topic: 'zlecenia-rtg', partitions: [own(0), own(1)] }], replication: { state: 'mesh_failed', failedAttempts: 2, failedSinceMs: NOW - 60_000 } }));
   assert.deepEqual(texts(cut).map((a) => a.key), ['replication-down']);
-  assert.match(texts(cut)[0].title, /połączenie z innymi nodami nie wystartowało/);
+  assert.match(texts(cut)[0].title, /połączenie z innymi węzłami nie wystartowało/);
 
   // Regression (TB-08 F6 review): with no word on the whole instance's replication the same topic said "Nic nie wymaga uwagi".
   for (const replication of [null, { state: 'up' }]) {
     const alone = document.createElement('div');
     paintStateSection(alone, view({ replicaTopics: [{ topic: 'zlecenia-rtg', partitions: [own(0), own(1)] }], replication }));
-    assert.deepEqual(texts(alone).map((a) => [a.key, a.title]), [['cut-off', 'Ten node nie łączy się z innymi nodami']]);
+    assert.deepEqual(texts(alone).map((a) => [a.key, a.title]), [['cut-off', 'Ten węzeł nie łączy się z innymi węzłami']]);
   }
 
   // Copies that could not be read are not copies in order: for this topic, or before any read worked.

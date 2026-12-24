@@ -88,7 +88,7 @@ function renderAddonTile(app) {
   const enabled = app.enabled !== false;
   const disabledBadge = enabled
     ? ''
-    : `<span class="badge-soon">${escapeHtml(I18n.t('addon.disabled') || 'disabled')}</span>`;
+    : `<span class="badge-soon">${escapeHtml(I18n.t('addon.disabled'))}</span>`;
   const cls = `app-tile addon-app-tile${enabled ? '' : ' coming-soon'}`;
   return `
     <div class="${cls}"

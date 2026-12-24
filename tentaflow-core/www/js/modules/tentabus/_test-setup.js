@@ -35,7 +35,7 @@ if (window.HTMLCanvasElement) {
   window.HTMLCanvasElement.prototype.getContext = () => CANVAS_CONTEXT;
 }
 globalThis.fetch = (url) => {
-  const m = /^\/i18n\/(\w+)\.json$/.exec(String(url));
+  const m = /^\/i18n\/((?:server\/)?\w+)\.json$/.exec(String(url));
   if (m) {
     const text = readFileSync(pathResolve(WWW_ROOT, 'i18n', `${m[1]}.json`), 'utf8');
     return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(JSON.parse(text)), text: () => Promise.resolve(text) });

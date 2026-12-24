@@ -2502,7 +2502,7 @@ async function startPlaygroundRun(prompt) {
           const statusBefore = pg.status;
           applyPlaygroundStatsEvent(pg, body);
           const step = TfAgentActivity.stepsFromEvents([body], runLabels())[0];
-          step.ts = new Date().toLocaleTimeString();
+          step.ts = new Date().toLocaleTimeString(I18n.getLanguage());
           pg.steps.push(step);
           renderPlaygroundTimeline();
           renderPlaygroundStats();
@@ -2858,7 +2858,7 @@ async function openRunDetail(runId, hostId = 'runs-detail-host', scope = 'global
           if (!stillCurrent) return;
           const steps = stepsMap.get(runId) || [];
           const step = TfAgentActivity.stepsFromEvents([body], runLabels())[0];
-          step.ts = new Date().toLocaleTimeString();
+          step.ts = new Date().toLocaleTimeString(I18n.getLanguage());
           steps.push(step);
           stepsMap.set(runId, steps);
           const tl = byId(hostId)?.querySelector('[data-run-timeline]');

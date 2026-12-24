@@ -18,6 +18,7 @@ import '/js/components/tf-combobox.js';
 import '/js/components/tf-date-field.js';
 import '/js/components/tf-disclosure.js';
 import '/js/components/tf-file-input.js';
+import { serverText } from '/js/protocol/server-words.js';
 
 const t = (key, params) => I18n.t(`human_task.${key}`, params);
 const NUMBERS = ['Number', 'Amount'];
@@ -247,7 +248,7 @@ export class TaskForm {
 const REFUSED = /\b((?:task|work|app|record|comment|file|lookup)_[a-z_]+)\b(.*)$/u;
 /** A refusal of the server in words: it travels as a code with its parameters. `fields` name a field in the reader's language, the server only in the form's own. */
 export function taskErrorText(error, fields = []) {
-  const [, code, rest] = REFUSED.exec(error.message ?? '') ?? [];
+  const [, code, rest] = REFUSED.exec(serverText(error)) ?? [];
   const key = `human_task.refused.${code}`;
   if (!code || I18n.t(key) === key) return error.message;
   const params = Object.fromEntries([...rest.matchAll(/ (\w+)=(.*?)(?= \w+=|$)/gu)].map(([, name, value]) => [name, value]));

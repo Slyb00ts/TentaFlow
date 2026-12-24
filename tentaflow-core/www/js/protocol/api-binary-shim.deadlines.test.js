@@ -56,7 +56,7 @@ function loadShim(getClient) {
     cutFn(shimSource, 'dispatch'),
     'return { CALL_DEADLINE_MS, withDeadline, requestedTimeout, dispatch };',
   ].join('\n');
-  return new Function('getClient', body)(getClient);
+  return new Function('getClient', 'told', body)(getClient, (err) => err);
 }
 
 const never = () => new Promise(() => {});

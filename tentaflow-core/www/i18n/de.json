@@ -1693,18 +1693,9 @@
     "ml_detached_ok": "ML-Projekt getrennt - Zugriff für {count} Personen entzogen",
     "tasks_view_list": "Liste",
     "tasks_view_board": "Board",
-    "board_column_empty": "Keine Karten",
-    "board_cards_label": "{n} Karten",
-    "board_limit_exceeded": "Spaltenlimit überschritten: {n} von {limit}",
-    "board_add_card": "Aufgabe in dieser Spalte hinzufügen",
-    "board_drag_hint": "Leertaste greift die Karte, Pfeile bewegen sie, Leertaste legt sie ab, Escape bricht ab.",
     "board_links": "{count} Verknüpfungen",
     "board_unassigned": "nicht zugewiesen",
     "board_move_failed": "Status der Aufgabe konnte nicht geändert werden",
-    "board_a11y_grabbed": "{title} aufgenommen. {column}, Position {index} von {count}.",
-    "board_a11y_moved": "{column}, Position {index} von {count}.",
-    "board_a11y_dropped": "{title} in {column} abgelegt, Position {index}.",
-    "board_a11y_cancelled": "Verschieben abgebrochen.",
     "report_perf_trend_title": "Performance",
     "report_tester_activity_title": "Tester-Aktivität",
     "report_perf_endpoint": "Endpunkt",
@@ -2915,7 +2906,9 @@
     "section_recent_events": "Aktuelle Ereignisse",
     "section_active_flows": "Aktive Flows",
     "events_empty": "Warte auf Ereignisse (Server-Push)…",
-    "active_flows_empty": "Keine aktiven Flows"
+    "active_flows_empty": "Keine aktiven Flows",
+    "updated_at": "geändert {date}",
+    "rtt": "Antwort in {ms} ms"
   },
   "topbar": {
     "connected": "Verbunden",
@@ -2926,6 +2919,7 @@
     "save": "Speichern",
     "cancel": "Abbrechen",
     "details": "Details",
+    "technical_details": "Technische Details",
     "regenerate": "Neu generieren",
     "scroll_left": "Nach links scrollen",
     "scroll_right": "Nach rechts scrollen",
@@ -2973,7 +2967,12 @@
     "copy": "Kopieren",
     "copied": "Kopiert",
     "create": "Erstellen",
-    "account_removed": "Gelöschtes Konto ({id})"
+    "account_removed": "Gelöschtes Konto ({id})",
+    "wait_elapsed": "vergangen",
+    "menu": "Menü",
+    "start_failed": "Die App konnte nicht gestartet werden. Laden Sie die Seite neu.",
+    "invalid_input": "Dieser Wert ist ungültig. Korrigieren Sie ihn und versuchen Sie es erneut.",
+    "frames_per_second": "FPS"
   },
   "dashboard": {
     "metrics": {
@@ -4032,7 +4031,9 @@
         "spec_model_hint": "Repository mit dem Drafter (Suffix .dflash / .pflash usw.).",
         "spec_method_label": "Methode",
         "spec_method_hint": "Der Wert wird unverändert an vLLM übergeben.",
-        "spec_tokens_hint": "Wie viele Tokens der Drafter pro Schritt vorhersagt. Typisch 4–8. Ein höherer Wert bedeutet mehr Raten, aber auch mehr Ablehnungen bei schwierigen Prompts."
+        "spec_tokens_hint": "Wie viele Tokens der Drafter pro Schritt vorhersagt. Typisch 4–8. Ein höherer Wert bedeutet mehr Raten, aber auch mehr Ablehnungen bei schwierigen Prompts.",
+        "model_size": "{billions} Mrd. Parameter · {format} · Kontext bis {context} Token",
+        "spec_title": "Spekulatives Dekodieren (speculative decoding)"
       }
     },
     "err_no_local_node": "Das Backend hat keinen lokalen Knoten zurückgegeben - prüfen Sie das Daemon-Log"
@@ -5633,7 +5634,9 @@
     "col_status": "Status",
     "col_actions": "Aktionen",
     "quick_add_allowed": "Zu Erlaubten hinzufügen",
-    "quick_added_toast": "„{host}“ zur Positivliste hinzugefügt"
+    "quick_added_toast": "„{host}“ zur Positivliste hinzugefügt",
+    "mode_block": "blockieren",
+    "mode_allow": "erlauben"
   },
   "addon": {
     "disabled": "Deaktiviert",
@@ -5648,8 +5651,10 @@
     "action_failed": "Die Aktion ist fehlgeschlagen. Versuchen Sie es erneut.",
     "action_time_limit": "Die Aktion dauerte zu lange und wurde abgebrochen (Fehler {code}).",
     "action_failed_code": "Die Aktion ist fehlgeschlagen (Fehler {code}). Versuchen Sie es erneut.",
+    "open_timeout": "Das Panel wurde nicht rechtzeitig geöffnet. Versuchen Sie es erneut.",
     "render_failed": "Dieses Panel konnte nicht angezeigt werden.",
-    "component_failed": "Dieses Element kann nicht angezeigt werden."
+    "component_failed": "Dieses Element kann nicht angezeigt werden.",
+    "panel_missing": "Diese Adresse nennt keine Add-on-Ansicht. Öffnen Sie das Add-on über das Menü."
   },
   "addon_toggle": {
     "enabling": "Wird aktiviert…",
@@ -5825,7 +5830,7 @@
     "clear_filters": "Zurücksetzen",
     "export_csv": "CSV exportieren",
     "cleanup": "Alte löschen",
-    "cleanup_prompt": "Einträge löschen, die älter sind als wie viele Tage?",
+    "cleanup_prompt": "Einträge löschen, die älter sind als (Tage)",
     "cleanup_confirm_title": "Alte Einträge löschen",
     "cleanup_confirm_msg": "Audit-Einträge älter als {days} Tage wirklich löschen? Vorgang kann nicht rückgängig gemacht werden.",
     "cleanup_done": "{count} Einträge gelöscht",
@@ -6324,10 +6329,7 @@
     "env_unknown": "unbekannt",
     "cross_env_warning": "Anderes Umfeld: {env}",
     "fingerprint": "Fingerabdruck",
-    "hop_one": "1 Hop",
-    "hop_many": "{count} Hops",
     "via_peer": "über {peer}",
-    "hops_label": "{count} Hops",
     "gpu_util": "GPU",
     "gpu_avg_of": "Ø von {count}",
     "models": "Modelle",
@@ -6392,7 +6394,7 @@
     "relay_unreachable": "Nicht erreichbar",
     "relay_disabled": "Deaktiviert",
     "relay_label": "Relay",
-    "bind_label": "Bind",
+    "bind_label": "Lauscht auf",
     "bind_listening": "Lauscht",
     "transport": "Transport",
     "transport_p2p": "Direkt p2p",
@@ -6488,7 +6490,19 @@
       "fetch": "Paket abrufen",
       "fetching": "Konfigurationspaket wird über das Mesh abgerufen…",
       "fetch_failed": "Das Konfigurationspaket konnte nicht vom ausgewählten Knoten abgerufen werden."
-    }
+    },
+    "speed": "Geschwindigkeit",
+    "traffic": "Datenverkehr",
+    "features": "Funktionen",
+    "link_up": "verbunden",
+    "link_down": "getrennt",
+    "cpu_idle": "{pct}% frei",
+    "cpu_load": "Last",
+    "live": "live",
+    "gpu_fan": "Lüfter",
+    "container_running": "läuft",
+    "container_exited": "gestoppt",
+    "hops": "{count} {count|Hop|Hops}"
   },
   "nsight": {
     "profile_btn": "Profilieren",
@@ -6984,7 +6998,14 @@
       "finding_ram_bw_title": "RAM-Bandbreite während {pct}% der Zeit ausgelastet",
       "finding_ram_bw_detail": "Lesen+Schreiben erreichte Spitzen über 85% der DDR5-6000-Obergrenze. Wahrscheinlich speichergebundene Kernels.",
       "finding_cross_vendor_title": "Herstellerübergreifender Dispatch läuft sequenziell, nicht gleichzeitig",
-      "finding_cross_vendor_detail": "GPU 0 ({va}) und GPU 1 ({vb}) scheinen sich abzuwechseln, statt sich zu überlappen. Parallelisieren Sie über getrennte Streams für eine mögliche Beschleunigung."
+      "finding_cross_vendor_detail": "GPU 0 ({va}) und GPU 1 ({vb}) scheinen sich abzuwechseln, statt sich zu überlappen. Parallelisieren Sie über getrennte Streams für eine mögliche Beschleunigung.",
+      "core_filter": "Zeitachse nach CPU {core} filtern",
+      "bw_peak_line": "Spitze {value} GB/s",
+      "rerun_elevated": "Mit erhöhten Rechten wiederholen",
+      "chart_area_aria": "Gestapeltes Flächendiagramm",
+      "chart_power_aria": "Leistung im Zeitverlauf",
+      "chart_preview_aria": "Vorschau der Zeitachse",
+      "chart_line_aria": "Liniendiagramm"
     },
     "flame": {
       "ph_search": "Frame suchen…",
@@ -7023,7 +7044,8 @@
       "all_label": "[all] {pct}% - {samples} Samples",
       "no_samples_in_range": "Keine CPU-Samples in diesem Bereich.",
       "foot": "Quelle: {source} · {hz}{samples} Samples · {stacks} eindeutige Stacks",
-      "foot_hz": "{hz} Hz · "
+      "foot_hz": "{hz} Hz · ",
+      "tip": "{samples} Proben · {pct}% des Ganzen"
     },
     "timeline": {
       "btn_zoom_in": "Vergrößern",
@@ -7066,7 +7088,19 @@
       "tt_util": "util%",
       "tt_core": "Kern",
       "tt_iface_rx_tx": "rx {rx}/s · tx {tx}/s",
-      "tt_disk_rw": "r {r}/s · w {w}/s"
+      "tt_disk_rw": "r {r}/s · w {w}/s",
+      "lane_cpu_samples": "CPU-Proben",
+      "lane_cpu_power": "CPU-Leistung (W)",
+      "lane_ram_used": "Belegter RAM",
+      "lane_ram_bw": "RAM-Bandbreite (GB/s)",
+      "lane_disk_read": "Datenträger {dev}: Lesen",
+      "lane_disk_write": "Datenträger {dev}: Schreiben",
+      "lane_gpu_compute": "{gpu}: Rechenlast (%)",
+      "lane_gpu_memory": "{gpu}: Speicher (%)",
+      "lane_gpu_power": "{gpu}: Leistung (W)",
+      "lane_gpu_kernels": "{gpu}: Kernel",
+      "lane_net_in": "Netz {iface}: Empfang",
+      "lane_net_out": "Netz {iface}: Versand"
     },
     "compare": {
       "title": "Sitzungen vergleichen",
@@ -7259,7 +7293,8 @@
     "test_connections": "Verbindungen testen",
     "delete_title": "Cluster löschen?",
     "model_one": "Modell",
-    "model_many": "Modelle"
+    "model_many": "Modelle",
+    "name_placeholder": "z. B. GPU-Cluster"
   },
   "cluster_detail": {
     "back": "Zurück zu Clustern",
@@ -7393,7 +7428,7 @@
     "group_saved": "Gruppe gespeichert",
     "group_deleted": "Gruppe gelöscht",
     "reset_password": "Passwort zurücksetzen",
-    "reset_prompt": "Neues Passwort:",
+    "reset_prompt": "Neues Passwort",
     "password_reset": "Passwort gesetzt. Bei der nächsten Anmeldung wählt die Person ein eigenes.",
     "edit": "Bearbeiten",
     "delete": "Löschen",
@@ -7539,7 +7574,10 @@
       "code_everyone": "Alle",
       "code_hint": "Wer noch kein Telefon hinzugefügt hat, tut es bei der nächsten Anmeldung. Wer sich über einen Anbieter anmeldet, zum Beispiel Microsoft, gibt den Code dort ein.",
       "code_saved": "Gespeichert. Gilt ab der nächsten Anmeldung, auf allen Knoten."
-    }
+    },
+    "reset_title": "Neues Passwort für {name}",
+    "reset_hint": "Mindestens 8 Zeichen. Bei der nächsten Anmeldung legt diese Person ein eigenes fest.",
+    "reset_confirm": "Passwort festlegen"
   },
   "member_access": {
     "tab": "Datenzugriff",
@@ -7834,7 +7872,9 @@
     "transcript_speaking": "Sie sprechen…",
     "doc_download": "Herunterladen",
     "doc_open": "Öffnen",
-    "doc_failed": "Die Datei konnte nicht geladen werden: {message}"
+    "doc_failed": "Die Datei konnte nicht geladen werden: {message}",
+    "thinking": "Gedankengang",
+    "thinking_chars": "{count} Zeichen"
   },
   "nim": {
     "title": "NVIDIA NIM",
@@ -7866,7 +7906,14 @@
     "eula_title": "Lizenzakzeptanz erforderlich",
     "eula_desc": "NVIDIA erfordert die Akzeptanz der Modelllizenz vor dem Container-Download.",
     "accept_license": "Lizenz auf NVIDIA akzeptieren",
-    "retry": "Deploy wiederholen"
+    "retry": "Deploy wiederholen",
+    "image": "Image",
+    "port": "Port",
+    "all_gpus": "Alle GPUs",
+    "env_key": "Name",
+    "env_value": "Wert",
+    "deployed": "{name} bereitgestellt",
+    "deploy_failed": "Bereitstellung fehlgeschlagen: {reason}"
   },
   "meeting": {
     "title": "Meeting Bot",
@@ -8056,7 +8103,8 @@
       "vnc_disconnected": "VNC-Verbindung verloren",
       "missing_key": "Meeting-Schlüssel fehlt",
       "load_failed": "Sitzung konnte nicht geladen werden",
-      "open_button": "Live-Ansicht"
+      "open_button": "Live-Ansicht",
+      "screenshot_alt": "Screenshot der Besprechung"
     }
   },
   "wizard": {
@@ -8339,7 +8387,7 @@
     "scopes_desc": "Vom Addon deklariert, Admin kann nicht ändern.",
     "redirect_uri_desc": "Beim Provider registrierte Callback-URL - schreibgeschützt.",
     "clear_secret_confirm_title": "Geheimnis löschen?",
-    "clear_secret_confirm_body": "Gespeichertes client_secret löschen? Nutzer können sich nicht autorisieren, bis ein neues Geheimnis eingetragen ist.",
+    "clear_secret_confirm_body": "Niemand kann sein Konto verbinden, bis Sie ein neues Geheimnis eingeben.",
     "test_success": "Test OK: verbunden als {email}",
     "test_not_configured": "Provider zuerst konfigurieren (client_id / secret fehlen).",
     "test_failed": "Test fehlgeschlagen: {error}",
@@ -8375,7 +8423,8 @@
     "linked_relative_just_now": "(gerade eben)",
     "linked_relative_min_ago": "(vor {n} Min)",
     "linked_relative_hours_ago": "(vor {n} Std)",
-    "linked_relative_days_ago": "(vor {n} T)"
+    "linked_relative_days_ago": "(vor {n} T)",
+    "clear_secret_title": "Gespeichertes Geheimnis löschen?"
   },
   "my_accounts": {
     "title": "Meine verknüpften Konten",
@@ -8715,7 +8764,8 @@
     "vram_recommended": "Empfohlen:",
     "vram_external_used": "Was GPU 0 bereits belegt ({gpu}, {size} GB)",
     "vram_refresh_note": "Aktualisierung alle 2 s · nvidia-smi",
-    "vram_free": "Frei:"
+    "vram_free": "Frei:",
+    "hf_failed": "HuggingFace konnte nicht durchsucht werden."
   },
   "config_import": {
     "title": "Vorschau vor dem Import",
@@ -9610,7 +9660,7 @@
       "add_class": "Klasse im Schema hinzufügen",
       "select_box_first": "Wählen Sie zuerst eine Box aus.",
       "class_not_in_dataset": "Die Klasse hat keine Entsprechung in den Dataset-Kategorien.",
-      "discard_confirm": "Sie haben nicht gespeicherte Änderungen. Verwerfen?",
+      "discard_confirm": "Die Änderungen an diesem Bild sind nicht gespeichert.",
       "box_accepted": "Box akzeptiert.",
       "select_box_hint": "Wählen Sie eine Box aus, um Klasse und Attribute festzulegen.",
       "class_no_attrs": "Diese Klasse hat keine Attribute im Schema.",
@@ -9620,7 +9670,9 @@
       "confirm_box": "Box bestätigen",
       "box_confirmed": "Box bestätigt.",
       "lookup_miss": "nicht im Wörterbuch „{name}“",
-      "save_failed": "Speichern fehlgeschlagen"
+      "save_failed": "Speichern fehlgeschlagen",
+      "discard_title": "Nicht gespeicherte Änderungen verwerfen?",
+      "discard": "Änderungen verwerfen"
     },
     "role": {
       "owner": "Eigentümer",
@@ -9872,7 +9924,7 @@
       "step_of": "Schritt {step} / {total}",
       "progress_unknown": "Fortschritt noch nicht bekannt",
       "kpi_step": "Schritt",
-      "loss_curve": "Loss-Kurve",
+      "loss_curve": "Verlustkurve",
       "loss_curve_empty": "Die Kurve erscheint nach den ersten Trainingsschritten.",
       "sync_zipping": "Daten werden gepackt",
       "sync_starting": "Training wird auf dem gewählten Knoten gestartet",
@@ -9922,7 +9974,7 @@
       "epoch_n": "Epoche {epoch}",
       "epoch_of": "Epoche {epoch} / {total} · {pct}%",
       "running_epoch": "läuft - Epoche {epoch}",
-      "curve_title": "Kurve: train loss + {metric}",
+      "curve_title": "Trainingsverlust und {metric}",
       "sync_note": "Die Daten werden auf den gewählten Knoten übertragen. Das Training startet, sobald sie vollständig dort sind.",
       "info_stage": "Phase",
       "kpi_epoch": "Epoche",
@@ -9949,7 +10001,13 @@
       "model_majority": "Häufigste Klasse",
       "model_mean": "Mittelwert",
       "model_tree": "Entscheidungsbaum",
-      "model_forest": "Random Forest"
+      "model_forest": "Random Forest",
+      "loss_train": "Trainingsverlust",
+      "loss_eval": "Validierungsverlust",
+      "line_train": "Training",
+      "line_eval": "Validierung",
+      "leaderboard": "Rangliste",
+      "on_device": "auf diesem Knoten"
     },
     "ft": {
       "model_qwen05_sub": "Klein, schnell, ohne Zugangsbeschränkung - empfohlener Einstieg (funktioniert sofort)",
@@ -9991,7 +10049,7 @@
       "configure_first_message": "Konfigurieren Sie Modell und Methode im Tab „Basismodell“, bevor Sie das Training starten.",
       "config_summary_hint": "Zusammenfassung aus dem Tab „Basismodell“",
       "method": "Methode",
-      "hp_summary": "lr {lr} · batch {batch} · {epochs} {epochs|Epoche|Epochen}",
+      "hp_summary": "Lernrate {lr} · Batch {batch} · {epochs} {epochs|Epoche|Epochen}",
       "base_model_missing": "Kein Basismodell - legen Sie es im Tab „Basismodell“ fest.",
       "kd_teacher_required": "KD erfordert ein Teacher-Modell (HF-Repo).",
       "finished": "Fine-Tuning abgeschlossen."
@@ -10003,7 +10061,14 @@
       "resolution": "Auflösung",
       "image_size": "Bildgröße",
       "synthetic_per_epoch": "synthetische Samples / Epoche",
-      "real_repeat": "Wiederholungen realer Samples"
+      "real_repeat": "Wiederholungen realer Samples",
+      "learning_rate": "Lernrate",
+      "batch_size": "Batchgröße",
+      "grad_accum": "Batches pro Schritt",
+      "lora_rank": "LoRA-Rang (r)",
+      "lora_alpha": "LoRA-Skalierung (alpha)",
+      "lora_dropout": "LoRA-Dropout",
+      "max_seq_len": "Längster Text (Token)"
     },
     "distill": {
       "view_truncated": "Sie sehen {loaded} von {total} Zeilen - von einem großen Datensatz wird nur der Anfang gezeigt.",
@@ -10543,7 +10608,7 @@
       "empty_view": "Trainings, die der Eigentümer oder ein Bearbeiter des Projekts startet, erscheinen hier.",
       "empty": "Keine Trainings",
       "empty_message": "Starten Sie ein Training im Tab Trainieren/Training.",
-      "sub": "- klicken Sie auf eine Zeile, um die Loss-Kurve zu sehen",
+      "sub": "- klicken Sie auf eine Zeile, um die Verlustkurve zu sehen",
       "col_track": "Track",
       "col_start": "Start",
       "col_end": "Ende",
@@ -10784,7 +10849,10 @@
       "fact_seed": "Zufallsstartwert",
       "fact_device": "Gerät",
       "fact_libraries": "Bibliotheken"
-    }
+    },
+    "col_dataset": "Datensatz",
+    "col_node": "Knoten",
+    "col_model": "Modell"
   },
   "benchmark": {
     "title": "Benchmark Studio",
@@ -14727,7 +14795,12 @@
         "state_accepted": "übernommen",
         "state_rejected": "abgelehnt",
         "state_conflicted": "Konflikt",
-        "empty": "Keine Änderungen"
+        "empty": "Keine Änderungen",
+        "resolved": "{done} von {total} entschieden",
+        "side_base": "Basis",
+        "side_result": "Angenommenes Ergebnis",
+        "conflict_title": "Die Datei wurde geändert, nachdem diese Änderungen vorbereitet wurden",
+        "conflict_body": "Dieser Änderungssatz beruht auf dem Inhalt {base}; die Datei enthält jetzt {current}. Nichts wird stillschweigend überschrieben: Entscheiden Sie, was mit den Änderungen des Agenten geschieht."
       },
       "commit": {
         "empty_title": "Kein Commit gewählt",
@@ -20411,7 +20484,7 @@
     "revoked": "widerrufen",
     "active": "aktiv",
     "scope": "Umfang",
-    "rotate": "Rotieren",
+    "rotate": "Ersetzen",
     "revoke_label": "Schlüssel {name} widerrufen",
     "deny_hint": "Standard DENY: Ein Schlüssel sieht und nutzt nur ausdrücklich freigegebene Ressourcen. Wird auf alle Nodes synchronisiert.",
     "refresh": "Aktualisieren",
@@ -20422,11 +20495,11 @@
     "col_subject": "Subjekt / Umfang",
     "col_status": "Status",
     "col_last_used": "Zuletzt verwendet",
-    "revoke_confirm": "Diesen Schlüssel widerrufen? Er funktioniert sofort nicht mehr.",
+    "revoke_confirm": "Er funktioniert sofort nicht mehr und kann nicht wieder aktiviert werden.",
     "revoke_service_account_warning": "Dieser Schlüssel ist das Dienstkonto für {count} {count|Flow|Flows}: {names}; nach dem Widerruf {count|liest er|lesen sie} nicht mehr.",
     "revoke_usage_unknown": "Es konnte nicht geprüft werden, ob dieser Schlüssel das Dienstkonto eines Flows ist.",
-    "revoked_ok": "Schlüssel widerrufen",
-    "rotate_confirm": "Neues Token erzeugen? Das alte funktioniert dann nicht mehr.",
+    "revoked_ok": "Schlüssel entfernt",
+    "rotate_confirm": "Das alte funktioniert sofort nicht mehr. Programme, die es verwenden, brauchen das neue.",
     "chip_user": "Benutzer",
     "chip_group": "Gruppe",
     "chip_general": "Allgemein",
@@ -20556,7 +20629,10 @@
       "added": "Die Webseite {site} darf die API jetzt verwenden.",
       "remove": "Webseite entfernen",
       "remove_lead": "Die Webseite {site} funktioniert dort nicht mehr, wo sie die API aus dem Browser verwendet."
-    }
+    },
+    "rotate_title": "Neues Token erzeugen?",
+    "revoke_title": "Diesen Schlüssel widerrufen?",
+    "revoke": "Schlüssel widerrufen"
   },
   "addon_disable": {
     "title": "{name} deaktivieren",
@@ -24383,7 +24459,12 @@
     "pad_dir_forward": "+1 vor",
     "pad_dir_back": "-1 zurück",
     "pad_dir_left": "+1 links",
-    "pad_dir_right": "-1 rechts"
+    "pad_dir_right": "-1 rechts",
+    "map_decode": "Dekodierung",
+    "map_upload": "Übertragung zur GPU",
+    "map_georef": "Position",
+    "hello": "Winken",
+    "latency": "Latenz"
   },
   "video_stream": {
     "connecting": "Verbindung zum Stream wird hergestellt…",
@@ -24495,7 +24576,21 @@
     "stage_commit": "Zusage",
     "stage_execute": "Umsetzung",
     "stage_won": "Gewonnen",
-    "stage_lost": "Verloren"
+    "stage_lost": "Verloren",
+    "heatmap_low": "weniger",
+    "heatmap_high": "mehr",
+    "kanban_drag_hint": "Leertaste greift die Karte, Pfeile bewegen sie, Leertaste legt sie ab, Escape bricht ab.",
+    "kanban_limit_exceeded": "Spaltenlimit überschritten: {n} von {limit}",
+    "kanban_grabbed": "{title} aufgenommen. {column}, Position {index} von {count}.",
+    "kanban_moved": "{column}, Position {index} von {count}.",
+    "kanban_dropped": "{title} in {column} abgelegt, Position {index}.",
+    "kanban_cancelled": "Verschieben abgebrochen.",
+    "kanban_empty": "Keine Karten",
+    "kanban_menu": "Mehr",
+    "kanban_add": "In dieser Spalte hinzufügen",
+    "kanban_cards": "{n} {n|Karte|Karten}",
+    "terminal": "Terminal",
+    "terminal_input": "Terminaleingabe"
   },
   "sdk_runtime": {
     "markdown_external_image": "Externes Bild ({host}) nicht geladen",
@@ -24775,7 +24870,31 @@
     "upload_no_files": "Die Auswahl enthielt keine Dateien - es wurde nichts hochgeladen.",
     "copy_aria": "In die Zwischenablage kopieren",
     "copy_code_aria": "Code in die Zwischenablage kopieren",
-    "row_actions": "Zeilenaktionen"
+    "row_actions": "Zeilenaktionen",
+    "blocked_url": "Blockiert: Nur http- und https-Adressen sind erlaubt.",
+    "blocked_pdf": "Blockiert: Die Adresse der PDF-Datei ist ungültig.",
+    "diff_too_large": "Zu viele Änderungen für diese Ansicht (über {count} Zeilen). Laden Sie die Datei herunter und vergleichen Sie sie in einem anderen Programm.",
+    "filter": "Filtern…",
+    "recording": "Aufnahme läuft…",
+    "page_of": "Seite {page} von {total}",
+    "fullscreen": "Vollbild",
+    "map": "Karte",
+    "more_count": "{count} weitere",
+    "not_available": "nicht verfügbar",
+    "toggle_inspector": "Detailbereich ein- oder ausblenden",
+    "toggle_sidebar": "Seitenbereich ein- oder ausblenden",
+    "wizard_steps": "Schritte",
+    "slide_of": "Folie {n} von {total}",
+    "slide_go": "Zu Folie {n}",
+    "pagination": "Seiten",
+    "page_size": "Zeilen pro Seite",
+    "page_go": "Zu Seite",
+    "text_diff": "Textvergleich",
+    "json_viewer": "JSON-Daten",
+    "range_from": "{label}: von",
+    "range_to": "{label}: bis",
+    "range_min": "{label}: Minimum",
+    "range_max": "{label}: Maximum"
   },
   "validation": {
     "required": "Dieses Feld ist erforderlich.",

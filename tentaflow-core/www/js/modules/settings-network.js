@@ -456,8 +456,8 @@ function renderInterfaceRow(iface) {
     : `<div class="ip-mono-sub">-</div>`;
 
   const statusPill = iface.isUp
-    ? `<span class="status-pill ok">UP</span>`
-    : `<span class="status-pill off">DOWN</span>`;
+    ? `<span class="status-pill ok">${escapeHtml(I18n.t('mesh.link_up'))}</span>`
+    : `<span class="status-pill off">${escapeHtml(I18n.t('mesh.link_down'))}</span>`;
 
   // Per-karta exclude (`config.excludedInterfaces`) ma priorytet: odznaczona
   // karta = wykluczona z advertise niezaleznie od kategorii. Reszta warunkow

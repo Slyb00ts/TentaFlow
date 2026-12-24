@@ -206,7 +206,7 @@ export class ProfilingActiveBanner {
       const remaining = Math.max(0, plannedSec - elapsedSec);
       return `${formatMS(remaining)} <span class="of">/ ${formatMS(plannedSec)}</span>`;
     }
-    const tmpl = I18n.t('profiling.banner.elapsed_manual') || '{elapsed} elapsed (manual stop)';
+    const tmpl = I18n.t('profiling.banner.elapsed_manual');
     const elapsedStr = formatMS(elapsedSec);
     // Wstawiamy markup ozdobnego span'a wokół czesci po liczniku - szukamy
     // separatora po pierwszym tokenie {elapsed}, zeby zachowac styl ".of".
@@ -229,21 +229,21 @@ export class ProfilingActiveBanner {
     const sidShort = String(sess.session_id || '').slice(0, 12);
     const startedMs = sess.started_at_unix_ns / 1_000_000;
     const startedHHMMSS = startedMs > 0
-      ? new Date(startedMs).toLocaleTimeString('en-GB', { hour12: false })
+      ? new Date(startedMs).toLocaleTimeString(I18n.getLanguage(), { hour12: false })
       : '-';
     const colCount = collectors.length;
     const metaTmpl = colCount === 1
-      ? (I18n.t('profiling.banner.session_label') || 'session {sid} · started {time} · {count} collector')
-      : (I18n.t('profiling.banner.session_label_plural') || 'session {sid} · started {time} · {count} collectors');
+      ? (I18n.t('profiling.banner.session_label'))
+      : (I18n.t('profiling.banner.session_label_plural'));
     const meta = metaTmpl
       .replace('{sid}', sidShort)
       .replace('{time}', startedHHMMSS)
       .replace('{count}', String(colCount));
 
-    const recLabel = I18n.t('profiling.banner.rec') || 'REC';
-    const defaultLabel = I18n.t('profiling.banner.default_label') || 'profiling session';
-    const openWhenDone = I18n.t('profiling.banner.open_report_when_done') || 'Open report when done';
-    const stopNow = I18n.t('profiling.banner.stop_now') || 'Stop now';
+    const recLabel = I18n.t('profiling.banner.rec');
+    const defaultLabel = I18n.t('profiling.banner.default_label');
+    const openWhenDone = I18n.t('profiling.banner.open_report_when_done');
+    const stopNow = I18n.t('profiling.banner.stop_now');
 
     this.root.innerHTML = `
       <span class="rec">${escapeHtml(recLabel)}</span>

@@ -284,7 +284,7 @@ export class ProfilingLaunchModal {
     bodyEl.className = 'profiling-launch';
 
     const winPromise = TfWindow.open({
-      title: I18n.t('profiling.launch.title') || 'Start profiling session',
+      title: I18n.t('profiling.launch.title'),
       subtitle: this._buildSubtitle(),
       icon: 'activity',
       body: bodyEl,
@@ -346,19 +346,19 @@ export class ProfilingLaunchModal {
     est.className = 'est estimate-foot';
     est.id = 'profiling-estimate-foot';
     est.style.flex = '1';
-    est.textContent = I18n.t('profiling.launch.estimated_unknown') || 'Estimated storage: - · overhead: -';
+    est.textContent = I18n.t('profiling.launch.estimated_unknown');
 
     const cancel = document.createElement('tf-button');
     cancel.setAttribute('variant', 'ghost');
     cancel.setAttribute('data-action', 'cancel');
-    cancel.textContent = I18n.t('profiling.launch.cancel_button') || 'Cancel';
+    cancel.textContent = I18n.t('profiling.launch.cancel_button');
 
     const start = document.createElement('tf-button');
     start.setAttribute('variant', 'primary');
     start.setAttribute('data-action', 'start');
     start.setAttribute('icon', 'record-dot');
     start.id = 'profiling-launch-start-btn';
-    start.textContent = I18n.t('profiling.launch.start_button') || 'Start Profiling';
+    start.textContent = I18n.t('profiling.launch.start_button');
 
     wrap.appendChild(est);
     wrap.appendChild(cancel);
@@ -382,8 +382,8 @@ export class ProfilingLaunchModal {
   _renderLabelField() {
     const wrap = document.createElement('div');
     wrap.className = 'field';
-    const labelTxt = I18n.t('profiling.launch.label_field') || 'Label';
-    const labelPh = I18n.t('profiling.launch.label_placeholder') || 'qwen-7b inference benchmark';
+    const labelTxt = I18n.t('profiling.launch.label_field');
+    const labelPh = I18n.t('profiling.launch.label_placeholder');
     wrap.innerHTML = `
       <div class="field-label">
         <span>${escapeHtml(labelTxt)}</span>
@@ -404,8 +404,8 @@ export class ProfilingLaunchModal {
     // Mockup #01 wymaga sufiksu " s" w polu duration (np. "300 s"). Używamy
     // type="text" z parsowaniem w handlerze, żeby uniknąć ograniczeń
     // type="number" (które nie zezwala na nie-cyfrowe znaki).
-    const durTxt = I18n.t('profiling.launch.duration') || 'Duration';
-    const manualTxt = I18n.t('profiling.launch.manual_stop') || 'Manual stop';
+    const durTxt = I18n.t('profiling.launch.duration');
+    const manualTxt = I18n.t('profiling.launch.manual_stop');
     wrap.innerHTML = `
       <div class="field-label"><span>${escapeHtml(durTxt)}</span></div>
       <div class="field-row">
@@ -428,8 +428,8 @@ export class ProfilingLaunchModal {
     wrap.className = 'field';
     const total = this.sources.length;
     const sel = this.sources.filter((s) => this.selected.has(s.id)).length;
-    const sourcesTxt = I18n.t('profiling.launch.data_sources') || 'Data sources';
-    const counterTmpl = I18n.t('profiling.launch.sources_selected') || '{sel} of {total} selected';
+    const sourcesTxt = I18n.t('profiling.launch.data_sources');
+    const counterTmpl = I18n.t('profiling.launch.sources_selected');
     const counterTxt = counterTmpl.replace('{sel}', String(sel)).replace('{total}', String(total));
     wrap.innerHTML = `
       <div class="field-label">
@@ -461,11 +461,11 @@ export class ProfilingLaunchModal {
 
     // Status pill 1:1 wg mockupu: Available / Needs sudo / Limited / Unavailable.
     const statusBadge = (() => {
-      if (src.status === 'available') return `<span class="src-status ok">${escapeHtml(I18n.t('profiling.launch.status_available') || 'Available')}</span>`;
-      if (src.status === 'needs_sudo') return `<span class="src-status warn">${escapeHtml(I18n.t('profiling.launch.status_needs_sudo') || 'Needs sudo')}</span>`;
-      if (src.status === 'needs_admin') return `<span class="src-status warn">${escapeHtml(I18n.t('profiling.launch.status_needs_admin') || 'Needs admin')}</span>`;
-      if (src.status === 'limited') return `<span class="src-status lim">${escapeHtml(I18n.t('profiling.launch.status_limited') || 'Limited')}</span>`;
-      if (src.status === 'unavailable') return `<span class="src-status bad">${escapeHtml(I18n.t('profiling.launch.status_unavailable') || 'Unavailable')}</span>`;
+      if (src.status === 'available') return `<span class="src-status ok">${escapeHtml(I18n.t('profiling.launch.status_available'))}</span>`;
+      if (src.status === 'needs_sudo') return `<span class="src-status warn">${escapeHtml(I18n.t('profiling.launch.status_needs_sudo'))}</span>`;
+      if (src.status === 'needs_admin') return `<span class="src-status warn">${escapeHtml(I18n.t('profiling.launch.status_needs_admin'))}</span>`;
+      if (src.status === 'limited') return `<span class="src-status lim">${escapeHtml(I18n.t('profiling.launch.status_limited'))}</span>`;
+      if (src.status === 'unavailable') return `<span class="src-status bad">${escapeHtml(I18n.t('profiling.launch.status_unavailable'))}</span>`;
       return '';
     })();
 
@@ -528,24 +528,23 @@ export class ProfilingLaunchModal {
     const elevNames = elevSources.map((s) => s.label || s.id).join(', ');
 
     const countTmpl = elevCount === 1
-      ? (I18n.t('profiling.launch.elevation_count') || '{count} source requires elevation')
-      : (I18n.t('profiling.launch.elevation_count_plural') || '{count} sources require elevation');
+      ? (I18n.t('profiling.launch.elevation_count'))
+      : (I18n.t('profiling.launch.elevation_count_plural'));
     const countLine = countTmpl.replace('{count}', String(elevCount));
-    const explainTmpl = I18n.t('profiling.launch.elevation_explain')
-      || 'Provide your sudo password once. It is used to spawn collectors and is {strong_never_stored}.';
-    const neverStored = I18n.t('profiling.launch.elevation_never_stored') || 'never stored on disk or in DB';
+    const explainTmpl = I18n.t('profiling.launch.elevation_explain');
+    const neverStored = I18n.t('profiling.launch.elevation_never_stored');
     const explainHtml = escapeHtml(explainTmpl).replace(
       escapeHtml('{strong_never_stored}'),
       `<strong>${escapeHtml(neverStored)}</strong>`,
     );
-    const sudoLabel = I18n.t('profiling.launch.sudo_password_label') || 'Sudo password';
-    const sudoHint = I18n.t('profiling.launch.sudo_used_once') || 'used once · not stored';
-    const sudoPh = I18n.t('profiling.launch.sudo_placeholder') || '••••••••';
-    const testTxt = I18n.t('profiling.launch.test_button') || 'Test';
-    const togglePwTitle = I18n.t('profiling.launch.toggle_password_visibility') || 'Toggle visibility';
-    const okMsg = I18n.t('profiling.launch.elevation_authenticated') || '✓ Authenticated';
-    const badMsg = I18n.t('profiling.launch.elevation_invalid') || '✗ Invalid password';
-    const testingMsg = I18n.t('profiling.launch.elevation_testing') || 'Testing…';
+    const sudoLabel = I18n.t('profiling.launch.sudo_password_label');
+    const sudoHint = I18n.t('profiling.launch.sudo_used_once');
+    const sudoPh = I18n.t('profiling.launch.sudo_placeholder');
+    const testTxt = I18n.t('profiling.launch.test_button');
+    const togglePwTitle = I18n.t('profiling.launch.toggle_password_visibility');
+    const okMsg = I18n.t('profiling.launch.elevation_authenticated');
+    const badMsg = I18n.t('profiling.launch.elevation_invalid');
+    const testingMsg = I18n.t('profiling.launch.elevation_testing');
 
     wrap.innerHTML = `
       <div class="alert-box">
@@ -600,11 +599,11 @@ export class ProfilingLaunchModal {
     // PID input renderujemy zawsze w środku radio-row (120px wide jak w mockupie),
     // ukrywając go gdy nie wybrano "Specific PID".
     const pidStyle = this.targetMode === 'specific_pid' ? 'width:120px;' : 'width:120px; display:none;';
-    const targetTxt = I18n.t('profiling.launch.target_field') || 'Profile target';
-    const sysWide = I18n.t('profiling.launch.target_system_wide') || 'System-wide';
-    const ownProc = I18n.t('profiling.launch.target_own_process') || 'Own process (tentaflow)';
-    const specPid = I18n.t('profiling.launch.target_specific_pid') || 'Specific PID';
-    const pidPh = I18n.t('profiling.launch.target_pid_placeholder') || 'e.g. 14872';
+    const targetTxt = I18n.t('profiling.launch.target_field');
+    const sysWide = I18n.t('profiling.launch.target_system_wide');
+    const ownProc = I18n.t('profiling.launch.target_own_process');
+    const specPid = I18n.t('profiling.launch.target_specific_pid');
+    const pidPh = I18n.t('profiling.launch.target_pid_placeholder');
     wrap.innerHTML = `
       <div class="field-label"><span>${escapeHtml(targetTxt)}</span></div>
       <div class="radio-row">
@@ -694,7 +693,7 @@ export class ProfilingLaunchModal {
         // Live counter "N of M selected" w field-label.
         const counterEl = root.querySelector('#pl-source-counter');
         if (counterEl) {
-          const tmpl = I18n.t('profiling.launch.sources_selected') || '{sel} of {total} selected';
+          const tmpl = I18n.t('profiling.launch.sources_selected');
           counterEl.textContent = tmpl
             .replace('{sel}', String(this.selected.size))
             .replace('{total}', String(this.sources.length));
@@ -758,7 +757,7 @@ export class ProfilingLaunchModal {
       testBtn.addEventListener('click', async () => {
         if (!this.elevationPassword) return;
         this.elevationStatus = 'testing';
-        if (resultEl) resultEl.textContent = 'Testing…';
+        if (resultEl) resultEl.textContent = I18n.t('profiling.launch.elevation_testing');
         try {
           const res = await testElevation(this.elevationPassword);
           this.elevationStatus = res.ok ? 'ok' : 'bad';
@@ -795,8 +794,7 @@ export class ProfilingLaunchModal {
     const { bytes, overheadPct } = estimateImpact(selectedSources, dur);
     const foot = document.getElementById('profiling-estimate-foot');
     if (foot) {
-      const n = selectedSources.length;
-      foot.textContent = `Estimated storage: ~${formatBytes(bytes)} · overhead: ~${overheadPct}% CPU · ${n} collector${n === 1 ? '' : 's'}`;
+      foot.textContent = I18n.t('profiling.launch.estimated_storage', { size: `~${formatBytes(bytes)}`, overhead: `~${overheadPct}% CPU` });
     }
   }
 
