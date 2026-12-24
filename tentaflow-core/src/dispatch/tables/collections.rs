@@ -467,7 +467,7 @@ pub(super) async fn table(ctx: &HandlerContext, id: &str, name: &str) -> Result<
 
 #[cfg(test)]
 mod tests {
-    use super::schema_for;
+    use super::*;
 
     #[test]
     fn a_collection_has_a_name_a_query_takes_without_quotes() {
@@ -528,5 +528,56 @@ mod tests {
             "osoba",
         );
         assert_eq!((found.len(), more), (3, false));
+    }
+
+    /// Whoever gives a right picks a person by name, so the list of rights
+    /// names them the same way: by the name, by the login only without one.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_list_of_rights_names_people_as_the_search_does() {
+        use crate::dispatch::app_gate::test_support;
+        use crate::dispatch::s3::live::Live;
+
+        let live = Live::start("names");
+        let instance = test_support::install_app_instance(&live.state, PACKAGE_ID, "names", &[]);
+        for permission in ["tables.use", "tables.admin"] {
+            test_support::grant(&live.state, &instance, &live.admin, permission);
+        }
+        let db = &live.state.db;
+        let named = live.user("anna.nowak", &[]);
+        let nameless = live.user("j.bez", &[]);
+        let sql = "UPDATE user_accounts SET display_name = ?2 WHERE id = ?1";
+        for (id, name) in [(&named, "Anna Nowak"), (&nameless, " ")] {
+            db.write()
+                .unwrap()
+                .execute(sql, [id.as_str(), name])
+                .unwrap();
+        }
+        let collection = Collection {
+            id: "c-1".into(),
+            schema: "onkologia".into(),
+            name: "Onkologia".into(),
+            description: String::new(),
+            personal_data: true,
+            created_by: live.admin.clone(),
+            created_ms: 1,
+        };
+        records::add(db, By::default(), &collection, true).unwrap();
+        for id in [&named, &nameless] {
+            records::grant(
+                db,
+                By::default(),
+                "c-1",
+                ("user", id.as_str()),
+                Some(Level::View),
+            )
+            .unwrap();
+        }
+
+        let Ok(P::AccessListResponse { grants }) = access(&live.ctx(&live.admin), "c-1") else {
+            panic!("the administrator reads the rights");
+        };
+        let name_of = |id: &str| grants.iter().find(|g| g.subject_id == id).map(|g| &g.name);
+        assert_eq!(name_of(&named).map(String::as_str), Some("Anna Nowak"));
+        assert_eq!(name_of(&nameless).map(String::as_str), Some("j.bez"));
     }
 }
