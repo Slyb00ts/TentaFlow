@@ -1,0 +1,565 @@
+/* =============================================================================
+   File: addon-app.css
+   Opis: Style dla addon UI v2 - drzewo UiComponent renderowane przez
+   modules/addon-app.js. tf-* komponenty maja wlasne style (shared-styles.js);
+   tu definiujemy layout + semantyczne elementy (text/card/list/divider/code/
+   progress/image) ktore nie sa primitive w sensie rule 8.
+   ============================================================================= */
+
+.addon-app-shell {
+  /* Mockup m01 (designs/tentavision-v1/m01-dashboard.html) wymaga full-bleed
+     layoutu - addon sam zarzadza wewnetrzna struktura (toolbar, nav_tabs, grid).
+     Stara wartosc max-width: 960px zwezala caly content do waskiej kolumny. */
+  width: 100%;
+  padding: 24px 28px 26px;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  /* Every addon shell is a query container named `addon`, so the renderer can
+     emit `@container addon (...)` blocks for ResponsiveRule declarations. */
+  container-type: inline-size;
+  container-name: addon;
+}
+
+/* Streaming text caret - the Text renderer toggles this class while a
+   `Text.streaming` bind is truthy and removes it when the stream completes.
+   Generic (no per-addon scope); the caret sits inline after the text. */
+.sdk-text--streaming::after {
+  content: "";
+  display: inline-block;
+  width: 2.5px;
+  height: 1em;
+  margin-left: 3px;
+  vertical-align: text-bottom;
+  background: var(--tf-accent-2);
+  border-radius: 2px;
+  box-shadow: 0 0 8px var(--tf-accent-glow);
+  animation: sdk-text-caret 1s step-end infinite;
+}
+@keyframes sdk-text-caret {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0; }
+}
+
+@media (max-width: 720px) {
+  .addon-app-shell {
+    padding: 14px 12px 16px;
+  }
+}
+
+/* `[application] layout = "workspace"` (js/lib/addon-workspace.js): the shell
+   sits in a <tf-screen class="addon-workspace">, so the existing
+   `.main:has(tf-screen)` rule in style.css zeroes #main's padding and stops it
+   scrolling. Here the screen loses its own head and body padding, nothing on
+   the page scrolls, and the addon's panes own their scrolling. Only the safe
+   area at the bottom (home indicator) stays as padding. */
+tf-screen.addon-workspace > .tf-screen-head {
+  display: none;
+}
+tf-screen.addon-workspace > .tf-screen-body {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  overflow: hidden;
+}
+.addon-app-shell.addon-app-shell--workspace {
+  flex: 1 1 auto;
+  min-height: 0;
+  height: 100%;
+  padding: 0 0 env(safe-area-inset-bottom);
+  gap: 0;
+  overflow: hidden;
+  /* A workspace is a dense tool surface: body text of the design tokens
+     (`typography.scale.body` 13 px), not the dashboard's 14 px. */
+  font-size: 13px;
+}
+/* The panel's root layout fills the shell; every direct child may shrink, so
+   a long pane scrolls inside itself instead of growing the shell. */
+.addon-app-shell--workspace > * {
+  min-height: 0;
+}
+.addon-app-shell--workspace > :first-child {
+  flex: 1 1 auto;
+}
+/* Tabs as the root of a workspace: the strip stays, the tab's content scrolls. */
+.addon-app-shell--workspace > .tf-tabs-container {
+  display: flex;
+  flex-direction: column;
+}
+.addon-app-shell--workspace > .tf-tabs-container > .tf-tabs-content {
+  overflow: auto;
+}
+
+.addon-app-title {
+  font-size: 22px;
+  font-weight: 700;
+  color: var(--text-1);
+  margin: 0 0 4px;
+}
+
+.addon-app-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.addon-app-loading,
+.addon-app-empty,
+.addon-app-error {
+  padding: 32px;
+  border-radius: 12px;
+  background: var(--surface-2);
+  color: var(--text-2);
+  text-align: center;
+}
+
+.addon-app-empty h3,
+.addon-app-error h3 {
+  margin: 0 0 8px;
+  color: var(--text-1);
+}
+
+.addon-action-error {
+  padding: 10px 14px;
+  border-radius: 8px;
+  background: rgba(220, 53, 69, 0.12);
+  color: var(--danger, #dc3545);
+  border: 1px solid rgba(220, 53, 69, 0.3);
+  margin-bottom: 12px;
+}
+
+/* ---- Text ----
+   Addon-controlled style values are dropped - only whitelisted variants
+   below are accepted, mapped from c.style ∈ {muted, bold, italic, error,
+   success, warning}. Bare strings ignored to prevent CSS exfiltration. */
+.addon-text {
+  color: var(--text-1);
+  line-height: 1.5;
+  margin: 0;
+  white-space: pre-wrap;
+}
+
+.addon-text-muted   { color: var(--text-2); }
+.addon-text-bold    { font-weight: 700; }
+.addon-text-italic  { font-style: italic; }
+.addon-text-error   { color: var(--danger, #dc3545); }
+.addon-text-success { color: var(--success, #28a745); }
+.addon-text-warning { color: var(--warning, #ffc107); }
+
+/* ---- Card ---- */
+.addon-card {
+  background: var(--surface-1);
+  border: 1px solid var(--border-1);
+  border-radius: 12px;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.addon-card-title {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--text-1);
+  margin: 0;
+}
+
+.addon-card-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+/* ---- List ---- */
+.addon-list {
+  list-style: disc;
+  padding-left: 24px;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  color: var(--text-1);
+}
+
+.addon-list > li {
+  line-height: 1.4;
+}
+
+/* ---- Form ---- */
+.addon-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px;
+  background: var(--surface-2);
+  border-radius: 10px;
+}
+
+/* ---- Divider ---- */
+.addon-divider {
+  border: none;
+  border-top: 1px solid var(--border-1);
+  margin: 8px 0;
+}
+
+/* ---- Progress ---- */
+.addon-progress {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.addon-progress-bar {
+  flex: 1 1 auto;
+  height: 8px;
+  appearance: none;
+  border: none;
+  border-radius: 4px;
+  background: var(--surface-3, #e0e0e0);
+  overflow: hidden;
+}
+
+.addon-progress-bar::-webkit-progress-bar {
+  background: var(--surface-3, #e0e0e0);
+  border-radius: 4px;
+}
+
+.addon-progress-bar::-webkit-progress-value {
+  background: var(--accent, #4a90e2);
+  border-radius: 4px;
+}
+
+.addon-progress-bar::-moz-progress-bar {
+  background: var(--accent, #4a90e2);
+  border-radius: 4px;
+}
+
+.addon-progress-label {
+  font-size: 12px;
+  color: var(--text-2);
+  min-width: 40px;
+  text-align: right;
+}
+
+/* ---- Code ---- */
+.addon-code {
+  background: var(--code-bg, #1e1e2e);
+  color: var(--code-fg, #d4d4d4);
+  padding: 12px 14px;
+  border-radius: 8px;
+  overflow-x: auto;
+  font-family: 'Fira Code', 'Cascadia Code', monospace;
+  font-size: 13px;
+  line-height: 1.5;
+  margin: 0;
+}
+
+.addon-code code {
+  background: none;
+  padding: 0;
+}
+
+/* ---- Image ---- */
+.addon-image {
+  max-width: 100%;
+  height: auto;
+  border-radius: 8px;
+}
+
+/* ---- Unknown component (fallback) ---- */
+.addon-unknown {
+  padding: 6px 10px;
+  background: var(--surface-3, #f5f5f5);
+  color: var(--text-3);
+  font-family: monospace;
+  font-size: 12px;
+  border-radius: 4px;
+}
+
+/* ---- Live camera tile (tf-live-camera-tile custom element) ---- */
+.tf-live-camera-tile {
+  display: block;
+  position: relative;
+  width: 100%;
+  max-width: 100%;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  border-radius: 10px;
+  background: var(--surface-3, #1c1f24);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+
+.tf-live-camera-tile .tf-live-camera-label {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  padding: 2px 8px;
+  border-radius: 4px;
+  font-size: 12px;
+  font-weight: 500;
+  color: #fff;
+  background: rgba(0, 0, 0, 0.55);
+  pointer-events: none;
+  z-index: 1;
+}
+
+.tf-live-camera-tile .tf-live-camera-img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.tf-live-camera-tile .tf-live-camera-error {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-3, #9aa0a6);
+  font-size: 13px;
+  font-style: italic;
+  text-align: center;
+  padding: 12px;
+}
+
+/* ---- Addon-app nav item w sidebarze ---- */
+.sidebar .nav-item.addon-app-nav-item.disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+/* =============================================================================
+   Chunk 4.4 - walidacja pol formularza (async Custom + built-in)
+   ============================================================================= */
+
+.sdk-field-error {
+  color: var(--sdk-color-danger);
+  font-size: var(--sdk-text-caption);
+  margin-top: var(--sdk-spacing-xs);
+  display: flex;
+  align-items: center;
+  gap: var(--sdk-spacing-xs);
+}
+
+.sdk-field-validating {
+  color: var(--sdk-color-text-muted);
+  font-size: var(--sdk-text-caption);
+  margin-top: var(--sdk-spacing-xs);
+  display: flex;
+  align-items: center;
+  gap: var(--sdk-spacing-xs);
+}
+
+.sdk-input-error .sdk-input,
+.sdk-input-error .sdk-textarea,
+.sdk-input-error .sdk-select,
+.sdk-input-error input,
+.sdk-input-error textarea,
+.sdk-input-error select {
+  border-color: var(--sdk-color-danger);
+}
+
+/* =============================================================================
+   Chunk 4.4 - focus rings (a11y)
+   :focus-visible - ring tylko przy keyboard, nie przy mouse click
+   ============================================================================= */
+
+/* tf-* components own their own focus appearance (border + glow). The shell
+   must not stack a second ring on their internal controls - that produced the
+   "double border" on addon inputs that raw demo inputs never show. So this
+   a11y ring applies only to focusables that are NOT inside a tf-* component. */
+:where(.addon-app-shell button,
+       .addon-app-shell a,
+       .addon-app-shell input,
+       .addon-app-shell textarea,
+       .addon-app-shell select,
+       .addon-app-shell [tabindex]):not(:is(tf-input, tf-textarea, tf-select,
+       tf-searchbox, tf-pin-input, tf-color-input, tf-file-input, tf-slider,
+       tf-button, tf-toggle, tf-tabs, tf-menu, tf-chip) *):focus-visible {
+  outline: 2px solid var(--sdk-color-primary);
+  outline-offset: 2px;
+  border-radius: var(--sdk-radius-sm);
+}
+
+.addon-app-shell .sdk-card-interactive:focus-visible,
+.addon-app-shell .sdk-tab:focus-visible,
+.addon-app-shell .sdk-nav-tab:focus-visible {
+  outline: 2px solid var(--sdk-color-primary);
+  outline-offset: 4px;
+}
+
+
+/* Ghost variant (Input.variant / Textarea.variant = "ghost"): the field drops
+   border/background/padding so it blends into surrounding content. Size lg
+   gives inline-title typography (mockup: borderless h1-like note title). */
+tf-input.tf-input--variant-ghost .tf-input-wrap {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  min-height: 0;
+  border-radius: 0;
+}
+tf-input.tf-input--variant-ghost .tf-input-wrap:focus-within {
+  background: transparent;
+  box-shadow: none;
+}
+tf-input.tf-input--variant-ghost.tf-input--size-lg .tf-input {
+  font-size: 24px;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+  line-height: 1.3;
+}
+tf-textarea.tf-textarea--variant-ghost .tf-input.tf-textarea {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  border-radius: 0;
+  box-shadow: none;
+  line-height: 1.85;
+  --tf-textarea-chrome: 0px;
+}
+/* Size lg ghost textarea = inline title that wraps (single-row auto-grow):
+   same h1-like typography as the lg ghost input. */
+tf-textarea.tf-textarea--variant-ghost.tf-textarea--size-lg .tf-input.tf-textarea {
+  font-size: 24px;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+  line-height: 1.3;
+}
+
+/* Developer timing panel (modules/addon-app-perf-panel.js), shown only with
+   the tentaflow_dev_addon_perf flag. */
+.addon-perf-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.addon-perf-panel__stats,
+.addon-perf-panel__counts {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+/* =============================================================================
+   Notes workspace polish (mockups N01-N10)
+   ============================================================================= */
+
+/* Author name in editor meta row (.nt-author: 12px semibold default text). */
+.addon-app-shell--workspace [data-component-id="ws-meta-author-name"] {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--tf-text);
+  white-space: nowrap;
+}
+
+/* Pinned state on the editor pin button gets subtle accent tint (N01/N10). */
+.addon-app-shell--workspace [data-testid="ws-ed-unpin"] > .tf-btn {
+  background: rgba(99, 102, 241, 0.14);
+  border-color: rgba(99, 102, 241, 0.45);
+  color: var(--tf-accent-2);
+}
+
+/* Share button in meta row: pill button by default (N02 private / N10 phone);
+   on desktop beside recipient avatars (N01) collapse label to 28px icon. */
+.addon-app-shell--workspace [data-testid="btn-share-open"] > .tf-btn {
+  border-radius: 17px;
+  font-size: 12px;
+}
+@container addon (min-width: 721px) {
+  .addon-app-shell--workspace [data-component-id="share-avgroup"] ~ [data-testid="btn-share-open"] > .tf-btn {
+    width: 28px;
+    min-height: 28px;
+    padding: 0;
+    gap: 0;
+    border-radius: 50%;
+  }
+  .addon-app-shell--workspace [data-component-id="share-avgroup"] ~ [data-testid="btn-share-open"] > .tf-btn > span {
+    display: none;
+  }
+}
+
+/* Phone list scope heading (.np-scope-name: 16px / 800) & editor header title (.np-doc-name: 15px / 700). */
+.addon-app-shell--workspace [data-testid="ws-phone-title"] {
+  font-size: 16px;
+  font-weight: 800;
+  line-height: 1.25;
+  color: var(--tf-text);
+}
+.addon-app-shell--workspace [data-component-id="ws-phone-ed-name"] {
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 20px;
+  color: var(--tf-text);
+}
+.addon-app-shell--workspace [data-testid="ws-phone-ed-save"] {
+  font-size: 11px;
+  line-height: 15px;
+}
+.addon-app-shell--workspace [data-testid="ws-phone-ed-save"] svg {
+  width: 12px;
+  height: 12px;
+}
+
+/* Phone scope strip chips (.np-chip > span: 34px tall pill, 13px semibold). */
+.addon-app-shell--workspace [data-testid="ws-ph-scopes"] tf-chip[data-sdk-chip] .tf-chip.tf-chip--raised {
+  height: 34px;
+  padding: 0 13px;
+  border-radius: 17px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+/* Context panel outgoing links list (N01): match incoming cards column layout
+   with no .tf-list-item horizontal inset, border-left or hover slide. */
+.addon-app-shell--workspace [data-testid="ws-ctx-out"] > tf-list > .tf-list {
+  gap: 8px;
+  overflow: visible;
+}
+.addon-app-shell--workspace [data-testid="ws-ctx-out"] .tf-list-item {
+  padding: 0;
+  border-left: 0;
+  background: transparent;
+  cursor: default;
+}
+.addon-app-shell--workspace [data-testid="ws-ctx-out"] .tf-list-item:hover {
+  background: transparent;
+  transform: none;
+  box-shadow: none;
+}
+.addon-app-shell--workspace [data-testid="ws-ctx-out"] [data-testid="ws-out-row"] {
+  width: 100%;
+  min-width: 0;
+}
+.addon-app-shell--workspace [data-testid="ws-ctx-out"] [data-testid="ws-out-card"] {
+  width: 100%;
+}
+
+@container addon (max-width: 720px) {
+  .addon-app-shell--workspace [data-testid="ws-meta"] {
+    position: relative;
+    padding-right: 40px;
+  }
+  .addon-app-shell--workspace [data-testid="ws-meta"] > [data-component-id="ws-meta-gap"] {
+    display: none;
+  }
+  .addon-app-shell--workspace [data-testid="ws-meta"] [data-testid="ws-meta-menu"] {
+    position: absolute;
+    top: 0;
+    right: 0;
+  }
+  .addon-app-shell--workspace [data-testid="btn-share-open"] > .tf-btn {
+    min-height: 34px;
+    padding: 0 12px;
+    border-radius: 17px;
+    font-size: 12px;
+  }
+  .addon-app-shell--workspace [data-component-id="g-col-filters"],
+  .addon-app-shell--workspace [data-component-id="g-col-detail"],
+  .addon-app-shell--workspace [data-component-id="g-col-canvas"] {
+    width: 100%;
+    min-width: 0;
+  }
+}

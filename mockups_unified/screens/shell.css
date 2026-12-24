@@ -1,0 +1,54 @@
+/* The frame of the program in a mockup: the side menu, the bar on a phone and
+   the working area. Class names are those of the dashboard (www/css/style.css). */
+.app { grid-template-columns: 236px minmax(0, 1fr); height: 100dvh; }
+.main { padding: 0; }
+.sidebar { padding: 12px 0 0; }
+.sidebar .logo { gap: 9px; padding: 0 10px 10px 18px; }
+.sidebar .logo .octo { width: 26px; }
+.sidebar .logo .name { font-size: 16px; }
+.sh-env { margin-left: 2px; }
+.nav-section { padding: 0 10px; margin: 0; }
+.nav-section .heading { display: flex; align-items: center; width: 100%; height: 28px; margin-top: 6px; padding: 0 8px; border: 0; background: none; color: var(--tf-text-3); font: var(--tf-font-tiny); letter-spacing: 0; text-transform: none; cursor: pointer; }
+.nav-section .heading:hover { color: var(--tf-text-2); }
+.nav-section .heading svg { width: 12px; height: 12px; margin-left: auto; opacity: 0; transition: transform var(--tf-calm), opacity var(--tf-quick); }
+.nav-section .heading .icon { color: inherit; }
+.nav-section .heading:hover svg, .nav-section.is-closed .heading svg { opacity: 1; }
+.nav-section.is-closed .heading svg { transform: rotate(-90deg); }
+.nav-section.is-closed .nav-item { display: none; }
+.nav-section .heading small { margin-left: 6px; font: inherit; }
+.nav-item { gap: 10px; height: 32px; margin: 0; padding: 0 8px; border: 0; border-radius: var(--tf-radius); font: var(--tf-font-body); color: var(--tf-text-2); }
+.nav-item:hover { background: var(--tf-hover-wash); }
+.nav-item.active { background: linear-gradient(90deg, rgba(99, 102, 241, 0.26), rgba(99, 102, 241, 0.08)); color: var(--tf-text); font-weight: 650; }
+.nav-item.active .icon { color: var(--tf-accent-2); }
+.nav-item .nav-count { padding: 0 6px; background: var(--tf-accent-tint-strong); color: var(--tf-text); font: 700 11px/18px Manrope; }
+.sidebar .footer { display: flex; align-items: center; gap: 9px; margin: 0; padding: 8px 8px 8px 16px; }
+.sh-who { flex: 1; min-width: 0; display: grid; }
+.sh-who b { font: var(--tf-font-body); font-weight: 650; line-height: 17px; color: var(--tf-text); }
+.sh-who span { font: var(--tf-font-tiny); font-weight: 500; line-height: 15px; color: var(--tf-text-3); }
+.mobile-header { height: 48px; padding: 0 8px 0 4px; gap: 2px; }
+.mobile-header-logo { margin-right: auto; }
+@media (max-width: 767px) {
+  .app { grid-template-columns: minmax(0, 1fr); }
+  .sidebar { width: min(300px, 84vw); padding-top: 10px; }
+  .nav-section .heading { height: 32px; }
+  .nav-section .heading svg { opacity: 1; }
+  .nav-item { height: 40px; font-size: 14px; }
+}
+
+/* Start */
+.st { max-width: 1240px; margin: 0 auto; padding: 22px 28px 40px; }
+.st-hi { display: flex; align-items: center; gap: 14px; margin-bottom: 20px; }
+.st-hi img { width: 46px; height: 46px; object-fit: contain; }
+.st-hi h1 { font: var(--tf-font-display); letter-spacing: -0.02em; }
+.st-hi p { font: var(--tf-font-body); color: var(--tf-text-2); }
+.st-hi tf-searchbox { width: 270px; margin-left: auto; }
+.st h2 { display: flex; align-items: baseline; gap: 8px; margin: 20px 0 10px; font: var(--tf-font-head); color: var(--tf-text); }
+@media (max-width: 767px) {
+  .st { padding: 14px 14px 30px; }
+  .st-hi { flex-wrap: wrap; gap: 10px 11px; margin-bottom: 14px; }
+  .st-hi img { width: 38px; height: 38px; }
+  .st-hi h1 { font-size: 20px; line-height: 25px; }
+  .st-hi tf-searchbox { width: 100%; margin: 0; }
+  .st h2 { margin: 18px 2px 10px; font-size: 13px; color: var(--tf-text-2); }
+}
+.sidebar .sh-env > .tf-chip { padding: 0 6px; font-size: 10px; line-height: 16px; min-height: 18px; }

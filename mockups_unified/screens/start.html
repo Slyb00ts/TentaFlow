@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TentaFlow: start</title>
+<link rel="stylesheet" href="/fonts/fonts.css">
+<link rel="stylesheet" href="/css/controls.css">
+<link rel="stylesheet" href="/css/style.css">
+<link rel="stylesheet" href="/mockups_unified/screens/shell.css">
+</head>
+<body>
+<script type="module">
+import { shell, APPS } from './shell.js';
+const main = await shell('apps-home');
+main.innerHTML = `<div class="st">
+  <header class="st-hi"><img src="/tentaflow.png" alt=""><div><h1>Cześć, Anna</h1><p>Co chcesz dziś zrobić?</p></div>
+    <tf-searchbox placeholder="Szukaj aplikacji" shortcut="/" debounce="0"></tf-searchbox></header>
+  <div id="groups">${APPS.map(([group, apps], g) => `<section><h2>${group}</h2><div class="tf-app-grid">${apps.map(([, name, text, icon, family, count]) => `<tf-app-tile name="${name}" description="${text}" icon="${icon}" family="${family}"${count ? ` count="${count}"` : ''}></tf-app-tile>`).join('')}${g ? '' : '<tf-app-tile variant="add" name="Nowa aplikacja" description="Zdjęcie, polecenie i odpowiedź" icon="plus"></tf-app-tile>'}</div></section>`).join('')}</div>
+</div>`;
+main.querySelector('tf-searchbox').addEventListener('search', (e) => {
+  const words = e.detail.value.trim().toLocaleLowerCase('pl');
+  for (const s of main.querySelectorAll('section')) {
+    for (const a of s.querySelectorAll('tf-app-tile')) a.hidden = !`${a.getAttribute('name')} ${a.getAttribute('description')}`.toLocaleLowerCase('pl').includes(words);
+    s.hidden = ![...s.querySelectorAll('tf-app-tile')].some((a) => !a.hidden);
+  }
+});
+document.documentElement.dataset.ready = '1';
+</script>
+</body>
+</html>
