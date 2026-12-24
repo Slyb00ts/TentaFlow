@@ -2,7 +2,7 @@
 //
 // `PID-5.1` is the first component of the fifth field, `PID-3[2].4.1` a subcomponent
 // of its second repetition, `OBX[3]-5` a field of the third segment of that name.
-// What is not said is the first one.
+// What is not said is the first one, and `OBX[*]-5` asks for all of them.
 
 use std::fmt;
 use std::str::FromStr;
@@ -11,13 +11,52 @@ use std::str::FromStr;
 /// message of a million empty fields.
 const HIGHEST: usize = 999;
 
+/// Which one of the things that may repeat.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Which {
+    /// Nothing is said.
+    First,
+    /// Counts from one, like everything here.
+    At(usize),
+    Every,
+}
+
+impl Which {
+    pub(super) fn holds(self, at: usize) -> bool {
+        match self {
+            Self::First => at == 1,
+            Self::At(one) => at == one,
+            Self::Every => true,
+        }
+    }
+
+    /// The number of the only one it means.
+    pub(super) fn only(self) -> Option<usize> {
+        match self {
+            Self::First => Some(1),
+            Self::At(one) => Some(one),
+            Self::Every => None,
+        }
+    }
+}
+
+impl fmt::Display for Which {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::First => Ok(()),
+            Self::At(one) => write!(out, "[{one}]"),
+            Self::Every => out.write_str("[*]"),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Path {
     pub segment: String,
-    /// Which segment of this name; counts from one, like everything here.
-    pub occurrence: Option<usize>,
+    /// Which segment of this name.
+    pub occurrence: Which,
     pub field: usize,
-    pub repetition: Option<usize>,
+    pub repetition: Which,
     pub component: Option<usize>,
     pub subcomponent: Option<usize>,
 }
@@ -35,12 +74,14 @@ fn number(text: &str) -> Result<usize, NotAPlace> {
 }
 
 /// `OBX[3]` as the name and the number.
-fn numbered(text: &str) -> Result<(&str, Option<usize>), NotAPlace> {
+fn numbered(text: &str) -> Result<(&str, Which), NotAPlace> {
     let Some((name, rest)) = text.split_once('[') else {
-        return Ok((text, None));
+        return Ok((text, Which::First));
     };
-    let index = rest.strip_suffix(']').ok_or(NotAPlace)?;
-    Ok((name, Some(number(index)?)))
+    match rest.strip_suffix(']').ok_or(NotAPlace)? {
+        "*" => Ok((name, Which::Every)),
+        index => Ok((name, Which::At(number(index)?))),
+    }
 }
 
 pub(super) fn is_segment_name(name: &str) -> bool {
@@ -77,13 +118,14 @@ impl FromStr for Path {
 
 impl fmt::Display for Path {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let index = |number: Option<usize>| number.map_or(String::new(), |at| format!("[{at}]"));
-        let (occurrence, repetition) = (index(self.occurrence), index(self.repetition));
-        write!(
-            out,
-            "{}{occurrence}-{}{repetition}",
-            self.segment, self.field
-        )?;
+        let Self {
+            segment,
+            occurrence,
+            field,
+            repetition,
+            ..
+        } = self;
+        write!(out, "{segment}{occurrence}-{field}{repetition}")?;
         for part in [self.component, self.subcomponent].into_iter().flatten() {
             write!(out, ".{part}")?;
         }
@@ -97,7 +139,14 @@ mod tests {
 
     #[test]
     fn a_place_reads_back_as_it_was_written() {
-        for text in ["PID-5", "PID-5.1", "PID-3[2].4.1", "OBX[3]-5", "ZX1-999"] {
+        for text in [
+            "PID-5",
+            "PID-5.1",
+            "PID-3[2].4.1",
+            "OBX[3]-5",
+            "OBX[*]-3[*].1",
+            "ZX1-999",
+        ] {
             assert_eq!(text.parse::<Path>().unwrap().to_string(), text);
         }
         for text in [
@@ -113,6 +162,7 @@ mod tests {
             "PID-5.1.2.3",
             "PID-5[0]",
             "PID-5[2",
+            "PID-5[**]",
             "PID[x]-5",
             "PID-+5",
             "ŁÓD-1",

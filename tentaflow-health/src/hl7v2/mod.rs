@@ -17,7 +17,7 @@ pub use answer::{answer, refuse_unread, Accepted};
 pub use check::check;
 pub use definitions::{Definitions, ValueKind, VERSIONS};
 pub use letters::Letters;
-pub use path::{NotAPlace, Path};
+pub use path::{NotAPlace, Path, Which};
 pub use problem::{Problem, Rule};
 pub use value::Kind;
 
@@ -92,17 +92,40 @@ pub struct RawSegment<'a> {
     pub fields: Vec<&'a str>,
 }
 
-/// The text of a message as its sender's character set says.
-pub fn decode(message: &[u8], otherwise: Option<Letters>) -> Result<(String, Letters), Problem> {
-    if message.len() > crate::LARGEST {
+/// The first header of a message, or of a file with several; `None` for anything else.
+fn header(file: &[u8]) -> Option<&[u8]> {
+    let begins = [HEADER, "FHS", "BHS"];
+    let begins = begins.iter().any(|name| file.starts_with(name.as_bytes()));
+    let mut segments = file.split(|byte| matches!(byte, b'\r' | b'\n'));
+    let header = segments.find(|segment| segment.starts_with(HEADER.as_bytes()));
+    header.filter(|_| begins)
+}
+
+/// The text of a message, or of a file with several, as the character set of the first
+/// one says.
+pub fn decode(file: &[u8], otherwise: Option<Letters>) -> Result<(String, Letters), Problem> {
+    if file.len() > crate::LARGEST {
         return Err(Problem::new("", Rule::TooLarge));
     }
-    let message = message.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(message);
-    let message = message.trim_ascii_start();
-    if !message.starts_with(HEADER.as_bytes()) {
-        return Err(Problem::new("", Rule::NotAMessage));
+    let file = file.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(file);
+    let file = file.trim_ascii_start();
+    let header = header(file).ok_or_else(|| Problem::new("", Rule::NotAMessage))?;
+    letters::named_in(header)?.read(file, otherwise)
+}
+
+/// The other way: the bytes of a text that `decode` gave or a program made.
+pub fn encode(file: &str) -> Result<Vec<u8>, Problem> {
+    letters_of(file)?.write(file)
+}
+
+/// In what a text goes out: as MSH-18 says, and in UTF-8 when it says nothing and ASCII
+/// is not enough.
+fn letters_of(file: &str) -> Result<Letters, Problem> {
+    let header = header(file.as_bytes()).ok_or_else(|| Problem::new("", Rule::NotAMessage))?;
+    match letters::named_in(header)? {
+        Letters::Ascii if !file.is_ascii() => Ok(Letters::In(encoding_rs::UTF_8)),
+        letters => Ok(letters),
     }
-    letters::named_in(message)?.read(message, otherwise)
 }
 
 /// Cuts a message into segments. The standard ends each with a carriage return; many

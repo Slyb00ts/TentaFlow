@@ -2,8 +2,8 @@
 
 use serde_json::{json, Value};
 use tentaflow_health::hl7v2::{
-    answer, check, messages_of, refuse_unread, Accepted, Definitions, Kind, Letters, Message, Path,
-    Problem, Rule, VERSIONS,
+    answer, check, decode, encode, messages_of, refuse_unread, Accepted, Definitions, Kind,
+    Letters, Message, Path, Problem, Rule, VERSIONS,
 };
 
 /// A result of a laboratory, made up.
@@ -65,10 +65,18 @@ fn every_level_of_a_value_can_be_read() {
         odd.get(&path("NTE-2")),
         Some(json!({ "1": { "1": "a", "2": "b" } }))
     );
-    let all = |place: &str| message.all(&path(place));
-    assert_eq!(all("PID-3.1"), ["104882", "44051401359"]);
-    assert_eq!(all("OBX-3.1"), ["GLU", "OPIS"]);
-    assert_eq!(all("OBX[2]-3.1"), ["OPIS"]);
+    // Asked for all of them, one entry for a segment, so the two lists go together.
+    for (place, values) in [
+        ("PID-3[*].1", json!(["104882", "44051401359"])),
+        ("OBX[*]-3.1", json!(["GLU", "OPIS"])),
+        ("OBX[*]-6", json!(["mg/dl", null])),
+        ("OBX[2]-3[*].1", json!(["OPIS"])),
+        ("PID-4[*]", json!([])),
+        ("AL1[*]-3", json!([])),
+        ("MSH[*]-2", json!(["^~\\&"])),
+    ] {
+        assert_eq!(message.get(&path(place)), Some(values), "{place}");
+    }
     assert_eq!(message.text("PID-3"), "104882");
 }
 
@@ -120,6 +128,8 @@ fn a_changed_value_changes_nothing_else() {
         ("PID-5.1.1", json!({ "1": "x" }), Rule::Format),
         ("PID-5.1", json!(["x"]), Rule::Format),
         ("PID-5", json!({ "nazwisko": "x" }), Rule::Format),
+        ("OBX[*]-1", json!("x"), Rule::Format),
+        ("PID-3[*].1", json!("x"), Rule::Format),
     ] {
         let before = message.write();
         let refused = message.set(&path(place), &value);
@@ -204,6 +214,51 @@ fn letters_are_those_msh_18_names() {
             "{name}"
         );
     }
+}
+
+#[test]
+fn a_text_goes_out_in_the_letters_it_names() {
+    let text = RESULT.replace("UNICODE UTF-8", "8859/2");
+    let message = Message::read_text(&text).unwrap();
+    assert_eq!(message.text("PID-11.1"), "Zmyślona 4");
+    let latin = Letters::named("8859/2").unwrap();
+    assert_eq!(message.encode().unwrap(), latin.write(&text).unwrap());
+    // Nothing is said: ASCII, or UTF-8 when it is not enough.
+    for text in [
+        "MSH|^~\\&|LAB\rPID|||1||Nowak\r",
+        "MSH|^~\\&|LAB\rPID|||1||Żak\r",
+    ] {
+        let message = Message::read_text(text).unwrap();
+        assert_eq!(message.encode().unwrap(), text.as_bytes());
+    }
+    let unknown = RESULT.replace("UNICODE UTF-8", "ISO IR87");
+    let refused = Message::read_text(&unknown).unwrap_err();
+    assert_eq!(refused, Problem::new("MSH-18", Rule::CharacterSet));
+}
+
+#[test]
+fn an_event_names_the_structure_of_its_messages() {
+    let structure =
+        |version: &str, code: &str, event: &str| Definitions::of(version)?.structure(code, event);
+    for (version, code, event, name) in [
+        ("2.5.1", "ORU", "R01", "ORU_R01"),
+        ("2.5.1", "ADT", "A08", "ADT_A01"),
+        ("2.6", "ADT", "A47", "ADT_A30"),
+        ("2.7", "ADT", "A47", "ADT_A44"),
+        ("2.7", "ACK", "A01", "ACK"),
+    ] {
+        assert_eq!(
+            structure(version, code, event),
+            Some(name),
+            "{code}^{event}"
+        );
+    }
+    assert_eq!(structure("2.7", "ADT", "Z01"), None);
+    // Many systems name only the event; the message is checked all the same.
+    let short = RESULT.replace("ORU^R01^ORU_R01", "ORU^R01");
+    assert_eq!(problems(&short), []);
+    let short = short.replace("OBR|1|", "ORC|1|");
+    assert_eq!(problems(&short)[0], ("OBR".into(), Rule::SegmentMissing));
 }
 
 #[test]
@@ -294,6 +349,12 @@ fn a_file_may_hold_a_batch() {
     );
     assert_eq!(messages_of(&batch), [RESULT, RESULT, RESULT]);
     assert_eq!(messages_of(RESULT), [RESULT]);
+    let latin = Letters::named("8859/2").unwrap();
+    let batch = batch.replace("UNICODE UTF-8", "8859/2");
+    let bytes = encode(&batch).unwrap();
+    assert_eq!(bytes, latin.write(&batch).unwrap());
+    assert_eq!(decode(&bytes, None).unwrap(), (batch, latin));
+    assert_eq!(encode("nothing").unwrap_err().rule, Rule::NotAMessage);
     assert!(messages_of("nothing").is_empty());
 }
 

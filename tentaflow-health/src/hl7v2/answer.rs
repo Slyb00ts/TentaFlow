@@ -129,9 +129,9 @@ fn location(place: &str, separator: &str) -> String {
     let parts = match place.parse::<Path>() {
         Ok(path) => vec![
             Some(path.segment),
-            Some(path.occurrence.unwrap_or(1).to_string()),
+            Some(path.occurrence.only().unwrap_or(1).to_string()),
             Some(path.field.to_string()),
-            Some(path.repetition.unwrap_or(1).to_string()),
+            Some(path.repetition.only().unwrap_or(1).to_string()),
             path.component.map(|at| at.to_string()),
             path.subcomponent.map(|at| at.to_string()),
         ],

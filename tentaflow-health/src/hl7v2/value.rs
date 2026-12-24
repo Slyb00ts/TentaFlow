@@ -7,7 +7,7 @@
 use serde_json::{Map, Value};
 
 use super::letters::Letters;
-use super::path::Path;
+use super::path::{Path, Which};
 use super::problem::{Problem, Rule};
 use super::{text, Message, Segment, Separators, HEADER};
 
@@ -22,7 +22,21 @@ pub struct Kind<'a> {
 impl Message {
     pub fn read(message: &[u8], otherwise: Option<Letters>) -> Result<Self, Problem> {
         let (text, letters) = super::decode(message, otherwise)?;
-        let (separators, segments) = super::split(&text)?;
+        Self::of(&text, letters)
+    }
+
+    /// A message whose letters were decoded before. MSH-18 still says in which set they
+    /// go out.
+    pub fn read_text(text: &str) -> Result<Self, Problem> {
+        if text.len() > crate::LARGEST {
+            return Err(Problem::new("", Rule::TooLarge));
+        }
+        let text = text.trim_start_matches('\u{FEFF}').trim_ascii_start();
+        Self::of(text, super::letters_of(text)?)
+    }
+
+    fn of(text: &str, letters: Letters) -> Result<Self, Problem> {
+        let (separators, segments) = super::split(text)?;
         let own = |segment: super::RawSegment<'_>| Segment {
             name: segment.name.to_string(),
             fields: segment.fields.into_iter().map(String::from).collect(),
@@ -79,9 +93,9 @@ impl Message {
     ) -> Result<(), Problem> {
         let path = Path {
             segment: HEADER.to_string(),
-            occurrence: None,
+            occurrence: Which::First,
             field,
-            repetition: None,
+            repetition: Which::First,
             component,
             subcomponent: None,
         };
@@ -123,15 +137,16 @@ impl Message {
         segments.map(|segment| (segment.name.as_str(), segment.fields.as_slice()))
     }
 
-    /// The value at `path`; what it does not say is the first one. `None` when the
-    /// message has no such place or nothing stands there.
+    /// The value at `path`. `None` when the message has no such place or nothing stands
+    /// there. A path that asks for every segment or repetition gives a list: of segments
+    /// one entry each, so lists of two fields go together, with `null` where one has none.
     pub fn get(&self, path: &Path) -> Option<Value> {
-        let first = Path {
-            occurrence: path.occurrence.or(Some(1)),
-            repetition: path.repetition.or(Some(1)),
-            ..path.clone()
-        };
-        self.all(&first).into_iter().next()
+        let mut values = self.values(path);
+        match (path.occurrence, path.repetition) {
+            (_, Which::Every) => Some(values.flatten().collect()),
+            (Which::Every, _) => Some(values.map(Option::unwrap_or_default).collect()),
+            _ => values.next().flatten(),
+        }
     }
 
     /// The text at a place written out, empty when there is none. Of a value with parts
@@ -147,26 +162,26 @@ impl Message {
         }
     }
 
-    /// Every value at `path`: from each segment of the name and each repetition, where the
-    /// path does not say which one.
-    pub fn all(&self, path: &Path) -> Vec<Value> {
-        let picked = |at: usize, wanted: Option<usize>| wanted.is_none_or(|one| one == at + 1);
-        let named = self
-            .segments
-            .iter()
-            .filter(|segment| segment.name == path.segment);
-        let fields = named
+    fn values<'a>(&'a self, path: &'a Path) -> impl Iterator<Item = Option<Value>> + 'a {
+        // The first two fields of a header are signs, not values made of them.
+        let is_signs = path.segment == HEADER && path.field <= 2;
+        let named = self.segments.iter();
+        let named = named.filter(|segment| segment.name == path.segment);
+        named
             .enumerate()
-            .filter(|(at, _)| picked(*at, path.occurrence))
-            .filter_map(|(_, segment)| segment.fields.get(path.field - 1));
-        if path.segment == HEADER && path.field <= 2 {
-            return fields.map(|signs| Value::from(signs.as_str())).collect();
-        }
-        fields
-            .flat_map(|field| field.split(self.separators.repetition).enumerate())
-            .filter(|(at, _)| picked(*at, path.repetition))
-            .filter_map(|(_, value)| self.part(value, path))
-            .collect()
+            .filter(|(at, _)| path.occurrence.holds(at + 1))
+            .map(|(_, segment)| segment.fields.get(path.field - 1))
+            .flat_map(move |field| {
+                let field = field.map(String::as_str).unwrap_or_default();
+                let sign = (!is_signs).then_some(self.separators.repetition);
+                let repetitions = field.split(move |c| Some(c) == sign).enumerate();
+                repetitions
+                    .filter(|(at, _)| path.repetition.holds(at + 1))
+                    .map(move |(_, value)| match is_signs {
+                        true => Some(Value::from(value)),
+                        false => self.part(value, path),
+                    })
+            })
     }
 
     fn part(&self, value: &str, path: &Path) -> Option<Value> {
@@ -219,8 +234,9 @@ impl Message {
         let depth =
             usize::from(path.component.is_some()) + usize::from(path.subcomponent.is_some());
         let wrong = || Problem::new(place.clone(), Rule::Format);
+        let repetition = path.repetition.only().ok_or_else(wrong)?;
         let write = |value: &Value| join(value, &signs[depth..], &separators, &wrong);
-        let is_whole = path.repetition.is_none() && path.component.is_none();
+        let is_whole = path.repetition == Which::First && path.component.is_none();
         let written = match value {
             Value::Array(values) if is_whole => {
                 let values: Result<Vec<String>, Problem> = values.iter().map(write).collect();
@@ -233,7 +249,7 @@ impl Message {
             *field = written;
             return Ok(());
         }
-        let mut steps = vec![(separators.repetition, path.repetition.unwrap_or(1))];
+        let mut steps = vec![(separators.repetition, repetition)];
         steps.extend(path.component.map(|at| (separators.component, at)));
         if let Some(at) = path.subcomponent {
             steps.push((separators.subcomponent.ok_or_else(wrong)?, at));
@@ -244,7 +260,8 @@ impl Message {
 
     /// The raw text of a field, in a segment that is added when it is the next one.
     fn field(&mut self, path: &Path) -> Result<&mut String, Problem> {
-        let wanted = path.occurrence.unwrap_or(1);
+        let wanted = path.occurrence.only();
+        let wanted = wanted.ok_or_else(|| Problem::new(path.to_string(), Rule::Format))?;
         let named = self.segments.iter().enumerate();
         let named: Vec<usize> = named
             .filter(|(_, segment)| segment.name == path.segment)

@@ -22,9 +22,14 @@ pub fn check(message: &Message) -> Vec<Problem> {
     };
     let mut found = Found(Vec::new());
     let (code, event) = (message.text("MSH-9.1"), message.text("MSH-9.2"));
-    let named = [message.text("MSH-9.3"), format!("{code}_{event}"), code];
-    let mut structures = named.iter().filter(|name| !name.is_empty());
-    match structures.find_map(|name| definitions.messages.get(name)) {
+    let named = message.text("MSH-9.3");
+    let structure = match definitions.messages.get(&named) {
+        Some(structure) => Some(structure),
+        None => definitions
+            .structure(&code, &event)
+            .and_then(|name| definitions.messages.get(name)),
+    };
+    match structure {
         Some(structure) => check_order(message, structure, &mut found),
         None => found.add("MSH-9", Rule::Structure),
     }

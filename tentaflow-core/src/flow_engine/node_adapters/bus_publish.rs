@@ -23,7 +23,8 @@
 // passthrough, a blob variant -> a small `{kind, mime, size_bytes}`
 // descriptor - never bytes, matching PLAN §2.4's "topic carries a manifest,
 // not the blob"). A `String` result publishes as raw UTF-8 (no JSON quoting,
-// so a Text payload lands as plain text); anything else publishes as its
+// so a Text payload lands as plain text), an HL7 message in a topic of such
+// messages in the letters it names itself; anything else publishes as its
 // JSON-serialized bytes. =====
 
 use anyhow::{anyhow, Result};
@@ -32,6 +33,7 @@ use bytes::Bytes;
 
 use crate::auth::actor::ActorKind;
 use crate::bus::instance::BusInstanceId;
+use crate::bus::payload_format::PayloadFormat;
 use crate::bus::{self, BusCallContext, PublishBatch, PublishRecord};
 use crate::flow_engine::dispatchers::SafeFailure;
 use crate::flow_engine::envelope::{FlowEnvelope, NodeInput};
@@ -162,12 +164,16 @@ fn parse_instance_id(node: &FlowNode) -> Result<BusInstanceId> {
     Ok(BusInstanceId::parse(raw)?)
 }
 
-fn build_payload(envelope: &FlowEnvelope) -> Result<Bytes> {
+fn build_payload(envelope: &FlowEnvelope, format: PayloadFormat) -> Result<Bytes> {
     if matches!(envelope.payload, crate::flow_engine::envelope::FlowValue::Empty) {
         return Err(anyhow!("bus_publish: envelope has no payload to publish"));
     }
     Ok(match flow_value_to_json(&envelope.payload) {
-        serde_json::Value::String(s) => Bytes::from(s),
+        serde_json::Value::String(text) => format.bytes(text).map_err(|e| {
+            // Names a place and a rule, never a value.
+            let reason = format!("the record cannot be written: {e}");
+            SafeFailure::new(format!("bus_publish: {reason}"), reason)
+        })?,
         other => Bytes::from(serde_json::to_vec(&other)?),
     })
 }
@@ -220,7 +226,6 @@ impl NodeAdapter for BusPublishNodeAdapter {
         };
         let key = build_key(node, &scope)?;
         let headers = build_headers(node, &scope)?;
-        let payload = build_payload(&input.envelope)?;
         // Once this lets anonymized content through, the topic has the same approved
         // profile, so the bus checks the whole record again before it stores it.
         authorize_delivery(ctx, call_org(ctx), "bus", instance_id.as_str(), &topic).await?;
@@ -232,6 +237,9 @@ impl NodeAdapter for BusPublishNodeAdapter {
             )
         })?;
         let bctx = call_context(ctx, &svc);
+        // The publish itself says why a topic cannot be looked up.
+        let format = svc.topic_payload_format(&bctx.org_id, &topic);
+        let payload = build_payload(&input.envelope, format.unwrap_or(PayloadFormat::Json))?;
         let record = PublishRecord {
             key,
             headers,

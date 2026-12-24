@@ -44,6 +44,9 @@
 // `project` always normalizes its OUTPUT to bare CR between segments; it does
 // not attempt to preserve the original terminator byte-for-byte.
 //
+// A message is written in the letters its MSH-18 names and stays so in the topic:
+// `text` decodes it for whoever reads it and a projection is encoded back.
+//
 // A message is cut into segments and fields by `tentaflow_health::hl7v2`, the
 // same code that reads, changes and checks messages in a flow.
 // =============================================================================
@@ -51,7 +54,7 @@
 use std::collections::BTreeSet;
 
 use bytes::Bytes;
-use tentaflow_health::hl7v2::{self, RawSegment, Separators};
+use tentaflow_health::hl7v2::{self, Letters, RawSegment, Rule, Separators};
 
 use super::{FieldReplacer, FormatError, PayloadFieldFormat, ValueShape};
 
@@ -91,10 +94,29 @@ fn separator_safe(replacement: String, separators: &[char]) -> String {
         .collect()
 }
 
-fn split(payload: &[u8]) -> Result<(Separators, Vec<RawSegment<'_>>), FormatError> {
-    let text = std::str::from_utf8(payload)
-        .map_err(|e| FormatError(format!("hl7: not valid utf-8: {e}")))?;
-    hl7v2::split(text).map_err(|problem| FormatError(format!("hl7: {problem}")))
+fn malformed(problem: hl7v2::Problem) -> FormatError {
+    FormatError(format!("hl7: {problem}"))
+}
+
+fn decoded(payload: &[u8]) -> Result<(String, Letters), FormatError> {
+    hl7v2::decode(payload, None).map_err(malformed)
+}
+
+pub(super) fn text(payload: &[u8]) -> Result<String, FormatError> {
+    decoded(payload).map(|(text, _)| text)
+}
+
+/// A topic without a pattern takes anything, so what is no message goes as it is.
+pub(super) fn bytes(text: String) -> Result<Bytes, FormatError> {
+    match hl7v2::encode(&text) {
+        Ok(bytes) => Ok(Bytes::from(bytes)),
+        Err(problem) if problem.rule == Rule::NotAMessage => Ok(Bytes::from(text)),
+        Err(problem) => Err(malformed(problem)),
+    }
+}
+
+fn split(text: &str) -> Result<(Separators, Vec<RawSegment<'_>>), FormatError> {
+    hl7v2::split(text).map_err(malformed)
 }
 
 /// Walks every segment of an ER7 message in order, handing the visitor the
@@ -104,10 +126,10 @@ fn split(payload: &[u8]) -> Result<(Separators, Vec<RawSegment<'_>>), FormatErro
 /// `list_fields`/`project`, so profile validation and field policies can
 /// never disagree about what a message contains.
 pub(crate) fn for_each_segment<'a>(
-    payload: &'a [u8],
+    message: &'a str,
     mut visit: impl FnMut(&'a str, &[&'a str], usize) -> Result<(), FormatError>,
 ) -> Result<(), FormatError> {
-    for segment in split(payload)?.1 {
+    for segment in split(message)?.1 {
         let first = structural(segment.name);
         let fields = segment.fields.get(first..).unwrap_or(&[]);
         visit(segment.name, fields, first + 1)?;
@@ -120,7 +142,7 @@ pub struct Hl7V2Format;
 impl PayloadFieldFormat for Hl7V2Format {
     fn list_fields(&self, payload: &[u8]) -> Result<BTreeSet<String>, FormatError> {
         let mut out = BTreeSet::new();
-        for_each_segment(payload, |name, fields, first| {
+        for_each_segment(&text(payload)?, |name, fields, first| {
             out.extend((0..fields.len()).map(|at| format!("{name}-{}", first + at)));
             Ok(())
         })?;
@@ -133,7 +155,8 @@ impl PayloadFieldFormat for Hl7V2Format {
         visible: &BTreeSet<String>,
         replacer: Option<&dyn FieldReplacer>,
     ) -> Result<Bytes, FormatError> {
-        let (signs, segments) = split(payload)?;
+        let (message, letters) = decoded(payload)?;
+        let (signs, segments) = split(&message)?;
         let separators = signs.all();
         // A visible field's text as the projection shows it.
         let render = |addr: &str, value: &str| -> String {
@@ -166,7 +189,7 @@ impl PayloadFieldFormat for Hl7V2Format {
             }
             out.push(SEGMENT_TERMINATOR);
         }
-        Ok(Bytes::from(out))
+        Ok(Bytes::from(letters.write(&out).map_err(malformed)?))
     }
 
     fn empty_projection(&self) -> Bytes {
@@ -220,7 +243,7 @@ pub(super) static HL7V2_FORMAT: Hl7V2Format = Hl7V2Format;
 
 #[cfg(test)]
 mod tests {
-    use super::super::TestReplacer;
+    use super::super::{PayloadFormat, TestReplacer};
     use super::*;
 
     fn split_segments(text: &str) -> Vec<&str> {
@@ -283,5 +306,22 @@ mod tests {
         };
         let got = project_hl7(star, &["PID-3"], &mask);
         assert_eq!(split_segments(&got)[1], "PID***###");
+    }
+
+    #[test]
+    fn a_message_stays_in_the_letters_it_names() {
+        let message = "MSH|^~\\&|LAB||||||ADT^A01|1|P|2.5.1||||||8859/2\rPID|||7||Żak\r";
+        let sent = PayloadFormat::Hl7V2.bytes(message.to_string()).unwrap();
+        assert!(sent.len() < message.len(), "a letter is one byte");
+        assert_eq!(PayloadFormat::Hl7V2.text(&sent).unwrap(), message);
+        let shown = fields(&["MSH-18", "PID-5"]);
+        let out = HL7V2_FORMAT.project(&sent, &shown, None).unwrap();
+        let out = PayloadFormat::Hl7V2.text(&out).unwrap();
+        assert_eq!(split_segments(&out)[1], "PID|||||Żak");
+        // A letter the set does not have is not sent as another one.
+        let refused = PayloadFormat::Hl7V2.bytes(message.replace("Żak", "Жак"));
+        assert!(refused.unwrap_err().0.ends_with("MSH-18"));
+        let other = PayloadFormat::Hl7V2.bytes("no message".to_string());
+        assert_eq!(other.unwrap(), "no message");
     }
 }

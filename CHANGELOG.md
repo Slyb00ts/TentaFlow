@@ -496,6 +496,15 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
 
 ### Dodatki i przepływy
 
+- Nowy blok „Wiadomość HL7” (grupa „Dane medyczne”) odczytuje pola wiadomości
+  HL7 v2.5.1, 2.6 i 2.7, zmienia ją, tworzy nową, dzieli plik na wiadomości
+  i sprawdza zgodność z normą. Miejsca wybiera się po nazwie, np. „Numer
+  pacjenta”, albo wpisuje, np. `PID-5.1`. Gdy się nie uda, port „błąd” mówi,
+  które miejsce i jaka reguła, bez wartości z wiadomości. Opis:
+  `docs/DANE_MEDYCZNE.md`.
+- Wiadomość z topiku HL7 albo XML wchodzi do przepływu jako tekst. Wcześniej
+  trafiała do odrzuconych, bo przepływ czytał tylko JSON. Litery wiadomości HL7
+  są czytane i przy publikacji zapisywane tak, jak podaje jej pole MSH-18.
 - Nowy blok „Wywołaj usługę” łączy przepływy i procesy z cudzymi systemami REST.
   Systemy dodaje administrator w „Ustawieniach” na zakładce „Usługi zewnętrzne”:
   adres, logowanie (także OAuth2 client credentials), własny urząd certyfikatów
