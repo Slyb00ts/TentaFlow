@@ -11,15 +11,22 @@ import { dateTimeFormat } from '/js/lib/intl-cache.js';
 export const T = (key, vars) => I18n.t(`tables.${key}`, vars);
 
 const GB = 1024 ** 3;
+const UNITS = ['B', 'KB', 'MB', 'GB'];
 
 export const fmtNumber = (n) => new Intl.NumberFormat(uiLocale()).format(Number(n));
 
-/** "16 GB", "7,4 TB": whole gigabytes up to a thousand, then terabytes with one digit. */
+/** "48 KB", "3,5 MB", "16 GB", "7,4 TB": the largest unit below the size, one digit under ten. */
 export function fmtSize(bytes) {
-  const gb = Number(bytes) / GB;
   const digits = (value) => new Intl.NumberFormat(uiLocale(), { maximumFractionDigits: value < 10 ? 1 : 0 });
+  const gb = Number(bytes) / GB;
   if (gb >= 1000) return `${digits(gb / 1024).format(gb / 1024)} TB`;
-  return `${digits(gb).format(gb)} GB`;
+  let value = Number(bytes);
+  let unit = 0;
+  while (value >= 1024 && unit < UNITS.length - 1) {
+    value /= 1024;
+    unit += 1;
+  }
+  return `${digits(value).format(value)} ${UNITS[unit]}`;
 }
 
 export const fmtWhen = (ms) => dateTimeFormat(uiLocale(), { dateStyle: 'short', timeStyle: 'short' }).format(new Date(Number(ms)));
