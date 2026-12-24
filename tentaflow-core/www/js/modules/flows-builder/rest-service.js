@@ -155,7 +155,9 @@ export function buildRestServiceSection(current) {
     read() {
       if (!enabled()) return null;
       const { value } = readSchema(schema.read());
-      return value ? { input_schema: value } : {};
+      // What this window has no field for (the SOAP side, the description of the result) stays as it was.
+      const { input_schema: _, ...kept } = current ?? {};
+      return { ...(value ? { input_schema: value } : {}), ...kept };
     },
     validate() {
       if (!enabled() || !readSchema(schema.read()).problem) return true;
