@@ -752,3 +752,57 @@ async fn an_absent_node_is_named_in_the_answer() {
         ("node_unreachable", "node-x")
     );
 }
+
+/// Regression: whoever opened a link to a bucket of somebody else was told so
+/// on the screen and the log said nothing of it, and a refused deletion did
+/// not say of which file.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_refusal_names_the_bucket_or_the_file() {
+    let l = Live::start("refused");
+    let owner = l.user("owner", &["s3.read", "s3.write", "s3.keys"]);
+    let reader = l.user("reader", &["s3.read"]);
+    let stranger = l.user("stranger", &["s3.read"]);
+    l.bucket(B, &owner, false).await;
+    l.acl(B, ("user", &reader), "read", "allow");
+    let refused = || {
+        crate::audit::repeats::flush_for(&l.state.db);
+        let said = |(_, resource, details): (String, String, String)| {
+            let details: serde_json::Value = serde_json::from_str(&details).unwrap();
+            let operation = details["operation"].as_str().unwrap_or_default();
+            (resource, operation.to_string())
+        };
+        let all = l.audit("access.denied").into_iter().map(said);
+        // What the S3 service refused by itself has no request of the console.
+        all.filter(|(_, operation)| !operation.is_empty())
+            .collect::<Vec<_>>()
+    };
+    for allowed in [&owner, &reader, &l.admin] {
+        l.rights(allowed, ("me", "")).unwrap();
+    }
+    l.rights(&l.admin, ("user", &stranger)).unwrap();
+    assert_eq!(refused(), []);
+    l.rights(&stranger, ("me", "")).unwrap();
+    let rights = "S3BucketRightsRequest".to_string();
+    assert_eq!(refused(), [(format!("s3_bucket:{B}"), rights)]);
+
+    let delete = MessageBody::S3Body(S3Payload::ObjectDeleteRequest {
+        instance_id: l.inst.clone(),
+        bucket: B.into(),
+        keys: vec!["opisy/rtg.csv".into()],
+        permanent: false,
+        expected: vec![],
+    });
+    let (answer, _) = crate::dispatch::dispatch(&delete, &l.signed_in(&reader)).await;
+    match answer {
+        MessageBody::Error(error) => assert_eq!(error.code, ProtocolErrorCode::PolicyDenied),
+        other => panic!("{other:?}"),
+    }
+    let last = refused().pop().unwrap();
+    assert_eq!(
+        last,
+        (
+            format!("s3_object:{B}/opisy/rtg.csv"),
+            "S3ObjectDeleteRequest".to_string()
+        )
+    );
+}

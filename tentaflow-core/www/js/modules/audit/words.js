@@ -209,6 +209,8 @@ export function whatAbout(entry) {
   const names = (list) => (Array.isArray(list) && list.length ? list.join(', ') : '');
   return [
     subjectOf(entry, details),
+    // What was tried with a thing the person may not use.
+    entry.action === 'access.denied' && details.operation ? operationName(details.operation) : '',
     rightTo(entry, details),
     typeof details.role === 'string' ? level(details.role) : '',
     names(details.added) && t('added', { names: names(details.added) }),

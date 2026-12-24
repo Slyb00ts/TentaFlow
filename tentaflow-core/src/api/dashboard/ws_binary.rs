@@ -867,7 +867,7 @@ pub async fn handle_ws_connection<S>(
                     };
                     if let Err(error) = result {
                         crate::audit::client::with_ip(client_ip.clone(), async {
-                            dispatch::record_refusal(&ctx, "UiChannel", &error)
+                            dispatch::record_refusal(&ctx, "UiChannel", None, &error)
                         })
                         .await;
                         let _ = send_refusal(&control_tx, envelope.correlation_id, error).await;
@@ -965,7 +965,7 @@ pub async fn handle_ws_connection<S>(
                         let error =
                             dispatch::no_right("stream handler requires elevated session");
                         crate::audit::client::with_ip(client_ip.clone(), async {
-                            dispatch::record_refusal(&ctx, variant_name, &error)
+                            dispatch::record_refusal(&ctx, variant_name, None, &error)
                         })
                         .await;
                         let _ = send_refusal(&control_tx, envelope.correlation_id, error).await;

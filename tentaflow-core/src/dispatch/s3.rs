@@ -85,6 +85,7 @@ use tentaflow_protocol::s3::{
 use tentaflow_protocol::{MessageBody, ProtocolError, ProtocolErrorCode};
 
 use super::HandlerContext;
+use crate::audit::object_names::OBJECT_PREFIX;
 use crate::db::repository::{self, s3 as repo};
 use crate::s3::{self as app, keys, PACKAGE_ID};
 
@@ -2943,6 +2944,40 @@ fn home_request(payload: &S3Payload) -> Option<(&str, &str)> {
         } => Some((instance_id, bucket)),
         _ => None,
     }
+}
+
+/// Longest name of a file S3 takes.
+const MAX_KEY_BYTES: usize = 1024;
+
+/// The bucket or the file a request is for, as the audit log names it. `None`
+/// for one that names no single bucket, or none that could be there.
+pub(super) fn asked_about(payload: &S3Payload) -> Option<String> {
+    use S3Payload as P;
+    let request = match payload {
+        P::BoundRequest { request, .. } => request,
+        _ => payload,
+    };
+    let (_, bucket) = home_request(request)?;
+    validate_bucket_name(bucket).ok()?;
+    let key = match request {
+        P::ObjectVersionListRequest { key, .. }
+        | P::ObjectHeadRequest { key, .. }
+        | P::ObjectPresignRequest { key, .. }
+        | P::ObjectRestoreRequest { key, .. }
+        | P::ObjectPurgeRequest { key, .. }
+        | P::ObjectPurgeStatusRequest { key, .. }
+        | P::ObjectRetentionSetRequest { key, .. }
+        | P::ObjectLegalHoldSetRequest { key, .. }
+        | P::ObjectTagsSetRequest { key, .. }
+        | P::ObjectDescribeRequest { key, .. }
+        | P::ObjectDescribedRequest { key, .. } => Some(key),
+        P::ObjectDeleteRequest { keys, .. } if keys.len() == 1 => keys.first(),
+        _ => None,
+    };
+    Some(match key.filter(|key| key.len() <= MAX_KEY_BYTES) {
+        Some(key) => format!("{OBJECT_PREFIX}{bucket}/{key}"),
+        None => format!("s3_bucket:{bucket}"),
+    })
 }
 
 /// The rights a [`home_request`] needs, checked before anything is said about

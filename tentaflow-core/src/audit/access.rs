@@ -113,6 +113,7 @@ fn event(action: &'static str, resource: String, reason: &str) -> Event {
         resource,
         reason: reason.to_string(),
         name: String::new(),
+        operation: String::new(),
         by: String::new(),
         ip: super::client::ip(),
     }
@@ -166,10 +167,23 @@ pub fn key_refused(db: &DbPool, key: Option<&DbApiKey>, reason: &str) {
     record(db, refused, "");
 }
 
-/// Something a signed-in person, a key or a stranger may not do. `what` names
-/// it as `kind:id`; `said` is the answer they got.
-pub fn refused(db: &DbPool, user_id: Option<&str>, what: String, reason: &str, said: &str) {
-    let mut refused = event(REFUSED, what, reason);
+/// A request a signed-in person or a stranger may not make. `about` names what
+/// it was for as `kind:id`, where that is known; `said` is the answer they got.
+pub fn refused(
+    db: &DbPool,
+    user_id: Option<&str>,
+    operation: &str,
+    about: Option<String>,
+    reason: &str,
+    said: &str,
+) {
+    let mut refused = match about {
+        Some(about) => Event {
+            operation: operation.to_string(),
+            ..event(REFUSED, about, reason)
+        },
+        None => event(REFUSED, format!("operation:{operation}"), reason),
+    };
     refused.user_id = user_id.map(str::to_string);
     record(db, refused, said);
 }
