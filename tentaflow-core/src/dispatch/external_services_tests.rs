@@ -115,8 +115,9 @@ async fn a_soap_service_is_loaded_saved_and_called_by_a_flow() {
 
     let refused = ask(&author, from_file("pacjenci.wsdl")).await.unwrap_err();
     assert_eq!(refused.code, ProtocolErrorCode::PolicyDenied);
-    let Ok(P::LoadResponse { description }) = ask(&admin, from_file("pacjenci.wsdl")).await else {
-        panic!("the description is read");
+    let description = match ask(&admin, from_file("pacjenci.wsdl")).await {
+        Ok(P::LoadResponse { description }) => description,
+        other => panic!("the description is read, not {other:?}"),
     };
     assert_eq!(
         (description.kind.as_str(), description.operations),

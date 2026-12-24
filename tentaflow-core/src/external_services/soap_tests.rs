@@ -374,9 +374,15 @@ fn text_of(request: &Request) -> String {
 }
 
 /// The text of an element, whatever its prefix and attributes.
+/// The text of the first element `name` in any namespace; `UsernameToken` is
+/// not `Username`.
 fn inside(document: &str, name: &str) -> String {
-    let after = document.split_once(&format!(":{name}")).unwrap().1;
-    let after = after.split_once('>').unwrap().1;
+    let tag = format!(":{name}");
+    let (at, _) = document
+        .match_indices(&tag)
+        .find(|(at, _)| matches!(document.as_bytes().get(at + tag.len()), Some(b'>' | b' ')))
+        .unwrap();
+    let after = document[at..].split_once('>').unwrap().1;
     after.split_once('<').unwrap().0.to_string()
 }
 
