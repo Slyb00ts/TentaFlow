@@ -694,8 +694,7 @@ pub(crate) static REGISTRY: &[NativeAppHooks] = &[
     NativeAppHooks {
         package_id: crate::tables::PACKAGE_ID,
         manifest: include_str!("../tables/app-manifest.toml"),
-        // Not to be installed before it has a screen.
-        catalog_name: None,
+        catalog_name: Some("Tabele i zapytania"),
         init: crate::tables::native::native_init,
         on_enable: Some(crate::tables::native::native_on_enable),
         on_disable: Some(crate::tables::native::native_on_disable),
