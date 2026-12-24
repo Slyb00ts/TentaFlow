@@ -29801,7 +29801,8 @@
       "dictionary": "Nie da się wczytać słownika kodów z pliku. Sprawdź, czy plik jest w wybranym miejscu.",
       "other": "Blok „Zasób FHIR” nie wykonał zadania. Spróbuj ponownie.",
       "at": "{place}: {rule}",
-      "line": "linia {number}"
+      "line": "linia {number}",
+      "unfinished": "Sprawdzanie zasobu nie skończyło się w wyznaczonym czasie, więc nie wiadomo, czy zasób jest zgodny z FHIR R4. Zasób jest zbyt duży albo zbyt złożony."
     },
     "rule": {
       "too_large": "zasób jest za duży",

@@ -29801,7 +29801,8 @@
       "dictionary": "Das Code-Wörterbuch lässt sich nicht aus der Datei laden. Prüfen Sie, ob die Datei am gewählten Ort liegt.",
       "other": "Der Block „FHIR-Ressource“ hat seine Aufgabe nicht erledigt. Versuchen Sie es erneut.",
       "at": "{place}: {rule}",
-      "line": "Zeile {number}"
+      "line": "Zeile {number}",
+      "unfinished": "Die Prüfung der Ressource endete nicht in der vorgesehenen Zeit, daher ist unbekannt, ob die Ressource FHIR R4 entspricht. Die Ressource ist zu groß oder zu komplex."
     },
     "rule": {
       "too_large": "die Ressource ist zu groß",

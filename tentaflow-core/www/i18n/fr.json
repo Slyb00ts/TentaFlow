@@ -29801,7 +29801,8 @@
       "dictionary": "Impossible de charger le dictionnaire de codes depuis le fichier. Vérifiez que le fichier est dans l'emplacement choisi.",
       "other": "Le bloc « Ressource FHIR » n'a pas fait son travail. Réessayez.",
       "at": "{place} : {rule}",
-      "line": "ligne {number}"
+      "line": "ligne {number}",
+      "unfinished": "La vérification de la ressource ne s'est pas terminée dans le temps prévu, on ne sait donc pas si la ressource est conforme à FHIR R4. La ressource est trop grande ou trop complexe."
     },
     "rule": {
       "too_large": "la ressource est trop grande",

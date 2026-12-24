@@ -1,9 +1,11 @@
 // ===== File: tests/fhir.rs - FHIR R4 resources read, checked, written and made =====
 
+use std::time::Duration;
+
 use serde_json::{json, Value};
 use tentaflow_health::fhir::{
     kinds, parts, read, schemas, Codes, Draft, Expression, Level, NotADictionary, Problem, Rule,
-    Schema,
+    Schema, Unfinished,
 };
 use tentaflow_health::LARGEST;
 
@@ -192,6 +194,30 @@ fn a_code_of_a_quantity_is_checked_like_a_code_of_a_coding() {
         place.starts_with("Observation.value") && place.ends_with(".code") && *rule == Rule::Code
     };
     assert!(found.iter().any(is_the_code), "{found:?}");
+}
+
+/// A program that cannot wait gets no answer rather than half of one.
+#[test]
+fn a_check_that_runs_out_of_time_gives_no_answer() {
+    let codes = Codes::default();
+    let reading = read(patient().to_string().as_bytes()).unwrap();
+    let ample = Duration::from_secs(600);
+    assert_eq!(
+        reading.check_within(&codes, ample),
+        Ok(reading.check(&codes))
+    );
+    assert_eq!(
+        reading.check_within(&codes, Duration::ZERO),
+        Err(Unfinished(Duration::ZERO))
+    );
+
+    let names: Vec<Value> = (0..20_000)
+        .map(|n| json!({ "family": format!("Testowa{n}") }))
+        .collect();
+    let long = with(patient(), json!({ "name": names })).to_string();
+    let long = read(long.as_bytes()).unwrap();
+    let short = Duration::from_millis(1);
+    assert_eq!(long.check_within(&codes, short), Err(Unfinished(short)));
 }
 
 #[test]

@@ -5,8 +5,9 @@
 // on the way.
 //
 // What nobody could check, such as a code of a dictionary that is not loaded, is not
-// "right": the block leaves a report with the run that names it. Neither the report nor
-// a failure holds a value of the resource, only places and rules.
+// "right": the block leaves a report with the run that names it. Neither is a resource
+// whose checking did not end in time. Neither the report nor a failure holds a value of
+// the resource, only places and rules.
 
 use anyhow::{anyhow, Result};
 use async_trait::async_trait;
@@ -35,6 +36,9 @@ const REPORT: &str = "fhir_report";
 /// A dictionary read from a file is read again after this long.
 const DICTIONARY_KEPT: Duration = Duration::from_secs(600);
 const MOST_KEPT: usize = 4;
+/// How long one resource may be checked. The slowest published example takes a fraction
+/// of it; a document made to keep the checking busy is refused, never "valid".
+const CHECK_TIME: Duration = Duration::from_secs(20);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -121,6 +125,7 @@ impl Default for Settings {
 struct Work {
     form: Out,
     is_checked: bool,
+    check_time: Duration,
     dictionaries: Vec<Dictionary>,
     task: Task,
 }
@@ -189,6 +194,7 @@ impl Work {
         Ok(Self {
             form: settings.form,
             is_checked,
+            check_time: CHECK_TIME,
             dictionaries: settings.dictionaries,
             task,
         })
@@ -355,10 +361,22 @@ async fn dictionaries(chosen: &[Dictionary]) -> Result<Arc<Codes>, Refusal> {
     Ok(codes)
 }
 
-/// Refuses a resource with a broken rule; gives what was only advice and what nobody
-/// could check.
-fn require_valid(reading: &Reading, codes: &Codes) -> Result<Value, Refusal> {
-    let problems = reading.check(codes);
+/// Refuses a resource with a broken rule, and one whose checking did not end in time;
+/// gives what was only advice and what nobody could check. The checking can take seconds,
+/// so it runs where it keeps no other block waiting.
+async fn require_valid(
+    reading: Arc<Reading>,
+    codes: Arc<Codes>,
+    time: Duration,
+) -> Result<Value, Refusal> {
+    let unfinished = |says: String| {
+        let sentence = format!("{says}; it is not known whether the resource is valid");
+        Refusal::new("unfinished", sentence)
+    };
+    let problems = tokio::task::spawn_blocking(move || reading.check_within(&codes, time))
+        .await
+        .map_err(|_| unfinished("the checking of the resource stopped".into()))?
+        .map_err(|late| unfinished(late.to_string()))?;
     let errors: Vec<Problem> = problems
         .iter()
         .filter(|problem| problem.rule.level() == Level::Error)
@@ -466,8 +484,9 @@ async fn run(
             (fhir::read(&document)?, String::from_utf8(document).ok())
         }
     };
+    let reading = Arc::new(reading);
     let report = if work.is_checked {
-        require_valid(&reading, &codes)?
+        require_valid(reading.clone(), codes, work.check_time).await?
     } else {
         json!({ "valid": Value::Null, "warnings": [], "not_checked": [] })
     };
@@ -663,6 +682,23 @@ mod tests {
         .await
         .unwrap_err();
         assert_eq!(refusal(error)["error"], "not_whole");
+    }
+
+    /// A resource whose checking did not end in time is refused, never passed as valid.
+    #[tokio::test]
+    async fn a_resource_not_checked_in_time_is_refused() {
+        let mut work = Work::of(&json!({ "action": "check" })).unwrap();
+        work.check_time = Duration::ZERO;
+        let input = FlowEnvelope::with_payload(FlowValue::Text(PATIENT.into()));
+        let Err(refused) = run(&work, &input, &stub_ctx()).await else {
+            panic!("a check without time passed");
+        };
+        assert_eq!(refused.code, "unfinished");
+        assert!(
+            !refused.sentence.contains("Testowa"),
+            "{}",
+            refused.sentence
+        );
     }
 
     #[test]

@@ -5,14 +5,14 @@
 // the resource says it follows. A profile only narrows, so its walk goes no deeper than
 // what it says itself.
 
-use std::cell::Cell;
 use std::collections::HashSet;
 use std::sync::Arc;
+use std::time::Instant;
 
 use super::codes::{Codes, Dictionaries, Known};
 use super::definitions::{Constraint, Definitions, Kind, Rule as Defined, Structure};
 use super::demand::{is_in_slice, meets};
-use super::fhirpath::{steps_for, Scope};
+use super::fhirpath::{steps_for, Budget, Scope};
 use super::node::Node;
 use super::problem::{Problem, Rule, Trail};
 use super::references::{self, Reach, Target};
@@ -21,13 +21,13 @@ use super::references::{self, Reach, Target};
 const IETF_URI: &str = "urn:ietf:rfc:3986";
 
 /// Everything wrong with a resource, and everything nobody could check. `loaded` are the
-/// dictionaries somebody read from files.
-pub(super) fn check(root: &Node, loaded: &Codes) -> Vec<Problem> {
-    check_within(steps_for(root), root, loaded)
+/// dictionaries somebody read from files. Nothing when the time ran out first: what was
+/// found until then says nothing about the rest.
+pub(super) fn check(root: &Node, loaded: &Codes, until: Option<Instant>) -> Option<Vec<Problem>> {
+    check_within(&Budget::new(steps_for(root), until), root, loaded)
 }
 
-fn check_within(steps: u64, root: &Node, loaded: &Codes) -> Vec<Problem> {
-    let steps = Cell::new(steps);
+fn check_within(budget: &Budget, root: &Node, loaded: &Codes) -> Option<Vec<Problem>> {
     let mut check = Check {
         definitions: Definitions::r4(),
         dictionaries: Dictionaries {
@@ -35,7 +35,7 @@ fn check_within(steps: u64, root: &Node, loaded: &Codes) -> Vec<Problem> {
             standard: &Definitions::r4().codes,
         },
         document: root,
-        steps: &steps,
+        budget,
         problems: Vec::new(),
         said: HashSet::new(),
     };
@@ -45,14 +45,14 @@ fn check_within(steps: u64, root: &Node, loaded: &Codes) -> Vec<Problem> {
         root,
     };
     check.element(root, &Trail::start(root.kind()), around);
-    check.problems
+    (!budget.was_late()).then_some(check.problems)
 }
 
 struct Check<'a> {
     definitions: &'static Definitions,
     dictionaries: Dictionaries<'a>,
     document: &'a Node,
-    steps: &'a Cell<u64>,
+    budget: &'a Budget,
     problems: Vec<Problem>,
     /// Two profiles can ask for the same thing; it is said once.
     said: HashSet<Problem>,
@@ -75,6 +75,9 @@ impl<'a> Check<'a> {
     }
 
     fn element(&mut self, node: &'a Node, place: &Trail, around: Around<'a>) {
+        if self.budget.is_late() {
+            return;
+        }
         let around = match node.is_a_resource() {
             true => {
                 let is_contained = node.name() == "contained";
@@ -207,7 +210,7 @@ impl<'a> Check<'a> {
             resource: around.resource,
             root: around.root,
             document: self.document,
-            steps: self.steps,
+            budget: self.budget,
         };
         match expression.holds(node, &scope) {
             Ok(true) => {}
@@ -404,6 +407,9 @@ impl<'a> Check<'a> {
         place: &Trail,
         around: Around<'a>,
     ) {
+        if self.budget.is_late() {
+            return;
+        }
         for constraint in &rule.constraints {
             if !constraints_of(node).any(|known| Arc::ptr_eq(known, constraint)) {
                 self.constraint(node, constraint, place, around);
@@ -537,8 +543,12 @@ mod tests {
         let patient = r##"{"resourceType":"Patient","contact":[{"gender":"female"}]}"##;
         let root = crate::fhir::read(patient.as_bytes()).unwrap().root;
         let rules = |steps| -> Vec<Rule> {
-            let found = check_within(steps, &root, &Codes::default());
-            found.into_iter().map(|problem| problem.rule).collect()
+            let found = check_within(&Budget::new(steps, None), &root, &Codes::default());
+            found
+                .unwrap()
+                .into_iter()
+                .map(|problem| problem.rule)
+                .collect()
         };
         assert!(rules(steps_for(&root)).contains(&Rule::Constraint));
         assert!(!rules(steps_for(&root)).contains(&Rule::ConstraintNotChecked));

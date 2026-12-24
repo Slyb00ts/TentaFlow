@@ -140,7 +140,7 @@ test('every refusal of a save and of a run has a sentence of its own', () => {
   // `kind` is refused only when a saved flow names a resource this server no longer has.
   const fhirRuns = runs(fhir);
   assert.ok(fhirRuns.delete('kind'));
-  assert.deepEqual([saves(fhir).size, fhirRuns.size, saves(file).size, runs(file).size, rules.size], [13, 8, 5, 9, 35],
+  assert.deepEqual([saves(fhir).size, fhirRuns.size, saves(file).size, runs(file).size, rules.size], [13, 9, 5, 9, 35],
     `${[...saves(fhir)]} | ${[...fhirRuns]} | ${[...saves(file)]} | ${[...runs(file)]}`);
   const keys = (type, words) => [...seeded(type).matchAll(new RegExp(`"${words}\\.([a-z_]+)"`, 'g'))].map((match) => match[1]);
   for (const lang of LANGUAGES) {
@@ -160,6 +160,7 @@ test('every refusal of a save and of a run has a sentence of its own', () => {
   assert.equal(failureReason('node f: fhir_resource.not_valid [{"place":"Patient.gender","rule":"code","level":"error","about":"http://hl7.org/fhir/ValueSet/administrative-gender"}]: the resource breaks the rules of FHIR R4'),
     'Zasób jest niezgodny z FHIR R4. Patient.gender: kodu nie ma w wymaganym słowniku.');
   assert.equal(failureReason('fhir_resource.no_resource []: what came'), I18n.t('fhir_resource.stop.no_resource'));
+  assert.equal(failureReason('node f: fhir_resource.unfinished []: the checking of the resource did not end within 20 s'), I18n.t('fhir_resource.stop.unfinished'));
   assert.equal(failureReason('node z: file.read_only []: flows may only read from this place'), I18n.t('file_block.stop.read_only'));
 });
 

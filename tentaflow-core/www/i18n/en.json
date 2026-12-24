@@ -29801,7 +29801,8 @@
       "dictionary": "The code dictionary cannot be loaded from the file. Check that the file is in the chosen place.",
       "other": "The “FHIR resource” block did not do its work. Try again.",
       "at": "{place}: {rule}",
-      "line": "line {number}"
+      "line": "line {number}",
+      "unfinished": "Checking the resource did not end in the time given, so it is not known whether the resource follows FHIR R4. The resource is too large or too complex."
     },
     "rule": {
       "too_large": "the resource is too large",
