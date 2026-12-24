@@ -370,8 +370,9 @@ pub struct TablesPart {
 pub struct TablesEnded {
     /// `whole` | `more_rows`: there are more than the limit | `stopped` |
     /// `left` | `signed_out` | `rights_lost` | `no_right` | `time` |
-    /// `memory` | `wrong`: the query itself, see `said` | `broken`: the
-    /// programs stopped answering | `failed`.
+    /// `memory` | `not_written`: the store took no more, the table is as it
+    /// was | `wrong`: the query itself, see `said` | `broken`: the programs
+    /// stopped answering | `failed`.
     pub code: String,
     /// The words of Trino about a mistake in the query.
     pub said: Option<String>,
