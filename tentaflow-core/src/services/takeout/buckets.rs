@@ -32,6 +32,8 @@ pub struct Source {
     pub bucket: String,
     /// Folder of the bucket inside `files`.
     pub under: String,
+    /// Files whose names begin so stay: they hold secrets.
+    pub without: Option<String>,
 }
 
 impl Source {
@@ -72,6 +74,10 @@ pub fn take(run: &mut Run, step: i64, source: &Source) -> Result<Value> {
         };
         for entry in page.entries {
             if let VersionEntry::Version(version) = entry {
+                let stays = source.without.as_deref();
+                if stays.is_some_and(|start| version.key.starts_with(start)) {
+                    continue;
+                }
                 one(run, &mut pace, step, source, &place, &engine, version)?;
             }
         }

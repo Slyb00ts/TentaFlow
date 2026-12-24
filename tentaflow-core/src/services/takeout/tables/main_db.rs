@@ -292,6 +292,7 @@ pub(super) const MAIN: Database = Database {
                     "s3_access_keys",
                     "Access keys: name, owner and scope, without the key",
                 ),
+                take("tables_collections", "Collections of tables").csv(),
             ],
         ),
         (
@@ -355,6 +356,11 @@ pub(super) const MAIN: Database = Database {
             "conversation_turns",
             Some("owner"),
             "Conversations with models: turns",
+        ),
+        private(
+            "tables_saved_queries",
+            Some("user_id"),
+            "Questions about tables that people saved",
         ),
         private("voice_profiles", None, "Voices of people"),
         private("voice_profile_samples", None, "Voices of people: samples"),

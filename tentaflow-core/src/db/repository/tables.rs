@@ -21,6 +21,9 @@ use crate::db::DbPool;
 pub const TABLES_PACKAGE_ID: &str = "tables";
 /// Owns the bucket of the tables in the store. No key has this identity.
 pub const TABLES_OWNER: &str = "key:tentaflow-tables";
+/// The folder of that bucket with the copies of the list of tables. They hold
+/// the secrets of the programs.
+pub const TABLES_COPIES: &str = "kopie-spisu";
 
 const SETTINGS_KEY: &str = "__tables";
 const SECRETS_KEY: &str = "programs";

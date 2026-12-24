@@ -102,6 +102,7 @@ async fn the_bucket_of_the_tables_is_for_the_programs_only() {
     // Each program reaches the files of the tables, not the copies of their
     // list and no other bucket.
     t.live.bucket("inny", &t.admin, false).await;
+    assert_eq!(repo::TABLES_COPIES, tentaflow_tables::copies::FOLDER);
     let keys = &secrets.store;
     for key in [&keys.catalog, &keys.queries, &keys.jobs] {
         assert!(settings.keys.contains(&key.id));
