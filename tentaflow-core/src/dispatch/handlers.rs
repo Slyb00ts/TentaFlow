@@ -4394,6 +4394,12 @@ pub fn settings_update(
             second_factor::check_required(&entry.value)
                 .map_err(|e| ProtocolError::bad_request(e.to_string()))?;
         }
+        if entry.key == crate::flow_engine::places::SETTING {
+            crate::flow_engine::places::check_setting(&entry.value, |instance| {
+                crate::s3::running(instance).is_some()
+            })
+            .map_err(|refused| ProtocolError::bad_request(refused.to_string()))?;
+        }
     }
 
     // These have requests of their own, which check them and write what changed to the log.

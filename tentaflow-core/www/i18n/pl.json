@@ -3775,7 +3775,41 @@
       "toast_stream_error": "Błąd strumienia migracji: {error}"
     },
     "sso_role": "Rola nowych osób",
-    "sso_role_hint": "Osoba, której konto powstanie przy pierwszym logowaniu, dostanie tę rolę."
+    "sso_role_hint": "Osoba, której konto powstanie przy pierwszym logowaniu, dostanie tę rolę.",
+    "file_places": {
+      "title": "Miejsca na pliki dla przepływów",
+      "hint": "Przepływy czytają i zapisują pliki tylko tutaj: w folderze tego serwera albo w buckecie Magazynu danych. Folder nie może zawierać danych samego programu.",
+      "empty": "Nie ma jeszcze żadnego miejsca.",
+      "add": "Dodaj miejsce",
+      "name": "Nazwa",
+      "name_example": "np. Wyniki z laboratorium",
+      "kind": "Gdzie",
+      "kind_folder": "Folder na tym serwerze",
+      "kind_bucket": "Bucket w Magazynie danych",
+      "path": "Folder",
+      "pick": "Wybierz folder",
+      "pick_title": "Folder na pliki przepływów",
+      "storage": "Magazyn danych",
+      "bucket": "Bucket",
+      "prefix": "Folder w buckecie (nieobowiązkowo)",
+      "writable": "Przepływy mogą tu też zapisywać",
+      "remove": "Usuń miejsce",
+      "saved": "Zapisano miejsca na pliki",
+      "save_failed": "Nie udało się zapisać miejsc. Spróbuj ponownie.",
+      "refused": {
+        "list": "Listy miejsc nie da się odczytać. Odśwież stronę i spróbuj ponownie.",
+        "too_many": "Miejsc może być najwyżej 100.",
+        "id": "Dwa miejsca mają ten sam identyfikator. Usuń jedno z nich i dodaj je ponownie.",
+        "name": "Każde miejsce musi mieć nazwę.",
+        "folder_whole": "Miejsce „{name}”: podaj pełną ścieżkę folderu, zaczynając od /.",
+        "folder_missing": "Miejsce „{name}”: takiego folderu nie ma albo nie da się go otworzyć.",
+        "folder_disk": "Miejsce „{name}”: cały dysk nie może być miejscem na pliki. Wybierz folder.",
+        "folder_ours": "Miejsce „{name}”: w tym folderze są dane programu. Wybierz inny folder.",
+        "bucket": "Miejsce „{name}”: wpisz nazwę bucketu.",
+        "not_running": "Miejsce „{name}”: ten Magazyn danych nie działa na tym węźle.",
+        "prefix": "Miejsce „{name}”: folder w buckecie jest źle zapisany."
+      }
+    }
   },
   "settings_environment": {
     "badge_dev": "Dev",

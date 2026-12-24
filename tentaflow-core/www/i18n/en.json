@@ -3775,7 +3775,41 @@
       "toast_stream_error": "Migration stream error: {error}"
     },
     "sso_role": "Role of new people",
-    "sso_role_hint": "A person whose account is created at the first sign-in gets this role."
+    "sso_role_hint": "A person whose account is created at the first sign-in gets this role.",
+    "file_places": {
+      "title": "Places for files of flows",
+      "hint": "Flows read and write files only here: in a folder of this server or in a bucket of the Data storage. A folder may not hold data of the program itself.",
+      "empty": "There is no place yet.",
+      "add": "Add a place",
+      "name": "Name",
+      "name_example": "e.g. Laboratory results",
+      "kind": "Where",
+      "kind_folder": "Folder on this server",
+      "kind_bucket": "Bucket in the Data storage",
+      "path": "Folder",
+      "pick": "Choose a folder",
+      "pick_title": "Folder for files of flows",
+      "storage": "Data storage",
+      "bucket": "Bucket",
+      "prefix": "Folder in the bucket (optional)",
+      "writable": "Flows may also write here",
+      "remove": "Remove the place",
+      "saved": "Places for files saved",
+      "save_failed": "The places could not be saved. Try again.",
+      "refused": {
+        "list": "The list of places cannot be read. Refresh the page and try again.",
+        "too_many": "There may be at most 100 places.",
+        "id": "Two places have the same id. Remove one of them and add it again.",
+        "name": "Every place needs a name.",
+        "folder_whole": "Place “{name}”: give the whole path of the folder, starting with /.",
+        "folder_missing": "Place “{name}”: there is no such folder, or it cannot be opened.",
+        "folder_disk": "Place “{name}”: the whole disk cannot be a place for files. Choose a folder.",
+        "folder_ours": "Place “{name}”: this folder holds data of the program. Choose another folder.",
+        "bucket": "Place “{name}”: type the name of the bucket.",
+        "not_running": "Place “{name}”: this Data storage is not running on this node.",
+        "prefix": "Place “{name}”: the folder in the bucket is written wrongly."
+      }
+    }
   },
   "settings_environment": {
     "badge_dev": "Dev",

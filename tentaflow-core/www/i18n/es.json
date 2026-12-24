@@ -3742,7 +3742,41 @@
       "toast_stream_error": "Error del flujo de migración: {error}"
     },
     "sso_role": "Rol de las personas nuevas",
-    "sso_role_hint": "La persona cuya cuenta se crea al iniciar sesión por primera vez recibe este rol."
+    "sso_role_hint": "La persona cuya cuenta se crea al iniciar sesión por primera vez recibe este rol.",
+    "file_places": {
+      "title": "Lugares para archivos de flujos",
+      "hint": "Los flujos leen y escriben archivos solo aquí: en una carpeta de este servidor o en un bucket del Almacén de datos. Una carpeta no puede contener datos del propio programa.",
+      "empty": "Todavía no hay ningún lugar.",
+      "add": "Añadir un lugar",
+      "name": "Nombre",
+      "name_example": "p. ej. Resultados de laboratorio",
+      "kind": "Dónde",
+      "kind_folder": "Carpeta en este servidor",
+      "kind_bucket": "Bucket en el Almacén de datos",
+      "path": "Carpeta",
+      "pick": "Elegir carpeta",
+      "pick_title": "Carpeta para archivos de flujos",
+      "storage": "Almacén de datos",
+      "bucket": "Bucket",
+      "prefix": "Carpeta en el bucket (opcional)",
+      "writable": "Los flujos también pueden escribir aquí",
+      "remove": "Quitar el lugar",
+      "saved": "Lugares para archivos guardados",
+      "save_failed": "No se pudieron guardar los lugares. Inténtelo de nuevo.",
+      "refused": {
+        "list": "No se puede leer la lista de lugares. Actualice la página e inténtelo de nuevo.",
+        "too_many": "Puede haber como máximo 100 lugares.",
+        "id": "Dos lugares tienen el mismo identificador. Quite uno y vuelva a añadirlo.",
+        "name": "Cada lugar necesita un nombre.",
+        "folder_whole": "Lugar «{name}»: indique la ruta completa de la carpeta, empezando por /.",
+        "folder_missing": "Lugar «{name}»: esa carpeta no existe o no se puede abrir.",
+        "folder_disk": "Lugar «{name}»: el disco entero no puede ser un lugar para archivos. Elija una carpeta.",
+        "folder_ours": "Lugar «{name}»: en esta carpeta hay datos del programa. Elija otra carpeta.",
+        "bucket": "Lugar «{name}»: escriba el nombre del bucket.",
+        "not_running": "Lugar «{name}»: este Almacén de datos no está en marcha en este nodo.",
+        "prefix": "Lugar «{name}»: la carpeta en el bucket está mal escrita."
+      }
+    }
   },
   "settings_environment": {
     "badge_dev": "Dev",

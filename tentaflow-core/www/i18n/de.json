@@ -3742,7 +3742,41 @@
       "toast_stream_error": "Fehler im Migrations-Stream: {error}"
     },
     "sso_role": "Rolle neuer Personen",
-    "sso_role_hint": "Eine Person, deren Konto bei der ersten Anmeldung entsteht, bekommt diese Rolle."
+    "sso_role_hint": "Eine Person, deren Konto bei der ersten Anmeldung entsteht, bekommt diese Rolle.",
+    "file_places": {
+      "title": "Orte für Dateien von Abläufen",
+      "hint": "Abläufe lesen und schreiben Dateien nur hier: in einem Ordner dieses Servers oder in einem Bucket des Datenspeichers. Ein Ordner darf keine Daten des Programms selbst enthalten.",
+      "empty": "Es gibt noch keinen Ort.",
+      "add": "Ort hinzufügen",
+      "name": "Name",
+      "name_example": "z. B. Laborergebnisse",
+      "kind": "Wo",
+      "kind_folder": "Ordner auf diesem Server",
+      "kind_bucket": "Bucket im Datenspeicher",
+      "path": "Ordner",
+      "pick": "Ordner wählen",
+      "pick_title": "Ordner für Dateien von Abläufen",
+      "storage": "Datenspeicher",
+      "bucket": "Bucket",
+      "prefix": "Ordner im Bucket (optional)",
+      "writable": "Abläufe dürfen hier auch schreiben",
+      "remove": "Ort entfernen",
+      "saved": "Orte für Dateien gespeichert",
+      "save_failed": "Die Orte ließen sich nicht speichern. Versuchen Sie es erneut.",
+      "refused": {
+        "list": "Die Liste der Orte lässt sich nicht lesen. Laden Sie die Seite neu und versuchen Sie es erneut.",
+        "too_many": "Es darf höchstens 100 Orte geben.",
+        "id": "Zwei Orte haben dieselbe ID. Entfernen Sie einen und fügen Sie ihn neu hinzu.",
+        "name": "Jeder Ort braucht einen Namen.",
+        "folder_whole": "Ort „{name}“: geben Sie den vollständigen Pfad des Ordners an, beginnend mit /.",
+        "folder_missing": "Ort „{name}“: diesen Ordner gibt es nicht, oder er lässt sich nicht öffnen.",
+        "folder_disk": "Ort „{name}“: die ganze Festplatte kann kein Ort für Dateien sein. Wählen Sie einen Ordner.",
+        "folder_ours": "Ort „{name}“: in diesem Ordner liegen Daten des Programms. Wählen Sie einen anderen Ordner.",
+        "bucket": "Ort „{name}“: geben Sie den Namen des Buckets ein.",
+        "not_running": "Ort „{name}“: dieser Datenspeicher läuft nicht auf diesem Knoten.",
+        "prefix": "Ort „{name}“: der Ordner im Bucket ist falsch geschrieben."
+      }
+    }
   },
   "settings_environment": {
     "badge_dev": "Dev",

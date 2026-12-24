@@ -3742,7 +3742,41 @@
       "toast_stream_error": "Erreur du flux de migration : {error}"
     },
     "sso_role": "Rôle des nouvelles personnes",
-    "sso_role_hint": "Une personne dont le compte est créé à la première connexion reçoit ce rôle."
+    "sso_role_hint": "Une personne dont le compte est créé à la première connexion reçoit ce rôle.",
+    "file_places": {
+      "title": "Emplacements de fichiers des flux",
+      "hint": "Les flux lisent et écrivent des fichiers uniquement ici : dans un dossier de ce serveur ou dans un bucket du Stockage de données. Un dossier ne peut pas contenir de données du programme lui-même.",
+      "empty": "Il n'y a encore aucun emplacement.",
+      "add": "Ajouter un emplacement",
+      "name": "Nom",
+      "name_example": "p. ex. Résultats du laboratoire",
+      "kind": "Où",
+      "kind_folder": "Dossier sur ce serveur",
+      "kind_bucket": "Bucket dans le Stockage de données",
+      "path": "Dossier",
+      "pick": "Choisir un dossier",
+      "pick_title": "Dossier pour les fichiers des flux",
+      "storage": "Stockage de données",
+      "bucket": "Bucket",
+      "prefix": "Dossier dans le bucket (facultatif)",
+      "writable": "Les flux peuvent aussi écrire ici",
+      "remove": "Supprimer l'emplacement",
+      "saved": "Emplacements de fichiers enregistrés",
+      "save_failed": "Impossible d'enregistrer les emplacements. Réessayez.",
+      "refused": {
+        "list": "Impossible de lire la liste des emplacements. Actualisez la page et réessayez.",
+        "too_many": "Il peut y avoir au plus 100 emplacements.",
+        "id": "Deux emplacements ont le même identifiant. Supprimez-en un et ajoutez-le à nouveau.",
+        "name": "Chaque emplacement doit avoir un nom.",
+        "folder_whole": "Emplacement « {name} » : indiquez le chemin complet du dossier, en commençant par /.",
+        "folder_missing": "Emplacement « {name} » : ce dossier n'existe pas ou ne peut pas être ouvert.",
+        "folder_disk": "Emplacement « {name} » : le disque entier ne peut pas être un emplacement de fichiers. Choisissez un dossier.",
+        "folder_ours": "Emplacement « {name} » : ce dossier contient des données du programme. Choisissez un autre dossier.",
+        "bucket": "Emplacement « {name} » : saisissez le nom du bucket.",
+        "not_running": "Emplacement « {name} » : ce Stockage de données ne fonctionne pas sur ce nœud.",
+        "prefix": "Emplacement « {name} » : le dossier dans le bucket est mal écrit."
+      }
+    }
   },
   "settings_environment": {
     "badge_dev": "Dev",

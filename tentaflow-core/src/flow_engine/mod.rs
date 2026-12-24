@@ -21,6 +21,7 @@ pub mod io_mapping;
 pub mod node_adapter;
 pub mod node_adapters;
 pub mod picture_turn;
+pub mod places;
 pub mod progress_broker;
 pub mod resolver;
 pub mod sla_admission;

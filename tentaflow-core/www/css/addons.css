@@ -1607,6 +1607,13 @@ tf-chip.addon-badge.state-off > .tf-chip {
 #alert-collectors-card .alert-collector-port { flex: 0 0 110px; }
 #alert-collectors-card .alert-collector-http { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--text-2); }
 #alert-collectors-card .num-err { color: var(--danger); font-weight: 600; font-size: 12px; margin-top: 8px; }
+
+/* The folders and buckets flows may use (settings, "Magazyn danych"; modules/settings-file-places.js). */
+#file-places-card .fp-place { display: flex; flex-direction: column; gap: 10px; padding: 12px; margin-bottom: 10px; border: 1px solid var(--border); border-radius: 8px; }
+#file-places-card .fp-head, #file-places-card .fp-where { display: flex; align-items: flex-end; gap: 10px; flex-wrap: wrap; }
+#file-places-card .fp-head tf-input, #file-places-card .fp-where tf-input { flex: 1 1 220px; min-width: 0; }
+#file-places-card .fp-head tf-select, #file-places-card .fp-where tf-select { flex: 0 1 240px; min-width: 0; }
+#file-places-card .num-err { color: var(--danger); font-weight: 600; font-size: 12px; margin-top: 8px; }
 .addon-uninstall-window .uninstall-node-ack { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; font-size: 12px; color: var(--danger); }
 .addon-uninstall-window .uninstall-node-ack .input { max-width: 260px; }
 

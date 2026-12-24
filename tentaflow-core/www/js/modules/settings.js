@@ -26,6 +26,7 @@ import { groupName, isRoleGroup } from '/js/lib/ready-roles.js';
 import { speechSettings } from '/js/modules/ml-speech.js';
 import { renderMeshTab, bindMeshTab } from '/js/modules/settings-network.js';
 import { renderAlertCollectorsCard, bindAlertCollectorsCard, ALLOWLIST_SETTING } from '/js/modules/settings-alert-collectors.js';
+import { renderFilePlacesCard, bindFilePlacesCard, FILE_PLACES_SETTING } from '/js/modules/settings-file-places.js';
 import { renderZabbixCard, bindZabbixCard, ZABBIX_ENABLED, ZABBIX_KEY } from '/js/modules/settings-zabbix.js';
 import { loadServicesTab, renderServicesTab, bindServicesTab } from '/js/modules/settings-services.js';
 import { showAlertsTab } from '/js/modules/settings-alerts.js';
@@ -58,6 +59,7 @@ const DEDICATED_KEYS = new Set([
   'mail.server_password',
   ZABBIX_ENABLED,
   ZABBIX_KEY,
+  FILE_PLACES_SETTING,
 ]);
 
 // Klucze martwe - nie pokazywane w zakladce Ogólne (czekaja na usuniecie z DB
@@ -438,8 +440,12 @@ async function loadStorageDataTab() {
   try {
     const overview = await loadStorageOverview();
     if (currentTab !== 'storage') return;
-    host.innerHTML = renderStorageDataTab(overview);
+    const places = getSetting(FILE_PLACES_SETTING, '');
+    host.innerHTML = renderStorageDataTab(overview) + renderFilePlacesCard(places);
     bindStorageDataTab(loadStorageDataTab);
+    bindFilePlacesCard(host, places, (value) => {
+      settings[FILE_PLACES_SETTING] = { value, isSecret: false };
+    });
   } catch (err) {
     host.innerHTML = `<div class="empty-big" style="padding:24px;color:var(--danger);">${escapeHtml(err.message || String(err))}</div>`;
   }
