@@ -8,6 +8,8 @@
 use std::borrow::Cow;
 use std::rc::Rc;
 
+use crate::data::Taken;
+
 /// Text shared by the data, the control and the tree without being copied.
 pub type Str = Rc<str>;
 
@@ -52,6 +54,9 @@ pub enum Kind {
     /// Lies above everything, next to the node its `anchor` attribute names.
     /// On a phone it is a sheet that comes from the bottom.
     Overlay,
+    /// Lies above everything, overlays too, and takes nothing from them: neither
+    /// the keyboard nor a press beside it.
+    Float,
     /// Filled by the owner of the control (attribute `slot` says with what).
     Host,
 }
@@ -71,6 +76,9 @@ pub enum Place {
     Slide { by: f64, nth: u32 },
     /// Its height is seen to change from one to the other.
     Grow { from: f64, to: f64, nth: u32 },
+    /// Lies exactly on another child of its parent, and is seen to go to the
+    /// next one when the key changes: the line under a tab.
+    Over(Key),
 }
 
 impl Place {
@@ -84,6 +92,7 @@ impl Place {
             Place::Var(name, _) => name,
             Place::Slide { .. } => "slide",
             Place::Grow { .. } => "grow",
+            Place::Over(_) => "over",
         }
     }
 }
@@ -105,6 +114,13 @@ pub enum On {
     Resize,
     /// A press outside an overlay, or Escape in it.
     Dismiss,
+    /// The pointer came over the node (`Start`) or left it (`Cancel`).
+    Hover,
+    /// The node takes files. A press on it opens the window of the system to
+    /// choose them; what was chosen or dropped comes in `files` (`End`). Files
+    /// held over it are told too (`Start`, `Cancel`). What may be chosen stands
+    /// in the attributes `accept`, `many` and `folder`.
+    Files,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -142,6 +158,7 @@ pub struct Event {
     /// Size of the node.
     pub width: f64,
     pub height: f64,
+    pub files: Vec<Taken>,
 }
 
 /// Attributes that name another node, or this one for another.
@@ -254,6 +271,11 @@ impl<M: 'static> Node<M> {
         for (attr, value) in &mut self.attrs {
             if NAMES.contains(attr) && !value.is_empty() {
                 *value = format!("{name}/{value}").into();
+            }
+        }
+        for place in &mut self.places {
+            if let Place::Over(Key::Name(own)) = place {
+                *own = format!("{name}/{own}").into();
             }
         }
         for child in &mut self.children {

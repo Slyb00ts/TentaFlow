@@ -14,7 +14,8 @@
   h1 { margin: 0; font: 700 20px/26px Manrope, system-ui, sans-serif; }
   #about { min-width: 0; color: #a9b0cf; }
   nav { display: flex; flex: none; gap: 4px; margin-bottom: 14px; border-bottom: 1px solid #1c2245; overflow-x: auto; scrollbar-width: none; }
-  nav a { flex: none; padding: 7px 12px 9px; border-bottom: 2px solid transparent; color: #a9b0cf; font-weight: 600; text-decoration: none; }
+  @media (min-width: 641px) { nav { flex-wrap: wrap; } body:not(.is-whole) nav { gap: 0 2px; } }
+  nav a { flex: none; margin-bottom: -1px; padding: 6px 9px 8px; border-bottom: 2px solid transparent; color: #a9b0cf; font-weight: 600; text-decoration: none; }
   nav a:hover { color: #e8ebf5; }
   nav a[aria-current] { border-color: #7c7ff5; color: #e8ebf5; }
   #grid { flex: 1 1 0; min-height: 0; }
@@ -43,13 +44,17 @@
 <div id="tell" role="status"></div>
 <img id="logo" src="./logo.png" alt="" hidden>
 <script type="module">
-import init, { showControls, showGrid, showProgram } from './view/view.js';
+import init, { showControls, showGallery, showGrid, showProgram } from './view/view.js';
 
 const KINDS = [
   ['program', 'Menu i aplikacje', 'cały program: menu z lewej, ekran aplikacji i dwa ekrany z gridem'],
   ['buttons', 'Przyciski i znaki', 'przyciski, stany, etykiety, wiadomości'],
   ['fields', 'Pola', 'jedno pole na każdy rodzaj danych'],
   ['windows', 'Okna', 'pytania, okna i panel z boku'],
+  ['files', 'Pliki', 'wgrywanie, folder, plik w formularzu, zdjęcie'],
+  ['voice', 'Dyktowanie', 'do notatki, w polu, pauza i brak mikrofonu'],
+  ['news', 'Powiadomienia', 'krótkie wiadomości w rogu i podpowiedzi przy przyciskach'],
+  ['heads', 'Nagłówek', 'góra ekranu, zakładki, wybór widoku, zwijana część'],
   ['steps', 'Kreator', 'nowa rzecz krok po kroku'],
   ['rights', 'Uprawnienia', 'jedna matryca: ma, nie ma, dziedziczy oraz odczyt, zapis, usuwanie'],
   ['scans', 'Grid', 'pół miliona wierszy w przeglądarce, wszystkie funkcje włączone', 500000],
@@ -64,6 +69,8 @@ const [what, , about, rows] = KINDS.find(([id]) => id === asked.get('co')) || KI
 document.getElementById('about').textContent = about;
 document.getElementById('links').innerHTML = what === 'program' ? '<a href="?co=buttons">Pozostałe kontrolki</a>' : KINDS.map(([id, name]) => `<a href="?co=${id}"${id === what ? ' aria-current="page"' : ''}>${name}</a>`).join('');
 
+document.querySelector('#links [aria-current]')?.scrollIntoView({ inline: 'center', block: 'nearest' });
+
 await init();
 const host = document.getElementById('grid');
 if (asked.get('widok')) host.dataset.view = asked.get('widok');
@@ -73,7 +80,7 @@ const whole = what === 'program';
 const long = rows === undefined && !whole;
 document.body.classList.toggle('is-whole', whole);
 document.body.classList.toggle('is-long', long);
-const grid = whole ? showProgram(host, document.getElementById('logo').src, asked.get('ekran') || '', language) : long ? showControls(host, what, language) : showGrid(host, what, language, Number(asked.get('wiersze')) || rows);
+const grid = whole ? showProgram(host, document.getElementById('logo').src, asked.get('ekran') || '', language) : ['files', 'voice', 'news', 'heads'].includes(what) ? showGallery(host, what, language) : long ? showControls(host, what, language) : showGrid(host, what, language, Number(asked.get('wiersze')) || rows);
 window.tookMs = Math.round(performance.now() - began);
 const tell = document.getElementById('tell');
 let hide;

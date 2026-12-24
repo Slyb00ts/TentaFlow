@@ -5,6 +5,7 @@
 
 use crate::data::Value;
 use crate::node::{Key, Node, Str};
+use crate::toasts::Say;
 
 pub trait Control {
     type Msg: 'static;
@@ -23,9 +24,14 @@ pub enum Effect<M> {
     /// The message comes back after this time.
     After { ms: u32, message: M },
     Copy(String),
+    /// Short news for the person, wherever the place around shows it.
+    Say(Say<M>),
+    /// Nobody will ask for the file with this ticket again.
+    Forget(u32),
 }
 
 /// A control that lives inside another one, under a name of its own.
+#[derive(Clone)]
 pub struct Nested<C> {
     pub control: C,
     pub(crate) name: &'static str,
@@ -102,12 +108,18 @@ impl<M> Cx<M> {
             Effect::Emit { name, data } => Effect::Emit { name, data },
             Effect::After { ms, message } => Effect::After { ms, message: wrap(message) },
             Effect::Copy(text) => Effect::Copy(text),
+            Effect::Say(say) => Effect::Say(say.map(&wrap)),
+            Effect::Forget(ticket) => Effect::Forget(ticket),
         }));
         self.draw = inner.draw;
     }
 
     pub fn emit(&mut self, name: &'static str, data: Vec<(Str, Value)>) {
         self.effects.push(Effect::Emit { name, data });
+    }
+
+    pub fn say(&mut self, say: Say<M>) {
+        self.effects.push(Effect::Say(say));
     }
 
     pub fn after(&mut self, ms: u32, message: M) {

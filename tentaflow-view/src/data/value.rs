@@ -34,6 +34,7 @@ pub enum Value {
     Time(i64),
     Text(Str),
     Many(Rc<[Str]>),
+    File(Rc<Taken>),
     /// Not set here: it comes from above (a group, the settings of the whole
     /// place), and `from` says from where in words of a person.
     Inherited { value: Rc<Value>, from: Str },
@@ -66,6 +67,7 @@ impl Value {
     pub fn text(&self) -> Option<&str> {
         match self.real() {
             Value::Text(text) => Some(text),
+            Value::File(file) => Some(&file.name),
             _ => None,
         }
     }
@@ -78,6 +80,85 @@ impl Value {
             _ => false,
         }
     }
+}
+
+/// A file a person gave. What is in it stays with the surface, which gives it to
+/// whoever has the ticket.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Taken {
+    pub ticket: u32,
+    pub name: Str,
+    /// Where it was in the folder that was given: `2026/12/scan.dcm`.
+    pub path: Str,
+    pub size: f64,
+    /// `image/png`, or nothing when nobody knows.
+    pub kind: Str,
+    /// Address it can be shown from, for a picture.
+    pub picture: Option<Str>,
+    /// A folder where files were asked for.
+    pub is_folder: bool,
+}
+
+/// Which files are taken.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct Wants {
+    /// Ends of the names, `csv` or `tar.gz`; none means every file.
+    pub ends: Rc<[Str]>,
+    pub most: Option<f64>,
+    pub many: bool,
+    /// A whole folder is given at once.
+    pub folder: bool,
+    /// They are pictures, and are shown.
+    pub pictures: bool,
+}
+
+impl Wants {
+    pub fn any() -> Wants {
+        Wants::default()
+    }
+
+    pub fn ends(ends: &[&str]) -> Wants {
+        Wants { ends: ends.iter().map(|end| Str::from(*end)).collect(), ..Wants::default() }
+    }
+
+    pub fn pictures() -> Wants {
+        Wants { pictures: true, ..Wants::ends(&["png", "jpg", "jpeg", "webp"]) }
+    }
+
+    pub fn most(mut self, bytes: f64) -> Wants {
+        self.most = Some(bytes);
+        self
+    }
+
+    pub fn many(mut self) -> Wants {
+        self.many = true;
+        self
+    }
+
+    pub fn folder(mut self) -> Wants {
+        self.folder = true;
+        self.many = true;
+        self
+    }
+
+    /// Why the file is not taken, as `Locale::unwanted` says it.
+    pub fn refuses(&self, file: &Taken) -> Option<Unwanted> {
+        if file.is_folder {
+            return Some(Unwanted::Folder);
+        }
+        let name = file.name.to_lowercase();
+        if !self.ends.is_empty() && !self.ends.iter().any(|end| name.strip_suffix(&**end).is_some_and(|rest| rest.ends_with('.'))) {
+            return Some(Unwanted::Kind);
+        }
+        self.most.filter(|most| file.size > *most).map(|_| Unwanted::Size)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unwanted {
+    Folder,
+    Kind,
+    Size,
 }
 
 /// Meaning of a colour. The stylesheet knows the colour, nobody else does.
@@ -178,6 +259,8 @@ pub enum FieldKind {
     Choice(Rc<[Choice]>),
     Person,
     Tags,
+    /// One file, chosen or dropped.
+    File(Wants),
     /// What somebody may do; a right that is not set here is inherited.
     Right(Right),
 }
@@ -220,13 +303,15 @@ pub struct Field {
     pub hint: Str,
     /// Its text is short, so half of a form is enough for it.
     pub short: bool,
+    /// It can be spoken instead of typed.
+    pub spoken: bool,
     /// Numbers outside are refused before they are sent.
     pub range: Option<(f64, f64)>,
 }
 
 impl Field {
     pub fn new(id: &str, label: &str, kind: FieldKind) -> Field {
-        Field { id: id.into(), label: label.into(), kind, editable: true, required: false, about: "".into(), hint: "".into(), short: false, range: None }
+        Field { id: id.into(), label: label.into(), kind, editable: true, required: false, about: "".into(), hint: "".into(), short: false, spoken: false, range: None }
     }
 
     pub fn fixed(mut self) -> Field {
@@ -246,6 +331,11 @@ impl Field {
 
     pub fn short(mut self) -> Field {
         self.short = true;
+        self
+    }
+
+    pub fn spoken(mut self) -> Field {
+        self.spoken = true;
         self
     }
 

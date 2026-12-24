@@ -5,10 +5,12 @@
 // =============================================================================
 
 use js_sys::{Array, Function, Object, Reflect};
-use tentaflow_view::{icons, Kind, On, Place, Surface};
+use tentaflow_view::{icons, Key, Kind, On, Place, Surface};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 use web_sys::{Document, Element, HtmlElement, HtmlInputElement, HtmlTextAreaElement, ResizeObserver};
+
+use crate::tip;
 
 const SVG: &str = "http://www.w3.org/2000/svg";
 /// Property of an element with the number of its node.
@@ -32,6 +34,8 @@ struct Spot {
     side_end: bool,
     /// At least as wide as its anchor.
     fits: bool,
+    /// It takes files.
+    takes: bool,
 }
 
 pub struct Screen {
@@ -46,6 +50,10 @@ pub struct Screen {
     /// gets another row.
     pub filler: Option<Function>,
     pub hosts: Vec<u32>,
+    /// Just made; they come above the screen when they are on it.
+    pub floats: Vec<u32>,
+    /// Nodes that lie on another child of their parent, and on which.
+    pub over: Vec<(u32, Key)>,
     /// The person asked the computer for less movement.
     calm: bool,
 }
@@ -69,7 +77,7 @@ pub fn number_of(element: &Element) -> Option<u32> {
 
 impl Screen {
     pub fn new(document: Document, root: Element, sizes: ResizeObserver) -> Screen {
-        Screen { document, root, spots: Vec::new(), sizes, opened: Vec::new(), back: Vec::new(), filler: None, hosts: Vec::new(), calm: asks_for_calm().unwrap_or(false) }
+        Screen { document, root, spots: Vec::new(), sizes, opened: Vec::new(), back: Vec::new(), filler: None, hosts: Vec::new(), floats: Vec::new(), over: Vec::new(), calm: asks_for_calm().unwrap_or(false) }
     }
 
     pub fn element(&self, id: u32) -> Option<&Element> {
@@ -88,6 +96,10 @@ impl Screen {
 
     pub fn overlays(&self) -> Vec<u32> {
         (0..self.spots.len() as u32).filter(|id| self.spots[*id as usize].as_ref().is_some_and(|spot| spot.kind == Kind::Overlay)).collect()
+    }
+
+    pub fn takes_files(&self) -> bool {
+        self.spots.iter().flatten().any(|spot| spot.takes)
     }
 
     pub fn anchor(&self, id: u32) -> Option<&str> {
@@ -139,7 +151,7 @@ impl Screen {
     }
 }
 
-fn call(element: &Element, name: &str) {
+pub fn call(element: &Element, name: &str) {
     if let Some(function) = Reflect::get(element, &name.into()).ok().and_then(|own| own.dyn_into::<Function>().ok()) {
         let _ = function.apply(element, &Array::new());
     }
@@ -148,7 +160,7 @@ fn call(element: &Element, name: &str) {
 impl Surface for Screen {
     fn create(&mut self, id: u32, kind: Kind) {
         let tag = match kind {
-            Kind::Box | Kind::Overlay | Kind::Host => "div",
+            Kind::Box | Kind::Overlay | Kind::Float | Kind::Host => "div",
             Kind::Text => "span",
             Kind::Button => "button",
             Kind::Field => "input",
@@ -177,6 +189,10 @@ impl Surface for Screen {
                 let _ = element.set_attribute("tabindex", "-1");
                 self.opened.push(id);
             }
+            Kind::Float => {
+                let _ = element.set_attribute("popover", "manual");
+                self.floats.push(id);
+            }
             Kind::Host => self.hosts.push(id),
             Kind::Picture => {
                 let _ = element.set_attribute("draggable", "false");
@@ -187,7 +203,7 @@ impl Surface for Screen {
         if self.spots.len() <= id as usize {
             self.spots.resize_with(id as usize + 1, || None);
         }
-        self.spots[id as usize] = Some(Spot { element, kind, x: 0.0, y: 0.0, anchor: None, at: None, side_end: false, fits: false });
+        self.spots[id as usize] = Some(Spot { element, kind, x: 0.0, y: 0.0, anchor: None, at: None, side_end: false, fits: false, takes: false });
     }
 
     fn text(&mut self, id: u32, text: &str) {
@@ -210,8 +226,16 @@ impl Surface for Screen {
                         field.set_value(value);
                     }
                 } else if let Some(field) = spot.element.dyn_ref::<HtmlTextAreaElement>() {
-                    if field.value() != value {
+                    let had = field.value();
+                    if had != value {
+                        // Something was added at the end while the person writes
+                        // in the middle: the cursor stays where it was.
+                        let at = field.selection_start().ok().flatten().filter(|at| (*at as usize) < had.encode_utf16().count());
+                        let to = field.selection_end().ok().flatten();
                         field.set_value(value);
+                        if let (Some(at), Some(to), true) = (at, to, value.starts_with(&had)) {
+                            let _ = field.set_selection_range(at, to);
+                        }
                     }
                 }
             }
@@ -220,7 +244,11 @@ impl Surface for Screen {
             "side" => spot.side_end = value == Some("end"),
             "fit" => spot.fits = value == Some("anchor"),
             _ => {
-                let name = if name == "slot" { "data-slot" } else { name };
+                let name = match name {
+                    "slot" => "data-slot",
+                    "title" => tip::WORDS,
+                    name => name,
+                };
                 let _ = match value {
                     Some(value) => spot.element.set_attribute(name, value),
                     None => spot.element.remove_attribute(name),
@@ -247,6 +275,10 @@ impl Surface for Screen {
             Place::Var(name, value) => self.style(id, name, value),
             Place::Slide { by, .. } => self.play(id, "translate", &format!("0 {by}px"), "0 0", "add"),
             Place::Grow { from, to, .. } => self.play(id, "height", &format!("{from}px"), &format!("{to}px"), "replace"),
+            Place::Over(key) => {
+                self.over.retain(|(own, _)| *own != id);
+                self.over.push((id, key.clone()));
+            }
         }
     }
 
@@ -265,6 +297,7 @@ impl Surface for Screen {
             "h" => self.style(id, "height", ""),
             // What has begun comes to its end by itself.
             "slide" | "grow" => {}
+            "over" => self.over.retain(|(own, _)| *own != id),
             name => self.style(id, name, ""),
         }
     }
@@ -275,6 +308,7 @@ impl Surface for Screen {
             let element = self.spot(id).element.clone();
             self.sizes.observe(&element);
         }
+        self.spot(id).takes |= on == On::Files;
     }
 
     fn insert(&mut self, parent: Option<u32>, id: u32, before: Option<u32>) {
@@ -307,6 +341,8 @@ impl Surface for Screen {
         }
         self.opened.retain(|own| *own != id);
         self.hosts.retain(|own| *own != id);
+        self.over.retain(|(own, _)| *own != id);
+        self.floats.retain(|own| *own != id);
     }
 }
 
@@ -337,6 +373,42 @@ impl Screen {
         if let Some(element) = self.element(id) {
             call(element, "showPopover");
         }
+        // What opened last is on top; news belongs above it.
+        for float in self.spots.iter().flatten().filter(|spot| spot.kind == Kind::Float) {
+            call(&float.element, "hidePopover");
+            call(&float.element, "showPopover");
+        }
+    }
+
+    pub fn float(&mut self) {
+        for id in std::mem::take(&mut self.floats) {
+            if let Some(element) = self.element(id) {
+                call(element, "showPopover");
+            }
+        }
+    }
+
+    /// Puts the node on the other one. The first time it is simply there; later
+    /// the stylesheet makes it go.
+    pub fn lie(&self, id: u32, on: &Element) {
+        let (Some(own), Some(on)) = (self.element(id).and_then(|own| own.dyn_ref::<HtmlElement>()), on.dyn_ref::<HtmlElement>()) else { return };
+        let at = format!("{} {} {} {}", on.offset_left(), on.offset_top(), on.offset_width(), on.offset_height());
+        let had = own.get_attribute("data-over");
+        if had.as_deref() == Some(&at) || on.offset_width() == 0 {
+            return;
+        }
+        if had.is_some() {
+            let _ = own.set_attribute("data-goes", "");
+        }
+        let _ = own.set_attribute("data-over", &at);
+        for (name, value) in [("left", on.offset_left()), ("top", on.offset_top()), ("width", on.offset_width()), ("height", on.offset_height())] {
+            let _ = own.style().set_property(name, &format!("{value}px"));
+        }
+    }
+
+    /// Follows the size of the node something lies on.
+    pub fn watch(&self, element: &Element) {
+        self.sizes.observe(element);
     }
 }
 

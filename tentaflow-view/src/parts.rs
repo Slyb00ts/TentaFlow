@@ -225,10 +225,39 @@ pub fn right<M: 'static>(kind: Right, value: &Value, says: Str) -> Node<M> {
 
 /// Switches between a few views of one thing. Each says its name or shows its picture.
 pub fn switcher<M: Clone + 'static>(label: Str, items: impl IntoIterator<Item = (Option<&'static str>, Str, bool, M)>) -> Node<M> {
-    boxed("tv-switcher").attr("role", "group").attr("aria-label", label).all(items.into_iter().map(|(glyph, says, on, message)| {
-        let node = Node::new(Kind::Button, if on { "tv-switcher__one is-on" } else { "tv-switcher__one" }).attr("aria-pressed", if on { "true" } else { "false" }).maybe(glyph.map(icon));
-        (if says.is_empty() { node } else { node.child(text("", says)) }).sends(On::Press, message)
-    }))
+    let mut chosen = None;
+    let all: Vec<Node<M>> = items
+        .into_iter()
+        .zip(0u64..)
+        .map(|((glyph, says, on, message), at)| {
+            if on {
+                chosen = Some(at);
+            }
+            let node = Node::new(Kind::Button, if on { "tv-switcher__one is-on" } else { "tv-switcher__one" }).key(at).attr("aria-pressed", if on { "true" } else { "false" }).maybe(glyph.map(icon));
+            (if says.is_empty() { node } else { node.child(text("", says)) }).sends(On::Press, message)
+        })
+        .collect();
+    boxed("tv-switcher").attr("role", "group").attr("aria-label", label).all(all).maybe(chosen.map(|at| boxed("tv-switcher__pill").place(Place::Over(at.into())).attr("aria-hidden", "true")))
+}
+
+/// A part of a screen that is folded away until somebody needs it. `says` tells
+/// what is in it without opening: `3 zmienione`.
+pub fn fold<M: Clone + 'static>(title: Str, says: Str, open: bool, turn: M, inside: Node<M>) -> Node<M> {
+    boxed(if open { "tv-fold is-open" } else { "tv-fold" })
+        .child(
+            Node::new(Kind::Button, "tv-fold__head")
+                .attr("aria-expanded", if open { "true" } else { "false" })
+                .child(icon("chevron-right"))
+                .child(text("tv-fold__title", title))
+                .maybe((!says.is_empty()).then(|| text("tv-fold__says", says)))
+                .sends(On::Press, turn),
+        )
+        .child(boxed("tv-fold__body").child(boxed("tv-fold__in").child(inside)))
+}
+
+/// A line between two ways to do the same, with a word on it.
+pub fn or<M: 'static>(says: Str) -> Node<M> {
+    boxed("tv-or").attr("role", "separator").child(text("", says))
 }
 
 /// How much of something is done, 0 to 1.

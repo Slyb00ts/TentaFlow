@@ -7,7 +7,7 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use crate::data::{Field, FieldKind, Value};
+use crate::data::{Field, FieldKind, Taken, Unwanted, Value, Wants};
 use crate::node::Str;
 
 const WORDS: [(&str, &str); 5] = [
@@ -274,6 +274,7 @@ impl Locale {
             (Value::Time(ms), kind) => self.time(*ms, !matches!(kind, FieldKind::Time { clock: false })).into(),
             (Value::Text(text), _) => field.choice(text).map_or_else(|| text.clone(), |choice| choice.label.clone()),
             (Value::Many(tags), _) => tags.join(", ").into(),
+            (Value::File(file), _) => file.name.clone(),
         }
     }
 
@@ -389,6 +390,31 @@ impl Locale {
         match (field.range, value.number()) {
             (Some((from, to)), Some(number)) if number < from || number > to => Err("range"),
             _ => Ok(()),
+        }
+    }
+
+    /// Which files are taken, in words: `CSV lub Parquet, do 2 GB`.
+    pub fn wants(&self, wants: &Wants) -> String {
+        let mut ends: Vec<String> = wants.ends.iter().filter(|end| &***end != "jpeg").map(|end| match &**end {
+            "webp" => "WebP".into(),
+            "parquet" => "Parquet".into(),
+            end => end.to_uppercase(),
+        }).collect();
+        let last = ends.pop().unwrap_or_default();
+        let kinds = if ends.is_empty() { last } else { format!("{} {} {last}", ends.join(", "), self.t("or")) };
+        match wants.most.map(|most| self.with("files.upto", &[&self.bytes(most)])) {
+            Some(most) if kinds.is_empty() => { let mut letters = most.chars(); letters.next().map_or_else(String::new, |first| first.to_uppercase().chain(letters).collect()) }
+            Some(most) => format!("{kinds}, {most}"),
+            None => kinds,
+        }
+    }
+
+    /// Why a file is not taken.
+    pub fn unwanted(&self, why: Unwanted, wants: &Wants, file: &Taken) -> String {
+        match why {
+            Unwanted::Folder => self.t("files.folder").into(),
+            Unwanted::Kind => self.with("files.kind", &[&self.wants(&Wants { most: None, ..wants.clone() })]),
+            Unwanted::Size => self.with("files.size", &[&self.bytes(file.size), &self.bytes(wants.most.unwrap_or(0.0))]),
         }
     }
 

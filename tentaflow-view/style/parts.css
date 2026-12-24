@@ -369,6 +369,7 @@
 .tv-wizard__step .tv-pair__name { font: var(--tf-font-body); }
 
 .tv-progress { height: 4px; border-radius: 2px; background: var(--tf-border); overflow: hidden; }
+.tv-progress[data-tone="accent"] > .tv-progress__fill { background: linear-gradient(90deg, var(--tf-accent-1), #9180f7); }
 .tv-progress__fill { width: var(--share); height: 100%; border-radius: inherit; background: var(--tone); transition: width var(--tf-slow) var(--tf-spring-smooth); }
 
 .tv-card-frame { display: flex; flex-direction: column; gap: 14px; min-width: 0; padding: 14px 18px 16px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius-lg); background: var(--tf-surface); box-shadow: var(--tf-surface-edge); }

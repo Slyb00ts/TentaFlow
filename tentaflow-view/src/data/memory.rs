@@ -141,7 +141,7 @@ impl Memory {
             .iter()
             .map(|field| match field.kind {
                 FieldKind::Tags => Column::Many(Vec::new()),
-                FieldKind::Text | FieldKind::Long | FieldKind::Secret | FieldKind::Choice(_) | FieldKind::Person | FieldKind::Right(_) => {
+                FieldKind::Text | FieldKind::Long | FieldKind::Secret | FieldKind::Choice(_) | FieldKind::Person | FieldKind::Right(_) | FieldKind::File(_) => {
                     Column::Text { codes: Vec::new(), words: Words::new(field) }
                 }
                 _ => Column::Number(Vec::new()),

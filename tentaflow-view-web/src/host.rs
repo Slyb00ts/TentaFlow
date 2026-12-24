@@ -12,9 +12,11 @@ use tentaflow_view::data::Value;
 use tentaflow_view::{Control, Cx, Effect, Event, Key, Kind, Live, On, Phase};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
-use web_sys::{AddEventListenerOptions, Element, HtmlElement, HtmlInputElement, HtmlTextAreaElement, KeyboardEvent, MouseEvent, PointerEvent, ResizeObserver, ResizeObserverEntry};
+use web_sys::{AddEventListenerOptions, DragEvent, Element, HtmlElement, HtmlInputElement, HtmlTextAreaElement, KeyboardEvent, MouseEvent, PointerEvent, ResizeObserver, ResizeObserverEntry};
 
 use crate::screen::{number_of, Screen};
+use crate::taken;
+use crate::tip::Tip;
 
 /// Movement after which a press is a drag, not a click.
 const DRAG: f64 = 4.0;
@@ -45,6 +47,13 @@ struct Running<C: Control> {
     began: Cell<Option<u32>>,
     /// The click that ends a drag, or closes a sheet, is not a click.
     swallow: Cell<bool>,
+    /// The node the pointer is over, and the one files are held over, of those
+    /// that want to know.
+    over: Cell<Option<u32>>,
+    held: Cell<Option<u32>>,
+    /// The window of the system for choosing files lives as long as its field.
+    picker: RefCell<Option<HtmlInputElement>>,
+    tip: Option<Rc<Tip>>,
     listeners: RefCell<Vec<Listener>>,
     ended: Cell<bool>,
 }
@@ -81,6 +90,7 @@ pub fn mount<C: Control + 'static>(control: C, root: Element) -> Mounted<C> {
     let sizes = ResizeObserver::new(sized.as_ref().unchecked_ref()).expect("a browser with ResizeObserver");
     // Lives as long as the page keeps the observer.
     sized.forget();
+    let tip = Tip::new(&root);
     let running = Rc::new(Running {
         inside: RefCell::new(Inside { control, live: Live::default(), screen: Screen::new(document.clone(), root.clone(), sizes) }),
         root,
@@ -89,6 +99,10 @@ pub fn mount<C: Control + 'static>(control: C, root: Element) -> Mounted<C> {
         spent: Cell::new(false),
         began: Cell::new(None),
         swallow: Cell::new(false),
+        over: Cell::new(None),
+        held: Cell::new(None),
+        picker: RefCell::new(None),
+        tip,
         listeners: RefCell::new(Vec::new()),
         ended: Cell::new(false),
     });
@@ -144,6 +158,13 @@ impl<C: Control + 'static> Running<C> {
             ("pointermove", false),
             ("pointerup", false),
             ("pointercancel", false),
+            ("pointerover", false),
+            ("pointerleave", false),
+            ("mousedown", false),
+            ("dragenter", false),
+            ("dragover", false),
+            ("dragleave", false),
+            ("drop", false),
             ("scroll", true),
         ] {
             self.catch(root.clone(), name, capture);
@@ -151,6 +172,8 @@ impl<C: Control + 'static> Running<C> {
         let document: web_sys::EventTarget = document.into();
         self.catch(document.clone(), "pointerdown", true);
         self.catch(document.clone(), "click", true);
+        self.catch(document.clone(), "dragover", false);
+        self.catch(document.clone(), "drop", false);
         self.catch(document, "keydown", false);
         if let Some(window) = web_sys::window() {
             self.catch(window.into(), "resize", false);
@@ -171,7 +194,11 @@ impl<C: Control + 'static> Running<C> {
                             event.stop_propagation();
                         }
                     }
-                    ("resize", _) => running.stand(false),
+                    ("resize", _) => {
+                        running.stand(false);
+                        running.lie();
+                    }
+                    ("dragover" | "drop", true) => running.missed(name, &event),
                     _ => running.caught(name, &event),
                 }
             }
@@ -201,8 +228,32 @@ impl<C: Control + 'static> Running<C> {
             return;
         }
         let Some(element) = Self::target(event) else { return };
+        if let Some(tip) = &self.tip {
+            match name {
+                "pointerover" if event.dyn_ref::<PointerEvent>().is_some_and(|own| own.pointer_type() == "mouse") => tip.at(Some(&element), false),
+                "focusin" if element.matches(":focus-visible").unwrap_or(false) => tip.at(Some(&element), true),
+                "pointerleave" | "pointerdown" | "focusout" | "keydown" | "scroll" => tip.hide(),
+                _ => {}
+            }
+        }
+        if name == "pointerleave" {
+            self.hovers(None);
+            return;
+        }
         let Some(node) = number_of(&element) else { return };
         match name {
+            "pointerover" => {
+                if event.dyn_ref::<PointerEvent>().is_some_and(|own| own.pointer_type() == "mouse") {
+                    let over = self.inside.borrow().live.listener(node, On::Hover);
+                    self.hovers(over);
+                }
+            }
+            "mousedown" => {
+                if element.closest("[keeps]").ok().flatten().is_some() {
+                    event.prevent_default();
+                }
+            }
+            "dragenter" | "dragover" | "dragleave" | "drop" => self.carried(name, node, event),
             "click" => {
                 if self.swallow.replace(false) {
                     event.prevent_default();
@@ -214,7 +265,13 @@ impl<C: Control + 'static> Running<C> {
                 if shade && self.began.take() != Some(node) {
                     return;
                 }
-                self.answer(node, On::Press, mouse(event, &element));
+                if !self.answer(node, On::Press, mouse(event, &element)) {
+                    self.pick(&element);
+                }
+                // A tab that stood half behind the edge comes out of it.
+                if element.closest("[role=tablist]").ok().flatten().is_some() {
+                    into_sight(&element);
+                }
             }
             "dblclick" => {
                 self.answer(node, On::Double, mouse(event, &element));
@@ -250,7 +307,7 @@ impl<C: Control + 'static> Running<C> {
         }
         let pressed = Event { text: key.key(), shift: key.shift_key(), command: key.ctrl_key() || key.meta_key(), alt: key.alt_key(), ..Event::default() };
         let kind = self.inside.borrow().live.kind(node);
-        if let Some(own) = Self::target(event).filter(|own| own.get_attribute("role").as_deref() == Some("radio")) {
+        if let Some(own) = Self::target(event).filter(|own| matches!(own.get_attribute("role").as_deref(), Some("radio" | "tab"))) {
             let step = match pressed.text.as_str() {
                 "ArrowDown" | "ArrowRight" => 1,
                 "ArrowUp" | "ArrowLeft" => -1,
@@ -319,6 +376,108 @@ impl<C: Control + 'static> Running<C> {
             (Some(at), false) => (at + 1) % all.len(),
         };
         let _ = all[next].focus();
+    }
+
+    fn hovers(self: &Rc<Self>, over: Option<u32>) {
+        let had = self.over.replace(over);
+        if had == over {
+            return;
+        }
+        if let Some(had) = had {
+            self.answer(had, On::Hover, Event { phase: Phase::Cancel, ..Event::default() });
+        }
+        if let Some(over) = over {
+            self.answer(over, On::Hover, Event { phase: Phase::Start, ..Event::default() });
+        }
+    }
+
+    /// Files over the control: held, taken away, dropped.
+    fn carried(self: &Rc<Self>, name: &str, node: u32, event: &web_sys::Event) {
+        let Some(drag) = event.dyn_ref::<DragEvent>() else { return };
+        let Some(transfer) = drag.data_transfer().filter(taken::has_files) else { return };
+        if name == "dragleave" {
+            // Every edge inside is left too; only the last one counts.
+            if drag.related_target().is_none() {
+                self.holds(None);
+            }
+            return;
+        }
+        let over = self.inside.borrow().live.listener(node, On::Files);
+        if name != "drop" {
+            self.holds(over);
+            if over.is_some() {
+                event.prevent_default();
+                transfer.set_drop_effect("copy");
+            }
+            return;
+        }
+        self.held.set(None);
+        let Some(over) = over else { return };
+        event.prevent_default();
+        let folders = self.inside.borrow().screen.element(over).is_some_and(|element| element.has_attribute("folder"));
+        let running = Rc::downgrade(self);
+        taken::dropped(&transfer, folders, move |files| {
+            if let Some(running) = running.upgrade().filter(|running| !running.ended.get()) {
+                running.answer(over, On::Files, Event { files, phase: Phase::End, ..Event::default() });
+            }
+        });
+    }
+
+    fn holds(self: &Rc<Self>, over: Option<u32>) {
+        let had = self.held.replace(over);
+        if had == over {
+            return;
+        }
+        // The new one first would be undone by the one around it.
+        if let Some(had) = had {
+            self.answer(had, On::Files, Event { phase: Phase::Cancel, ..Event::default() });
+        }
+        if let Some(over) = over {
+            self.answer(over, On::Files, Event { phase: Phase::Start, ..Event::default() });
+        }
+    }
+
+    /// A file dropped beside the place for it would open instead of the program.
+    fn missed(self: &Rc<Self>, name: &str, event: &web_sys::Event) {
+        if event.default_prevented() || self.ended.get() || self.busy() || !self.inside.borrow().screen.takes_files() {
+            return;
+        }
+        let transfer = event.dyn_ref::<DragEvent>().and_then(DragEvent::data_transfer).filter(taken::has_files);
+        if let Some(transfer) = transfer {
+            event.prevent_default();
+            transfer.set_drop_effect("none");
+            self.holds(None);
+            if name == "drop" {
+                self.held.set(None);
+            }
+        }
+    }
+
+    /// A pressed button that takes files opens the window to choose them.
+    fn pick(self: &Rc<Self>, element: &Element) {
+        let Some(button) = element.closest("button").ok().flatten() else { return };
+        let Some(node) = number_of(&button).filter(|node| self.inside.borrow().live.listener(*node, On::Files) == Some(*node)) else { return };
+        let made = self.root.owner_document().and_then(|page| page.create_element("input").ok()).and_then(|made| made.dyn_into::<HtmlInputElement>().ok());
+        let Some(input) = made else { return };
+        input.set_type("file");
+        input.set_multiple(button.has_attribute("many"));
+        if button.has_attribute("folder") {
+            let _ = input.set_attribute("webkitdirectory", "");
+        } else {
+            input.set_accept(&button.get_attribute("accept").unwrap_or_default());
+        }
+        let running = Rc::downgrade(self);
+        let chosen = Closure::once_into_js(move || {
+            let Some(running) = running.upgrade().filter(|running| !running.ended.get()) else { return };
+            let files = running.picker.borrow_mut().take().and_then(|input| input.files());
+            let files = files.map(|list| taken::chosen(&Array::from(&list))).unwrap_or_default();
+            if !files.is_empty() {
+                running.answer(node, On::Files, Event { files, phase: Phase::End, ..Event::default() });
+            }
+        });
+        let _ = input.add_event_listener_with_callback("change", chosen.unchecked_ref());
+        input.click();
+        *self.picker.borrow_mut() = Some(input);
     }
 
     fn pointed(self: &Rc<Self>, name: &str, node: u32, event: &web_sys::Event) {
@@ -423,6 +582,7 @@ impl<C: Control + 'static> Running<C> {
         if self.busy() || self.ended.get() {
             return;
         }
+        self.lie();
         if let Some(node) = number_of(element) {
             let size = Event { width: f64::from(element.client_width()), height: f64::from(element.client_height()), ..Event::default() };
             self.answer(node, On::Resize, size);
@@ -457,6 +617,7 @@ impl<C: Control + 'static> Running<C> {
             let mut inside = self.inside.borrow_mut();
             let Inside { control, live, screen } = &mut *inside;
             live.show(control.view(), screen);
+            screen.float();
             std::mem::take(&mut screen.opened)
         };
         if opened.is_empty() {
@@ -477,6 +638,21 @@ impl<C: Control + 'static> Running<C> {
         }
         self.give_back();
         self.fill();
+        self.lie();
+        if let Some(tip) = &self.tip {
+            tip.look_again();
+        }
+    }
+
+    /// Puts what lies on another node where that node is now.
+    fn lie(&self) {
+        let Ok(inside) = self.inside.try_borrow() else { return };
+        for (id, key) in &inside.screen.over {
+            if let Some(on) = inside.live.beside(*id, key).and_then(|on| inside.screen.element(on)) {
+                inside.screen.lie(*id, on);
+                inside.screen.watch(on);
+            }
+        }
     }
 
     fn focused(&self) -> Option<HtmlElement> {
@@ -574,6 +750,28 @@ impl<C: Control + 'static> Running<C> {
                     let _ = window.set_timeout_with_callback_and_timeout_and_arguments_0(late.unchecked_ref(), ms as i32);
                 }
             }
+            Effect::Forget(ticket) => taken::forget(ticket),
+            // Nobody around keeps the news, so the page is told; it may show them
+            // its own way. The button is a function.
+            Effect::Say(say) => {
+                let tell = self.tell.borrow().clone();
+                let Some(tell) = tell else { return };
+                let object = Object::new();
+                for (name, value) in [("tone", say.tone.name()), ("title", &*say.title), ("says", &*say.says)] {
+                    let _ = Reflect::set(&object, &name.into(), &value.into());
+                }
+                if let Some((label, message)) = say.does {
+                    let running = Rc::downgrade(self);
+                    let does = Closure::once_into_js(move || {
+                        if let Some(running) = running.upgrade().filter(|running| !running.ended.get()) {
+                            running.send(message);
+                        }
+                    });
+                    let _ = Reflect::set(&object, &"label".into(), &JsValue::from_str(&label));
+                    let _ = Reflect::set(&object, &"does".into(), &does);
+                }
+                let _ = tell.call2(&JsValue::NULL, &"say".into(), &object);
+            }
             Effect::Copy(text) => {
                 if let Some(window) = web_sys::window() {
                     let _ = window.navigator().clipboard().write_text(&text);
@@ -583,10 +781,21 @@ impl<C: Control + 'static> Running<C> {
     }
 }
 
+/// Scrolls what is around so that all of the element can be seen.
+fn into_sight(element: &Element) {
+    let options = Object::new();
+    for (name, value) in [("inline", "nearest"), ("block", "nearest"), ("behavior", "smooth")] {
+        let _ = Reflect::set(&options, &name.into(), &value.into());
+    }
+    if let Some(scroll) = Reflect::get(element, &"scrollIntoView".into()).ok().and_then(|own| own.dyn_into::<Function>().ok()) {
+        let _ = scroll.call1(element, &options);
+    }
+}
+
 /// The next choice of a group, or the one before it, chosen right away.
 fn choose_beside(own: &Element, step: i32) {
-    let Some(group) = own.closest("[role=radiogroup]").ok().flatten() else { return };
-    let Ok(list) = group.query_selector_all("[role=radio]:not([disabled])") else { return };
+    let Some(group) = own.closest("[role=radiogroup], [role=tablist]").ok().flatten() else { return };
+    let Ok(list) = group.query_selector_all("[role=radio]:not([disabled]), [role=tab]:not([disabled])") else { return };
     let all: Vec<HtmlElement> = (0..list.length()).filter_map(|at| list.get(at)?.dyn_into().ok()).collect();
     if let Some(at) = all.iter().position(|one| one.is_same_node(Some(own))) {
         let next = &all[(at as i32 + step).rem_euclid(all.len() as i32) as usize];
@@ -637,5 +846,7 @@ pub fn to_js(value: &Value) -> JsValue {
         Value::Time(ms) => JsValue::from_f64(*ms as f64),
         Value::Text(text) => JsValue::from_str(text),
         Value::Many(texts) => texts.iter().map(|text| JsValue::from_str(text)).collect::<Array>().into(),
+        // The one who saves it asks for the file with this number.
+        Value::File(file) => file.ticket.into(),
     }
 }

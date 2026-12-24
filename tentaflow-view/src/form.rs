@@ -8,12 +8,14 @@
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use crate::data::{Choice, Field, FieldKind, Right, Tone, Value};
+use crate::data::{Choice, Field, FieldKind, Right, Taken, Tone, Value, Wants};
 use crate::days::Days;
+use crate::files::{self, Drop};
 use crate::locale::{plain, Locale};
 use crate::node::{boxed, icon, text, Kind, Node, On, Str};
 use crate::parts::{self, Button, Weight};
-use crate::run::Cx;
+use crate::run::{Cx, Effect, Nested};
+use crate::voice::{Dictation, VoiceMsg};
 
 /// A longer list gets a field to look for a choice in.
 const SEARCHED: usize = 8;
@@ -36,6 +38,23 @@ pub enum FormMsg {
     Step { field: Str, up: bool },
     /// A secret is shown, or hidden again.
     Show(Str),
+    /// Files are held over the field, or not any more.
+    Held { field: Str, held: bool },
+    Take { field: Str, files: Vec<Taken> },
+    /// Begins to listen for the field, or ends.
+    Speak(Str),
+    Voice(VoiceMsg),
+    /// A sentence that was spoken; it goes to the end of the text.
+    Said(String),
+}
+
+/// The field that is spoken to.
+#[derive(Clone)]
+struct Spoken {
+    field: Str,
+    voice: Nested<Dictation>,
+    /// What was added, sentence by sentence, for taking it back.
+    said: Vec<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -58,12 +77,14 @@ pub struct Form {
     wrong: HashMap<Str, Str>,
     open: Option<Open>,
     shown: HashSet<Str>,
+    held: Option<Str>,
+    spoken: Option<Spoken>,
     touched: bool,
 }
 
 /// Kinds a person types. The others are chosen.
 fn is_typed(kind: &FieldKind) -> bool {
-    !matches!(kind, FieldKind::Choice(_) | FieldKind::Bool | FieldKind::Tags | FieldKind::Right(_))
+    !matches!(kind, FieldKind::Choice(_) | FieldKind::Bool | FieldKind::Tags | FieldKind::Right(_) | FieldKind::File(_))
 }
 
 /// How a choice is made depends on what there is to choose from.
@@ -94,6 +115,8 @@ impl Form {
             wrong: HashMap::new(),
             open: None,
             shown: HashSet::new(),
+            held: None,
+            spoken: None,
             touched: false,
         }
     }
@@ -191,6 +214,7 @@ impl Form {
             }
             FormMsg::Put { field, value } => {
                 self.changed(&field);
+                self.forget_file(&field, cx);
                 self.values.insert(field, value);
                 self.open = None;
             }
@@ -281,6 +305,96 @@ impl Form {
                     self.shown.insert(field);
                 }
             }
+            FormMsg::Held { field, held } => self.held = held.then_some(field),
+            FormMsg::Take { field, files } => self.take_file(field, files, cx),
+            FormMsg::Speak(field) => {
+                if self.spoken.take().is_some_and(|spoken| spoken.field == field) {
+                    cx.emit("hush", Vec::new());
+                    return;
+                }
+                cx.emit("speak", vec![("field".into(), Value::Text(field.clone()))]);
+                self.spoken = Some(Spoken { field, voice: Nested::new("voice", Dictation::new(self.locale.clone()).small()), said: Vec::new() });
+            }
+            FormMsg::Voice(message) => self.voice(message, cx),
+            FormMsg::Said(says) => {
+                let says = says.trim().to_owned();
+                let Some(spoken) = self.spoken.as_mut().filter(|_| !says.is_empty()) else { return };
+                let field = spoken.field.clone();
+                let text = self.texts.entry(field.clone()).or_default();
+                if !text.is_empty() && !text.ends_with(char::is_whitespace) {
+                    text.push(' ');
+                }
+                text.push_str(&says);
+                spoken.said.push(says);
+                self.can_undo(cx);
+                self.changed(&field);
+            }
+        }
+    }
+
+    fn take_file(&mut self, field: Str, files: Vec<Taken>, cx: &mut Cx<FormMsg>) {
+        self.held = None;
+        let Some(FieldKind::File(wants)) = self.field(&field).map(|field| field.kind.clone()) else { return };
+        let many = files.len();
+        let mut files = files.into_iter();
+        let Some(file) = files.next() else { return };
+        for other in files {
+            cx.effects.push(Effect::Forget(other.ticket));
+        }
+        self.touched = true;
+        let refused = match wants.refuses(&file) {
+            Some(why) => Some(self.locale.unwanted(why, &wants, &file)),
+            None if many > 1 => Some(self.locale.t("files.only.one").to_owned()),
+            None => None,
+        };
+        match refused {
+            Some(says) => {
+                cx.effects.push(Effect::Forget(file.ticket));
+                self.wrong.insert(field, says.into());
+            }
+            None => {
+                self.wrong.remove(&field);
+                self.forget_file(&field, cx);
+                self.values.insert(field, Value::File(Rc::new(file)));
+            }
+        }
+    }
+
+    fn forget_file(&self, field: &str, cx: &mut Cx<FormMsg>) {
+        if let Some(Value::File(old)) = self.values.get(field) {
+            cx.effects.push(Effect::Forget(old.ticket));
+        }
+    }
+
+    fn can_undo(&mut self, cx: &mut Cx<FormMsg>) {
+        if let Some(spoken) = &mut self.spoken {
+            let can = !spoken.said.is_empty();
+            spoken.voice.update(VoiceMsg::CanUndo(can), cx, FormMsg::Voice);
+        }
+    }
+
+    fn voice(&mut self, message: VoiceMsg, cx: &mut Cx<FormMsg>) {
+        let Some(spoken) = &mut self.spoken else { return };
+        for (name, _) in spoken.voice.update(message, cx, FormMsg::Voice) {
+            match name {
+                "stop" | "close" => {
+                    let field = spoken.field.clone();
+                    self.spoken = None;
+                    cx.emit("hush", Vec::new());
+                    cx.focus(self.key(&field));
+                    return;
+                }
+                // The last sentence, when it still stands at the end.
+                "undo" => {
+                    let (Some(says), Some(text)) = (spoken.said.pop(), self.texts.get_mut(&spoken.field)) else { continue };
+                    if let Some(before) = text.strip_suffix(says.as_str()) {
+                        *text = before.trim_end().to_owned();
+                    }
+                    self.can_undo(cx);
+                    return;
+                }
+                other => cx.emit(other, Vec::new()),
+            }
         }
     }
 
@@ -352,6 +466,7 @@ impl Form {
             .key(self.key(&format!("row-{id}")))
             .child(boxed("tv-label").child(text("", field.label.clone())).maybe(self.marks(field).map(|says| text("tv-label__may", t(says)))))
             .child(self.control(field, wrong.is_some()))
+            .maybe(self.spoken.as_ref().filter(|spoken| spoken.field == id).map(|spoken| spoken.voice.view(FormMsg::Voice)))
             .maybe(under)
             .maybe(self.opened(field))
     }
@@ -385,8 +500,9 @@ impl Form {
             FieldKind::Tags => self.tags(field, wrong, typed),
             FieldKind::Long => {
                 let (_, area) = input(None, Kind::Area);
-                boxed(if wrong { "tv-field is-area is-wrong" } else { "tv-field is-area" }).child(area)
+                boxed(if wrong { "tv-field is-area is-wrong" } else { "tv-field is-area" }).child(area).maybe(self.speaks(field))
             }
+            FieldKind::File(wants) => self.file(field, wants, wrong),
             FieldKind::Secret => {
                 let shown = self.shown.contains(&id);
                 let (frame, own) = input(None, Kind::Field);
@@ -415,9 +531,43 @@ impl Form {
             }
             _ => {
                 let (frame, own) = input(None, Kind::Field);
-                frame.child(own).maybe(unit_of(field))
+                frame.child(own).maybe(unit_of(field)).maybe(self.speaks(field))
             }
         }
+    }
+
+    /// The button that listens instead of the keyboard.
+    fn speaks(&self, field: &Field) -> Option<Node<FormMsg>> {
+        field.spoken.then(|| {
+            let on = self.spoken.as_ref().is_some_and(|spoken| spoken.field == field.id);
+            let says = self.locale.t(if on { "voice.stop" } else { "voice.start" });
+            Node::new(Kind::Button, if on { "tv-field__do is-on" } else { "tv-field__do" }).attr("aria-label", says).attr("title", says).attr("aria-pressed", if on { "true" } else { "false" }).child(icon("mic")).sends(On::Press, FormMsg::Speak(field.id.clone()))
+        })
+    }
+
+    /// A place for one file, or the file that is in it.
+    fn file(&self, field: &Field, wants: &Wants, wrong: bool) -> Node<FormMsg> {
+        let l = &self.locale;
+        let (held, take) = (field.id.clone(), field.id.clone());
+        let hold = move |over| FormMsg::Held { field: held.clone(), held: over };
+        let take = move |files| FormMsg::Take { field: take.clone(), files };
+        let over = self.held.as_ref() == Some(&field.id);
+        let value = self.values.get(&field.id).map(Value::real);
+        let (face, name, size) = match value {
+            Some(Value::File(file)) => (files::face(file, Tone::Accent), file.name.clone(), Some(l.bytes(file.size))),
+            // It was given before; only its name is known here.
+            Some(Value::Text(name)) if !name.is_empty() => (parts::tile(files::glyph(name), Tone::Accent, ""), name.clone(), None),
+            _ => {
+                let label = if field.hint.is_empty() { l.t(if wants.pictures { "files.drop.picture" } else { "files.drop" }).into() } else { field.hint.clone() };
+                return Drop { wants, label, about: l.wants(wants).into(), over, small: true, wrong }.node(l, hold, take).key(self.key(&field.id));
+            }
+        };
+        let change = files::taking(Node::new(Kind::Button, "tv-btn tv-btn--plain is-small").key(self.key(&field.id)), wants, hold.clone(), take.clone()).child(text("tv-btn__label", l.t("files.change")));
+        files::taking(boxed(if over { "tv-given is-over" } else { "tv-given" }), wants, hold, take)
+            .child(face)
+            .child(boxed("tv-words").child(text("tv-name", name)).maybe(size.map(|size| text("tv-under", size))))
+            .child(change)
+            .child(Button::new(l.t("remove")).icon("trash").bare().small().weight(Weight::Quiet).sends(FormMsg::Put { field: field.id.clone(), value: Value::Missing }))
     }
 
     fn picked<'a>(&'a self, field: &Field) -> Option<&'a str> {

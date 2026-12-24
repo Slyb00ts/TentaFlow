@@ -15,6 +15,7 @@ use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 use web_sys::Element;
 
+use crate::gallery::{self, Gallery};
 use crate::host::{mount, Mounted};
 use crate::program::Program;
 use crate::shelf::{self, Shelf};
@@ -498,6 +499,31 @@ pub fn show_program(host: Element, logo: &str, here: &str, language: &str) -> Re
     let locale = Locale::new(language).clock(minutes).now(|| NOW);
     let program = Program::new(logo, here, language, bucket_grid(locale.clone()), event_grid(locale.clone()), locale);
     Ok(ShownProgram { program: mount(program, root) })
+}
+
+#[wasm_bindgen]
+pub struct ShownGallery {
+    gallery: Mounted<Gallery>,
+}
+
+#[wasm_bindgen]
+impl ShownGallery {
+    #[wasm_bindgen(js_name = onTell)]
+    pub fn on_tell(&self, tell: Option<Function>) {
+        self.gallery.on_tell(tell);
+    }
+}
+
+/// `what`: `files`, `voice`, `news` or `heads`. The clock is the real one here,
+/// because the speed of sending is worked out with it.
+#[wasm_bindgen(js_name = showGallery)]
+pub fn show_gallery(host: Element, what: &str, language: &str) -> Result<ShownGallery, JsValue> {
+    let page = gallery::Page::named(what).ok_or("no such page")?;
+    let root = stage(&host)?;
+    let locale = Locale::new(language).clock(minutes).now(|| js_sys::Date::now() as i64);
+    let gallery = mount(Gallery::new(page, locale), root);
+    gallery.send(gallery::GalleryMsg::Tick);
+    Ok(ShownGallery { gallery })
 }
 
 /// `what`: `buttons`, `fields`, `windows`, `steps` or `rights`.

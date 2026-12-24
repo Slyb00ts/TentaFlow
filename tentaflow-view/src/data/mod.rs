@@ -14,7 +14,7 @@ use std::rc::Rc;
 
 pub use feed::{Done, Feed, Line, Lines};
 pub use memory::Memory;
-pub use value::{Choice, Field, FieldKind, Id, Record, Right, Tone, Value};
+pub use value::{Choice, Field, FieldKind, Id, Record, Right, Taken, Tone, Unwanted, Value, Wants};
 
 use crate::node::Str;
 

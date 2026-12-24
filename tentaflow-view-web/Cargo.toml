@@ -15,7 +15,7 @@ tentaflow-view = { path = "../tentaflow-view" }
 wasm-bindgen = { workspace = true }
 js-sys = { workspace = true }
 web-sys = { workspace = true, features = [
-    "AddEventListenerOptions", "Clipboard", "CssStyleDeclaration", "Document", "DomRect", "Element", "Event", "EventTarget",
-    "HtmlElement", "HtmlInputElement", "HtmlTextAreaElement", "InputEvent", "KeyboardEvent", "MediaQueryList", "MouseEvent",
-    "Navigator", "Node", "NodeList", "PointerEvent", "ResizeObserver", "ResizeObserverEntry", "ShadowRoot", "Text", "Window",
+    "AddEventListenerOptions", "Blob", "Clipboard", "CssStyleDeclaration", "DataTransfer", "DataTransferItem", "DataTransferItemList",
+    "Document", "DomRect", "DragEvent", "Element", "Event", "EventTarget", "File", "FileList", "HtmlElement", "HtmlInputElement", "HtmlTextAreaElement", "InputEvent", "KeyboardEvent", "MediaQueryList", "MouseEvent",
+    "Navigator", "Node", "NodeList", "PointerEvent", "ResizeObserver", "ResizeObserverEntry", "ShadowRoot", "Text", "Url", "Window",
 ] }

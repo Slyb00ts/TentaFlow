@@ -21,6 +21,7 @@ pub(super) fn field_icon(field: &Field) -> &'static str {
         FieldKind::Bool => "check-square",
         FieldKind::Choice(_) | FieldKind::Tags => "tag",
         FieldKind::Person => "user",
+        FieldKind::File(_) => "file",
     }
 }
 

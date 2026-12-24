@@ -7,7 +7,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use crate::live::{Live, Surface};
-use crate::node::{Event, Key, Kind, Node, On, Place};
+use crate::node::{Event, Key, Kind, Node, On, Place, Str};
 use crate::run::{Control, Cx, Effect};
 
 #[derive(Default)]
@@ -129,6 +129,7 @@ impl Surface for Paper {
             Place::Var(_, value) => value.clone(),
             Place::Slide { by, .. } => by.to_string(),
             Place::Grow { from, to, .. } => format!("{from} {to}"),
+            Place::Over(key) => format!("{key:?}"),
         };
         self.at(id).places.insert(place.slot(), value);
     }
@@ -168,13 +169,16 @@ pub struct Desk<C: Control> {
     pub later: Vec<C::Msg>,
     pub told: Vec<&'static str>,
     pub copied: Vec<String>,
+    /// News nobody around gathered.
+    pub news: Vec<Str>,
+    pub forgotten: Vec<u32>,
     /// Where the keyboard was put last.
     pub keyboard: Option<Key>,
 }
 
 impl<C: Control> Desk<C> {
     pub fn new(control: C) -> Desk<C> {
-        let mut desk = Desk { control, live: Live::default(), paper: Paper::default(), later: Vec::new(), told: Vec::new(), copied: Vec::new(), keyboard: None };
+        let mut desk = Desk { control, live: Live::default(), paper: Paper::default(), later: Vec::new(), told: Vec::new(), copied: Vec::new(), news: Vec::new(), forgotten: Vec::new(), keyboard: None };
         desk.draw();
         desk
     }
@@ -198,6 +202,8 @@ impl<C: Control> Desk<C> {
                 Effect::Emit { name, .. } => self.told.push(name),
                 Effect::Copy(text) => self.copied.push(text),
                 Effect::Focus { key, .. } => self.keyboard = Some(key),
+                Effect::Say(say) => self.news.push(say.title),
+                Effect::Forget(ticket) => self.forgotten.push(ticket),
                 Effect::Scroll { .. } => {}
             }
         }

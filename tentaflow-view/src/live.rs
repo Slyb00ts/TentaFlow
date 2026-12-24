@@ -144,6 +144,13 @@ impl<M: 'static> Live<M> {
         None
     }
 
+    /// Another child of the same parent, by its key.
+    pub fn beside(&self, id: u32, key: &Key) -> Option<u32> {
+        let parent = self.spots.get(id as usize)?.as_ref()?.parent?;
+        let named = |id: &&u32| self.spots[**id as usize].as_ref().is_some_and(|spot| spot.key.as_ref() == Some(key));
+        self.spots[parent as usize].as_ref()?.children.iter().find(named).copied()
+    }
+
     pub fn find(&self, key: &Key) -> Option<u32> {
         self.spots
             .iter()

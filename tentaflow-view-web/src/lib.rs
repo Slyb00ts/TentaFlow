@@ -5,11 +5,15 @@
 // =============================================================================
 
 mod demo;
+mod gallery;
 mod host;
 mod program;
 mod screen;
 mod shelf;
 mod stage;
+mod taken;
+mod tip;
 
 pub use host::{mount, Mounted};
 pub use stage::stage;
+pub use taken::taken_file;
