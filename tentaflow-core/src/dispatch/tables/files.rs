@@ -352,7 +352,7 @@ mod tests {
             let file = room.file();
             async move {
                 match uses(&ctx, &file).await? {
-                    P::FileUsesResponse { uses, hidden } => Ok((uses, hidden)),
+                    P::FileUsesResponse { uses, hidden } => Ok::<_, ProtocolError>((uses, hidden)),
                     other => panic!("{other:?}"),
                 }
             }
