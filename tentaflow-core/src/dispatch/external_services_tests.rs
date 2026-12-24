@@ -15,14 +15,28 @@ use crate::dispatch::state::AppState;
 use crate::dispatch::{dispatch, test_handler_context};
 use ExternalServicePayload as P;
 
+/// A signed-in person of the default organization, as the server sees one.
 fn context(state: &Arc<AppState>, name: &str, role: &str) -> HandlerContext {
     let mail = format!("{name}@example.test");
-    let user_id = repository::create_user_account(&state.db, name, "hash", name, &mail).unwrap();
+    let account = repository::NewUserAccount {
+        username: name,
+        password_hash: "hash",
+        display_name: name,
+        email: &mail,
+        role,
+    };
+    let user_id = repository::create_user_account_with_rights(&state.db, &account, &[]).unwrap();
     let allowed = "UPDATE user_accounts SET must_change_password = 0 WHERE id = ?1";
     let conn = state.db.write().unwrap();
     conn.execute(allowed, [&user_id]).unwrap();
     drop(conn);
-    let mut ctx = test_handler_context(state.clone(), Some(role), None);
+    let org = crate::services::rbac::resolve_org_context(
+        &state.db,
+        &user_id,
+        Some(crate::services::org::DEFAULT_ORG_ID),
+    )
+    .unwrap();
+    let mut ctx = test_handler_context(state.clone(), Some(role), Some(org));
     ctx.session = SessionAuth::UserSession {
         user_id: uuid::Uuid::parse_str(&user_id).unwrap().into_bytes(),
         role: Some(role.to_string()),
