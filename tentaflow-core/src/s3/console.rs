@@ -217,7 +217,7 @@ impl Person {
 
     /// [`Self::send`] of a request whose answer is a file of any length: its
     /// length, when the answer tells it, and its body, read as it is taken.
-    pub async fn open(
+    pub async fn open_file(
         &self,
         call: Unsigned<'_>,
     ) -> tentaflow_s3::Result<std::result::Result<(Option<u64>, FileBody), Refused>> {

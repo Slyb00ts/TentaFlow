@@ -196,7 +196,7 @@ pub(crate) async fn give_file(
         query: version_query(version_id),
         ..Default::default()
     };
-    match reader.open(call).await.map_err(engine_err)? {
+    match reader.open_file(call).await.map_err(engine_err)? {
         Ok((size, body)) => Ok(GivenFile { size, body, reader }),
         Err(r) => Err(error_of(refused(&r, "GetObject"))),
     }
