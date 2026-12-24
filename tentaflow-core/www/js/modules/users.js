@@ -245,7 +245,9 @@ function formatRelative(value) {
   // timestamp string, so Number(value) would be NaN and render "NaN … temu".
   let epochSeconds = Number(value);
   if (!Number.isFinite(epochSeconds)) {
-    const parsed = Date.parse(String(value).replace(' ', 'T'));
+    // The database writes UTC without saying so: `2026-12-24 00:25:11`.
+    const text = String(value);
+    const parsed = Date.parse(text.includes('T') ? text : `${text.replace(' ', 'T')}Z`);
     if (!Number.isFinite(parsed)) return '-';
     epochSeconds = Math.floor(parsed / 1000);
   }
