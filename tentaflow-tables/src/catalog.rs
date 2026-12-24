@@ -177,11 +177,14 @@ impl Kind {
             .map(Vec::as_slice)
             .unwrap_or_default();
         let text = |f: &Value| {
-            (f["type"] == "string")
-                .then(|| f["name"].as_str())
-                .flatten()
+            let name = f["name"].as_str().map(str::to_string);
+            if f["type"] == "string" {
+                name
+            } else {
+                None
+            }
         };
-        let names = fields.iter().map(|f| text(f).map(str::to_string));
+        let names = fields.iter().map(text);
         names
             .collect::<Option<Vec<_>>>()
             .is_some_and(|n| are_files(&n))
