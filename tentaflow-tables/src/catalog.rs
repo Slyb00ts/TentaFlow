@@ -493,4 +493,35 @@ mod tests {
         assert_eq!(changes, [(8, Some(2)), (7, Some(3))], "the newest first");
         assert_eq!(told.changes[0].removed_rows, Some(1));
     }
+
+    fn with_snapshots(snapshots: Value) -> Described {
+        let answer = json!({ "metadata": {
+            "current-schema-id": 0,
+            "schemas": [{ "schema-id": 0, "fields": [
+                { "id": 1, "name": "pacjent", "required": false, "type": "string" },
+            ] }],
+            "snapshots": snapshots,
+        } });
+        Described::read(&answer).unwrap()
+    }
+
+    /// The first state of a table is its making, also when rows came with it;
+    /// a state whose parent is gone with old states is what it says it is.
+    #[test]
+    fn the_first_state_of_a_table_is_its_making() {
+        let told = with_snapshots(json!([
+            { "snapshot-id": 1, "timestamp-ms": 1000,
+              "summary": { "operation": "append", "total-records": "0" } },
+            { "snapshot-id": 2, "parent-snapshot-id": 1, "timestamp-ms": 2000,
+              "summary": { "operation": "append", "added-records": "5", "total-records": "5" } },
+        ]));
+        let whats: Vec<&str> = told.changes.iter().map(|c| c.what.as_str()).collect();
+        assert_eq!(whats, ["append", "create"], "the newest first");
+
+        let told = with_snapshots(json!([
+            { "snapshot-id": 9, "parent-snapshot-id": 8, "timestamp-ms": 9000,
+              "summary": { "operation": "overwrite", "total-records": "4" } },
+        ]));
+        assert_eq!(told.changes[0].what, "overwrite");
+    }
 }
