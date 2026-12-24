@@ -389,6 +389,7 @@ pub(super) fn journal(
             outcome: e.outcome,
             query: e.query,
             trace: e.trace,
+            source: e.source,
         }
     });
     Ok(P::JournalResponse {

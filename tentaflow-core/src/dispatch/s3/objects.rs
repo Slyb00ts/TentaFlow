@@ -171,6 +171,27 @@ async fn ask_if(
     }
 }
 
+/// A file a person hands to another app of theirs, read with their rights.
+/// The instance waits for the end of the reading before it stops.
+pub(crate) struct GivenFile {
+    pub size: Option<u64>,
+    pub body: crate::s3::console::FileBody,
+    pub reader: Person,
+}
+
+/// Opens a file of a bucket of this node for the person, with the gate and
+/// the refusals of the console.
+pub(crate) async fn give_file(
+    ctx: &HandlerContext,
+    instance_id: &str,
+    bucket: &str,
+    key: &str,
+    version_id: Option<&str>,
+) -> Result<GivenFile, ProtocolError> {
+    let _ = (ctx, instance_id, bucket, key, version_id);
+    Err(refuse("internal", []))
+}
+
 /// An ETag as the store keeps it: without its quotes.
 fn bare_etag(etag: &str) -> Option<String> {
     let bare = etag

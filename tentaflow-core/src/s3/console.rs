@@ -18,6 +18,8 @@
 use std::sync::Arc;
 
 use anyhow::{anyhow, Context, Result};
+use futures::{StreamExt as _, TryStreamExt as _};
+use http_body_util::BodyExt as _;
 use parking_lot::Mutex;
 use quick_xml::events::Event;
 use tentaflow_protocol::s3::S3NodeSettings;
@@ -49,6 +51,11 @@ const LIVES_MS: i64 = SIGNS_MS + MAX_LINK_SECS as i64 * 1000 + DAY_MS;
 
 /// `Host` of the requests made here; links name the real one.
 const HERE: &str = "console";
+/// The words of a refusal; a file is not read to its end to learn why.
+const REFUSAL_BYTES: usize = 64 * 1024;
+
+/// The body of a file while it is read.
+pub type FileBody = futures::stream::BoxStream<'static, std::io::Result<bytes::Bytes>>;
 
 /// The person's key on this node, made when there is none to sign with.
 pub(super) fn signing_key(
@@ -205,6 +212,41 @@ impl Person {
                 .and_then(|x| x.text_of("Code").map(str::to_string))
                 .unwrap_or_default(),
             delete_marker: answer.header("x-amz-delete-marker").as_deref() == Some("true"),
+        }))
+    }
+
+    /// [`Self::send`] of a request whose answer is a file of any length: its
+    /// length, when the answer tells it, and its body, read as it is taken.
+    pub async fn open(
+        &self,
+        call: Unsigned<'_>,
+    ) -> tentaflow_s3::Result<std::result::Result<(Option<u64>, FileBody), Refused>> {
+        let call = Unsigned { host: HERE, ..call };
+        let answer = self.client.open(&call).await?;
+        let status = answer.status().as_u16();
+        let header = |name: &str| {
+            let value = answer.headers().get(name)?;
+            Some(String::from_utf8_lossy(value.as_bytes()).into_owned())
+        };
+        if (200..300).contains(&status) {
+            let length = header("content-length").and_then(|l| l.parse().ok());
+            let body = answer.into_body().into_data_stream();
+            return Ok(Ok((length, body.map_err(std::io::Error::other).boxed())));
+        }
+        let delete_marker = header("x-amz-delete-marker").as_deref() == Some("true");
+        let words = http_body_util::Limited::new(answer.into_body(), REFUSAL_BYTES);
+        let words = words
+            .collect()
+            .await
+            .map(|b| b.to_bytes())
+            .unwrap_or_default();
+        Ok(Err(Refused {
+            status,
+            code: Xml::parse(&words)
+                .ok()
+                .and_then(|x| x.text_of("Code").map(str::to_string))
+                .unwrap_or_default(),
+            delete_marker,
         }))
     }
 

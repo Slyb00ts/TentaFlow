@@ -24,7 +24,7 @@ use crate::gate::{JOBS, QUERIES};
 use crate::issuer::{FOR_QUERIES, ISSUER};
 use crate::secrets::{Secrets, StoreKey};
 use crate::trouble::{Because, Trouble};
-use crate::{catalog, trino};
+use crate::{catalog, jobs, trino};
 
 const STACK: &str = include_str!("../../tentaflow-containers/tools/docker/tables/stack.yml");
 const DOOR: &str = include_str!("../../tentaflow-containers/tools/docker/tables/door.py");
@@ -512,6 +512,39 @@ impl Stack {
     }
 }
 
+/// The directory of one job beside the database of the list. It goes, with
+/// what the job left in it, when this is dropped.
+pub struct Staged {
+    pub dir: PathBuf,
+}
+
+impl Drop for Staged {
+    fn drop(&mut self) {
+        if let Err(e) = fs::remove_dir_all(&self.dir) {
+            tracing::warn!("tables: {} stays: {e}", self.dir.display());
+        }
+    }
+}
+
+impl Stack {
+    /// A directory for the job `id`, with room for what Spark puts aside.
+    pub fn stage(&self, id: &str) -> std::io::Result<Staged> {
+        let _ = id;
+        Err(std::io::Error::other("not yet"))
+    }
+
+    /// Takes away what jobs cut off by a stop left behind.
+    pub fn forget_jobs(&self) -> std::io::Result<()> {
+        Ok(())
+    }
+
+    /// `docker compose run` of a job with these arguments of `spark-submit`.
+    pub fn job(&self, images: &Images, settings: &str, args: &[String]) -> Command {
+        let _ = args;
+        self.compose(images, settings, &[])
+    }
+}
+
 fn trino_tables(s: &Secrets, region: &str) -> String {
     let StoreKey { id, secret } = &s.store.queries;
     format!(
@@ -680,6 +713,52 @@ mod tests {
         for image in Images::current().fetched() {
             assert!(image.contains("@sha256:"), "{image}");
         }
+    }
+
+    #[test]
+    fn spark_gets_our_job_and_nothing_a_person_wrote() {
+        let dir = tempfile::tempdir().unwrap();
+        let (stack, s) = (stack(dir.path()), secrets());
+        let files = stack.files(&s, "us-east-1");
+        assert_eq!(files["jobs/append.py"], jobs::SCRIPT);
+        assert!(files["jobs/log4j2.properties"].contains("rootLogger.level = warn"));
+        let args = ["--conf".to_string(), "x".to_string()];
+        let c = stack.job(&Images::current(), "s", &args);
+        let args: Vec<String> = c
+            .as_std()
+            .get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        let at = args.iter().position(|a| a == "run").expect("run");
+        assert_eq!(
+            args[at..],
+            ["run", "--rm", "-T", "--no-deps", "jobs", "--conf", "x"]
+        );
+        assert!(STACK.contains("${TABLES_DATA}/incoming:/in:Z"));
+    }
+
+    #[test]
+    fn a_job_has_a_directory_of_its_own_that_goes_with_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let stack = stack(dir.path());
+        let incoming = dir.path().join("data/incoming");
+        let staged = stack.stage("j1").unwrap();
+        assert_eq!(staged.dir, incoming.join("j1"));
+        assert!(staged.dir.join("work").is_dir());
+        for at in [&incoming, &staged.dir] {
+            let mode = fs::metadata(at).unwrap().permissions().mode();
+            assert_eq!(mode & 0o077, 0, "{}", at.display());
+        }
+        fs::write(staged.dir.join("source.csv"), "data;pacjent\n").unwrap();
+        drop(staged);
+        assert!(!incoming.join("j1").exists());
+
+        // What a job cut off by a stop left behind.
+        fs::create_dir_all(incoming.join("j2/work")).unwrap();
+        fs::write(incoming.join("j2/source.csv"), "a").unwrap();
+        stack.forget_jobs().unwrap();
+        assert!(incoming.is_dir());
+        assert_eq!(fs::read_dir(&incoming).unwrap().count(), 0);
     }
 
     #[test]

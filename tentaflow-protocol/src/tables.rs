@@ -178,6 +178,31 @@ pub enum TablesPayload {
         /// More would match: the person types more.
         more: bool,
     },
+
+    // ---- rows from a file, added by Spark ----
+    /// Adds the rows of a CSV or Parquet file of "Magazyn danych" to a table,
+    /// for whoever may change the collection and read the file. One file at a
+    /// time on the node; it goes on after the answer, `JobRequest` tells how.
+    AppendRequest {
+        collection_id: String,
+        table: String,
+        file: TablesFile,
+        /// `csv` | `parquet`.
+        format: String,
+        /// The first line of a CSV file names the columns.
+        header: bool,
+    },
+    AppendResponse {
+        job_id: String,
+    },
+    /// A job the person started; an administrator of the app sees every one.
+    /// Jobs are remembered for an hour after their end.
+    JobRequest {
+        job_id: String,
+    },
+    JobResponse {
+        job: TablesJob,
+    },
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -414,7 +439,8 @@ pub struct TablesJournalFilters {
     pub person: String,
     /// A part of the name of a table or a collection's schema.
     pub table: String,
-    /// Codes of [`TablesEnded`], `running` and `cut_off`; none = all.
+    /// Codes of [`TablesEnded`], `running` and `cut_off`, and for rows from a
+    /// file `file_wrong`: the file did not fit the table; none = all.
     pub outcomes: Vec<String>,
     pub from_ms: Option<i64>,
     pub to_ms: Option<i64>,
@@ -435,6 +461,9 @@ pub struct TablesJournalEntry {
     pub query: Option<String>,
     /// The number the store wrote beside each file the query read.
     pub trace: String,
+    /// The file whose rows Spark added; `None` for a query.
+    #[serde(default)]
+    pub source: Option<TablesFile>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -446,6 +475,35 @@ pub struct TablesUsed {
     /// The query was not let into it.
     #[serde(default)]
     pub refused: bool,
+}
+
+/// A file of "Magazyn danych" on the node of the tables.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TablesFile {
+    pub instance_id: String,
+    pub bucket: String,
+    pub key: String,
+    /// The current version when `None`.
+    pub version_id: Option<String>,
+}
+
+/// The rows of a file on their way into a table.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TablesJob {
+    pub job_id: String,
+    pub collection_id: String,
+    pub table: String,
+    pub file: TablesFile,
+    /// `running` | `done` | `refused`: the file does not fit the table, and
+    /// nothing was written | `failed`: the table is as it was.
+    pub state: String,
+    pub started_ms: i64,
+    pub ended_ms: Option<i64>,
+    pub added_rows: Option<u64>,
+    /// The rows of the table after them, as Spark counts them.
+    pub rows: Option<u64>,
+    /// Why it was refused or failed.
+    pub reason: Option<ErrorReason>,
 }
 
 /// What a query may take, and how long the journal is kept.

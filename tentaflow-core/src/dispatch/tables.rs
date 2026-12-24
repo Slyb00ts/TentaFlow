@@ -10,6 +10,7 @@
 // =============================================================================
 
 mod collections;
+mod jobs;
 mod queries;
 
 use tentaflow_macros::{handler, observed, policy};
@@ -353,6 +354,14 @@ pub async fn tables_dispatch(
         P::LimitsRequest {} => queries::limits(ctx)?,
         P::LimitsSetRequest { limits } => queries::set_limits(ctx, limits).await?,
         P::WhoFindRequest { text } => collections::who_find(ctx, text)?,
+        P::AppendRequest {
+            collection_id,
+            table,
+            file,
+            format,
+            header,
+        } => jobs::append(ctx, collection_id, table, file, format, *header).await?,
+        P::JobRequest { job_id } => jobs::job(ctx, job_id)?,
         P::StatusResponse { .. }
         | P::CopyListResponse { .. }
         | P::DoneResponse {}
@@ -367,7 +376,9 @@ pub async fn tables_dispatch(
         | P::SavedPutResponse { .. }
         | P::JournalResponse { .. }
         | P::LimitsResponse { .. }
-        | P::WhoFindResponse { .. } => {
+        | P::WhoFindResponse { .. }
+        | P::AppendResponse { .. }
+        | P::JobResponse { .. } => {
             return Err(ProtocolError::bad_request("an answer is no request"));
         }
     };
@@ -492,3 +503,5 @@ tables_handler_entry!(
     "TablesWhoFindRequest",
     "tentaflow_ws_handler_tables_who_find"
 );
+tables_handler_entry!("TablesAppendRequest", "tentaflow_ws_handler_tables_append");
+tables_handler_entry!("TablesJobRequest", "tentaflow_ws_handler_tables_job");

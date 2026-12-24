@@ -13,6 +13,7 @@ pub mod door;
 pub mod fake;
 pub mod gate;
 pub mod issuer;
+pub mod jobs;
 pub mod look;
 pub mod runs;
 pub mod secrets;

@@ -574,6 +574,8 @@ fn is_sensitive_variant(body: &MessageBody) -> bool {
                 | tentaflow_protocol::tables::TablesPayload::QueryPartResponse { .. }
                 | tentaflow_protocol::tables::TablesPayload::SavedPutRequest { .. }
                 | tentaflow_protocol::tables::TablesPayload::SavedListResponse { .. }
+                // A value of the file that did not fit is shown back.
+                | tentaflow_protocol::tables::TablesPayload::JobResponse { .. }
         )
     ) {
         return true;
@@ -3776,6 +3778,10 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
                 T::LimitsSetRequest { .. } => "TablesLimitsSetRequest",
                 T::WhoFindRequest { .. } => "TablesWhoFindRequest",
                 T::WhoFindResponse { .. } => "TablesWhoFindResponse",
+                T::AppendRequest { .. } => "TablesAppendRequest",
+                T::AppendResponse { .. } => "TablesAppendResponse",
+                T::JobRequest { .. } => "TablesJobRequest",
+                T::JobResponse { .. } => "TablesJobResponse",
             }
         }
         MessageBody::S3Body(p) => {

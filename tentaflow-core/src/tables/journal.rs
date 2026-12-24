@@ -19,6 +19,7 @@ use anyhow::{Context, Result};
 use parking_lot::Mutex;
 use rusqlite::types::Value;
 use rusqlite::{params, params_from_iter, Connection, Row};
+use tentaflow_protocol::tables::TablesFile;
 
 const HOUR_SECS: u64 = 3600;
 const DAY_MS: i64 = 24 * 3600 * 1000;
@@ -55,6 +56,8 @@ pub struct Entry {
     pub rows: u64,
     pub duration_ms: u64,
     pub outcome: String,
+    /// The file whose rows Spark added; `None` for a query.
+    pub source: Option<TablesFile>,
 }
 
 /// A table a query was let into, or was refused.
@@ -179,6 +182,7 @@ fn read(row: &Row<'_>) -> rusqlite::Result<(Entry, String)> {
         rows: number(6)?,
         duration_ms: number(7)?,
         outcome: row.get(8)?,
+        source: None,
     };
     Ok((entry, row.get(5)?))
 }
@@ -242,6 +246,7 @@ mod tests {
             rows: 3,
             duration_ms: 10,
             outcome: outcome.into(),
+            source: None,
         }
     }
 
@@ -306,5 +311,52 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(page(nobody), [""; 0]);
+    }
+
+    #[test]
+    fn an_entry_names_the_file_whose_rows_spark_added() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("queries.db");
+        // A journal from before the files were named in it.
+        let before = Connection::open(&path).unwrap();
+        before
+            .execute_batch(
+                "CREATE TABLE queries (id TEXT PRIMARY KEY NOT NULL, time_ms INTEGER NOT NULL, \
+                 query TEXT, trace TEXT NOT NULL, user_id TEXT NOT NULL, tables TEXT NOT NULL, \
+                 rows INTEGER NOT NULL, duration_ms INTEGER NOT NULL, outcome TEXT NOT NULL) \
+                 WITHOUT ROWID; \
+                 INSERT INTO queries VALUES ('q', 1, '20261223_q', 'ab', 'ewa', '[]', 3, 10, 'whole');",
+            )
+            .unwrap();
+        drop(before);
+
+        let journal = Journal::open(&path).unwrap();
+        let file = TablesFile {
+            instance_id: "s3-1".into(),
+            bucket: "badania-z-poradni".into(),
+            key: "2026/badania-2026-12.csv".into(),
+            version_id: Some("v7".into()),
+        };
+        let added = Entry {
+            query: None,
+            rows: 12052,
+            source: Some(file.clone()),
+            ..entry("j", 2, "ewa", "badania", "whole")
+        };
+        journal.put(&added).unwrap();
+        drop(journal);
+
+        let journal = Journal::open(&path).unwrap();
+        let page = journal
+            .page(&Question {
+                limit: 10,
+                ..Default::default()
+            })
+            .unwrap();
+        let sources: Vec<_> = page
+            .iter()
+            .map(|e| (e.id.as_str(), e.source.clone()))
+            .collect();
+        assert_eq!(sources, [("j", Some(file)), ("q", None)]);
     }
 }

@@ -13,6 +13,7 @@
 //       (`db/repository/tables.rs::tables_in`).
 // =============================================================================
 
+pub mod jobs;
 pub mod journal;
 pub mod native;
 pub mod queries;

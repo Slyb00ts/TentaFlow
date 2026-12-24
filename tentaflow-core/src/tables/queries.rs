@@ -306,6 +306,7 @@ pub fn start(
         rows: 0,
         duration_ms: 0,
         outcome: RUNNING.to_string(),
+        source: None,
     };
     if let Err(e) = crate::dispatch::run_sync_handler(|| journal.put(&entry)) {
         with_runs(|all| all.remove(&number));
