@@ -28,7 +28,7 @@ risk = "medium"
 [[permission]]
 id = "flow_blocks"
 display_name = "Bloki wyszukiwania w przepływach"
-description = "Udostępnia wyszukiwanie i czytanie stron jako bloki edytora przepływów."
+description = "Udostępnia wyszukiwanie i czytanie stron jako bloki Flow Buildera."
 risk = "medium"
 
 [visibility]

@@ -131,7 +131,7 @@ risk = "high"
 
 [[permission]]
 id = "flow_blocks"
-display_name = "Bloki edytora przepływów"
+display_name = "Bloki Flow Buildera"
 description = "Udostępnia wyszukiwanie, tworzenie, dopisywanie i powiązania notatek jako bloki przepływów (z prawami osoby, która uruchomiła przepływ)."
 risk = "medium"
 
