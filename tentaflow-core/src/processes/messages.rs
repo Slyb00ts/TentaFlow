@@ -3,7 +3,8 @@
 use anyhow::{ensure, Context, Result};
 use serde_json::{json, Value};
 use tentaflow_protocol::processes::{
-    ProcessMessageTarget, ProcessMessageTargetSpec, ProcessModel, ProcessNode, ProcessNodeKind,
+    ProcessFieldRule, ProcessMessageTarget, ProcessMessageTargetSpec, ProcessModel, ProcessNode,
+    ProcessNodeKind,
 };
 use uuid::Uuid;
 
@@ -114,8 +115,15 @@ pub fn validate_message(message: &PreparedMessage) -> Result<()> {
     }
     Ok(())
 }
-pub fn evaluate_key(expression: &str, variables: &Value, extra: &[(String, Value)]) -> Result<String> {
-    let value = super::runtime::evaluate(expression, variables, &Value::Null, extra)
+/// A correlation key under the rule of the version: what a strict version
+/// cannot find is an error, not a key made of `false`.
+pub fn evaluate_key(
+    rule: ProcessFieldRule,
+    expression: &str,
+    variables: &Value,
+    extra: &[(String, Value)],
+) -> Result<String> {
+    let value = super::runtime::evaluate_by(rule, expression, variables, &Value::Null, extra)
         .map_err(dynamic_expression_error)?;
     let key = value
         .as_str()
@@ -123,8 +131,13 @@ pub fn evaluate_key(expression: &str, variables: &Value, extra: &[(String, Value
     validate_key(key).map_err(|error| MessageExpressionFailed { cause: error.to_string() })?;
     Ok(key.to_owned())
 }
-fn expression_uuid(expression: &str, variables: &Value, extra: &[(String, Value)]) -> Result<String> {
-    let value = super::runtime::evaluate(expression, variables, &Value::Null, extra)
+fn expression_uuid(
+    rule: ProcessFieldRule,
+    expression: &str,
+    variables: &Value,
+    extra: &[(String, Value)],
+) -> Result<String> {
+    let value = super::runtime::evaluate_by(rule, expression, variables, &Value::Null, extra)
         .map_err(dynamic_expression_error)?;
     let id = value
         .as_str()
@@ -147,6 +160,7 @@ pub fn prepare_throw(
                 (message_ref, target, correlation_expression, payload_expression, ttl_seconds),
             _ => anyhow::bail!("message-producing node required"),
         };
+    let rule = model.field_rule;
     let message_name = model
         .messages
         .iter()
@@ -168,11 +182,11 @@ pub fn prepare_throw(
             definition_id: definition_id.clone(),
             instance_id: instance_id_expression
                 .as_ref()
-                .map(|e| expression_uuid(e, variables, extra))
+                .map(|e| expression_uuid(rule, e, variables, extra))
                 .transpose()?,
             subscription_id: subscription_id_expression
                 .as_ref()
-                .map(|e| expression_uuid(e, variables, extra))
+                .map(|e| expression_uuid(rule, e, variables, extra))
                 .transpose()?,
         },
     };
@@ -180,8 +194,8 @@ pub fn prepare_throw(
         message_id: Uuid::new_v4().to_string(),
         target,
         message_name,
-        correlation_key: evaluate_key(correlation_expression, variables, extra)?,
-        payload: super::runtime::evaluate(payload_expression, variables, &Value::Null, extra)
+        correlation_key: evaluate_key(rule, correlation_expression, variables, extra)?,
+        payload: super::runtime::evaluate_by(rule, payload_expression, variables, &Value::Null, extra)
             .map_err(dynamic_expression_error)?,
         ttl_seconds: *ttl_seconds,
     };

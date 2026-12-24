@@ -197,6 +197,162 @@ pub fn evaluate_lenient(
     to_json(expr, evaluate_cel(expr, scope, timeout, Fields::Lenient)?)
 }
 
+/// [`evaluate`] for the processes that refuse a field that is not there: when
+/// the expression asks for one, the error names it, so a person sees which
+/// field of the case is missing. The verdict is the one of [`evaluate`]; only
+/// its words differ.
+pub fn evaluate_naming_missing(
+    expr: &str,
+    scope: &ExprScope,
+    timeout: Option<Duration>,
+) -> Result<serde_json::Value, ExprError> {
+    let error = match evaluate(expr, scope, timeout) {
+        Ok(value) => return Ok(value),
+        Err(error) if error.kind == ExprErrorKind::Evaluation => error,
+        Err(error) => return Err(error),
+    };
+    Err(match missing_field(expr, scope) {
+        Some(field) => ExprError::new(expr, format!("the field `{field}` is not there")),
+        None => error,
+    })
+}
+
+/// The first path `a.b.c` of the expression, in the order it is read, that
+/// leads nowhere in the scope: written the way the author wrote it, up to the
+/// field that is missing. A path that starts at a variable of a macro
+/// (`rows.map(row, row.n)`) is not followed: its value is known only inside.
+fn missing_field(expr: &str, scope: &ExprScope) -> Option<String> {
+    let program = compile_checked(expr, None).ok()?;
+    first_missing(program.expression(), scope, &mut Vec::new())
+}
+
+fn first_missing(node: &IdedExpr, scope: &ExprScope, bound: &mut Vec<String>) -> Option<String> {
+    if let Some((root, steps)) = path_of(node) {
+        if !steps.is_empty() && !bound.iter().any(|name| name == root) {
+            return missing_step(scope, root, &steps);
+        }
+    }
+    match &node.expr {
+        Expr::Select(select) => first_missing(&select.operand, scope, bound),
+        Expr::Call(call) => call
+            .target
+            .iter()
+            .map(|target| &**target)
+            .chain(&call.args)
+            .find_map(|part| first_missing(part, scope, bound)),
+        Expr::List(list) => list.elements.iter().find_map(|item| first_missing(item, scope, bound)),
+        Expr::Map(map) => map.entries.iter().find_map(|entry| match &entry.expr {
+            EntryExpr::MapEntry(pair) => first_missing(&pair.key, scope, bound)
+                .or_else(|| first_missing(&pair.value, scope, bound)),
+            EntryExpr::StructField(_) => None,
+        }),
+        Expr::Comprehension(each) => {
+            let outside = first_missing(&each.iter_range, scope, bound)
+                .or_else(|| first_missing(&each.accu_init, scope, bound));
+            if outside.is_some() {
+                return outside;
+            }
+            let before = bound.len();
+            bound.extend([each.iter_var.clone(), each.accu_var.clone()]);
+            bound.extend(each.iter_var2.clone());
+            let inside = [&each.loop_cond, &each.loop_step, &each.result]
+                .into_iter()
+                .find_map(|part| first_missing(part, scope, bound));
+            bound.truncate(before);
+            inside
+        }
+        _ => None,
+    }
+}
+
+/// One step of a path: a field (`.b`, `["b"]`) or a place in a list (`[0]`).
+enum Step<'a> {
+    Field(&'a str),
+    Place(i64),
+}
+
+/// `a.b["c"][0]` as the name `a` and its steps; `has(a.b)` asks, so its last
+/// field is no step. Anything else than names, fields and literal places
+/// (a call, a computed key) is no path.
+fn path_of(node: &IdedExpr) -> Option<(&str, Vec<Step<'_>>)> {
+    let mut steps = Vec::new();
+    let mut at = node;
+    loop {
+        match &at.expr {
+            Expr::Ident(name) => {
+                steps.reverse();
+                return Some((name.as_str(), steps));
+            }
+            Expr::Select(select) if !select.test => {
+                steps.push(Step::Field(select.field.as_str()));
+                at = &select.operand;
+            }
+            Expr::Call(call) if call.func_name == operators::INDEX && call.target.is_none() => {
+                let [operand, key] = call.args.as_slice() else {
+                    return None;
+                };
+                steps.push(match &key.expr {
+                    Expr::Literal(LiteralValue::String(field)) => Step::Field(field.inner()),
+                    Expr::Literal(LiteralValue::Int(place)) => Step::Place(*place.inner()),
+                    _ => return None,
+                });
+                at = operand;
+            }
+            _ => return None,
+        }
+    }
+}
+
+/// Follows the steps from a name of the scope; the path up to the first step
+/// that finds nothing, or `None` when all of it is there or the name is none
+/// of the scope's (an unknown name is no field).
+fn missing_step(scope: &ExprScope, root: &str, steps: &[Step<'_>]) -> Option<String> {
+    let start = match scope.extras.iter().rev().find(|(name, _)| *name == root) {
+        Some((_, value)) => value.clone(),
+        None => match root {
+            "payload" => flow_value_to_json(scope.payload),
+            "vars" => serde_json::Value::Object(
+                scope.vars.iter().map(|(k, v)| (k.clone(), flow_value_to_json(v))).collect(),
+            ),
+            "artifacts" => serde_json::Value::Object(
+                scope.artifacts.iter().map(|(k, v)| (k.clone(), flow_value_to_json(v))).collect(),
+            ),
+            "meta" => serde_json::Value::Object(
+                scope.meta.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
+            ),
+            _ => return None,
+        },
+    };
+    let mut written = root.to_string();
+    let mut value = &start;
+    for step in steps {
+        let next = match step {
+            Step::Field(field) => {
+                let plain = field.chars().next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+                    && field.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+                if plain {
+                    written.push('.');
+                    written.push_str(field);
+                } else {
+                    written.push_str(&format!("[{}]", serde_json::Value::from(*field)));
+                }
+                value.as_object().and_then(|object| object.get(*field))
+            }
+            Step::Place(place) => {
+                written.push_str(&format!("[{place}]"));
+                usize::try_from(*place)
+                    .ok()
+                    .and_then(|place| value.as_array().and_then(|items| items.get(place)))
+            }
+        };
+        match next {
+            Some(found) => value = found,
+            None => return Some(written),
+        }
+    }
+    None
+}
+
 fn to_json(expr: &str, value: CelValue) -> Result<serde_json::Value, ExprError> {
     value
         .json()
@@ -861,6 +1017,44 @@ mod tests {
         }
         assert!(evaluate_bool("payload.urgent", &scope, None).is_err());
         assert!(!evaluate_bool("has(payload.urgent)", &scope, None).unwrap());
+    }
+
+    #[test]
+    fn the_field_that_is_not_there_is_named_the_way_it_was_written() {
+        let mut fx = Fixture::new();
+        let case = json!({ "zgloszenie": null, "osoba": { "pesel": "85010112345" },
+            "wyniki": [{ "kod-badania": "A1" }] });
+        for (name, value) in case.as_object().unwrap() {
+            fx.vars.insert(name.clone(), FlowValue::Json(value.clone()));
+        }
+        let repeat = [("repeat", json!({ "item": "tekst" }))];
+        let scope = fx.scope(&repeat);
+        for (expr, field) in [
+            ("vars.zgloszenie.pesel", "vars.zgloszenie.pesel"),
+            ("{'kto': vars.osoba.pesel, 'gdzie': vars.osoba.adres.miasto}", "vars.osoba.adres"),
+            ("vars.wyniki[0]['kod-badania'] + vars.wyniki[1]['kod-badania']", "vars.wyniki[1]"),
+            ("vars.wyniki[0].kod", "vars.wyniki[0].kod"),
+            ("has(vars.zgloszenie.pesel)", "vars.zgloszenie.pesel"),
+            ("repeat.item.numer", "repeat.item.numer"),
+        ] {
+            let error = evaluate_naming_missing(expr, &scope, None).unwrap_err();
+            assert_eq!(error.cause, format!("the field `{field}` is not there"), "{expr}");
+            assert_eq!(error.expression, expr);
+        }
+        // What evaluates keeps its value, and an error that is no missing field keeps its words.
+        for expr in ["vars.osoba.pesel", "has(vars.osoba.adres) ? vars.osoba.adres : 'brak'"] {
+            assert_eq!(
+                evaluate_naming_missing(expr, &scope, None).unwrap(),
+                evaluate(expr, &scope, None).unwrap()
+            );
+        }
+        let typed = evaluate_naming_missing("vars.osoba.pesel + 1", &scope, None).unwrap_err();
+        assert_eq!(typed.cause, evaluate("vars.osoba.pesel + 1", &scope, None).unwrap_err().cause);
+        let inside = "vars.wyniki.map(w, w.kod.x)";
+        assert_eq!(
+            evaluate_naming_missing(inside, &scope, None).unwrap_err().cause,
+            evaluate(inside, &scope, None).unwrap_err().cause
+        );
     }
 
     // --- artifacts / meta ---

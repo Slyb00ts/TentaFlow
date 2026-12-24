@@ -4006,6 +4006,7 @@ fn model_from_tree(root: Element) -> Result<ProcessModel> {
         data_stores,
         fields,
         application,
+        field_rule: Default::default(),
     };
     for process in processes.iter().skip(1) {
         model

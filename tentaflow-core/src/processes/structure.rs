@@ -73,6 +73,7 @@ pub fn structural_projection(model: &ProcessModel) -> ProcessModel {
         data_stores: Vec::new(),
         fields: Vec::new(),
         application: None,
+        field_rule: Default::default(),
     }
 }
 
@@ -579,6 +580,7 @@ mod tests {
             data_stores: vec![tentaflow_protocol::processes::ProcessDataStore {
                 id: secret(), name: Some(secret()), capacity: None, is_unlimited: None,
             }],
+            field_rule: tentaflow_protocol::processes::ProcessFieldRule::Strict,
         }
     }
 
