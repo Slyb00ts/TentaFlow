@@ -1233,7 +1233,7 @@ const SERVICE_REQUESTS = {
   ReportsListRequest: { projectId: undefined, closed: false, search: '', limit: 50, offset: 0 },
   ReportGetRequest: { projectId: undefined, reportId: undefined },
   ReportCreateRequest: {
-    projectId: undefined, description: undefined, source: 'program', reporter: '', arrivedMs: null, category: null, attachmentsJson: '',
+    projectId: undefined, description: undefined, source: 'program', reporter: '', reporterEmail: '', arrivedMs: null, category: null, attachmentsJson: '',
   },
   ReportStepRequest: {
     projectId: undefined, reportId: undefined, step: undefined, text: '', element: '', category: null, attachmentsJson: '',

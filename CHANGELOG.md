@@ -172,8 +172,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   wiadomości o tym. Dopóki nikt nie jest wpisany w „Ustawieniach” na karcie
   „Powiadomienia”, nic nie wychodzi z serwera.
 - Migracja v271 (`mail_outbox`) dodaje kolejkę listów z bloku „Wyślij e-mail”.
-  Dopóki administrator nie wpisze domen, na które przepływy mogą pisać, żaden
-  przepływ ani proces nie wyśle wiadomości.
+  i potwierdzeń zgłoszeń. Dopóki administrator nie wpisze domen, na które wolno
+  pisać, przepływy, procesy i projekty nie wysyłają wiadomości.
 
 ### Sieć i certyfikat
 
@@ -240,6 +240,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   je razem z historią: kto zmienił, kiedy, co było i co jest.
 - „Pobierz listę” zapisuje wszystkie zgłoszenia do pliku CSV: momenty, terminy
   i przekroczenia, dokładnie oraz jako liczba rozpoczętych godzin albo dni.
+- Każde nowe zgłoszenie ma potwierdzenie e-mailem: numer, godzina przyjęcia,
+  kategoria i terminy. Dostaje je osoba, która zgłasza, na adres ze swojego
+  konta. Przy zgłoszeniu z e-maila albo telefonu wykonawca wpisuje adres tej
+  osoby. Historia zgłoszenia mówi, dokąd potwierdzenie idzie albo dlaczego nie
+  idzie, np. bo administrator nie ustawił serwera poczty.
 
 ### Czat i Zdarzenia
 

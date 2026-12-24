@@ -107,6 +107,7 @@
 .sr-file em { font-style: normal; color: var(--text-2); }
 .sr-file.is-failed em { color: var(--danger); }
 .sr-told { display: grid; grid-template-columns: minmax(0, 1fr) 180px 130px; gap: 12px; margin-top: 14px; }
+.sr-told [data-f="email"] { grid-column: 1 / -1; }
 .sr-count { display: flex; gap: 14px; align-items: flex-start; padding: 14px 20px; border-radius: var(--radius-lg); background: rgba(99, 102, 241, 0.12); }
 .sr-count .sr-icon { width: 20px; height: 20px; color: var(--accent-2); margin-top: 1px; }
 .sr-count p { color: var(--text-2); font-size: 13px; margin: 2px 0 0; }

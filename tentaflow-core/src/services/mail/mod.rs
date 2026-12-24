@@ -7,7 +7,7 @@
 // without signing in.
 //
 // Whoever sends decides when a letter that did not go is tried again
-// (`again_after_ms`): the alerts in `services::alerts`, the flows in `outbox`.
+// (`again_after_ms`): the alerts in `services::alerts`, everything else in `outbox`.
 // =============================================================================
 
 pub mod outbox;
@@ -87,8 +87,8 @@ pub struct Server {
     /// The certificate of the authority the server is signed by, when the system
     /// does not know it. PEM, may be empty.
     pub authority: String,
-    /// The domains the flows may write to, `*` for all of them. Empty: the flows
-    /// send no letters.
+    /// The domains flows, processes and projects may write to, `*` for all of them.
+    /// Empty: they send no letters.
     pub flows_to: Vec<String>,
 }
 
@@ -215,7 +215,7 @@ impl Server {
         }
     }
 
-    /// Whether the administrator lets the flows write to this address.
+    /// Whether the administrator lets anything but the alerts write to this address.
     pub fn may_flows_write_to(&self, address: &str) -> bool {
         let domain = address.rsplit('@').next().unwrap_or_default();
         self.flows_to

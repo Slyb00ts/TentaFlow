@@ -24,7 +24,7 @@
   "disk_trouble": ["Festplatten und Freigaben (TentaNas): {name}", "Festplatten und Freigaben (TentaNas), wieder in Ordnung: {name}"],
   "flow_failed": ["Der Ablauf „{name}“ endete mit einem Fehler.", "Der Ablauf „{name}“ endet wieder richtig."],
   "process_stuck": ["Der Prozess „{name}“ steht wegen eines Fehlers. Zu behebende Fälle: {count}.", "Der Prozess „{name}“ hat keine Fälle mehr zu beheben."],
-  "mail_stuck": ["E-Mails aus Abläufen und Prozessen werden nicht verschickt. Es warten: {count}.", "E-Mails aus Abläufen und Prozessen werden wieder verschickt."],
+  "mail_stuck": ["E-Mails werden nicht verschickt. Es warten: {count}.", "E-Mails werden wieder verschickt."],
   "guessing_account": ["Jemand versucht, in das Konto „{name}“ zu gelangen. Fehlversuche in 20 Minuten: {count}.", "Die Fehlversuche beim Konto „{name}“ haben aufgehört."],
   "guessing_address": ["Jemand versucht, sich von der Adresse {name} anzumelden. Fehlversuche in 20 Minuten: {count}.", "Die Fehlversuche von der Adresse {name} haben aufgehört."],
   "new_administrator": ["Das Konto „{name}“ hat Administratorrechte erhalten, vergeben vom Konto „{by}“."],

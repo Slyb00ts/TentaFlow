@@ -1,9 +1,9 @@
 // =============================================================================
-// File: services/mail/outbox.rs - the letters flows and processes want sent
+// File: services/mail/outbox.rs - the letters of flows, processes and projects
 //
 // A flow does not wait for the mail server: it leaves the letter here and goes on.
 // Every node sends its own. A letter is gone from the table when the server took
-// it or after three days of trying; who got one, and from which flow, stays in the
+// it or after three days of trying; who got one, and from what, stays in the
 // log of events, what it said does not.
 //
 // A node that stops right after the server took a letter sends it once more: twice
@@ -26,7 +26,7 @@ CREATE TABLE mail_outbox (
     recipient TEXT NOT NULL,
     subject TEXT NOT NULL,
     text TEXT NOT NULL,
-    -- The flow it is from, by its name.
+    -- The flow, process or project it is from, by its name.
     origin TEXT NOT NULL,
     left_at_ms INTEGER NOT NULL,
     next_try_ms INTEGER NOT NULL,
@@ -141,7 +141,7 @@ fn note(db: &DbPool, letters: &[Waiting], end: &End<'_>, node_id: &str, now_ms: 
                 }
             };
             tx.execute("DELETE FROM mail_outbox WHERE id = ?1", [letter.id])?;
-            let details = serde_json::json!({ "flow": letter.origin, "problem": problem });
+            let details = serde_json::json!({ "from": letter.origin, "problem": problem });
             repository::log_audit_tx(
                 tx,
                 None,
@@ -192,7 +192,7 @@ pub async fn deliver(db: &DbPool, cipher: &SettingsCipher, node_id: &str) -> Res
                 // wait for the same answer.
                 Err(why) => {
                     tracing::warn!(
-                        "mail: {} letters of flows wait ({}): {}",
+                        "mail: {} letters wait ({}): {}",
                         due.len() - at,
                         why.trouble.code(),
                         why.said
@@ -245,7 +245,7 @@ pub fn spawn(
             tokio::select! {
                 sent = deliver(&db, &cipher, &node_id) => {
                     if let Err(e) = sent {
-                        tracing::warn!("mail: the letters of flows were not sent: {e:#}");
+                        tracing::warn!("mail: the letters in the queue were not sent: {e:#}");
                     }
                 }
                 _ = shutdown.changed() => return,
