@@ -167,7 +167,7 @@ const partsHtml = (takeout) => `
     <ul class="takeout-list">${takeout.parts.filter((part) => Number(part.expected) || Number(part.written)).map((part) => partHtml(takeout, part)).join('')}</ul>
   </section>`;
 
-const HINTS = { done: ['next', 'keep_safe'], paused: ['later'], stopped: [] };
+const HINTS = { checking: ['may_close'], done: ['next', 'keep_safe'], paused: ['later'], stopped: [] };
 
 export function workHtml(takeout, state) {
   const missed = Number(takeout.missed);
