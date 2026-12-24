@@ -60,5 +60,5 @@ test('a bridge waiting for its password says so and does not ask for a new one',
   const summary = M.rowAsShown(bridge({ state: 'idle', stateDetailCode: 'secret_awaited', stateDetail: 'secret=password' }));
   const alerts = attentionAlerts({ detail: detail(), summary, figures: new Map(), nowMs: 2_000_000 });
   assert.deepEqual(alerts.map((a) => [a.tone, a.title, a.actions.length]), [['info', 'Mostek czeka na sekret', 0]]);
-  assert.equal(alerts[0].text, 'Sekret „hasło” jeszcze nie dotarł na ten node. Sekrety docierają na pozostałe nody chwilę po mostku. Mostek połączy się sam, gdy sekret dotrze.');
+  assert.equal(alerts[0].text, 'Sekret „hasło” jeszcze nie dotarł na ten węzeł. Sekrety docierają na pozostałe węzły chwilę po mostku. Mostek połączy się sam, gdy sekret dotrze.');
 });

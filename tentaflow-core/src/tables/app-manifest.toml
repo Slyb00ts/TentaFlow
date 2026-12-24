@@ -1,0 +1,48 @@
+# =============================================================================
+# File: tables/app-manifest.toml - native app package "Tabele i zapytania":
+# tables and queries over the files of "Magazyn danych". Registered into the
+# addon_packages catalog at boot (source = "native"); the programs behind it
+# run in containers the `tentaflow-tables` crate looks after.
+# A singleton: one list of tables for the installation, on one node.
+# =============================================================================
+
+[addon]
+id = "tables"
+name = "Tabele i zapytania"
+version = "1.0.0"
+description = "Tables and SQL queries over the files of the store, shared by Trino and Spark without copies."
+category = "infrastructure"
+author = "TentaFlow"
+icon = "table"
+runtime = "native"
+# The programs run in Docker on Linux.
+platforms = ["linux"]
+
+[application]
+entry_panel = "main"
+title = "Tabele i zapytania"
+icon = "table"
+description = "Tabele i zapytania na plikach z magazynu danych"
+sort_order = 76
+
+[native]
+singleton = true
+routes = ["tables"]
+# Disabling stops the programs; the tables and the list of them stay.
+background_on_disable = false
+disable_semantics = "stop"
+
+[[permission]]
+id = "tables.use"
+display_name = "Use tables"
+description = "Open the app and work with the tables the user is given rights to."
+risk = "medium"
+default = "deny"
+roles = ["analyst", "researcher", "biobank_operator"]
+
+[[permission]]
+id = "tables.admin"
+display_name = "Administer tables"
+description = "Turn the app on and off, make and restore copies of the list of tables."
+risk = "high"
+default = "deny"

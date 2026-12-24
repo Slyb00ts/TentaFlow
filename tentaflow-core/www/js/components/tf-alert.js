@@ -8,6 +8,7 @@
 // =============================================================================
 
 import { I18n } from '/js/i18n.js';
+import { technicalDetails } from '/js/lib/technical-details.js';
 
 const TONE_ICONS = {
   info:    'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 14v-4m0-4h.01',
@@ -154,6 +155,8 @@ class TfAlert extends HTMLElement {
       if (message) msgEl.textContent = message;
       else msgEl.appendChild(this._messageEl);
       text.appendChild(msgEl);
+      const fold = technicalDetails(message);
+      if (fold) text.appendChild(fold);
     }
     if (this._actionsEl) content.appendChild(this._actionsEl);
     this._root.appendChild(content);

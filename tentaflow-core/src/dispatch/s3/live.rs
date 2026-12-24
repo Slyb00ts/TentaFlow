@@ -32,6 +32,9 @@ fn account(state: &AppState, name: &str) -> String {
     let id = repository::create_user_account(&state.db, name, "$test$hash", name, "").unwrap();
     let role = "role-org-viewer";
     crate::services::org::repo::add_membership(&state.db, "org-1", &id, role, &id).unwrap();
+    // Somebody who has set their own password: `dispatch` lets nobody else in.
+    let sql = "UPDATE user_accounts SET must_change_password = 0 WHERE id = ?1";
+    state.db.write().unwrap().execute(sql, [&id]).unwrap();
     id
 }
 
@@ -145,6 +148,20 @@ impl Live {
     /// The console session of a person.
     pub fn ctx(&self, user: &str) -> HandlerContext {
         ctx(&self.state, user, false)
+    }
+
+    /// The session of a person who signed in, as `dispatch` reads it: the
+    /// session names their own account, which is looked at before anything
+    /// else.
+    pub fn signed_in(&self, user: &str) -> HandlerContext {
+        let id = uuid::Uuid::parse_str(user).expect("an account id");
+        HandlerContext {
+            session: tentaflow_protocol::SessionAuth::UserSession {
+                user_id: *id.as_bytes(),
+                role: None,
+            },
+            ..self.ctx(user)
+        }
     }
 
     pub fn ask(&self, user: &str, p: S3Payload) -> Result<S3Payload, ProtocolError> {
@@ -281,7 +298,8 @@ impl Live {
         let conn = self.state.db.read().unwrap();
         let mut st = conn
             .prepare(
-                "SELECT action, COALESCE(resource, ''), COALESCE(details, '') FROM audit_log \
+                "SELECT action, COALESCE(resource, resource_type || ':' || resource_id, ''), \
+                 COALESCE(details, '') FROM audit_log \
                  WHERE action LIKE ?1 ORDER BY id",
             )
             .unwrap();
@@ -301,7 +319,7 @@ impl Drop for Live {
 }
 
 /// The reason code of a refusal.
-pub(super) fn why<T: std::fmt::Debug>(r: Result<T, ProtocolError>) -> String {
+pub(crate) fn why<T: std::fmt::Debug>(r: Result<T, ProtocolError>) -> String {
     let e = r.unwrap_err();
     e.reason.map(|r| r.code).unwrap_or(e.message)
 }

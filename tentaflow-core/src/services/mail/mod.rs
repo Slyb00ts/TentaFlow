@@ -1,11 +1,16 @@
 // =============================================================================
-// File: services/mail.rs - letters sent through the mail server of the house
+// File: services/mail/mod.rs - letters sent through the mail server of the house
 //
 // The administrator names one mail server for all nodes; every node sends its own
 // letters through it. The password is a shared secret, encrypted on every node.
 // A password never travels without encryption: a server without it is used only
 // without signing in.
+//
+// Whoever sends decides when a letter that did not go is tried again
+// (`again_after_ms`): the alerts in `services::alerts`, everything else in `outbox`.
 // =============================================================================
+
+pub mod outbox;
 
 use std::time::Duration;
 
@@ -29,6 +34,21 @@ const TIMEOUT: Duration = Duration::from_secs(30);
 /// Characters of what a mail server answered that are kept.
 const ANSWER_MAX: usize = 300;
 const SENDER_NAME: &str = "TentaFlow";
+
+const MINUTE_MS: i64 = 60_000;
+/// After so many minutes a letter that did not go is tried again; the last holds
+/// for every later try.
+const AGAIN_AFTER_MIN: [i64; 6] = [1, 2, 5, 15, 30, 60];
+/// A letter this old tells nobody anything.
+pub const GIVE_UP_MS: i64 = 3 * 24 * 60 * MINUTE_MS;
+/// Stands for every address in `Server::flows_to`.
+const EVERYBODY: &str = "*";
+
+/// How long to wait after a letter did not go; `tries`: how often it was tried before.
+pub fn again_after_ms(tries: i64) -> i64 {
+    let last = AGAIN_AFTER_MIN.len() - 1;
+    AGAIN_AFTER_MIN[usize::try_from(tries).unwrap_or(last).min(last)] * MINUTE_MS
+}
 
 /// How the connection to the server is protected.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -67,6 +87,9 @@ pub struct Server {
     /// The certificate of the authority the server is signed by, when the system
     /// does not know it. PEM, may be empty.
     pub authority: String,
+    /// The domains flows, processes and projects may write to, `*` for all of them.
+    /// Empty: they send no letters.
+    pub flows_to: Vec<String>,
 }
 
 /// Why the settings of the server are not taken. The code is for the screen.
@@ -80,6 +103,8 @@ pub enum Wrong {
     From,
     #[error("mail_authority")]
     Authority,
+    #[error("mail_flows_to")]
+    FlowsTo,
     #[error("mail_password_in_clear")]
     PasswordInClear,
     #[error("mail_password_missing")]
@@ -127,6 +152,10 @@ pub struct NotSent {
 }
 
 impl NotSent {
+    pub fn no_server() -> Self {
+        Self::new(Trouble::NoServer, "")
+    }
+
     fn new(trouble: Trouble, said: impl std::fmt::Display) -> Self {
         let said = said.to_string();
         let said = said
@@ -172,6 +201,10 @@ impl Server {
         if !self.authority.is_empty() && self.authorities().is_err() {
             return Err(Wrong::Authority);
         }
+        let is_domain = |typed: &String| typed == EVERYBODY || is_host(typed);
+        if !self.flows_to.iter().all(is_domain) {
+            return Err(Wrong::FlowsTo);
+        }
         if self.login.is_empty() {
             return Ok(());
         }
@@ -180,6 +213,14 @@ impl Server {
             (_, false) => Err(Wrong::PasswordMissing),
             (_, true) => Ok(()),
         }
+    }
+
+    /// Whether the administrator lets anything but the alerts write to this address.
+    pub fn may_flows_write_to(&self, address: &str) -> bool {
+        let domain = address.rsplit('@').next().unwrap_or_default();
+        self.flows_to
+            .iter()
+            .any(|one| one == EVERYBODY || one.eq_ignore_ascii_case(domain))
     }
 
     fn authorities(&self) -> Result<Vec<Certificate>> {
@@ -256,6 +297,9 @@ pub fn put(
         None => return Ok(changed),
     };
     let text = server.as_ref().map(serde_json::to_string).transpose()?;
+    let details = server
+        .as_ref()
+        .map(|new| serde_json::json!({ "from": new.from, "flows_to": new.flows_to }).to_string());
     repository::with_writer_tx(db, |tx| {
         repository::set_setting_tx(tx, SERVER_KEY, text.as_deref().unwrap_or_default())?;
         let ip = crate::audit::client::ip();
@@ -265,7 +309,7 @@ pub fn put(
             None,
             action,
             Some(&format!("mail_server:{}:{}", about.host, about.port)),
-            None,
+            details.as_deref(),
             ip.as_deref(),
             Some(node_id),
         )
@@ -414,5 +458,4 @@ fn not_sent(e: &lettre::transport::smtp::Error) -> NotSent {
 }
 
 #[cfg(test)]
-#[path = "mail_tests.rs"]
 pub(crate) mod tests;

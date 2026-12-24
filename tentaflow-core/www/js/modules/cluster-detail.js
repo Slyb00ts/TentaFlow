@@ -41,7 +41,6 @@ let deployResult = null;
 let activeDeployment = null;
 
 const ClusterDetailScreen = {
-  title: 'Cluster',
   async show(clusterId) {
     if (!clusterId) return;
     currentClusterId = clusterId;

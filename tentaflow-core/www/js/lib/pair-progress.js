@@ -10,6 +10,7 @@
 
 import { I18n } from '/js/i18n.js';
 import { escapeHtml } from '/js/utils.js';
+import { serverText } from '/js/protocol/server-words.js';
 
 const STEP_IDS = ['prepare', 'reach', 'handshake', 'keys', 'connected'];
 
@@ -215,8 +216,7 @@ export function runPairProgress({ target, submit }) {
         // albo wczesniejszy krok jesli timing RPC go wyprzedzil). Reszta
         // pending.
         const errIdx = Math.max(0, Math.min(activeIdx, STEP_IDS.length - 1));
-        const rawMsg = err?.message || String(err || '');
-        const detail = friendlyErrorMessage(rawMsg);
+        const detail = friendlyErrorMessage(err);
         for (let i = 0; i < STEP_IDS.length; i++) {
           if (i < errIdx) setStep(STEP_IDS[i], 'done');
           else if (i === errIdx) setStep(STEP_IDS[i], 'error', detail);
@@ -240,8 +240,8 @@ export function runPairProgress({ target, submit }) {
 
 // Tlumaczy surowy komunikat backendu na czytelna etykiete w dialogu. Nie
 // ukrywamy oryginalu - dodajemy tylko sugestie co zrobic.
-function friendlyErrorMessage(raw) {
-  const s = String(raw || '').toLowerCase();
+function friendlyErrorMessage(err) {
+  const s = serverText(err).toLowerCase();
   if (s.includes('connect: timed out') || s.includes('timed out')) {
     return I18n.t('mesh.pair_err_connect_timeout');
   }
@@ -254,7 +254,7 @@ function friendlyErrorMessage(raw) {
   if (s.includes('pin')) {
     return I18n.t('mesh.pair_err_pin');
   }
-  return raw;
+  return err?.message || String(err || '');
 }
 
 function renderStep(id) {

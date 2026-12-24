@@ -4,6 +4,7 @@
 // =============================================================================
 
 import { sessionToken } from '/js/protocol/session-token.js';
+import { technicalDetails } from '/js/lib/technical-details.js';
 
 export function escapeHtml(s) {
   if (s === null || s === undefined) return '';
@@ -102,7 +103,9 @@ function ensureToastContainer() {
 // Dedupe: identyczne komunikaty w oknie 6s sa mergowane - istniejacy toast
 // dostaje odnowiony timer oraz licznik "× N" zamiast tworzyc nowy. Bez tego
 // przy rozlaczeniu serwera dostajemy sciane 50+ toastow "Failed to fetch".
-const activeToasts = new Map(); // key = `${kind}|${message}` → { el, count, hideTimer, removeTimer }
+const activeToasts = new Map(); // key = `${kind}|${message}` → { el, fold, count, hideTimer, removeTimer }
+// A toast with technical details stays long enough to open them, and as long as they are open.
+const FOLD_TIMEOUT_MS = 10_000;
 
 export function toast(message, kind = 'info', timeoutMs = 4000) {
   const cn = ensureToastContainer();
@@ -130,8 +133,10 @@ export function toast(message, kind = 'info', timeoutMs = 4000) {
   const t = document.createElement('div');
   t.className = `toast toast-${kind}`;
   t.textContent = message;
+  const fold = technicalDetails(message);
+  if (fold) t.appendChild(fold);
   cn.appendChild(t);
-  const entry = { el: t, count: 1, hideTimer: null, removeTimer: null };
+  const entry = { el: t, fold, count: 1, hideTimer: null, removeTimer: null };
   activeToasts.set(key, entry);
   scheduleHide(entry, key, timeoutMs);
 }
@@ -149,12 +154,16 @@ export function dismissToast(message, kind = 'info') {
 
 function scheduleHide(entry, key, timeoutMs) {
   entry.hideTimer = setTimeout(() => {
+    if (entry.fold?.open) {
+      scheduleHide(entry, key, timeoutMs);
+      return;
+    }
     entry.el.style.opacity = '0';
     entry.removeTimer = setTimeout(() => {
       entry.el.remove();
       activeToasts.delete(key);
     }, 200);
-  }, timeoutMs);
+  }, entry.fold ? Math.max(timeoutMs, FOLD_TIMEOUT_MS) : timeoutMs);
 }
 
 export function bytesToHex(bytes) {

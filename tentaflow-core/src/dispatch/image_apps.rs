@@ -123,9 +123,31 @@ fn groups_of(ctx: &HandlerContext, id: &str) -> Result<Vec<String>, ProtocolErro
         .collect())
 }
 
+/// How the applications of one kind look among the tiles.
+pub(super) struct Look {
+    pub kind: &'static str,
+    pub icon: &'static str,
+    pub screen: &'static str,
+}
+
 /// The applications the person finds among their tiles.
 pub(super) fn tiles(ctx: &HandlerContext, user: &str) -> Result<Vec<AppEntryWire>, ProtocolError> {
     let flows = repository::list_active_flows_of(&ctx.state.db, SERVICE_TYPE).map_err(db_err)?;
+    let look = Look {
+        kind: SERVICE_TYPE,
+        icon: "image",
+        screen: SCREEN,
+    };
+    tiles_of(ctx, user, flows, look)
+}
+
+/// The tiles of the flows the person may use.
+pub(super) fn tiles_of(
+    ctx: &HandlerContext,
+    user: &str,
+    flows: Vec<DbFlow>,
+    look: Look,
+) -> Result<Vec<AppEntryWire>, ProtocolError> {
     let may_use = |conn: &Connection, flow: &DbFlow| acl::may_use_flow(conn, user, &flow.id, None);
     let conn = ctx.state.db.read().map_err(db_err)?;
     let mut tiles = Vec::new();
@@ -135,17 +157,17 @@ pub(super) fn tiles(ctx: &HandlerContext, user: &str) -> Result<Vec<AppEntryWire
         }
         tiles.push(AppEntryWire {
             addon_id: flow.id,
-            package_id: SERVICE_TYPE.into(),
+            package_id: look.kind.into(),
             kind: "native".into(),
             title: flow.name,
             title_key: None,
-            icon: "image".into(),
+            icon: look.icon.into(),
             description: flow.description.unwrap_or_default(),
             description_key: None,
             // After the applications that came with TentaFlow and its add-ons.
             sort_order: 1000,
             enabled: true,
-            target: SCREEN.into(),
+            target: look.screen.into(),
             permissions: Vec::new(),
             layout: "default".into(),
         });

@@ -100,8 +100,10 @@ impl Node {
                     &self.user,
                     &self.node_id,
                 )
-                .and_then(|changed| store::try_again(&self.db, now_ms).map(|()| changed))
                 .map_err(refusal)?;
+                store::try_again(&self.db, now_ms)
+                    .and_then(|()| mail::outbox::try_again(&self.db, now_ms))
+                    .map_err(refusal)?;
             }
             P::RecipientSetRequest {
                 recipient,
@@ -138,6 +140,7 @@ impl Node {
             login: server.login,
             from: server.from,
             authority: server.authority,
+            flows_to: server.flows_to,
             has_password,
         });
         let recipients = recipients::list(&self.db)?
@@ -217,7 +220,13 @@ fn server_of(typed: MailServer) -> Result<mail::Server, ProtocolError> {
         login: typed.login.trim().to_string(),
         from: typed.from.trim().to_string(),
         authority: typed.authority.trim().to_string(),
+        flows_to: typed.flows_to.iter().map(|one| domain_of(one)).collect(),
     })
+}
+
+/// People write a domain as they see it in an address: `@Szpital.pl`.
+fn domain_of(typed: &str) -> String {
+    typed.trim().trim_start_matches('@').to_lowercase()
 }
 
 /// `dispatch::find` keys the registry by the name of the request inside the
@@ -316,6 +325,7 @@ mod tests {
             login: "tentaflow".into(),
             from: "tentaflow@szpital.pl".into(),
             authority: String::new(),
+            flows_to: vec!["@Szpital.pl ".into()],
             has_password: false,
         }
     }
@@ -353,6 +363,7 @@ mod tests {
         };
         let expected = MailServer {
             host: "poczta.szpital.pl".into(),
+            flows_to: vec!["szpital.pl".into()],
             has_password: true,
             ..poczta()
         };

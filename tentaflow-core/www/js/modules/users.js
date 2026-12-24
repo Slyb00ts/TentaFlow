@@ -16,7 +16,7 @@ import { mountRights } from './users/rights.js';
 import { mountSignIn } from './users/signin.js';
 import { lockForReaders, readsOnly } from '/js/lib/read-only.js';
 import { holds } from '/js/lib/session-rights.js';
-import { confirmDialog } from '/js/lib/confirm-dialog.js';
+import { confirmDialog, promptDialog } from '/js/lib/confirm-dialog.js';
 import { PREVIOUS_ACCESS, ROLES, groupName, groupSays, isBuiltIn, isRoleGroup, previousAccessNote, roleName, roleSays } from '/js/lib/ready-roles.js';
 
 let me = null;
@@ -565,7 +565,7 @@ function wireUserDetail(host, u) {
     const action = btn.dataset.action;
     if (action === 'back') return backToList();
     if (action === 'delete-user') {
-      if (!confirm(I18n.t('users.confirm_delete_user', { name: u.username }))) return;
+      if (!(await sureToDelete(I18n.t('users.confirm_delete_user', { name: u.username })))) return;
       try {
         await ApiBinary.action('iamDeleteUserRequest', { userId: u.id });
         toast(I18n.t('users.deleted'), 'success');
@@ -575,7 +575,13 @@ function wireUserDetail(host, u) {
       return;
     }
     if (action === 'reset-pw') {
-      const newPw = prompt(I18n.t('users.reset_prompt'));
+      const newPw = await promptDialog({
+        title: I18n.t('users.reset_title', { name: u.username }),
+        label: I18n.t('users.reset_prompt'),
+        type: 'password',
+        hint: I18n.t('users.reset_hint'),
+        confirmLabel: I18n.t('users.reset_confirm'),
+      });
       if (!newPw) return;
       try {
         await ApiBinary.action('iamResetUserPasswordRequest', { userId: u.id, newPassword: newPw, mustChangePassword: true });
@@ -740,7 +746,7 @@ function wireGroupDetail(host, g) {
     const action = btn.dataset.action;
     if (action === 'back') return backToList();
     if (action === 'delete-group') {
-      if (!confirm(I18n.t('users.confirm_delete_group', { name: groupName(g) }))) return;
+      if (!(await sureToDelete(I18n.t('users.confirm_delete_group', { name: groupName(g) })))) return;
       try {
         await ApiBinary.action('iamDeleteGroupRequest', { groupId: g.id });
         toast(I18n.t('users.group_deleted'), 'success');
@@ -970,15 +976,17 @@ function wireGroupPicker(host, selectedSet) {
 
 // ---- Delete helpers ----
 
-function confirmDeleteUser(u) {
-  if (!confirm(I18n.t('users.confirm_delete_user', { name: u.username }))) return;
+const sureToDelete = (title) => confirmDialog({ title, confirmLabel: I18n.t('common.delete'), confirmIcon: 'trash' });
+
+async function confirmDeleteUser(u) {
+  if (!(await sureToDelete(I18n.t('users.confirm_delete_user', { name: u.username })))) return;
   ApiBinary.action('iamDeleteUserRequest', { userId: u.id })
     .then(() => { toast(I18n.t('users.deleted'), 'success'); return loadData().then(renderActive); })
     .catch((err) => toast(err.message, 'error'));
 }
 
-function confirmDeleteGroup(g) {
-  if (!confirm(I18n.t('users.confirm_delete_group', { name: groupName(g) }))) return;
+async function confirmDeleteGroup(g) {
+  if (!(await sureToDelete(I18n.t('users.confirm_delete_group', { name: groupName(g) })))) return;
   ApiBinary.action('iamDeleteGroupRequest', { groupId: g.id })
     .then(() => { toast(I18n.t('users.group_deleted'), 'success'); return loadData().then(renderActive); })
     .catch((err) => toast(err.message, 'error'));

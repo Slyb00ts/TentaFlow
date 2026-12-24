@@ -1693,18 +1693,9 @@
     "ml_detached_ok": "ML-Projekt getrennt - Zugriff für {count} Personen entzogen",
     "tasks_view_list": "Liste",
     "tasks_view_board": "Board",
-    "board_column_empty": "Keine Karten",
-    "board_cards_label": "{n} Karten",
-    "board_limit_exceeded": "Spaltenlimit überschritten: {n} von {limit}",
-    "board_add_card": "Aufgabe in dieser Spalte hinzufügen",
-    "board_drag_hint": "Leertaste greift die Karte, Pfeile bewegen sie, Leertaste legt sie ab, Escape bricht ab.",
     "board_links": "{count} Verknüpfungen",
     "board_unassigned": "nicht zugewiesen",
     "board_move_failed": "Status der Aufgabe konnte nicht geändert werden",
-    "board_a11y_grabbed": "{title} aufgenommen. {column}, Position {index} von {count}.",
-    "board_a11y_moved": "{column}, Position {index} von {count}.",
-    "board_a11y_dropped": "{title} in {column} abgelegt, Position {index}.",
-    "board_a11y_cancelled": "Verschieben abgebrochen.",
     "report_perf_trend_title": "Performance",
     "report_tester_activity_title": "Tester-Aktivität",
     "report_perf_endpoint": "Endpunkt",
@@ -2915,7 +2906,9 @@
     "section_recent_events": "Aktuelle Ereignisse",
     "section_active_flows": "Aktive Flows",
     "events_empty": "Warte auf Ereignisse (Server-Push)…",
-    "active_flows_empty": "Keine aktiven Flows"
+    "active_flows_empty": "Keine aktiven Flows",
+    "updated_at": "geändert {date}",
+    "rtt": "Antwort in {ms} ms"
   },
   "topbar": {
     "connected": "Verbunden",
@@ -2926,6 +2919,7 @@
     "save": "Speichern",
     "cancel": "Abbrechen",
     "details": "Details",
+    "technical_details": "Technische Details",
     "regenerate": "Neu generieren",
     "scroll_left": "Nach links scrollen",
     "scroll_right": "Nach rechts scrollen",
@@ -2973,7 +2967,12 @@
     "copy": "Kopieren",
     "copied": "Kopiert",
     "create": "Erstellen",
-    "account_removed": "Gelöschtes Konto ({id})"
+    "account_removed": "Gelöschtes Konto ({id})",
+    "wait_elapsed": "vergangen",
+    "menu": "Menü",
+    "start_failed": "Die App konnte nicht gestartet werden. Laden Sie die Seite neu.",
+    "invalid_input": "Dieser Wert ist ungültig. Korrigieren Sie ihn und versuchen Sie es erneut.",
+    "frames_per_second": "FPS"
   },
   "dashboard": {
     "metrics": {
@@ -3384,6 +3383,11 @@
       "more": "Zertifikat des Krankenhauses",
       "authority": "Zertifikat der Stelle, die das Zertifikat des Mailservers signiert hat",
       "authority_hint": "Nur nötig, wenn das Zertifikat des Mailservers im Krankenhaus ausgestellt wurde",
+      "flows_to": "Wohin Abläufe, Prozesse und Projekte schreiben dürfen",
+      "flows_to_hint": "Domains von Adressen, mit Kommas getrennt. Ein Sternchen (*) steht für jede Adresse. Ist das Feld leer, sendet der Block „E-Mail senden“ nichts und Meldungen in Projekten bekommen keine Bestätigung.",
+      "server_flows": "Abläufe, Prozesse und Projekte dürfen schreiben an: {domains}",
+      "server_flows_all": "Abläufe, Prozesse und Projekte dürfen an jede Adresse schreiben",
+      "server_flows_none": "Abläufe, Prozesse und Projekte senden keine E-Mails",
       "history_title": "Was zuletzt auf dem Server {node} passiert ist",
       "quiet": "Nichts ist ausgefallen.",
       "lasts": "dauert an",
@@ -3407,6 +3411,7 @@
         "mail_port": "Geben Sie einen Port von 1 bis 65535 an.",
         "mail_from": "Das ist keine E-Mail-Adresse.",
         "mail_authority": "Das ist kein Zertifikat. Fügen Sie den ganzen Text von BEGIN CERTIFICATE bis END CERTIFICATE ein.",
+        "mail_flows_to": "Geben Sie nur Domains ein, z. B. krankenhaus.de, mit Kommas getrennt.",
         "mail_password_in_clear": "Ohne Verschlüsselung ginge das Passwort als Klartext durchs Netz. Wählen Sie eine Verschlüsselung oder lassen Sie das Login leer.",
         "mail_password_missing": "Geben Sie das Passwort für diesen Server ein.",
         "alerts_address": "Geben Sie eine E-Mail-Adresse oder die https-Adresse eines Programms an.",
@@ -4060,7 +4065,9 @@
         "spec_model_hint": "Repository mit dem Drafter (Suffix .dflash / .pflash usw.).",
         "spec_method_label": "Methode",
         "spec_method_hint": "Der Wert wird unverändert an vLLM übergeben.",
-        "spec_tokens_hint": "Wie viele Tokens der Drafter pro Schritt vorhersagt. Typisch 4–8. Ein höherer Wert bedeutet mehr Raten, aber auch mehr Ablehnungen bei schwierigen Prompts."
+        "spec_tokens_hint": "Wie viele Tokens der Drafter pro Schritt vorhersagt. Typisch 4–8. Ein höherer Wert bedeutet mehr Raten, aber auch mehr Ablehnungen bei schwierigen Prompts.",
+        "model_size": "{billions} Mrd. Parameter · {format} · Kontext bis {context} Token",
+        "spec_title": "Spekulatives Dekodieren (speculative decoding)"
       }
     },
     "err_no_local_node": "Das Backend hat keinen lokalen Knoten zurückgegeben - prüfen Sie das Daemon-Log"
@@ -4720,6 +4727,7 @@
     "share_off": "aus",
     "share_model_hint": "Andere Programme rufen den Flow wie ein Modell auf.",
     "share_rest_hint": "Andere Systeme rufen den Flow unter einer eigenen Adresse auf.",
+    "share_app_hint": "Personen füllen die Felder aus und erhalten das Ergebnis.",
     "share_tool": "Werkzeug für Agenten",
     "share_tool_hint": "Agenten können diesen Flow selbst starten.",
     "share_change": "Freigabe ändern",
@@ -5115,6 +5123,7 @@
       "bus_transform": "Bus-Transformation",
       "external_service": "Dienst aufrufen",
       "hl7_message": "HL7-Nachricht",
+      "send_email": "E-Mail senden",
       "rag_query_seed": "Suchfrage",
       "rag_followup": "Nachfrage im Gespräch",
       "vector": "Vektorspeicher",
@@ -5186,6 +5195,7 @@
       "bus_transform": "Formt den Inhalt mit einem CEL-Ausdruck um und gibt das Ergebnis weiter",
       "external_service": "Ruft ein anderes System auf, das ein Administrator hinzugefügt hat, und gibt dessen Antwort. Schlägt es fehl, verlässt die Nachricht den Block über den Anschluss „Fehler“",
       "hl7_message": "Liest, ändert oder erstellt eine HL7-v2-Nachricht, wie sie Krankenhaussysteme senden. Schlägt es fehl, verlässt die Nachricht den Block über den Anschluss „Fehler“",
+      "send_email": "Sendet eine E-Mail, zum Beispiel über eine fertige Analyse, und gibt weiter, was er bekommen hat",
       "rag_query_seed": "Beginn der Suche: übernimmt die Nutzerfrage und merkt sie für Kontext und Antwort",
       "rag_followup": "Nachricht in einem laufenden Gespräch: entscheidet, ob frühere Antworten ohne Suche überarbeitet werden oder mit einer aus dem Gespräch ergänzten Frage gesucht wird",
       "vector": "Suche oder Schreiben im Vektorraum des Aufrufers; ohne Modell",
@@ -5658,7 +5668,9 @@
     "col_status": "Status",
     "col_actions": "Aktionen",
     "quick_add_allowed": "Zu Erlaubten hinzufügen",
-    "quick_added_toast": "„{host}“ zur Positivliste hinzugefügt"
+    "quick_added_toast": "„{host}“ zur Positivliste hinzugefügt",
+    "mode_block": "blockieren",
+    "mode_allow": "erlauben"
   },
   "addon": {
     "disabled": "Deaktiviert",
@@ -5673,8 +5685,10 @@
     "action_failed": "Die Aktion ist fehlgeschlagen. Versuchen Sie es erneut.",
     "action_time_limit": "Die Aktion dauerte zu lange und wurde abgebrochen (Fehler {code}).",
     "action_failed_code": "Die Aktion ist fehlgeschlagen (Fehler {code}). Versuchen Sie es erneut.",
+    "open_timeout": "Das Panel wurde nicht rechtzeitig geöffnet. Versuchen Sie es erneut.",
     "render_failed": "Dieses Panel konnte nicht angezeigt werden.",
-    "component_failed": "Dieses Element kann nicht angezeigt werden."
+    "component_failed": "Dieses Element kann nicht angezeigt werden.",
+    "panel_missing": "Diese Adresse nennt keine Add-on-Ansicht. Öffnen Sie das Add-on über das Menü."
   },
   "addon_toggle": {
     "enabling": "Wird aktiviert…",
@@ -5724,6 +5738,7 @@
       "tentabus_data_dir": "Instanzdatenverzeichnis: log/ (Themen, Partitionen und Segmente) sowie tentabus.db (Konsumentengruppen: {groups} {groups|Konsumentengruppe|Konsumentengruppen}, Pausenstatus). Kernzeilen werden separat in der Plattformdatenbank geführt: {topics} {topics|Thema|Themen}, {assignments} {assignments|Partitionszuweisung|Partitionszuweisungen}, {field_policies} {field_policies|Feldrichtlinie|Feldrichtlinien}, {schema_subjects} {schema_subjects|Schema-Subjekt|Schema-Subjekte}, {schema_versions} {schema_versions|Schemaversion|Schemaversionen}, {acl_rows} {acl_rows|Themen-ACL-Zeile|Themen-ACL-Zeilen}, {org_quotas} {org_quotas|Organisationskontingent|Organisationskontingente}.",
       "s3_volume": "S3-Volume mit den Objekten dieser Instanz. Es bleibt mit allen Daten erhalten; verschlüsselte Objekte sind nur mit den Schlüsseln der Instanz lesbar. Entfernen Sie es von Hand, wenn die Daten nicht mehr benötigt werden.",
       "s3_instance_keys": "Verschlüsselungsschlüssel der Instanz. Sie bleiben auf jedem Knoten als Schlüssel einer entfernten Instanz, bis ein Administrator sie exportiert und löscht; ohne sie sind die verschlüsselten Objekte auf dem Volume nicht lesbar.",
+      "tables_bucket": "Bucket mit den Dateien der Tabellen und den Kopien ihres Verzeichnisses. Er bleibt im Datenspeicher. Nach einer neuen Installation lassen sich die Tabellen daraus wiederherstellen.",
       "tentanas_elastic_arrays": "{n} Elastic-{n|Array|Arrays} unter Aufsicht von TentaNas - zuerst auflösen oder verschieben",
       "tentanas_smb_config_plain": "App-eigene SMB-Freigabeabschnitte in der Samba-Konfiguration (Include-Zeile in smb.conf)",
       "tentanas_nfs_exports_plain": "App-eigene NFS-Exporte (die freigegebenen Daten bleiben unberührt)",
@@ -5849,7 +5864,7 @@
     "clear_filters": "Zurücksetzen",
     "export_csv": "CSV exportieren",
     "cleanup": "Alte löschen",
-    "cleanup_prompt": "Einträge löschen, die älter sind als wie viele Tage?",
+    "cleanup_prompt": "Einträge löschen, die älter sind als (Tage)",
     "cleanup_confirm_title": "Alte Einträge löschen",
     "cleanup_confirm_msg": "Audit-Einträge älter als {days} Tage wirklich löschen? Vorgang kann nicht rückgängig gemacht werden.",
     "cleanup_done": "{count} Einträge gelöscht",
@@ -5956,11 +5971,15 @@
       "address_forbid": "API-Nutzung von einer Adresse verboten",
       "address_remove": "Adresse aus der API-Liste entfernt",
       "requests_kept": "Aufbewahrung der API-Anfragen geändert",
+      "data_actions_off": "Aufzeichnung der Datenzugriffe ausgeschaltet",
+      "data_actions_on": "Aufzeichnung der Datenzugriffe eingeschaltet",
       "idle_end": "Abmeldung bei Untätigkeit",
       "alerts_who": "Änderung, wer Benachrichtigungen bekommt",
       "alerts_who_less": "Entfernt aus der Liste der Empfänger von Benachrichtigungen",
       "mail_server": "Änderung des Mailservers",
       "mail_server_off": "Mailserver entfernt",
+      "mail_sent": "E-Mail gesendet",
+      "mail_given_up": "E-Mail konnte nicht gesendet werden",
       "takeout_start": "Mitnahme aller Daten begonnen",
       "takeout_pause": "Mitnahme aller Daten angehalten",
       "takeout_resume": "Mitnahme aller Daten fortgesetzt",
@@ -6108,6 +6127,21 @@
       "workspace": "Arbeitsbereich"
     },
     "tab_requests": "API-Anfragen",
+    "recording": {
+      "on": "Wir zeichnen auf, wer was mit den Daten macht: mit Dateien in S3, über die API, in Dokumenten und Topics.",
+      "turn_off": "Aufzeichnung ausschalten",
+      "turn_on": "Aufzeichnung einschalten",
+      "off_title": "Wir zeichnen nicht auf, wer was mit den Daten macht",
+      "off_by": "Ausgeschaltet am {when} ({by}). Grund: {reason}.",
+      "off_still": "Anmeldungen, Ablehnungen und Änderungen von Rechten werden weiter aufgezeichnet.",
+      "window_title": "Aufzeichnung der Datenzugriffe ausschalten?",
+      "window_note": "Man sieht dann nicht, wer Dateien in S3, Dokumente und Nachrichten in Topics liest, ändert und löscht oder wer die API benutzt. Das gilt sofort für alle Knoten. Anmeldungen, Ablehnungen und Änderungen von Rechten werden weiter aufgezeichnet.",
+      "reason": "Warum",
+      "reason_example": "Zum Beispiel: Wir verschieben das Archiv und schalten morgen wieder ein",
+      "reason_missing": "Schreiben Sie, warum.",
+      "is_off": "Datenzugriffe werden nicht mehr aufgezeichnet",
+      "is_on": "Datenzugriffe werden aufgezeichnet"
+    },
     "requests": {
       "subtitle": "{shown} {count|Anfrage|Anfragen} aus den letzten {days} Tagen",
       "search": "Nach Anfrage, Person oder Schlüssel suchen…",
@@ -6329,10 +6363,7 @@
     "env_unknown": "unbekannt",
     "cross_env_warning": "Anderes Umfeld: {env}",
     "fingerprint": "Fingerabdruck",
-    "hop_one": "1 Hop",
-    "hop_many": "{count} Hops",
     "via_peer": "über {peer}",
-    "hops_label": "{count} Hops",
     "gpu_util": "GPU",
     "gpu_avg_of": "Ø von {count}",
     "models": "Modelle",
@@ -6397,7 +6428,7 @@
     "relay_unreachable": "Nicht erreichbar",
     "relay_disabled": "Deaktiviert",
     "relay_label": "Relay",
-    "bind_label": "Bind",
+    "bind_label": "Lauscht auf",
     "bind_listening": "Lauscht",
     "transport": "Transport",
     "transport_p2p": "Direkt p2p",
@@ -6493,7 +6524,19 @@
       "fetch": "Paket abrufen",
       "fetching": "Konfigurationspaket wird über das Mesh abgerufen…",
       "fetch_failed": "Das Konfigurationspaket konnte nicht vom ausgewählten Knoten abgerufen werden."
-    }
+    },
+    "speed": "Geschwindigkeit",
+    "traffic": "Datenverkehr",
+    "features": "Funktionen",
+    "link_up": "verbunden",
+    "link_down": "getrennt",
+    "cpu_idle": "{pct}% frei",
+    "cpu_load": "Last",
+    "live": "live",
+    "gpu_fan": "Lüfter",
+    "container_running": "läuft",
+    "container_exited": "gestoppt",
+    "hops": "{count} {count|Hop|Hops}"
   },
   "nsight": {
     "profile_btn": "Profilieren",
@@ -6989,7 +7032,14 @@
       "finding_ram_bw_title": "RAM-Bandbreite während {pct}% der Zeit ausgelastet",
       "finding_ram_bw_detail": "Lesen+Schreiben erreichte Spitzen über 85% der DDR5-6000-Obergrenze. Wahrscheinlich speichergebundene Kernels.",
       "finding_cross_vendor_title": "Herstellerübergreifender Dispatch läuft sequenziell, nicht gleichzeitig",
-      "finding_cross_vendor_detail": "GPU 0 ({va}) und GPU 1 ({vb}) scheinen sich abzuwechseln, statt sich zu überlappen. Parallelisieren Sie über getrennte Streams für eine mögliche Beschleunigung."
+      "finding_cross_vendor_detail": "GPU 0 ({va}) und GPU 1 ({vb}) scheinen sich abzuwechseln, statt sich zu überlappen. Parallelisieren Sie über getrennte Streams für eine mögliche Beschleunigung.",
+      "core_filter": "Zeitachse nach CPU {core} filtern",
+      "bw_peak_line": "Spitze {value} GB/s",
+      "rerun_elevated": "Mit erhöhten Rechten wiederholen",
+      "chart_area_aria": "Gestapeltes Flächendiagramm",
+      "chart_power_aria": "Leistung im Zeitverlauf",
+      "chart_preview_aria": "Vorschau der Zeitachse",
+      "chart_line_aria": "Liniendiagramm"
     },
     "flame": {
       "ph_search": "Frame suchen…",
@@ -7028,7 +7078,8 @@
       "all_label": "[all] {pct}% - {samples} Samples",
       "no_samples_in_range": "Keine CPU-Samples in diesem Bereich.",
       "foot": "Quelle: {source} · {hz}{samples} Samples · {stacks} eindeutige Stacks",
-      "foot_hz": "{hz} Hz · "
+      "foot_hz": "{hz} Hz · ",
+      "tip": "{samples} Proben · {pct}% des Ganzen"
     },
     "timeline": {
       "btn_zoom_in": "Vergrößern",
@@ -7071,7 +7122,19 @@
       "tt_util": "util%",
       "tt_core": "Kern",
       "tt_iface_rx_tx": "rx {rx}/s · tx {tx}/s",
-      "tt_disk_rw": "r {r}/s · w {w}/s"
+      "tt_disk_rw": "r {r}/s · w {w}/s",
+      "lane_cpu_samples": "CPU-Proben",
+      "lane_cpu_power": "CPU-Leistung (W)",
+      "lane_ram_used": "Belegter RAM",
+      "lane_ram_bw": "RAM-Bandbreite (GB/s)",
+      "lane_disk_read": "Datenträger {dev}: Lesen",
+      "lane_disk_write": "Datenträger {dev}: Schreiben",
+      "lane_gpu_compute": "{gpu}: Rechenlast (%)",
+      "lane_gpu_memory": "{gpu}: Speicher (%)",
+      "lane_gpu_power": "{gpu}: Leistung (W)",
+      "lane_gpu_kernels": "{gpu}: Kernel",
+      "lane_net_in": "Netz {iface}: Empfang",
+      "lane_net_out": "Netz {iface}: Versand"
     },
     "compare": {
       "title": "Sitzungen vergleichen",
@@ -7264,7 +7327,8 @@
     "test_connections": "Verbindungen testen",
     "delete_title": "Cluster löschen?",
     "model_one": "Modell",
-    "model_many": "Modelle"
+    "model_many": "Modelle",
+    "name_placeholder": "z. B. GPU-Cluster"
   },
   "cluster_detail": {
     "back": "Zurück zu Clustern",
@@ -7398,7 +7462,7 @@
     "group_saved": "Gruppe gespeichert",
     "group_deleted": "Gruppe gelöscht",
     "reset_password": "Passwort zurücksetzen",
-    "reset_prompt": "Neues Passwort:",
+    "reset_prompt": "Neues Passwort",
     "password_reset": "Passwort gesetzt. Bei der nächsten Anmeldung wählt die Person ein eigenes.",
     "edit": "Bearbeiten",
     "delete": "Löschen",
@@ -7544,7 +7608,10 @@
       "code_everyone": "Alle",
       "code_hint": "Wer noch kein Telefon hinzugefügt hat, tut es bei der nächsten Anmeldung. Wer sich über einen Anbieter anmeldet, zum Beispiel Microsoft, gibt den Code dort ein.",
       "code_saved": "Gespeichert. Gilt ab der nächsten Anmeldung, auf allen Knoten."
-    }
+    },
+    "reset_title": "Neues Passwort für {name}",
+    "reset_hint": "Mindestens 8 Zeichen. Bei der nächsten Anmeldung legt diese Person ein eigenes fest.",
+    "reset_confirm": "Passwort festlegen"
   },
   "member_access": {
     "tab": "Datenzugriff",
@@ -7839,7 +7906,9 @@
     "transcript_speaking": "Sie sprechen…",
     "doc_download": "Herunterladen",
     "doc_open": "Öffnen",
-    "doc_failed": "Die Datei konnte nicht geladen werden: {message}"
+    "doc_failed": "Die Datei konnte nicht geladen werden: {message}",
+    "thinking": "Gedankengang",
+    "thinking_chars": "{count} Zeichen"
   },
   "nim": {
     "title": "NVIDIA NIM",
@@ -7871,7 +7940,14 @@
     "eula_title": "Lizenzakzeptanz erforderlich",
     "eula_desc": "NVIDIA erfordert die Akzeptanz der Modelllizenz vor dem Container-Download.",
     "accept_license": "Lizenz auf NVIDIA akzeptieren",
-    "retry": "Deploy wiederholen"
+    "retry": "Deploy wiederholen",
+    "image": "Image",
+    "port": "Port",
+    "all_gpus": "Alle GPUs",
+    "env_key": "Name",
+    "env_value": "Wert",
+    "deployed": "{name} bereitgestellt",
+    "deploy_failed": "Bereitstellung fehlgeschlagen: {reason}"
   },
   "meeting": {
     "title": "Meeting Bot",
@@ -8061,7 +8137,8 @@
       "vnc_disconnected": "VNC-Verbindung verloren",
       "missing_key": "Meeting-Schlüssel fehlt",
       "load_failed": "Sitzung konnte nicht geladen werden",
-      "open_button": "Live-Ansicht"
+      "open_button": "Live-Ansicht",
+      "screenshot_alt": "Screenshot der Besprechung"
     }
   },
   "wizard": {
@@ -8344,7 +8421,7 @@
     "scopes_desc": "Vom Addon deklariert, Admin kann nicht ändern.",
     "redirect_uri_desc": "Beim Provider registrierte Callback-URL - schreibgeschützt.",
     "clear_secret_confirm_title": "Geheimnis löschen?",
-    "clear_secret_confirm_body": "Gespeichertes client_secret löschen? Nutzer können sich nicht autorisieren, bis ein neues Geheimnis eingetragen ist.",
+    "clear_secret_confirm_body": "Niemand kann sein Konto verbinden, bis Sie ein neues Geheimnis eingeben.",
     "test_success": "Test OK: verbunden als {email}",
     "test_not_configured": "Provider zuerst konfigurieren (client_id / secret fehlen).",
     "test_failed": "Test fehlgeschlagen: {error}",
@@ -8380,7 +8457,8 @@
     "linked_relative_just_now": "(gerade eben)",
     "linked_relative_min_ago": "(vor {n} Min)",
     "linked_relative_hours_ago": "(vor {n} Std)",
-    "linked_relative_days_ago": "(vor {n} T)"
+    "linked_relative_days_ago": "(vor {n} T)",
+    "clear_secret_title": "Gespeichertes Geheimnis löschen?"
   },
   "my_accounts": {
     "title": "Meine verknüpften Konten",
@@ -8720,7 +8798,8 @@
     "vram_recommended": "Empfohlen:",
     "vram_external_used": "Was GPU 0 bereits belegt ({gpu}, {size} GB)",
     "vram_refresh_note": "Aktualisierung alle 2 s · nvidia-smi",
-    "vram_free": "Frei:"
+    "vram_free": "Frei:",
+    "hf_failed": "HuggingFace konnte nicht durchsucht werden."
   },
   "config_import": {
     "title": "Vorschau vor dem Import",
@@ -9173,6 +9252,38 @@
       "unavailable": "Block „{node}“: Das Recht auf den Dienst konnte nicht geprüft werden. Speichern Sie erneut."
     }
   },
+  "send_email": {
+    "to": "An",
+    "to_example": "anna.nowak@krankenhaus.de",
+    "to_hint": "Mehrere Adressen mit Kommas trennen.",
+    "subject": "Betreff",
+    "subject_example": "Die Analyse ist fertig",
+    "text": "Text",
+    "insert": "Daten in die E-Mail einfügen",
+    "insert_example": "Auswählen oder eingeben, z. B. payload.ergebnis",
+    "insert_hint": "Die Daten kommen dorthin, wo der Cursor war: in Adresse, Betreff oder Text.",
+    "server_hint": "Den Mailserver und die erlaubten Domains legt ein Administrator fest: Einstellungen, Reiter Benachrichtigungen.",
+    "error": {
+      "value": "Block „{node}“: Eine Einstellung hat einen falschen Wert.",
+      "to_empty": "Block „{node}“: Geben Sie ein, an wen die E-Mail geht.",
+      "subject_empty": "Block „{node}“: Geben Sie den Betreff ein.",
+      "text_empty": "Block „{node}“: Geben Sie den Text ein.",
+      "address": "Block „{node}“: „{name}“ ist keine E-Mail-Adresse.",
+      "domain": "Block „{node}“: Abläufe dürfen nicht an {name} schreiben. Ein Administrator kann die Domain in den Einstellungen im Reiter Benachrichtigungen hinzufügen."
+    },
+    "stop": {
+      "settings": "Die E-Mail wurde nicht gesendet: Der Block hat falsche Einstellungen.",
+      "field": "Die E-Mail wurde nicht gesendet: In den Daten fehlt das Feld „{name}“, das in Text, Betreff oder Adresse steht.",
+      "address": "Die E-Mail wurde nicht gesendet: An der Stelle der Adresse steht keine E-Mail-Adresse.",
+      "nobody": "Die E-Mail wurde nicht gesendet: In den Daten steht keine Adresse.",
+      "people": "Die E-Mail wurde nicht gesendet: Es sind mehr als {name} Adressen.",
+      "text_long": "Die E-Mail wurde nicht gesendet: Der Text ist länger als 256 KB.",
+      "no_server": "Die E-Mail wurde nicht gesendet: Der Administrator hat noch keinen Mailserver eingestellt.",
+      "domain": "Die E-Mail wurde nicht gesendet: Der Administrator erlaubt Abläufen nicht, an Adressen der Domain {name} zu schreiben.",
+      "full": "Die E-Mail wurde nicht gesendet: Es warten schon zu viele andere.",
+      "other": "Die E-Mail wurde nicht gesendet."
+    }
+  },
   "hl7_message": {
     "action": "Was zu tun ist",
     "action_read": "Felder lesen",
@@ -9486,7 +9597,7 @@
       "add_class": "Klasse im Schema hinzufügen",
       "select_box_first": "Wählen Sie zuerst eine Box aus.",
       "class_not_in_dataset": "Die Klasse hat keine Entsprechung in den Dataset-Kategorien.",
-      "discard_confirm": "Sie haben nicht gespeicherte Änderungen. Verwerfen?",
+      "discard_confirm": "Die Änderungen an diesem Bild sind nicht gespeichert.",
       "box_accepted": "Box akzeptiert.",
       "select_box_hint": "Wählen Sie eine Box aus, um Klasse und Attribute festzulegen.",
       "class_no_attrs": "Diese Klasse hat keine Attribute im Schema.",
@@ -9496,7 +9607,9 @@
       "confirm_box": "Box bestätigen",
       "box_confirmed": "Box bestätigt.",
       "lookup_miss": "nicht im Wörterbuch „{name}“",
-      "save_failed": "Speichern fehlgeschlagen"
+      "save_failed": "Speichern fehlgeschlagen",
+      "discard_title": "Nicht gespeicherte Änderungen verwerfen?",
+      "discard": "Änderungen verwerfen"
     },
     "role": {
       "owner": "Eigentümer",
@@ -9748,7 +9861,7 @@
       "step_of": "Schritt {step} / {total}",
       "progress_unknown": "Fortschritt noch nicht bekannt",
       "kpi_step": "Schritt",
-      "loss_curve": "Loss-Kurve",
+      "loss_curve": "Verlustkurve",
       "loss_curve_empty": "Die Kurve erscheint nach den ersten Trainingsschritten.",
       "sync_zipping": "Daten werden gepackt",
       "sync_starting": "Training wird auf dem gewählten Knoten gestartet",
@@ -9798,7 +9911,7 @@
       "epoch_n": "Epoche {epoch}",
       "epoch_of": "Epoche {epoch} / {total} · {pct}%",
       "running_epoch": "läuft - Epoche {epoch}",
-      "curve_title": "Kurve: train loss + {metric}",
+      "curve_title": "Trainingsverlust und {metric}",
       "sync_note": "Die Daten werden auf den gewählten Knoten übertragen. Das Training startet, sobald sie vollständig dort sind.",
       "info_stage": "Phase",
       "kpi_epoch": "Epoche",
@@ -9825,7 +9938,13 @@
       "model_majority": "Häufigste Klasse",
       "model_mean": "Mittelwert",
       "model_tree": "Entscheidungsbaum",
-      "model_forest": "Random Forest"
+      "model_forest": "Random Forest",
+      "loss_train": "Trainingsverlust",
+      "loss_eval": "Validierungsverlust",
+      "line_train": "Training",
+      "line_eval": "Validierung",
+      "leaderboard": "Rangliste",
+      "on_device": "auf diesem Knoten"
     },
     "ft": {
       "model_qwen05_sub": "Klein, schnell, ohne Zugangsbeschränkung - empfohlener Einstieg (funktioniert sofort)",
@@ -9867,7 +9986,7 @@
       "configure_first_message": "Konfigurieren Sie Modell und Methode im Tab „Basismodell“, bevor Sie das Training starten.",
       "config_summary_hint": "Zusammenfassung aus dem Tab „Basismodell“",
       "method": "Methode",
-      "hp_summary": "lr {lr} · batch {batch} · {epochs} {epochs|Epoche|Epochen}",
+      "hp_summary": "Lernrate {lr} · Batch {batch} · {epochs} {epochs|Epoche|Epochen}",
       "base_model_missing": "Kein Basismodell - legen Sie es im Tab „Basismodell“ fest.",
       "kd_teacher_required": "KD erfordert ein Teacher-Modell (HF-Repo).",
       "finished": "Fine-Tuning abgeschlossen."
@@ -9879,7 +9998,14 @@
       "resolution": "Auflösung",
       "image_size": "Bildgröße",
       "synthetic_per_epoch": "synthetische Samples / Epoche",
-      "real_repeat": "Wiederholungen realer Samples"
+      "real_repeat": "Wiederholungen realer Samples",
+      "learning_rate": "Lernrate",
+      "batch_size": "Batchgröße",
+      "grad_accum": "Batches pro Schritt",
+      "lora_rank": "LoRA-Rang (r)",
+      "lora_alpha": "LoRA-Skalierung (alpha)",
+      "lora_dropout": "LoRA-Dropout",
+      "max_seq_len": "Längster Text (Token)"
     },
     "distill": {
       "view_truncated": "Sie sehen {loaded} von {total} Zeilen - von einem großen Datensatz wird nur der Anfang gezeigt.",
@@ -10419,7 +10545,7 @@
       "empty_view": "Trainings, die der Eigentümer oder ein Bearbeiter des Projekts startet, erscheinen hier.",
       "empty": "Keine Trainings",
       "empty_message": "Starten Sie ein Training im Tab Trainieren/Training.",
-      "sub": "- klicken Sie auf eine Zeile, um die Loss-Kurve zu sehen",
+      "sub": "- klicken Sie auf eine Zeile, um die Verlustkurve zu sehen",
       "col_track": "Track",
       "col_start": "Start",
       "col_end": "Ende",
@@ -10660,7 +10786,10 @@
       "fact_seed": "Zufallsstartwert",
       "fact_device": "Gerät",
       "fact_libraries": "Bibliotheken"
-    }
+    },
+    "col_dataset": "Datensatz",
+    "col_node": "Knoten",
+    "col_model": "Modell"
   },
   "benchmark": {
     "title": "Benchmark Studio",
@@ -14603,7 +14732,12 @@
         "state_accepted": "übernommen",
         "state_rejected": "abgelehnt",
         "state_conflicted": "Konflikt",
-        "empty": "Keine Änderungen"
+        "empty": "Keine Änderungen",
+        "resolved": "{done} von {total} entschieden",
+        "side_base": "Basis",
+        "side_result": "Angenommenes Ergebnis",
+        "conflict_title": "Die Datei wurde geändert, nachdem diese Änderungen vorbereitet wurden",
+        "conflict_body": "Dieser Änderungssatz beruht auf dem Inhalt {base}; die Datei enthält jetzt {current}. Nichts wird stillschweigend überschrieben: Entscheiden Sie, was mit den Änderungen des Agenten geschieht."
       },
       "commit": {
         "empty_title": "Kein Commit gewählt",
@@ -20287,7 +20421,7 @@
     "revoked": "widerrufen",
     "active": "aktiv",
     "scope": "Umfang",
-    "rotate": "Rotieren",
+    "rotate": "Ersetzen",
     "revoke_label": "Schlüssel {name} widerrufen",
     "deny_hint": "Standard DENY: Ein Schlüssel sieht und nutzt nur ausdrücklich freigegebene Ressourcen. Wird auf alle Nodes synchronisiert.",
     "refresh": "Aktualisieren",
@@ -20298,11 +20432,11 @@
     "col_subject": "Subjekt / Umfang",
     "col_status": "Status",
     "col_last_used": "Zuletzt verwendet",
-    "revoke_confirm": "Diesen Schlüssel widerrufen? Er funktioniert sofort nicht mehr.",
+    "revoke_confirm": "Er funktioniert sofort nicht mehr und kann nicht wieder aktiviert werden.",
     "revoke_service_account_warning": "Dieser Schlüssel ist das Dienstkonto für {count} {count|Flow|Flows}: {names}; nach dem Widerruf {count|liest er|lesen sie} nicht mehr.",
     "revoke_usage_unknown": "Es konnte nicht geprüft werden, ob dieser Schlüssel das Dienstkonto eines Flows ist.",
-    "revoked_ok": "Schlüssel widerrufen",
-    "rotate_confirm": "Neues Token erzeugen? Das alte funktioniert dann nicht mehr.",
+    "revoked_ok": "Schlüssel entfernt",
+    "rotate_confirm": "Das alte funktioniert sofort nicht mehr. Programme, die es verwenden, brauchen das neue.",
     "chip_user": "Benutzer",
     "chip_group": "Gruppe",
     "chip_general": "Allgemein",
@@ -20432,7 +20566,10 @@
       "added": "Die Webseite {site} darf die API jetzt verwenden.",
       "remove": "Webseite entfernen",
       "remove_lead": "Die Webseite {site} funktioniert dort nicht mehr, wo sie die API aus dem Browser verwendet."
-    }
+    },
+    "rotate_title": "Neues Token erzeugen?",
+    "revoke_title": "Diesen Schlüssel widerrufen?",
+    "revoke": "Schlüssel widerrufen"
   },
   "addon_disable": {
     "title": "{name} deaktivieren",
@@ -20466,7 +20603,9 @@
       "s3_programs_cut_off": "Programme und Personen können sich nicht mehr mit dem Speicher auf diesem Knoten verbinden.",
       "s3_buckets_stop": "{n|Dieser Bucket ist|Diese Buckets sind} dann nicht mehr verfügbar: {names}.",
       "s3_buckets_stop_other": "Auch {n} {n|Bucket einer anderen Organisation ist|Buckets anderer Organisationen sind} dann nicht mehr verfügbar.",
-      "s3_no_files_here": "Dieser Knoten hält keine Dateien des Speichers."
+      "s3_no_files_here": "Dieser Knoten hält keine Dateien des Speichers.",
+      "tables_queries_stop": "Abfragen funktionieren erst wieder, wenn jemand die App einschaltet.",
+      "tables_files_kept": "Die Tabellen und ihre Dateien bleiben im Datenspeicher."
     },
     "col_effects": "Auswirkungen",
     "node_unpaired": "von der Flotte getrennt - die Deaktivierung erreicht ihn nicht",
@@ -22142,10 +22281,12 @@
     "block_embeddings": "Embeddings",
     "block_pii_filter": "PII-Filter (eigene Muster)",
     "block_external_service": "Dienst aufrufen",
+    "block_send_email": "E-Mail senden",
     "block_llm_hint": "Erzeugt Text aus der Eingabe der Aktivität mit einem gewählten Modell.",
     "block_embeddings_hint": "Wandelt den Eingabetext der Aktivität in einen Embedding-Vektor um.",
     "block_pii_filter_hint": "Ersetzt im Eingabetext nur, was zu Ihren Mustern aus der Ansicht „Regeln“ passt. Erkennt keine Personen oder Namen; verwenden Sie dafür einen Flow mit dem Block „Datenschutz“.",
     "block_external_service_hint": "Ruft ein anderes System auf, das ein Administrator hinzugefügt hat. Auf das Ergebnis eines Auftrags kann der Prozess auch über einen Neustart des Servers hinweg warten.",
+    "block_send_email_hint": "Sendet eine E-Mail, zum Beispiel die Bestätigung, dass eine Meldung eingegangen ist.",
     "add_mapping": "Zuordnung hinzufügen",
     "remove_mapping": "Zuordnung entfernen",
     "mapping_key": "Variablen- oder Eingabename",
@@ -24024,6 +24165,7 @@
     "does": {
       "message": "Dieser Block sendet wirklich eine Nachricht.",
       "message_to": "Dieser Block sendet wirklich eine Nachricht an das Topic „{topic}“.",
+      "email": "Dieser Block sendet wirklich eine E-Mail.",
       "alarm": "Dieser Block löst wirklich einen Kameraalarm aus.",
       "service": "Dieser Block ruft wirklich einen externen Dienst auf.",
       "file": "Dieser Block erstellt wirklich eine Datei.",
@@ -24254,7 +24396,12 @@
     "pad_dir_forward": "+1 vor",
     "pad_dir_back": "-1 zurück",
     "pad_dir_left": "+1 links",
-    "pad_dir_right": "-1 rechts"
+    "pad_dir_right": "-1 rechts",
+    "map_decode": "Dekodierung",
+    "map_upload": "Übertragung zur GPU",
+    "map_georef": "Position",
+    "hello": "Winken",
+    "latency": "Latenz"
   },
   "video_stream": {
     "connecting": "Verbindung zum Stream wird hergestellt…",
@@ -24366,7 +24513,21 @@
     "stage_commit": "Zusage",
     "stage_execute": "Umsetzung",
     "stage_won": "Gewonnen",
-    "stage_lost": "Verloren"
+    "stage_lost": "Verloren",
+    "heatmap_low": "weniger",
+    "heatmap_high": "mehr",
+    "kanban_drag_hint": "Leertaste greift die Karte, Pfeile bewegen sie, Leertaste legt sie ab, Escape bricht ab.",
+    "kanban_limit_exceeded": "Spaltenlimit überschritten: {n} von {limit}",
+    "kanban_grabbed": "{title} aufgenommen. {column}, Position {index} von {count}.",
+    "kanban_moved": "{column}, Position {index} von {count}.",
+    "kanban_dropped": "{title} in {column} abgelegt, Position {index}.",
+    "kanban_cancelled": "Verschieben abgebrochen.",
+    "kanban_empty": "Keine Karten",
+    "kanban_menu": "Mehr",
+    "kanban_add": "In dieser Spalte hinzufügen",
+    "kanban_cards": "{n} {n|Karte|Karten}",
+    "terminal": "Terminal",
+    "terminal_input": "Terminaleingabe"
   },
   "sdk_runtime": {
     "markdown_external_image": "Externes Bild ({host}) nicht geladen",
@@ -24646,7 +24807,31 @@
     "upload_no_files": "Die Auswahl enthielt keine Dateien - es wurde nichts hochgeladen.",
     "copy_aria": "In die Zwischenablage kopieren",
     "copy_code_aria": "Code in die Zwischenablage kopieren",
-    "row_actions": "Zeilenaktionen"
+    "row_actions": "Zeilenaktionen",
+    "blocked_url": "Blockiert: Nur http- und https-Adressen sind erlaubt.",
+    "blocked_pdf": "Blockiert: Die Adresse der PDF-Datei ist ungültig.",
+    "diff_too_large": "Zu viele Änderungen für diese Ansicht (über {count} Zeilen). Laden Sie die Datei herunter und vergleichen Sie sie in einem anderen Programm.",
+    "filter": "Filtern…",
+    "recording": "Aufnahme läuft…",
+    "page_of": "Seite {page} von {total}",
+    "fullscreen": "Vollbild",
+    "map": "Karte",
+    "more_count": "{count} weitere",
+    "not_available": "nicht verfügbar",
+    "toggle_inspector": "Detailbereich ein- oder ausblenden",
+    "toggle_sidebar": "Seitenbereich ein- oder ausblenden",
+    "wizard_steps": "Schritte",
+    "slide_of": "Folie {n} von {total}",
+    "slide_go": "Zu Folie {n}",
+    "pagination": "Seiten",
+    "page_size": "Zeilen pro Seite",
+    "page_go": "Zu Seite",
+    "text_diff": "Textvergleich",
+    "json_viewer": "JSON-Daten",
+    "range_from": "{label}: von",
+    "range_to": "{label}: bis",
+    "range_min": "{label}: Minimum",
+    "range_max": "{label}: Maximum"
   },
   "validation": {
     "required": "Dieses Feld ist erforderlich.",
@@ -24835,12 +25020,79 @@
       "internal": "Auf dem Server ist etwas schiefgegangen. Versuchen Sie es erneut; tritt es wieder auf, prüfen Sie das Serverprotokoll."
     }
   },
+  "flow_app": {
+    "title": "Anwendung",
+    "back": "Alle Anwendungen",
+    "again": "Erneut versuchen",
+    "gone": "Diese Anwendung gibt es nicht mehr oder sie ist nicht für Sie freigegeben.",
+    "error": "Das hat nicht geklappt: {message}. Versuchen Sie es erneut.",
+    "send": "Prüfen",
+    "sending": "Wird gesendet",
+    "sending_file": "{name}: {percent} %",
+    "file_pick": "Datei wählen oder hier ablegen",
+    "file_picked": "{name}, {size}",
+    "file_missing": "Wählen Sie eine Datei.",
+    "file_unreadable": "Die Datei „{name}“ lässt sich nicht lesen. Wählen Sie sie erneut.",
+    "files_too_large": "Die Dateien dürfen zusammen höchstens {max} groß sein.",
+    "field_refused": "Korrigieren Sie das Feld „{name}“.",
+    "result": "Ergebnis",
+    "result_empty": "Hier erscheint das Ergebnis.",
+    "no_result": "Fertig. Diese Anwendung liefert kein Ergebnis.",
+    "doing_waiting": "Wartet, bis es an der Reihe ist",
+    "doing_running": "Das Ergebnis wird berechnet",
+    "may_leave": "Sie können diese Seite schließen. Das Ergebnis wartet hier in der Liste.",
+    "stop": "Anhalten",
+    "stopped": "Vor dem Ende angehalten, daher gibt es kein Ergebnis.",
+    "failed_protection": "Der Datenschutz hat die Verarbeitung dieser Daten nicht zugelassen. Fragen Sie die Administration.",
+    "failed_model": "Das Modell dieser Anwendung ist nicht verfügbar. Sagen Sie der Administration Bescheid.",
+    "failed_busy": "Der Server ist gerade ausgelastet. Versuchen Sie es in ein paar Minuten erneut.",
+    "failed_timeout": "Es hat zu lange gedauert und wurde abgebrochen. Versuchen Sie es mit weniger Daten.",
+    "failed_interrupted": "Der Server wurde währenddessen angehalten. Senden Sie die Daten erneut.",
+    "failed_other": "Das Ergebnis konnte nicht berechnet werden. Prüfen Sie die Daten und versuchen Sie es erneut. Passiert es wieder, sagen Sie der Administration Bescheid.",
+    "before": "Ihre Ergebnisse",
+    "before_hint": "Nur Sie sehen sie. Nach 7 Tagen verschwinden sie.",
+    "state_waiting": "wartet",
+    "state_running": "läuft",
+    "state_done": "fertig",
+    "state_failed": "fehlgeschlagen",
+    "state_cancelled": "angehalten",
+    "delete": "Dieses Ergebnis löschen",
+    "download": "Herunterladen ({size})",
+    "file_name": "ergebnis"
+  },
+  "flow_form_app": {
+    "enabled": "Als Anwendung mit Formular anbieten",
+    "about": "Personen mit dem Recht auf diesen Flow sehen die Kachel „{name}“ in „Alle Anwendungen“. Sie füllen die Felder aus und erhalten das Ergebnis. Das Recht vergeben Sie auf der Seite „Benutzer“.",
+    "field_name": "Name des Feldes",
+    "field_id": "In Blöcken: payload.{id}",
+    "field_kind": "Was eingegeben wird",
+    "field_required": "Pflichtfeld",
+    "field_up": "Nach oben",
+    "field_remove": "Feld entfernen",
+    "field_add": "Feld hinzufügen",
+    "kind_Text": "Kurzer Text",
+    "kind_LongText": "Längerer Text",
+    "kind_Number": "Zahl",
+    "kind_Choice": "Auswahl aus einer Liste",
+    "kind_YesNo": "Ja oder nein",
+    "kind_Date": "Datum",
+    "kind_File": "Datei",
+    "options": "Mögliche Antworten",
+    "options_placeholder": "Antwort eingeben und Enter drücken",
+    "err_name": "Geben Sie den Namen des Feldes ein.",
+    "err_options": "Fügen Sie mindestens eine Antwort hinzu.",
+    "err_none": "Fügen Sie mindestens ein Feld hinzu.",
+    "saved": "Die Anwendung „{name}“ ist in „Alle Anwendungen“",
+    "saved_off": "Der Flow ist keine Anwendung mehr"
+  },
   "flow_rest_service": {
     "more": "Weitere Einstellungen",
     "enabled": "Als REST-Dienst anbieten",
     "access": "Den Dienst kann nur ein API-Schlüssel mit dem Recht auf diesen Flow aufrufen. Das Recht vergeben Sie auf der Seite „Zugriff und API-Schlüssel“.",
     "needs_name": "Bieten Sie den Flow zuerst in der API an und geben Sie ihm einen Namen. Der Name ist Teil der Adresse.",
     "address": "Adresse des Dienstes",
+    "job": "Auftrag im Hintergrund",
+    "job_hint": "Für Daten, für die der Flow mehr Zeit braucht. Die Antwort kommt sofort mit der Nummer des Auftrags; Stand und Ergebnis werden später abgeholt.",
     "description": "OpenAPI-Beschreibung",
     "description_hint": "Für Entwickler und Systeme, die den Dienst aufrufen. Sie wird mit demselben Schlüssel gelesen.",
     "schema": "Welche Daten der Dienst verlangt (JSON Schema)",
@@ -27169,7 +27421,8 @@
       "no_grant": "niemand hat Zugriff gegeben",
       "person_only": "das darf nur eine Person, kein Programm",
       "not_administrator": "keine Administration des Buckets",
-      "compliance_never": "diesen Schutz hebt niemand auf"
+      "compliance_never": "diesen Schutz hebt niemand auf",
+      "tables_bucket": "das sind Dateien von Tabellen, nur die App „Tabellen und Abfragen“ öffnet sie"
     },
     "policy": {
       "title": "Zugriffsregeln (JSON)",
@@ -27547,7 +27800,8 @@
       "copy_name_too_long": "Der Dateiname ist zu lang für das Archiv.",
       "file_came_back": "Diese Datei kam aus diesem Archiv und geht deshalb nicht dorthin zurück.",
       "copy_refused": "Das Archiv hat diese Datei nicht angenommen. Prüfen Sie, welche Namen und Prüfsummen es verlangt.",
-      "keeping_failed": "Auf dem Server mit diesem Bucket ist ein Fehler aufgetreten, deshalb bleiben die Dateien hier. Der Server versucht es zur vollen Stunde noch einmal. Wenn das wieder passiert, melden Sie es dem Administrator des Speichers."
+      "keeping_failed": "Auf dem Server mit diesem Bucket ist ein Fehler aufgetreten, deshalb bleiben die Dateien hier. Der Server versucht es zur vollen Stunde noch einmal. Wenn das wieder passiert, melden Sie es dem Administrator des Speichers.",
+      "tables_bucket": "Das gehört zur App „Tabellen und Abfragen“ und ändert sich nur mit ihr."
     },
     "field": {
       "name": "Name",
@@ -28821,6 +29075,8 @@
       "source": "Woher wissen wir das?",
       "who_called": "Wer hat angerufen",
       "who_wrote": "Von wem ist die E-Mail",
+      "email": "E-Mail-Adresse dieser Person",
+      "email_hint": "An diese Adresse senden wir die Bestätigung mit Nummer und Fristen.",
       "day": "An welchem Tag",
       "hour": "Um wie viel Uhr",
       "save": "Meldung speichern",
@@ -28909,6 +29165,11 @@
       "category_given": "Kategorie: {to}. Fristen neu berechnet.",
       "category_changed": "Kategorie von „{from}“ auf „{to}“ geändert. Fristen neu berechnet.",
       "recounted": "Fristen nach einer Änderung der Einstellungen neu berechnet.",
+      "confirmation": "Die Bestätigung senden wir per E-Mail an:",
+      "no_confirmation_address": "Wir senden keine Bestätigung, weil wir die E-Mail-Adresse der meldenden Person nicht kennen.",
+      "no_confirmation_server": "Wir senden keine Bestätigung, weil noch kein Mailserver eingestellt ist.",
+      "no_confirmation_domain": "Wir senden keine Bestätigung, weil der Administrator diese Adresse nicht erlaubt:",
+      "no_confirmation_full": "Wir senden keine Bestätigung, weil schon zu viele Nachrichten auf den Versand warten.",
       "repair_until": "Reparatur {until}.",
       "warning_reaction": "Ein Viertel der Reaktionszeit ist übrig.",
       "warning_repair": "Ein Viertel der Reparaturzeit ist übrig.",
@@ -29152,6 +29413,8 @@
       "service_customer_only": "Dieser Schritt gehört dem Auftraggeber. Sie können ihm im Gespräch schreiben.",
       "service_day_off_reason": "Jeder freie Tag braucht einen kurzen Grund. Ergänzen oder kürzen Sie ihn.",
       "service_description_missing": "Schreiben Sie, was nicht funktioniert. Ein Satz genügt.",
+      "service_reporter_email_missing": "Geben Sie die E-Mail-Adresse der Person ein, die geschrieben hat. Dorthin senden wir die Bestätigung.",
+      "service_reporter_email": "Das ist keine E-Mail-Adresse. Sie sollte so aussehen: anna.nowak@klinik.de",
       "service_element_missing": "Schreiben Sie, was den Fehler verursacht: welches Programm, Gerät oder welcher Dienst.",
       "service_hours": "Mit diesen Stunden lassen sich keine Fristen berechnen. Wählen Sie mindestens einen Tag und eine Uhrzeit „Von“, die vor „Bis“ liegt.",
       "service_off": "Meldungen sind in diesem Projekt ausgeschaltet. Der Projekteigentümer kann sie in den Projekteinstellungen einschalten.",

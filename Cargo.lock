@@ -16153,6 +16153,7 @@ dependencies = [
  "tentaflow-s3",
  "tentaflow-sdk-spec",
  "tentaflow-slam",
+ "tentaflow-tables",
  "tentaflow-transport",
  "tentaflow-ui-validate-wasm",
  "tentaflow-wrappers",
@@ -16517,6 +16518,41 @@ dependencies = [
  "url",
  "uuid",
  "zip 8.6.0",
+]
+
+[[package]]
+name = "tentaflow-tables"
+version = "0.6.0-beta"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "bytes",
+ "flate2",
+ "futures",
+ "getrandom 0.4.3",
+ "hex",
+ "http",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "jsonwebtoken",
+ "libc",
+ "parking_lot",
+ "rcgen 0.14.8",
+ "rustls",
+ "rustls-pemfile",
+ "serde",
+ "serde_json",
+ "sha2 0.11.0",
+ "subtle",
+ "tempfile",
+ "tentaflow-s3",
+ "time 0.3.53",
+ "tokio",
+ "tokio-rustls",
+ "tracing",
+ "tracing-subscriber",
+ "urlencoding",
 ]
 
 [[package]]

@@ -24,6 +24,7 @@
   "disk_trouble": ["Disques et partages (TentaNas) : {name}", "Disques et partages (TentaNas), rétabli : {name}"],
   "flow_failed": ["Le flux « {name} » s’est terminé par une erreur.", "Le flux « {name} » se termine de nouveau correctement."],
   "process_stuck": ["Le processus « {name} » est arrêté à cause d’une erreur. Dossiers à réparer : {count}.", "Le processus « {name} » n’a plus de dossiers à réparer."],
+  "mail_stuck": ["Les e-mails ne partent pas. En attente : {count}.", "Les e-mails partent de nouveau."],
   "guessing_account": ["Quelqu’un essaie d’entrer dans le compte « {name} ». Tentatives échouées en 20 minutes : {count}.", "Les tentatives échouées sur le compte « {name} » ont cessé."],
   "guessing_address": ["Quelqu’un essaie de se connecter depuis l’adresse {name}. Tentatives échouées en 20 minutes : {count}.", "Les tentatives échouées depuis l’adresse {name} ont cessé."],
   "new_administrator": ["Le compte « {name} » a reçu les droits d’administrateur, donnés depuis le compte « {by} »."],

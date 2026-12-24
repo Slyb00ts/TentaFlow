@@ -11,6 +11,7 @@ import {
   registerComponentRenderer,
   lookupComponentRenderer,
 } from './component-renderer.js';
+import { I18n } from '../i18n.js';
 import { resolveBindRef, subscribeBindRef } from './bind-resolver.js';
 
 const BREADCRUMB_SEPARATORS = new Set(['chevron', 'slash', 'dot']);
@@ -255,18 +256,18 @@ function renderPagination(component, ctx) {
   const wrapper = document.createElement('nav');
   wrapper.classList.add('tf-pagination');
   wrapper.classList.add(`tf-pagination--variant-${variant}`);
-  wrapper.setAttribute('aria-label', 'Pagination');
+  wrapper.setAttribute('aria-label', I18n.t('sdk_runtime.pagination'));
 
   // Prev / Next buttons.
   const prevBtn = document.createElement('button');
   prevBtn.classList.add('tf-pagination__btn', 'tf-pagination__prev');
   prevBtn.setAttribute('type', 'button');
-  prevBtn.setAttribute('aria-label', 'Previous page');
+  prevBtn.setAttribute('aria-label', I18n.t('components.table_prev_page'));
   prevBtn.textContent = '‹';
   const nextBtn = document.createElement('button');
   nextBtn.classList.add('tf-pagination__btn', 'tf-pagination__next');
   nextBtn.setAttribute('type', 'button');
-  nextBtn.setAttribute('aria-label', 'Next page');
+  nextBtn.setAttribute('aria-label', I18n.t('components.table_next_page'));
   nextBtn.textContent = '›';
 
   // Middle element depends on the variant: compact → "N / total",
@@ -313,7 +314,7 @@ function renderPagination(component, ctx) {
     pageInput.type = 'number';
     pageInput.min = '1';
     pageInput.classList.add('tf-pagination__input');
-    pageInput.setAttribute('aria-label', 'Go to page');
+    pageInput.setAttribute('aria-label', I18n.t('sdk_runtime.page_go'));
     const onChange = (e) => {
       // Native <input> change bubbles - cut it off so the wrapper listener
       // does not receive the raw native event (no detail) before our
@@ -351,7 +352,7 @@ function renderPagination(component, ctx) {
 
     prevBtn.toggleAttribute('disabled', currentValue <= 1);
     nextBtn.toggleAttribute('disabled', currentValue >= totalValue);
-    summary.textContent = `Strona ${currentValue} z ${totalValue}`;
+    summary.textContent = I18n.t('sdk_runtime.page_of', { page: currentValue, total: totalValue });
 
     if (pageInput) {
       pageInput.value = String(currentValue);

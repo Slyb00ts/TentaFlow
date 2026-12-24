@@ -93,7 +93,7 @@ export function renderEnvironmentTab() {
       </div>
 
       <div class="card">
-        <h3>${escapeHtml(t('bundle_title'))} <tf-chip variant="accent" size="sm">${escapeHtml(I18n.t('common.new_badge') || 'NOWE')}</tf-chip></h3>
+        <h3>${escapeHtml(t('bundle_title'))} <tf-chip variant="accent" size="sm">${escapeHtml(I18n.t('common.new_badge'))}</tf-chip></h3>
         <p class="hint">${escapeHtml(t('bundle_hint'))}</p>
         <div class="toolbar-row">
           <tf-button data-write id="env-bundle-export" icon="download" variant="secondary" label="${escapeAttr(t('bundle_export'))}"></tf-button>

@@ -168,12 +168,20 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   początku nie ma. Jeśli projekt miał już własną funkcję o tym identyfikatorze,
   zostaje ona z tą samą nazwą i osobami pod identyfikatorem `customer-2`. Baza
   projektów i baza każdego projektu mają nowe tabele na zgłoszenia serwisowe.
+- Migracja v267 (`tables_collections`) dodaje zbiory tabel, prawa do nich i zapisane
+  zapytania aplikacji „Tabele i zapytania”.
 - Migracja v268 (`bus_bridges_mllp_kind`) pozwala zapisać mostek HL7 v2. Taki
   mostek da się utworzyć dopiero wtedy, gdy nową wersję mają wszystkie nody
   z TentaBus.
-- Migracja v270 (`system_alerts`) dodaje listę tego, co się zepsuło, i kolejkę
+- Migracja v269 (`system_alerts`) dodaje listę tego, co się zepsuło, i kolejkę
   wiadomości o tym. Dopóki nikt nie jest wpisany w „Ustawieniach” na karcie
   „Powiadomienia”, nic nie wychodzi z serwera.
+- Migracja v270 (`mail_outbox`) dodaje kolejkę listów z bloku „Wyślij e-mail”
+  i potwierdzeń zgłoszeń. Dopóki administrator nie wpisze domen, na które wolno
+  pisać, przepływy, procesy i projekty nie wysyłają wiadomości.
+- Migracja v271 (`audit_data_switch`) dodaje przełącznik zapisu działań na danych,
+  po aktualizacji włączony. Ustawienie `[middleware] audit_logging_enabled`
+  w pliku, które niczego nie robiło, zniknęło.
 
 ### Sieć i certyfikat
 
@@ -240,6 +248,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   je razem z historią: kto zmienił, kiedy, co było i co jest.
 - „Pobierz listę” zapisuje wszystkie zgłoszenia do pliku CSV: momenty, terminy
   i przekroczenia, dokładnie oraz jako liczba rozpoczętych godzin albo dni.
+- Każde nowe zgłoszenie ma potwierdzenie e-mailem: numer, godzina przyjęcia,
+  kategoria i terminy. Dostaje je osoba, która zgłasza, na adres ze swojego
+  konta. Przy zgłoszeniu z e-maila albo telefonu wykonawca wpisuje adres tej
+  osoby. Historia zgłoszenia mówi, dokąd potwierdzenie idzie albo dlaczego nie
+  idzie, np. bo administrator nie ustawił serwera poczty.
 
 ### Czat i Zdarzenia
 
@@ -437,6 +450,25 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   składu grupy widok dowiaduje się od razu, a zmiana z innego węzła dociera po
   synchronizacji.
 
+### Tabele i zapytania
+
+- Nowa aplikacja trzyma tabele jako pliki w Magazynie danych i odpowiada na zapytania
+  SQL. Te same tabele, bez kopiowania, czytają i zapisują Trino i Spark przez jeden spis
+  tabel (Lakekeeper z PostgreSQL). Część serwerowa jest gotowa, ekrany konsoli powstają,
+  więc aplikacji nie ma jeszcze w spisie do włączenia. Wymaga Linuksa z Dockerem
+  (`docs/TABELE_I_ZAPYTANIA.md`).
+- Program sam zakłada bucket, hasła i osobny klucz do magazynu dla każdej usługi.
+  Kontenery nie mają portów na serwerze ani wyjścia do sieci, a zapytanie nie sięga do
+  plików serwera, adresów wewnętrznych ani obcych kluczy.
+- O każdym zapytaniu decydują prawa w TentaFlow: osobno do każdego zbioru, a zbiór
+  z danymi osobowymi otwierają tylko osoby wymienione z imienia. Odebranie prawa, wyłączenie
+  konta i wylogowanie zatrzymują też zapytanie, które już trwa.
+- Dziennik zapytań: kto, kiedy, które tabele, ile wierszy, bez treści danych. Numer
+  zapytania jest też w dzienniku Magazynu danych.
+- Codzienna kopia spisu tabel w buckecie, przywracanie i lista tabel, które mają w plikach
+  nowszy stan niż kopia. Plik `spis-tabel.json` wskazuje ostatni stan każdej tabeli, więc
+  odczyta je też inny program zgodny z Iceberg, bez TentaFlow.
+
 ### TentaNas
 
 - Pierwszy dysk iSCSI na świeżym serwerze uruchamia się od razu, a usunięcie
@@ -502,6 +534,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
 
 ### Dodatki i przepływy
 
+- Nowy blok „Wyślij e-mail” w przepływach i procesach: wiadomość o skończonej
+  analizie albo potwierdzenie przyjęcia zgłoszenia. Adres, temat i treść mogą
+  zawierać dane z przepływu, np. `{payload.wynik}`, które wybiera się z listy.
+  Blok nie czeka na serwer poczty: list trafia do kolejki, jest ponawiany przez
+  trzy dni i przetrwa restart. Wolno pisać tylko do domen, które administrator
+  wpisał w „Ustawieniach” na karcie „Powiadomienia”. Dziennik audytu zapisuje
+  adresata i nazwę przepływu, bez treści.
 - Nowy blok „Wiadomość HL7” (grupa „Dane medyczne”) odczytuje pola wiadomości
   HL7 v2.5.1, 2.6 i 2.7, zmienia ją, tworzy nową, dzieli plik na wiadomości
   i sprawdza zgodność z normą. Miejsca wybiera się po nazwie, np. „Numer
@@ -540,6 +579,15 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   Klucz API potrzebuje prawa do przepływu; bez niego dostaje to samo co dla adresu,
   którego nie ma. Usługa podaje własny opis OpenAPI.
   Opis: `docs/PRZEPLYW_JAKO_USLUGA_REST.md`.
+- Pracę, która trwa dłużej, można zlecić przepływowi w tle: `/v1/flows/<nazwa>/jobs`
+  odpowiada od razu numerem zadania, a system pyta o stan i odbiera wynik później.
+  Zadanie można zatrzymać, a wynik czeka 7 dni. Zadanie widzi tylko klucz, którym je
+  wysłano.
+- Z przepływu z dowolnym modelem można zrobić aplikację z formularzem. Autor wpisuje
+  listę pól w „Ustawieniach” przepływu, a osoby z prawem do niego mają kafelek we
+  „Wszystkich aplikacjach”: wypełniają pola, wysyłają pliki i widzą wynik na stronie.
+  Praca idzie w tle, więc stronę można zamknąć, a wynik czeka na liście 7 dni.
+  Opis: `docs/APLIKACJA_Z_FORMULARZEM.md`.
 - Przepływ można uruchomić krok po kroku. W oknie „Uruchom” zaznacza się „Krok po
   kroku”, a przepływ staje przed każdym blokiem i pokazuje, co blok dostanie i co
   naprawdę zrobi: wyśle wiadomość, utworzy plik, wywoła usługę. Po wykonaniu widać
@@ -616,6 +664,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   wiedzieć i w jakim języku. Zamiast osoby można wpisać adres https programu,
   który dostanie to samo jako JSON. Wiadomość, która nie wyszła, jest ponawiana
   przez trzy dni, a karta pokazuje, dlaczego nie wyszła.
+- „Dziennik audytu” ma przełącznik zapisu działań na danych. Administrator
+  wyłącza nim, od razu na wszystkich węzłach, zapis operacji na plikach w S3,
+  żądań do API oraz wpisów o dokumentach, bazach modułów i topikach. Musi podać
+  powód, a pasek nad dziennikiem mówi, kto to zrobił, kiedy i dlaczego.
+  Logowania, odmowy, zmiany uprawnień i samo przełączenie zapisują się zawsze.
 - Serwer poczty ustawia się raz dla wszystkich węzłów. Hasło idzie tylko przez
   szyfrowane połączenie i tylko do serwera, do którego je wpisano.
 - Administrator zakłada konto i wybiera gotową rolę: administrator, analityk,

@@ -87,6 +87,7 @@ pub enum Kind {
     DiskTrouble,
     FlowFailed,
     ProcessStuck,
+    MailStuck,
     GuessingAccount,
     GuessingAddress,
     NewAdministrator,
@@ -95,7 +96,7 @@ pub enum Kind {
 }
 
 impl Kind {
-    pub const ALL: [Self; 21] = [
+    pub const ALL: [Self; 22] = [
         Self::ServiceDown,
         Self::ServiceWeak,
         Self::SlaSlow,
@@ -112,6 +113,7 @@ impl Kind {
         Self::DiskTrouble,
         Self::FlowFailed,
         Self::ProcessStuck,
+        Self::MailStuck,
         Self::GuessingAccount,
         Self::GuessingAddress,
         Self::NewAdministrator,
@@ -137,6 +139,7 @@ impl Kind {
             Self::DiskTrouble => "disk_trouble",
             Self::FlowFailed => "flow_failed",
             Self::ProcessStuck => "process_stuck",
+            Self::MailStuck => "mail_stuck",
             Self::GuessingAccount => "guessing_account",
             Self::GuessingAddress => "guessing_address",
             Self::NewAdministrator => "new_administrator",
@@ -163,7 +166,7 @@ impl Kind {
             Self::DiskFull | Self::StorageDown | Self::StorageQuota | Self::DiskTrouble => {
                 About::Storage
             }
-            Self::FlowFailed | Self::ProcessStuck => About::Flows,
+            Self::FlowFailed | Self::ProcessStuck | Self::MailStuck => About::Flows,
             Self::GuessingAccount
             | Self::GuessingAddress
             | Self::NewAdministrator

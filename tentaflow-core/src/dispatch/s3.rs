@@ -85,6 +85,7 @@ use tentaflow_protocol::s3::{
 use tentaflow_protocol::{MessageBody, ProtocolError, ProtocolErrorCode};
 
 use super::HandlerContext;
+use crate::audit::object_names::OBJECT_PREFIX;
 use crate::db::repository::{self, s3 as repo};
 use crate::s3::{self as app, keys, PACKAGE_ID};
 
@@ -412,7 +413,33 @@ fn require_key_owner(
         return Ok(());
     }
     require(ctx, instance_id, "s3.keys")?;
-    require(ctx, instance_id, "s3.admin")
+    require(ctx, instance_id, "s3.admin")?;
+    // The programs of the tables would lose their files, or not learn of a
+    // new secret.
+    let tables = repository::tables::tables_settings(&ctx.state.db).map_err(db_err)?;
+    if tables.is_some_and(|t| t.keys.contains(&key.access_key_id)) {
+        return Err(of_the_tables());
+    }
+    Ok(())
+}
+
+/// What belongs to "Tabele i zapytania" changes only with that app.
+fn of_the_tables() -> ProtocolError {
+    ProtocolError::new(
+        ProtocolErrorCode::PolicyDenied,
+        "it belongs to the tables and changes only with that app",
+    )
+    .because("tables_bucket", NO_PARAMS)
+}
+
+/// Refuses a change of the bucket that keeps the tables: whoever could give
+/// rights to it or delete a file there would go around the rights to the
+/// tables, or break them.
+fn require_no_tables(ctx: &HandlerContext, row: &repo::DbS3Bucket) -> Result<(), ProtocolError> {
+    match repository::tables::tables_in(&ctx.state.db, row).map_err(db_err)? {
+        Some(_) => Err(of_the_tables()),
+        None => Ok(()),
+    }
 }
 
 /// The node's settings cipher (the one the instance's lifecycle hooks get).
@@ -829,6 +856,7 @@ fn key_rights(
             params.insert("bucket".into(), g.bucket.clone());
             e.because(&reason.code, params)
         })?;
+        require_no_tables(ctx, &row)?;
         out.push(repo::KeyRight {
             bucket: row.bucket,
             bucket_id: row.bucket_id,
@@ -1139,7 +1167,7 @@ fn check_grant(grant: &S3AclGrant) -> Result<(), ProtocolError> {
 /// organization, or a group with members in it (audit N7). Of anybody else
 /// nothing is told, not even whether the id is somebody's; only an
 /// administrator of the platform may name a group nobody is in yet.
-fn in_organization(
+pub(super) fn in_organization(
     ctx: &HandlerContext,
     org_id: &str,
     subject_type: &str,
@@ -2945,6 +2973,40 @@ fn home_request(payload: &S3Payload) -> Option<(&str, &str)> {
     }
 }
 
+/// Longest name of a file S3 takes.
+const MAX_KEY_BYTES: usize = 1024;
+
+/// The bucket or the file a request is for, as the audit log names it. `None`
+/// for one that names no single bucket, or none that could be there.
+pub(super) fn asked_about(payload: &S3Payload) -> Option<String> {
+    use S3Payload as P;
+    let request = match payload {
+        P::BoundRequest { request, .. } => request,
+        _ => payload,
+    };
+    let (_, bucket) = home_request(request)?;
+    validate_bucket_name(bucket).ok()?;
+    let key = match request {
+        P::ObjectVersionListRequest { key, .. }
+        | P::ObjectHeadRequest { key, .. }
+        | P::ObjectPresignRequest { key, .. }
+        | P::ObjectRestoreRequest { key, .. }
+        | P::ObjectPurgeRequest { key, .. }
+        | P::ObjectPurgeStatusRequest { key, .. }
+        | P::ObjectRetentionSetRequest { key, .. }
+        | P::ObjectLegalHoldSetRequest { key, .. }
+        | P::ObjectTagsSetRequest { key, .. }
+        | P::ObjectDescribeRequest { key, .. }
+        | P::ObjectDescribedRequest { key, .. } => Some(key),
+        P::ObjectDeleteRequest { keys, .. } if keys.len() == 1 => keys.first(),
+        _ => None,
+    };
+    Some(match key.filter(|key| key.len() <= MAX_KEY_BYTES) {
+        Some(key) => format!("{OBJECT_PREFIX}{bucket}/{key}"),
+        None => format!("s3_bucket:{bucket}"),
+    })
+}
+
 /// The rights a [`home_request`] needs, checked before anything is said about
 /// the bucket. The home checks them again from its own database.
 fn require_home_request(ctx: &HandlerContext, payload: &S3Payload) -> Result<(), ProtocolError> {
@@ -3454,6 +3516,19 @@ pub fn s3_dispatch(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBod
     use S3Payload as P;
     if let RequestScope::Instance(instance_id) = request_scope(payload) {
         require_instance_org(ctx, instance_id, super::variant_name_of(req))?;
+    }
+    let named = match payload {
+        P::BoundRequest { request, .. } => home_request(request),
+        _ => home_request(payload),
+    };
+    if let Some((instance_id, bucket)) =
+        named.filter(|_| !super::app_route::is_read_only_variant(super::variant_name_of(req)))
+    {
+        if let Some(row) =
+            repo::s3_bucket_get(&ctx.state.db, instance_id, bucket).map_err(db_err)?
+        {
+            require_no_tables(ctx, &row)?;
+        }
     }
     match payload {
         P::BoundRequest { bucket_id, request } => {

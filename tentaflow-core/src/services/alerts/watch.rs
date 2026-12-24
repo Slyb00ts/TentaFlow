@@ -14,6 +14,7 @@ use rusqlite::{params, OptionalExtension};
 
 use super::{store, words, Found, Kind, Watcher};
 use crate::db::{repository, DbPool};
+use crate::services::mail::outbox;
 use crate::services_repo::services::{self, ServiceStatus};
 use crate::sla::breach::{self, BreachKind};
 
@@ -78,6 +79,7 @@ pub fn all(watcher: &Watcher, open: &HashSet<String>, now_ms: i64) -> Seen {
     seen.take(&[DiskTrouble], disks(db));
     seen.take(&[FlowFailed], flows(db));
     seen.take(&[ProcessStuck], processes(db));
+    seen.take(&[MailStuck], letters(db, now_ms));
     seen.take(&[GuessingAccount, GuessingAddress], guessing(db, open));
     match events(db) {
         Ok((found, last)) => {
@@ -336,6 +338,19 @@ fn processes(db: &DbPool) -> Result<Vec<Found>> {
         Ok(Found::new(Kind::ProcessStuck, id, &params))
     })?;
     Ok(found.collect::<rusqlite::Result<_>>()?)
+}
+
+/// Letters of flows and processes the mail server does not take.
+fn letters(db: &DbPool, now_ms: i64) -> Result<Vec<Found>> {
+    let stuck = outbox::stuck(db, now_ms)?;
+    let found = stuck.map(|(count, said)| {
+        let params = [
+            ("count", count.to_string()),
+            ("detail", words::detail(&said)),
+        ];
+        Found::new(Kind::MailStuck, "flows", &params)
+    });
+    Ok(found.into_iter().collect())
 }
 
 /// Accounts and addresses somebody tries passwords or keys on. The log has one

@@ -5,12 +5,12 @@
 
 import { ApiBinary } from '/js/protocol/api-binary-shim.js';
 import { I18n } from '/js/i18n.js';
+import { UnreadableFile, sendFile } from '/js/lib/upload.js';
 
 export const PICTURE_TYPES = 'image/png,image/jpeg,image/webp';
 // The server checks the same limits (dispatch/picture.rs); here they spare a needless upload.
 const MAX_BYTES = 20 * 1024 * 1024;
 const MAX_PIXELS = 64_000_000;
-const PART_BYTES = 512 * 1024;
 // The longer side of what a conversation keeps to show.
 const PREVIEW_PX = 480;
 const LIMITS = { mb: MAX_BYTES / 1024 / 1024, mpx: MAX_PIXELS / 1e6 };
@@ -78,31 +78,9 @@ export async function openPicture(file) {
   }
 }
 
-/**
- * Sends the file in parts and resolves to the id a question names it by. `onPart` hears how much of
- * it is there (0 to 1). Aborted or failed, the server is told to forget what it got.
- */
-export async function sendPicture(file, { signal, onPart } = {}) {
-  const uploadId = crypto.randomUUID();
-  const totalChunks = Math.ceil(file.size / PART_BYTES);
-  try {
-    for (let seq = 0; seq < totalChunks; seq += 1) {
-      signal?.throwIfAborted();
-      const part = file.slice(seq * PART_BYTES, (seq + 1) * PART_BYTES);
-      // A file changed or removed on the disk since it was picked can no longer be read.
-      const buffer = await part.arrayBuffer().catch(() => { throw new PictureRefused('read_failed'); });
-      signal?.throwIfAborted();
-      await ApiBinary.action('documentsUploadChunkRequest', { uploadId, seq, totalChunks, bytes: new Uint8Array(buffer) });
-      onPart?.((seq + 1) / totalChunks);
-    }
-    signal?.throwIfAborted();
-  } catch (err) {
-    // Without a connection it forgets by itself.
-    ApiBinary.action('documentsUploadDiscardRequest', { uploadId }).catch(() => {});
-    throw err;
-  }
-  return uploadId;
-}
+/** Sends the file (`lib/upload.js`) and resolves to the id a question names it by. */
+export const sendPicture = (file, options) => sendFile(file, options)
+  .catch((err) => { throw err instanceof UnreadableFile ? new PictureRefused('read_failed') : err; });
 
 /** Why the server turned a picture down (dispatch/picture.rs); null for any other failure. */
 export function pictureStop(raw) {

@@ -55,6 +55,7 @@ const TYPE_ICON = {
   hl7_message: 'activity',
   fhir_resource: 'file-text',
   file: 'folder',
+  send_email: 'mail',
 };
 
 const CATEGORY_ICON = {
@@ -85,7 +86,7 @@ const GROUP_BLOCKS = {
     'compact_context', 'persist_turn', 'interval', 'bus_transform', 'external_service'],
   health: ['hl7_message', 'fhir_resource', 'file'],
   logic: ['condition', 'switch', 'combine', 'map', 'loop', 'subflow', 'platform_switch'],
-  output: ['output', 'end', 'activity_result', 'flow_result', 'document_create', 'bus_publish'],
+  output: ['output', 'end', 'activity_result', 'flow_result', 'document_create', 'bus_publish', 'send_email'],
 };
 const GROUP_OF = new Map(Object.entries(GROUP_BLOCKS).flatMap(([group, types]) => types.map((type) => [type, group])));
 const CATEGORY_GROUP = { trigger: 'trigger', service: 'model', memory: 'transform', transform: 'transform', logic: 'logic', filter: 'model', output: 'output' };

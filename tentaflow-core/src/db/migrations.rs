@@ -1588,14 +1588,29 @@ fn get_migrations() -> Vec<(i64, &'static str, MigrationStep)> {
             MigrationStep::Rust(crate::bus::bridge::store::keep_secret_places),
         ),
         (
+            267,
+            "tables_collections",
+            MigrationStep::Sql(super::repository::tables_collections::CREATE),
+        ),
+        (
             268,
             "bus_bridges_mllp_kind",
             MigrationStep::Sql(BUS_BRIDGES_MLLP_KIND),
         ),
         (
-            270,
+            269,
             "system_alerts",
             MigrationStep::Sql(crate::services::alerts::store::TABLES),
+        ),
+        (
+            270,
+            "mail_outbox",
+            MigrationStep::Sql(crate::services::mail::outbox::TABLE),
+        ),
+        (
+            271,
+            "audit_data_switch",
+            MigrationStep::Rust(crate::audit::data::create),
         ),
     ]
 }
@@ -10832,6 +10847,18 @@ fn intentionally_text_non_identity() -> Vec<IntentionalTextNonIdentity> {
     };
     vec![
         t(
+            "tables_collections",
+            "created_by",
+            "created by v267, long after the v56 identity flip: TEXT user_accounts(id) of whoever \
+             made the collection, never an integer id",
+        ),
+        t(
+            "tables_saved_queries",
+            "user_id",
+            "created by v267, long after the v56 identity flip: TEXT user_accounts(id) FK from \
+             the start, never an integer id",
+        ),
+        t(
             "login_sessions",
             "user_id",
             "created by v262, long after the v56 identity flip: TEXT user_accounts(id) FK from \
@@ -17579,7 +17606,11 @@ mod tests {
                 (263, "prompt_library".into()),
                 (264, "model_history".into()),
                 (265, "bridge_secret_place".into()),
+                (267, "tables_collections".into()),
                 (268, "bus_bridges_mllp_kind".into()),
+                (269, "system_alerts".into()),
+                (270, "mail_outbox".into()),
+                (271, "audit_data_switch".into()),
             ]
         );
         conn.execute(
@@ -17746,7 +17777,7 @@ mod tests {
             assert_eq!(*version, index as i64 + 1, "the ladder must stay contiguous");
         }
         let head = ladder.last().unwrap().0;
-        assert_eq!(head, 265);
+        assert_eq!(head, 271);
 
         let fresh = Connection::open_in_memory().unwrap();
         run(&fresh).unwrap();
@@ -17767,7 +17798,7 @@ mod tests {
             .unwrap();
         // Rung 216 (`bus_bridges`) comes from parallel work; the rungs of the
         // knowledge rewrite follow it.
-        assert_eq!(applied_after_179.len(), 86);
+        assert_eq!(applied_after_179.len(), 92);
         assert_eq!(applied_after_179[0], "org_structure");
         assert_eq!(applied_after_179[19], "bpmn_activity_io_witnesses");
         assert_eq!(applied_after_179[20], "org_absences_drop_reason");

@@ -49,7 +49,7 @@ fn text(language: &str, key: &str) -> &'static str {
 }
 
 /// `{name}` in the text becomes the value. A value is never read for names itself.
-fn filled(text: &str, value: impl Fn(&str) -> Option<String>) -> String {
+pub fn filled(text: &str, value: impl Fn(&str) -> Option<String>) -> String {
     let mut out = String::with_capacity(text.len() + 40);
     let mut rest = text;
     while let Some((before, after)) = rest.split_once('{') {
@@ -75,7 +75,11 @@ impl Clock {
         let org = crate::services::org::DEFAULT_ORG_ID;
         let zone = crate::project_studio::service::settings::timezone(db, org)
             .and_then(|name| crate::project_studio::schedules::parse_timezone(&name));
-        Self(zone.unwrap_or(chrono_tz::Tz::UTC))
+        Self::in_zone(zone.unwrap_or(chrono_tz::Tz::UTC))
+    }
+
+    pub fn in_zone(zone: chrono_tz::Tz) -> Self {
+        Self(zone)
     }
 
     fn at(self, ms: i64) -> chrono::DateTime<chrono_tz::Tz> {
@@ -93,7 +97,7 @@ impl Clock {
         self.at(ms).format(format).to_string()
     }
 
-    fn time(self, language: &str, ms: i64) -> String {
+    pub fn time(self, language: &str, ms: i64) -> String {
         format!(
             "{}, {}",
             self.day(language, ms),

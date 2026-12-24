@@ -470,6 +470,15 @@ tentaflow-s3 = { workspace = true }
 # builds never pull wasmi.
 wasmi = { workspace = true, optional = true }
 
+# "Tabele i zapytania" native app (src/tables/): it hands sockets to its
+# containers over a Unix socket.
+[target.'cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))'.dependencies]
+tentaflow-tables = { workspace = true }
+
+[target.'cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))'.dev-dependencies]
+# A stand-in for Trino: what stops a query is tried without the programs.
+tentaflow-tables = { workspace = true, features = ["fake"] }
+
 [target.'cfg(any(target_os = "ios", target_os = "android"))'.dependencies]
 wasmi = { workspace = true }
 

@@ -224,6 +224,7 @@ pub static DATABASES: &[Database] = &[
     apps::TRAFFIC,
     apps::REQUESTS,
     apps::S3_LOG,
+    apps::TABLES,
     apps::BUS_JOURNAL,
     apps::TENTABUS,
     apps::TENTANAS,

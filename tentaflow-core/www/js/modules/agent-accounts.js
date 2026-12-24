@@ -14,6 +14,7 @@ import { ApiBinary } from '/js/protocol/api-binary-shim.js';
 import { I18n } from '/js/i18n.js';
 import { groupName as nameOf } from '/js/lib/ready-roles.js';
 import { escapeAttr, escapeHtml, toast } from '/js/utils.js';
+import { sentenceOf, serverText } from '/js/protocol/server-words.js';
 
 /** i18n shorthand for the `agent_accounts.*` namespace. */
 export function T(key, vars) {
@@ -250,7 +251,7 @@ const EMBEDDED_ID = /[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}|[0-9a-f]{32}/i;
  * a sentence an operator reads.
  */
 export function describeError(error) {
-  const raw = String(error?.message ?? error ?? '').trim();
+  const raw = serverText(error).trim();
   const parsed = /^protocol error ([A-Za-z]+):\s*([\s\S]*)$/.exec(raw);
   const code = parsed ? parsed[1] : '';
   const message = (parsed ? parsed[2] : raw).trim();
@@ -263,7 +264,8 @@ export function describeError(error) {
   if (EMBEDDED_ID.test(message)) {
     return { code, message: T('error_operation_failed'), detail: message };
   }
-  return { code, message: message || T('error_unknown'), detail: '' };
+  const sentence = sentenceOf(message, code);
+  return { code, message: sentence || T('error_unknown'), detail: sentence === message ? '' : message };
 }
 
 /** The same refusal as one string, for a toast: the message alone. */

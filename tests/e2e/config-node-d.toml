@@ -29,7 +29,6 @@ idle_timeout_ms = 30000
 request_validation_enabled = false
 response_filtering_enabled = false
 rate_limiting_enabled = false
-audit_logging_enabled = false
 
 [rate_limiting]
 default_requests_per_second = 100

@@ -42,7 +42,7 @@ use crate::flow_engine::executor::{
 };
 use crate::flow_engine::node_adapter::{AdapterRegistry, ExecutionContext, NodeAdapter, UsageSink};
 use crate::flow_engine::node_adapters::{
-    external_service, fhir_resource, files, hl7_message, settings::SettingsError, AgentContextNodeAdapter, AgentNodeAdapter, AgentRouterNodeAdapter, AskUserNodeAdapter,
+    external_service, fhir_resource, files, hl7_message, send_email, settings::SettingsError, AgentContextNodeAdapter, AgentNodeAdapter, AgentRouterNodeAdapter, AskUserNodeAdapter,
     AwaitSubagentsNodeAdapter, CameraAlertNodeAdapter, CameraVerdictNodeAdapter, ChunkNodeAdapter,
     CombineNodeAdapter, CompactContextNodeAdapter, ConditionNodeAdapter,
     ConversationHistoryNodeAdapter, CriticGateNodeAdapter, DelegateCliNodeAdapter,
@@ -1244,6 +1244,11 @@ impl FlowDispatcher {
             }
         }
         validate_bus_consume_configs(def)?;
+        let sends_letters = def.nodes.iter().any(|node| node.node_type == send_email::NODE_TYPE);
+        // Without a server, or when it cannot be read now, the run tells of it.
+        let mail_server = sends_letters
+            .then(|| crate::services::mail::server(&self.db).ok().flatten())
+            .flatten();
         for node in &def.nodes {
             let checked = match node.node_type.as_str() {
                 external_service::NODE_TYPE => {
@@ -1252,6 +1257,9 @@ impl FlowDispatcher {
                 hl7_message::NODE_TYPE => hl7_message::check_settings(&node.config),
                 fhir_resource::NODE_TYPE => fhir_resource::check_settings(&node.config),
                 files::NODE_TYPE => files::check_settings(&node.config),
+                send_email::NODE_TYPE => {
+                    send_email::check_settings(&node.config, mail_server.as_ref())
+                }
                 _ => continue,
             };
             checked.map_err(|error| FlowSaveValidationError::BlockSettings {
@@ -2987,6 +2995,7 @@ fn build_registry(
         Arc::new(crate::flow_engine::node_adapters::data_protection::DataProtection),
         Arc::new(OutputNodeAdapter::new()),
         Arc::new(crate::flow_engine::node_adapters::DocumentCreateNodeAdapter::new()),
+        Arc::new(send_email::SendEmailNodeAdapter),
         Arc::new(crate::flow_engine::node_adapters::ActivityResultNodeAdapter::new()),
         Arc::new(ConditionNodeAdapter::new()),
         Arc::new(CombineNodeAdapter::new()),

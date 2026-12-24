@@ -27,7 +27,7 @@ const FRAME = (side) => `
       <tf-choice-group columns="3" value="own" aria-label="${escapeAttr(T('new.source'))}">
         ${[['own', 'eye'], ['email', 'mail'], ['phone', 'phone']].map(([id, name]) => `<tf-choice-card value="${id}" icon="${name}" heading="${escapeAttr(T(`source.${id}_choice`))}"></tf-choice-card>`).join('')}
       </tf-choice-group>
-      <div class="sr-told" data-part="told" hidden><tf-input maxlength="200" data-f="reporter"></tf-input><tf-date-field data-f="day" label="${escapeAttr(T('new.day'))}"></tf-date-field><tf-input type="time" data-f="hour" label="${escapeAttr(T('new.hour'))}"></tf-input></div></section>` : ''}
+      <div class="sr-told" data-part="told" hidden><tf-input maxlength="200" data-f="reporter"></tf-input><tf-date-field data-f="day" label="${escapeAttr(T('new.day'))}"></tf-date-field><tf-input type="time" data-f="hour" label="${escapeAttr(T('new.hour'))}"></tf-input><tf-input type="email" maxlength="254" data-f="email" label="${escapeAttr(T('new.email'))}" hint="${escapeAttr(T('new.email_hint'))}"></tf-input></div></section>` : ''}
     <section class="sr-count" data-part="count" hidden>${icon('clock')}<div><strong></strong><p></p></div></section>
     <tf-alert tone="danger" role="alert" data-part="error" hidden></tf-alert>
     <div class="sr-end"><tf-button variant="ghost" data-act="cancel" label="${escapeAttr(I18n.t('actions.cancel'))}"></tf-button><tf-button variant="primary" size="lg" data-act="save" label="${escapeAttr(T('new.save'))}"></tf-button></div>
@@ -96,6 +96,7 @@ export function openNewReport(ctx, host) {
       const saved = await ctx.api.one('projectStudioServiceReportCreateRequest', {
         projectId: ctx.projectId, description, source: sourceNow(),
         reporter: isTold() ? field('reporter').value.trim() : '',
+        reporterEmail: isTold() ? field('email').value.trim() : '',
         arrivedMs: arrivedMs(), category: category?.value || null, attachmentsJson: JSON.stringify(files.read()),
       });
       files.sent();
@@ -103,7 +104,12 @@ export function openNewReport(ctx, host) {
       toast(T('new.saved', { no: saved.reportNo }), 'success');
       ctx.show('report', { reportId: saved.reportId });
     } catch (error) {
-      showError(errorText(error));
+      if (String(error?.reason?.code).startsWith('service_reporter_email')) {
+        field('email').setAttribute('error', errorText(error));
+        field('email').focus();
+      } else {
+        showError(errorText(error));
+      }
     } finally {
       saving = false;
       button.removeAttribute('disabled');
@@ -112,6 +118,7 @@ export function openNewReport(ctx, host) {
 
   host.addEventListener('input', () => {
     text.removeAttribute('error');
+    field('email')?.removeAttribute('error');
     drafts.set(draft, text.value);
   });
   host.addEventListener('change', (event) => {

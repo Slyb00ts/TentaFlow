@@ -36,6 +36,7 @@ import { defaults, openFormPreview, taskErrorText } from '/js/modules/flows-buil
 import { openVariablesEditor } from '/js/modules/flows-builder/variables.js';
 import { currentPublication, openPublicationWindow } from '/js/modules/flows-builder/publication.js';
 import { restServiceOf } from '/js/modules/flows-builder/rest-service.js';
+import { formAppOf } from '/js/modules/flows-builder/form-app.js';
 import { openFlowRun, runBlocker } from '/js/modules/flows-builder/run-text.js';
 import { FlowTrial } from '/js/modules/flows-builder/flow-trial.js';
 import { resetReferences } from '/js/modules/flows-builder/references.js';
@@ -121,7 +122,7 @@ const FlowBuilderScreen = {
       previewVersion: null, published: null, processOptions: null, place: null, problems: [],
       saveCommand: processCommand(), publishCommand: processCommand(),
       templatesMap: new Map(),
-      flowVariables: [], flowAgentTool: null, flowRestService: null,
+      flowVariables: [], flowAgentTool: null, flowRestService: null, flowFormApp: null,
       attention: emptyAttention(), attentionLive: false,
       // The language the screen was drawn in: a different one at unmount means the shell is repainting, not the author leaving.
       language: I18n.getLanguage(),
@@ -209,6 +210,7 @@ const FlowBuilderScreen = {
     state.flowVariables = Array.isArray(graph.variables) ? graph.variables : [];
     state.flowAgentTool = graph.agent_tool && typeof graph.agent_tool === 'object' ? graph.agent_tool : null;
     state.flowRestService = restServiceOf(graphJson);
+    state.flowFormApp = formAppOf(graphJson);
     return graph;
   },
 
@@ -738,7 +740,7 @@ const FlowBuilderScreen = {
     if (state.saveProblem !== 'draftsSave' && state.saveProblem !== 'draftsPublish') this._clearSaveProblem(state);
     this._sync(state);
     try { await action(state); } catch (error) {
-      if (this._current(state)) this._reportProblem(state, p('request_error', { error: this._explain(state, error.message) }), 'request');
+      if (this._current(state)) this._reportProblem(state, p('request_error', { error: this._explain(state, error) }), 'request');
     } finally {
       state.operationBusy = false;
       if (this._current(state)) this._sync(state);
@@ -773,7 +775,7 @@ const FlowBuilderScreen = {
       publish: async (note) => {
         const command = state.publishCommand({ definitionId: state.flowId, expectedRevision: state.definition.draftRevision, note, ...(repin ? { repinCalendar: true } : {}) });
         let response;
-        try { response = await ApiBinary.one('processDefinitionPublishRequest', command); } catch (error) { throw new Error(this._explain(state, error.message)); }
+        try { response = await ApiBinary.one('processDefinitionPublishRequest', command); } catch (error) { throw new Error(this._explain(state, error)); }
         if (!this._current(state)) return;
         state.definition = { ...response.definition, model: response.version.model };
         state.published = response.version;
@@ -826,7 +828,7 @@ const FlowBuilderScreen = {
     const params = { start: 0, starterUserId: state.sample?.starterUserId ?? state.definition.ownerUserId, awayUserIds: state.sample?.awayUserIds ?? [], variables: { ...defaults(state.canvas.processModel), ...(state.sample?.variables ?? {}) } };
     // With one start and nothing the engine cannot run there is nothing to ask about first.
     if (starts.length > 1 || simulationUnsupportedSteps(state.canvas.getData()).length) this._openTrialData(state, params, state.root.querySelector('[data-act="simulate"]'));
-    else await this._beginTrial(state, params).catch((error) => toast(simulationErrorText(error.message, state.canvas.getData(), { atStart: true }), 'error'));
+    else await this._beginTrial(state, params).catch((error) => toast(simulationErrorText(error, state.canvas.getData(), { atStart: true }), 'error'));
   },
 
   _trialStarts(state) {
@@ -1257,7 +1259,7 @@ const FlowBuilderScreen = {
       if (!silent) toast(process ? p('saved') : t('save_success'), 'success');
       return true;
     } catch (error) {
-      if (this._current(s)) this._refuseSave(s, this._explain(s, error.message), silent);
+      if (this._current(s)) this._refuseSave(s, this._explain(s, error), silent);
       return false;
     } finally {
       s.saving = false;
@@ -1286,7 +1288,7 @@ const FlowBuilderScreen = {
   // An empty section stays out, so a flow without it round-trips byte for byte.
   _graphJson(s) {
     const { nodes, edges } = s.canvas.getData();
-    return JSON.stringify({ nodes, edges, ...(s.flowVariables.length ? { variables: s.flowVariables } : {}), ...(s.flowAgentTool ? { agent_tool: s.flowAgentTool } : {}), ...(s.flowRestService ? { rest_service: s.flowRestService } : {}) });
+    return JSON.stringify({ nodes, edges, ...(s.flowVariables.length ? { variables: s.flowVariables } : {}), ...(s.flowAgentTool ? { agent_tool: s.flowAgentTool } : {}), ...(s.flowRestService ? { rest_service: s.flowRestService } : {}), ...(s.flowFormApp ? { app: s.flowFormApp } : {}) });
   },
 
   _errorsText: (errors) => (errors.length > 1 ? t('save_blocked_more', { first: errors[0], count: errors.length - 1 }) : errors[0]),
@@ -1307,8 +1309,8 @@ const FlowBuilderScreen = {
 
   // Messages from the server and the codec cite elements by internal id; the
   // author sees their names.
-  _explain(state, message) {
-    return state.mode === 'bpmn' ? processExplainError(message, state.canvas.getData(), state.processOptions) : explainServiceAccountError(message);
+  _explain(state, error) {
+    return state.mode === 'bpmn' ? processExplainError(error, state.canvas.getData(), state.processOptions) : explainServiceAccountError(error);
   },
 
   // A save of its own that cannot go through says so quietly, by the tools and
@@ -1409,10 +1411,11 @@ const FlowBuilderScreen = {
     openPublicationWindow({ flow: { id: String(s.flowId), name: s.name, flowJson: s.flow.graphJson }, current, anchor,
       // The declarations are also kept for the next save of the canvas, which
       // writes the whole flow JSON again.
-      onSaved: ({ agentTool, restService, flowJson }) => {
+      onSaved: ({ agentTool, restService, formApp, flowJson }) => {
         s.flow = { ...s.flow, graphJson: flowJson };
         s.flowAgentTool = agentTool;
         s.flowRestService = restService;
+        s.flowFormApp = formApp;
         s.flowRow = null;
         s.overview.refresh();
       } });

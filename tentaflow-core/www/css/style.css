@@ -1900,6 +1900,9 @@ input, textarea, select {
 .audit-row:last-child { border-bottom: none; }
 .audit-row.audit-open { cursor: pointer; }
 .audit-card { padding: 14px; margin-bottom: 14px; }
+#audit-recording { margin-bottom: 14px; }
+.audit-recording { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; color: var(--text-3); }
+.audit-recording .icon { width: 16px; height: 16px; color: var(--success); }
 .audit-list { padding: 0; overflow: hidden; }
 .audit-empty { padding: 36px; }
 .audit-next { display: flex; justify-content: center; margin-top: 14px; }

@@ -62,7 +62,7 @@ test('the detail window shows the allowlist, both warnings and the redacted conf
   assert.match(text, /filtr, nie login/);
   assert.match(text, /surowy dysk/);
   // The ALUA/ANA group state is visible from the first version (R8).
-  assert.match(win.querySelector('#nas-td-groups').textContent, /Active\/Optimized/);
+  assert.match(win.querySelector('#nas-td-groups').textContent, /Aktywna, zalecana/);
   // The preview is what the node writes - the REDACTION happens in Rust
   // (`block::render`, which has no mode that prints a secret), so what this
   // asserts is that the window shows the node's string unaltered and adds
@@ -72,10 +72,10 @@ test('the detail window shows the allowlist, both warnings and the redacted conf
   assert.ok(!/password = \w/.test(shown.replace('***', '')), shown);
   // The allowlist is editable text, one initiator per line.
   assert.equal(win.querySelector('#nas-td-initiators').getAttribute('value'), 'iqn.1998-01.com.vmware:esx01');
-  // n19 writes the method and the user as "CHAP mutual · vmware01" (wave-4
+  // n19 writes the method and the user as "CHAP dwustronny · vmware01" (wave-4
   // round-2 critic minor 8): the separator is there, and only with a user.
   const authLine = win.querySelector('[data-f="auth-method"]').parentElement;
-  assert.equal(authLine.textContent.replace(/\s+/g, ' ').trim(), 'CHAP mutual·vmware01');
+  assert.equal(authLine.textContent.replace(/\s+/g, ' ').trim(), 'CHAP dwustronny·vmware01');
   assert.equal(authLine.querySelector('.nas-auth-user .text-3').textContent, '·');
   screen.dispose();
 });
@@ -133,7 +133,7 @@ test('the page of a target says what a change made of it as soon as the job ends
   await flush();
   await flush();
   const pause = win.querySelector('[data-act="pause"]');
-  assert.equal(pause.getAttribute('label'), 'Wznów target');
+  assert.equal(pause.getAttribute('label'), 'Wznów cel');
   click(pause);
   await flush();
   await flush();
@@ -141,7 +141,7 @@ test('the page of a target says what a change made of it as soon as the job ends
   const [job] = screen.jobLogs;
   job.onFinish({ status: 'succeeded' });
   await flush();
-  assert.equal(pause.getAttribute('label'), 'Zatrzymaj target');
+  assert.equal(pause.getAttribute('label'), 'Zatrzymaj cel');
   assert.equal(listRead, 1);
 });
 

@@ -468,7 +468,7 @@ function renderRecommendation(card, r) {
     </div>
     <div style="display:grid;grid-template-columns:repeat(5,1fr);gap:8px;margin-bottom:10px;">
       ${kpiCell(tk('kpi_weights'), `${weightsGb} GB`, escapeHtml(spec.dtype || ''))}
-      ${kpiCell(tk('kpi_kv'), `${kvGb} GB`, `ctx ${(r.applied?.maxModelLen || 0).toLocaleString()}`)}
+      ${kpiCell(tk('kpi_kv'), `${kvGb} GB`, `ctx ${(r.applied?.maxModelLen || 0).toLocaleString(I18n.getLanguage())}`)}
       ${kpiCell(tk('kpi_activations'), `${actGb} GB`, '')}
       ${kpiCell(tk('kpi_per_gpu'), `${perGpuGb} GB`, `${r.applied?.tensorParallel || 1}× GPU`)}
       ${kpiCell(tk('kpi_total'), `${totalUsed} GB`, `${fitsPct}%`, fits ? 'success' : 'danger')}
@@ -525,11 +525,11 @@ function renderVramSnapshot(overlay, res) {
     .slice(0, 5)
     .map(
       (p) =>
-        `<span class="name">${escapeHtml(p.processName || `pid ${p.pid}`)} (PID ${p.pid})</span><span class="mb">${(p.usedMib || 0).toLocaleString()} MiB</span>`
+        `<span class="name">${escapeHtml(p.processName || `pid ${p.pid}`)} (PID ${p.pid})</span><span class="mb">${(p.usedMib || 0).toLocaleString(I18n.getLanguage())} MiB</span>`
     )
     .join('');
 
-  const free = (gpu.freeMib || 0).toLocaleString();
+  const free = (gpu.freeMib || 0).toLocaleString(I18n.getLanguage());
   const recommended = res.recommendedUtilization;
   const recommendHtml = recommended != null
     ? `<span style="color:var(--text-2);">${escapeHtml(I18n.t('services_edit.vram_recommended'))} <b style="color:var(--success);font-family:'JetBrains Mono',monospace;">${recommended.toFixed(2)}</b></span>`
@@ -540,7 +540,7 @@ function renderVramSnapshot(overlay, res) {
     bar.innerHTML = `
       <div class="adv-extern-head">
         <span>${escapeHtml(I18n.t('services_edit.vram_external_used', { gpu: gpu.gpuName || '?', size: (totalMib / 1024).toFixed(1) }))}</span>
-        <span class="extern-total">${externalMib.toLocaleString()} MiB · ${externalPct.toFixed(1)}%</span>
+        <span class="extern-total">${externalMib.toLocaleString(I18n.getLanguage())} MiB · ${externalPct.toFixed(1)}%</span>
       </div>
       <div class="adv-extern-bar">
         ${(gpu.externalProcesses || []).map((p) => `<div class="ext-seg" title="${escapeHtml(p.processName)}: ${p.usedMib} MiB" style="width: ${((p.usedMib || 0) / totalMib * 100).toFixed(2)}%;"></div>`).join('')}

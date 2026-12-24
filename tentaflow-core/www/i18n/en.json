@@ -1693,18 +1693,9 @@
     "ml_detached_ok": "ML project detached - access revoked for {count} {count|person|people}",
     "tasks_view_list": "List",
     "tasks_view_board": "Board",
-    "board_column_empty": "No cards",
-    "board_cards_label": "{n} cards",
-    "board_limit_exceeded": "Column limit exceeded: {n} of {limit}",
-    "board_add_card": "Add a task in this column",
-    "board_drag_hint": "Space picks the card up, arrows move it, Space drops it, Escape cancels.",
     "board_links": "{count} {count|link|links}",
     "board_unassigned": "unassigned",
     "board_move_failed": "Changing the task status failed",
-    "board_a11y_grabbed": "{title} picked up. {column}, position {index} of {count}.",
-    "board_a11y_moved": "{column}, position {index} of {count}.",
-    "board_a11y_dropped": "{title} dropped in {column}, position {index}.",
-    "board_a11y_cancelled": "Move cancelled.",
     "report_perf_trend_title": "Performance",
     "report_tester_activity_title": "Tester activity",
     "report_perf_endpoint": "Endpoint",
@@ -2915,7 +2906,9 @@
     "section_recent_events": "Recent events",
     "section_active_flows": "Active flows",
     "events_empty": "Waiting for events (server push)…",
-    "active_flows_empty": "No active flows"
+    "active_flows_empty": "No active flows",
+    "updated_at": "updated {date}",
+    "rtt": "response in {ms} ms"
   },
   "topbar": {
     "connected": "Connected",
@@ -2959,6 +2952,7 @@
     "save": "Save",
     "cancel": "Cancel",
     "details": "Details",
+    "technical_details": "Technical details",
     "regenerate": "Regenerate",
     "scroll_left": "Scroll left",
     "scroll_right": "Scroll right",
@@ -3006,7 +3000,12 @@
     "copy": "Copy",
     "copied": "Copied",
     "create": "Create",
-    "account_removed": "Removed account ({id})"
+    "account_removed": "Removed account ({id})",
+    "wait_elapsed": "elapsed",
+    "menu": "Menu",
+    "start_failed": "The app did not start. Reload the page.",
+    "invalid_input": "This value is not valid. Correct it and try again.",
+    "frames_per_second": "FPS"
   },
   "dashboard": {
     "metrics": {
@@ -3417,6 +3416,11 @@
       "more": "Certificate of the hospital",
       "authority": "Certificate of the authority that signed the certificate of the mail server",
       "authority_hint": "Needed only when the certificate of the mail server was issued in the hospital",
+      "flows_to": "Where flows, processes and projects may write",
+      "flows_to_hint": "Domains of addresses, separated by commas. An asterisk (*) means every address. When the field is empty, the “Send an e-mail” block sends nothing and reports in projects get no confirmation.",
+      "server_flows": "Flows, processes and projects may write to: {domains}",
+      "server_flows_all": "Flows, processes and projects may write to any address",
+      "server_flows_none": "Flows, processes and projects send no e-mails",
       "history_title": "What happened lately on the server {node}",
       "quiet": "Nothing went wrong.",
       "lasts": "ongoing",
@@ -3440,6 +3444,7 @@
         "mail_port": "Give a port from 1 to 65535.",
         "mail_from": "This is not an e-mail address.",
         "mail_authority": "This is not a certificate. Paste the whole text from BEGIN CERTIFICATE to END CERTIFICATE.",
+        "mail_flows_to": "Enter only domains, e.g. hospital.org, separated by commas.",
         "mail_password_in_clear": "Without encryption the password would cross the network as plain text. Choose encryption or leave the login empty.",
         "mail_password_missing": "Type the password for this server.",
         "alerts_address": "Give an e-mail address or the https address of a program.",
@@ -4093,7 +4098,9 @@
         "spec_model_hint": "Repository with the drafter (suffix .dflash / .pflash etc.).",
         "spec_method_label": "Method",
         "spec_method_hint": "The value is passed to vLLM verbatim.",
-        "spec_tokens_hint": "How many tokens the drafter predicts per step. Typically 4–8. A larger value means more guessing but also more rejections on hard prompts."
+        "spec_tokens_hint": "How many tokens the drafter predicts per step. Typically 4–8. A larger value means more guessing but also more rejections on hard prompts.",
+        "model_size": "{billions}B parameters · {format} · context up to {context} tokens",
+        "spec_title": "Speculative decoding"
       }
     },
     "err_no_local_node": "The backend returned no local node - check the daemon log"
@@ -4226,7 +4233,7 @@
   "image_app": {
     "new": "New application",
     "new_sub": "Upload a picture, write what the model should do with it and check the answer.",
-    "back": "All applications",
+    "back": "All apps",
     "again": "Try again",
     "gone": "This application is gone or is not shared with you.",
     "denied": "You have no right to make applications. Ask an administrator for it.",
@@ -4753,6 +4760,7 @@
     "share_off": "off",
     "share_model_hint": "Other programs call the flow like a model.",
     "share_rest_hint": "Other systems call the flow at an address of its own.",
+    "share_app_hint": "People fill in the fields and get the result.",
     "share_tool": "A tool for agents",
     "share_tool_hint": "Agents can run this flow by themselves.",
     "share_change": "Change the sharing",
@@ -5148,6 +5156,7 @@
       "bus_transform": "Bus transform",
       "external_service": "Call a service",
       "hl7_message": "HL7 message",
+      "send_email": "Send an e-mail",
       "rag_query_seed": "Search question",
       "rag_followup": "Follow-up in a conversation",
       "vector": "Vector store",
@@ -5219,6 +5228,7 @@
       "bus_transform": "Reshapes the content with a CEL expression and passes the result on",
       "external_service": "Calls another system an administrator added and gives its answer. When it fails, the message leaves through the “error” port",
       "hl7_message": "Reads, changes or makes an HL7 v2 message, the kind hospital systems send. When it fails, the message leaves through the “error” port",
+      "send_email": "Sends an e-mail, for example that an analysis is ready, and hands on what it got",
       "rag_query_seed": "Start of the search: takes the user question and keeps it for the context and the answer",
       "rag_followup": "A message in an ongoing conversation: decides whether to rework the earlier answers without a search or to search with a question completed from the conversation",
       "vector": "Search or write in the caller's vector space; no model involved",
@@ -5634,7 +5644,7 @@
     "clear_filters": "Clear",
     "export_csv": "Export CSV",
     "cleanup": "Clean old",
-    "cleanup_prompt": "Delete entries older than how many days?",
+    "cleanup_prompt": "Delete entries older than (days)",
     "cleanup_confirm_title": "Clean old entries",
     "cleanup_confirm_msg": "Delete audit entries older than {days} days? This cannot be undone.",
     "cleanup_done": "Deleted {count} entries",
@@ -5741,11 +5751,15 @@
       "address_forbid": "The API was forbidden from an address",
       "address_remove": "An address was removed from the API list",
       "requests_kept": "Change to how API requests are kept",
+      "data_actions_off": "Recording of data actions turned off",
+      "data_actions_on": "Recording of data actions turned on",
       "idle_end": "Signed out after inactivity",
       "alerts_who": "Change of who gets notifications",
       "alerts_who_less": "Removal from the list of who gets notifications",
       "mail_server": "Change of the mail server",
       "mail_server_off": "Removal of the mail server",
+      "mail_sent": "Sent an e-mail",
+      "mail_given_up": "Could not send an e-mail",
       "takeout_start": "Takeout of all data started",
       "takeout_pause": "Takeout of all data paused",
       "takeout_resume": "Takeout of all data resumed",
@@ -5893,6 +5907,21 @@
       "workspace": "workspace"
     },
     "tab_requests": "API requests",
+    "recording": {
+      "on": "We record who does what with the data: with files in S3, through the API, in documents and topics.",
+      "turn_off": "Stop recording",
+      "turn_on": "Start recording",
+      "off_title": "We do not record who does what with the data",
+      "off_by": "Turned off on {when} ({by}). Reason: {reason}.",
+      "off_still": "Sign-ins, refusals and changes of rights are still recorded.",
+      "window_title": "Stop recording what is done with the data?",
+      "window_note": "You will not see who reads, changes and deletes files in S3, documents and messages in topics, or who uses the API. This applies to all nodes at once. Sign-ins, refusals and changes of rights are still recorded.",
+      "reason": "Why",
+      "reason_example": "For example: we are moving the archive and will turn this on tomorrow",
+      "reason_missing": "Write why.",
+      "is_off": "What is done with the data is no longer recorded",
+      "is_on": "What is done with the data is recorded"
+    },
     "requests": {
       "subtitle": "{shown} {count|request|requests} from the last {days} days",
       "search": "Search by request, person or key…",
@@ -6141,10 +6170,7 @@
     "pair_pin_display_steps": "1. Open the Mesh tab on the remote node\n2. On the pending pairing card click \"Confirm\"\n3. Enter this PIN and submit\n4. Once verified both nodes trust each other",
     "pair_failed": "Pairing failed",
     "fingerprint": "Fingerprint",
-    "hop_one": "1 hop",
-    "hop_many": "{count} hops",
     "via_peer": "via {peer}",
-    "hops_label": "{count} hops",
     "gpu_util": "GPU",
     "gpu_avg_of": "avg of {count}",
     "models": "Models",
@@ -6278,7 +6304,19 @@
       "fetch": "Fetch bundle",
       "fetching": "Fetching configuration bundle over the mesh…",
       "fetch_failed": "Failed to fetch the configuration bundle from the selected node."
-    }
+    },
+    "speed": "Speed",
+    "traffic": "Traffic",
+    "features": "Features",
+    "link_up": "connected",
+    "link_down": "disconnected",
+    "cpu_idle": "{pct}% idle",
+    "cpu_load": "Load",
+    "live": "live",
+    "gpu_fan": "Fan",
+    "container_running": "running",
+    "container_exited": "stopped",
+    "hops": "{count} {count|hop|hops}"
   },
   "nsight": {
     "profile_btn": "Profile",
@@ -6774,7 +6812,14 @@
       "finding_ram_bw_title": "RAM bandwidth saturated {pct}% of time",
       "finding_ram_bw_detail": "Read+write peaked above 85% of the DDR5-6000 ceiling. Memory-bound kernels likely.",
       "finding_cross_vendor_title": "Cross-vendor dispatch is sequential, not concurrent",
-      "finding_cross_vendor_detail": "GPU 0 ({va}) and GPU 1 ({vb}) appear to alternate rather than overlap. Parallelize via separate streams for potential speedup."
+      "finding_cross_vendor_detail": "GPU 0 ({va}) and GPU 1 ({vb}) appear to alternate rather than overlap. Parallelize via separate streams for potential speedup.",
+      "core_filter": "Filter timeline by CPU {core}",
+      "bw_peak_line": "{value} GB/s peak",
+      "rerun_elevated": "Re-run with elevation",
+      "chart_area_aria": "Stacked area chart",
+      "chart_power_aria": "Power over time",
+      "chart_preview_aria": "Timeline preview",
+      "chart_line_aria": "Line chart"
     },
     "flame": {
       "ph_search": "Search frame…",
@@ -6813,7 +6858,8 @@
       "all_label": "[all] {pct}% - {samples} samples",
       "no_samples_in_range": "No CPU samples in this range.",
       "foot": "Source: {source} · {hz}{samples} samples · {stacks} unique stacks",
-      "foot_hz": "{hz} Hz · "
+      "foot_hz": "{hz} Hz · ",
+      "tip": "{samples} samples · {pct}% of the whole"
     },
     "timeline": {
       "btn_zoom_in": "Zoom in",
@@ -6856,7 +6902,19 @@
       "tt_util": "util%",
       "tt_core": "core",
       "tt_iface_rx_tx": "rx {rx}/s · tx {tx}/s",
-      "tt_disk_rw": "r {r}/s · w {w}/s"
+      "tt_disk_rw": "r {r}/s · w {w}/s",
+      "lane_cpu_samples": "CPU samples",
+      "lane_cpu_power": "CPU power (W)",
+      "lane_ram_used": "RAM used",
+      "lane_ram_bw": "RAM bandwidth (GB/s)",
+      "lane_disk_read": "Disk {dev}: read",
+      "lane_disk_write": "Disk {dev}: write",
+      "lane_gpu_compute": "{gpu}: compute (%)",
+      "lane_gpu_memory": "{gpu}: memory (%)",
+      "lane_gpu_power": "{gpu}: power (W)",
+      "lane_gpu_kernels": "{gpu}: kernels",
+      "lane_net_in": "Network {iface}: received",
+      "lane_net_out": "Network {iface}: sent"
     },
     "compare": {
       "title": "Compare sessions",
@@ -7049,7 +7107,8 @@
     "test_connections": "Test connections",
     "delete_title": "Delete cluster?",
     "model_one": "model",
-    "model_many": "models"
+    "model_many": "models",
+    "name_placeholder": "e.g. GPU cluster"
   },
   "cluster_detail": {
     "back": "Back to clusters",
@@ -7183,7 +7242,7 @@
     "group_saved": "Group updated",
     "group_deleted": "Group deleted",
     "reset_password": "Reset password",
-    "reset_prompt": "New password:",
+    "reset_prompt": "New password",
     "password_reset": "Password set. The person will choose their own at the next sign-in.",
     "edit": "Edit",
     "delete": "Delete",
@@ -7329,7 +7388,10 @@
       "code_everyone": "Everyone",
       "code_hint": "Whoever has not added a phone yet does it at the next sign-in. People who sign in through a provider, for example Microsoft, give the code there.",
       "code_saved": "Saved. It holds from the next sign-in, on all nodes."
-    }
+    },
+    "reset_title": "New password for {name}",
+    "reset_hint": "At least 8 characters. This person will set their own at the next sign-in.",
+    "reset_confirm": "Set password"
   },
   "member_access": {
     "tab": "Data access",
@@ -7624,7 +7686,9 @@
     "transcript_speaking": "You are speaking…",
     "doc_download": "Download",
     "doc_open": "Open",
-    "doc_failed": "Could not fetch the file: {message}"
+    "doc_failed": "Could not fetch the file: {message}",
+    "thinking": "Thinking",
+    "thinking_chars": "{count} {count|character|characters}"
   },
   "nim": {
     "title": "NVIDIA NIM",
@@ -7656,7 +7720,14 @@
     "eula_title": "License acceptance required",
     "eula_desc": "NVIDIA requires you to accept the model license before downloading the container.",
     "accept_license": "Accept License on NVIDIA",
-    "retry": "Retry Deploy"
+    "retry": "Retry Deploy",
+    "image": "Image",
+    "port": "Port",
+    "all_gpus": "All GPUs",
+    "env_key": "Name",
+    "env_value": "Value",
+    "deployed": "{name} deployed",
+    "deploy_failed": "Deployment failed: {reason}"
   },
   "meeting": {
     "title": "Meeting Bot",
@@ -7846,7 +7917,8 @@
       "vnc_disconnected": "VNC connection lost",
       "missing_key": "Missing meeting key",
       "load_failed": "Failed to load session",
-      "open_button": "Live view"
+      "open_button": "Live view",
+      "screenshot_alt": "Screenshot of the meeting"
     }
   },
   "wizard": {
@@ -8064,7 +8136,9 @@
     "col_status": "Status",
     "col_actions": "Actions",
     "quick_add_allowed": "Add to allowed",
-    "quick_added_toast": "Added \"{host}\" to the allowed list"
+    "quick_added_toast": "Added \"{host}\" to the allowed list",
+    "mode_block": "block",
+    "mode_allow": "allow"
   },
   "addon": {
     "disabled": "Disabled",
@@ -8079,8 +8153,10 @@
     "action_failed": "The action failed. Try again.",
     "action_time_limit": "The action took too long and was stopped (error {code}).",
     "action_failed_code": "The action failed (error {code}). Try again.",
+    "open_timeout": "The panel did not open in time. Try again.",
     "render_failed": "This panel could not be displayed.",
-    "component_failed": "This element cannot be displayed."
+    "component_failed": "This element cannot be displayed.",
+    "panel_missing": "This address names no add-on screen. Open the add-on from the menu."
   },
   "addon_toggle": {
     "enabling": "Enabling…",
@@ -8130,6 +8206,7 @@
       "tentabus_data_dir": "Instance data directory: log/ (topics, partitions and segments) plus tentabus.db (consumer groups: {groups} {groups|consumer group|consumer groups}, pause state). Core rows are tracked separately in the platform database: {topics} {topics|topic|topics}, {assignments} {assignments|partition assignment|partition assignments}, {field_policies} {field_policies|field policy|field policies}, {schema_subjects} {schema_subjects|schema subject|schema subjects}, {schema_versions} {schema_versions|schema version|schema versions}, {acl_rows} {acl_rows|topic ACL row|topic ACL rows}, {org_quotas} {org_quotas|org quota|org quotas}.",
       "s3_volume": "S3 volume with the objects of this instance. It stays in place with all its data; encrypted objects can be read only with the instance keys. Remove it by hand when the data is no longer needed.",
       "s3_instance_keys": "Encryption keys of the instance. They stay on every node as keys of a removed instance until an administrator exports and purges them; without them the encrypted objects on the volume cannot be read.",
+      "tables_bucket": "Bucket with the files of the tables and the copies of their list. It stays in the data storage. After a new installation the tables can be restored from it.",
       "tentanas_elastic_arrays": "{n} Elastic {n|Array|Arrays} under TentaNas supervision - dissolve or move {n|it|them} first",
       "tentanas_smb_config_plain": "App-owned SMB share sections in the Samba configuration (include line in smb.conf)",
       "tentanas_nfs_exports_plain": "App-owned NFS exports (the shared data itself is untouched)",
@@ -8377,7 +8454,7 @@
     "scopes_desc": "Declared by the addon, admin cannot change.",
     "redirect_uri_desc": "Callback URL registered with the provider - read-only.",
     "clear_secret_confirm_title": "Clear the secret?",
-    "clear_secret_confirm_body": "Delete the stored client_secret? Users will not be able to authorize until you enter a new secret.",
+    "clear_secret_confirm_body": "Nobody can connect their account until you enter a new secret.",
     "test_success": "Test OK: connected as {email}",
     "test_not_configured": "Configure the provider first (missing client_id / secret).",
     "test_failed": "Test failed: {error}",
@@ -8413,7 +8490,8 @@
     "linked_relative_just_now": "(just now)",
     "linked_relative_min_ago": "({n} min ago)",
     "linked_relative_hours_ago": "({n} h ago)",
-    "linked_relative_days_ago": "({n} d ago)"
+    "linked_relative_days_ago": "({n} d ago)",
+    "clear_secret_title": "Delete the saved secret?"
   },
   "my_accounts": {
     "title": "My connected accounts",
@@ -8753,7 +8831,8 @@
     "vram_recommended": "Recommended:",
     "vram_external_used": "What already uses GPU 0 ({gpu}, {size} GB)",
     "vram_refresh_note": "Refreshed every 2 s · nvidia-smi",
-    "vram_free": "Free:"
+    "vram_free": "Free:",
+    "hf_failed": "HuggingFace could not be searched."
   },
   "config_import": {
     "title": "Preview before the import",
@@ -9206,6 +9285,38 @@
       "unavailable": "Block “{node}”: the right to the service could not be checked. Try saving again."
     }
   },
+  "send_email": {
+    "to": "To",
+    "to_example": "anna.nowak@hospital.org",
+    "to_hint": "Separate several addresses with commas.",
+    "subject": "Subject",
+    "subject_example": "The analysis is ready",
+    "text": "Text",
+    "insert": "Insert data into the e-mail",
+    "insert_example": "Choose or type, e.g. payload.result",
+    "insert_hint": "The data goes where the cursor was: into the address, the subject or the text.",
+    "server_hint": "The mail server and the domains that may be written to are set by an administrator: Settings, the Notifications tab.",
+    "error": {
+      "value": "Block “{node}”: one of the settings has a wrong value.",
+      "to_empty": "Block “{node}”: enter whom to send the e-mail to.",
+      "subject_empty": "Block “{node}”: enter the subject.",
+      "text_empty": "Block “{node}”: enter the text.",
+      "address": "Block “{node}”: “{name}” is not an e-mail address.",
+      "domain": "Block “{node}”: flows may not write to {name}. An administrator can add the domain in Settings, on the Notifications tab."
+    },
+    "stop": {
+      "settings": "The e-mail was not sent: the block has wrong settings.",
+      "field": "The e-mail was not sent: the data has no field “{name}”, which its text, subject or address uses.",
+      "address": "The e-mail was not sent: what stands in place of the address is not an e-mail address.",
+      "nobody": "The e-mail was not sent: the data has no address to send it to.",
+      "people": "The e-mail was not sent: there are more than {name} addresses.",
+      "text_long": "The e-mail was not sent: the text is longer than 256 KB.",
+      "no_server": "The e-mail was not sent: the administrator has not set a mail server yet.",
+      "domain": "The e-mail was not sent: the administrator does not let flows write to addresses in the domain {name}.",
+      "full": "The e-mail was not sent: too many others are waiting to be sent.",
+      "other": "The e-mail was not sent."
+    }
+  },
   "hl7_message": {
     "action": "What to do",
     "action_read": "Read fields",
@@ -9519,7 +9630,7 @@
       "add_class": "Add a class in the schema",
       "select_box_first": "Select a box first.",
       "class_not_in_dataset": "The class has no counterpart among the dataset categories.",
-      "discard_confirm": "You have unsaved changes. Discard them?",
+      "discard_confirm": "The changes on this image are not saved.",
       "box_accepted": "Box accepted.",
       "select_box_hint": "Select a box to set its class and attributes.",
       "class_no_attrs": "This class has no attributes in the schema.",
@@ -9529,7 +9640,9 @@
       "confirm_box": "Confirm box",
       "box_confirmed": "Box confirmed.",
       "lookup_miss": "not in the dictionary “{name}”",
-      "save_failed": "save failed"
+      "save_failed": "save failed",
+      "discard_title": "Discard unsaved changes?",
+      "discard": "Discard changes"
     },
     "role": {
       "owner": "Owner",
@@ -9831,7 +9944,7 @@
       "epoch_n": "epoch {epoch}",
       "epoch_of": "epoch {epoch} / {total} · {pct}%",
       "running_epoch": "running - epoch {epoch}",
-      "curve_title": "Curve: train loss + {metric}",
+      "curve_title": "Training loss and {metric}",
       "sync_note": "Moving the data to the chosen node. Training starts once all of it is there.",
       "info_stage": "stage",
       "kpi_epoch": "epoch",
@@ -9858,7 +9971,13 @@
       "model_majority": "Majority class",
       "model_mean": "Mean value",
       "model_tree": "Decision tree",
-      "model_forest": "Random forest"
+      "model_forest": "Random forest",
+      "loss_train": "Training loss",
+      "loss_eval": "Validation loss",
+      "line_train": "training",
+      "line_eval": "validation",
+      "leaderboard": "Leaderboard",
+      "on_device": "on this node"
     },
     "ft": {
       "model_qwen05_sub": "Small, fast, ungated - the recommended start (works out of the box)",
@@ -9900,7 +10019,7 @@
       "configure_first_message": "Configure the model and method in the “Base model” tab before you start training.",
       "config_summary_hint": "summary from the “Base model” tab",
       "method": "Method",
-      "hp_summary": "lr {lr} · batch {batch} · {epochs} {epochs|epoch|epochs}",
+      "hp_summary": "learning rate {lr} · batch {batch} · {epochs} {epochs|epoch|epochs}",
       "base_model_missing": "No base model - set it in the “Base model” tab.",
       "kd_teacher_required": "KD requires a teacher model (HF repo).",
       "finished": "Fine-tuning finished."
@@ -9912,7 +10031,14 @@
       "resolution": "resolution",
       "image_size": "image size",
       "synthetic_per_epoch": "synthetic samples / epoch",
-      "real_repeat": "real-sample repeats"
+      "real_repeat": "real-sample repeats",
+      "learning_rate": "learning rate",
+      "batch_size": "batch size",
+      "grad_accum": "batches per step",
+      "lora_rank": "LoRA rank (r)",
+      "lora_alpha": "LoRA scale (alpha)",
+      "lora_dropout": "LoRA dropout",
+      "max_seq_len": "longest text (tokens)"
     },
     "distill": {
       "view_truncated": "You see {loaded} of {total} rows - only the beginning of a large dataset is shown.",
@@ -10693,7 +10819,10 @@
       "fact_seed": "Random seed",
       "fact_device": "Device",
       "fact_libraries": "Libraries"
-    }
+    },
+    "col_dataset": "Dataset",
+    "col_node": "Node",
+    "col_model": "Model"
   },
   "benchmark": {
     "title": "Benchmark Studio",
@@ -14636,7 +14765,12 @@
         "state_accepted": "accepted",
         "state_rejected": "rejected",
         "state_conflicted": "conflict",
-        "empty": "No changes"
+        "empty": "No changes",
+        "resolved": "{done} of {total} decided",
+        "side_base": "Base",
+        "side_result": "Accepted result",
+        "conflict_title": "The file changed after these edits were prepared",
+        "conflict_body": "This patch set was built on content {base}; the file now holds {current}. Nothing is overwritten silently: decide what happens with the agent's changes."
       },
       "commit": {
         "empty_title": "No commit selected",
@@ -20287,7 +20421,7 @@
     "revoked": "revoked",
     "active": "active",
     "scope": "Scope",
-    "rotate": "Rotate",
+    "rotate": "Replace",
     "revoke_label": "Revoke key {name}",
     "deny_hint": "Default-DENY: a key sees and calls only the resources granted to it. Synced to every node.",
     "refresh": "Refresh",
@@ -20298,11 +20432,11 @@
     "col_subject": "Subject / scope",
     "col_status": "Status",
     "col_last_used": "Last used",
-    "revoke_confirm": "Revoke this key? It stops working immediately.",
+    "revoke_confirm": "It stops working at once and cannot be switched on again.",
     "revoke_service_account_warning": "This key is the service account for {count} {count|flow|flows}: {names}; once it is revoked, {count|it will|they will} stop reading.",
     "revoke_usage_unknown": "Could not check whether this key is the service account of any flow.",
-    "revoked_ok": "Key revoked",
-    "rotate_confirm": "Generate a new token? The old one will stop working.",
+    "revoked_ok": "Key removed",
+    "rotate_confirm": "The old one stops working at once. The programs that use it will need the new one.",
     "chip_user": "User",
     "chip_group": "Group",
     "chip_general": "General",
@@ -20432,7 +20566,10 @@
       "added": "The website {site} may now use the API.",
       "remove": "Remove website",
       "remove_lead": "The website {site} will stop working where it uses the API from a browser."
-    }
+    },
+    "rotate_title": "Generate a new token?",
+    "revoke_title": "Revoke this key?",
+    "revoke": "Revoke key"
   },
   "addon_disable": {
     "title": "Disable {name}",
@@ -20466,7 +20603,9 @@
       "s3_programs_cut_off": "Programs and people can no longer connect to the storage on this node.",
       "s3_buckets_stop": "{n|This bucket stops|These buckets stop} being available: {names}.",
       "s3_buckets_stop_other": "{n} {n|bucket of another organization stops|buckets of other organizations stop} being available too.",
-      "s3_no_files_here": "This node keeps no files of the storage."
+      "s3_no_files_here": "This node keeps no files of the storage.",
+      "tables_queries_stop": "Queries will not work until somebody turns the app on again.",
+      "tables_files_kept": "The tables and their files stay in the data storage."
     },
     "col_effects": "Effects",
     "node_unpaired": "detached from the fleet - the disable will not reach it",
@@ -22142,10 +22281,12 @@
     "block_embeddings": "Embeddings",
     "block_pii_filter": "PII filter (own patterns)",
     "block_external_service": "Call a service",
+    "block_send_email": "Send an e-mail",
     "block_llm_hint": "Generates text from the activity input with a chosen model.",
     "block_embeddings_hint": "Turns the activity input text into an embedding vector.",
     "block_pii_filter_hint": "Replaces only what matches your patterns from the Rules screen in the input text. It does not recognise people or names; for them use a flow with the “Data protection” block.",
     "block_external_service_hint": "Calls another system an administrator added. The process can wait for the result of a job even across a restart of the server.",
+    "block_send_email_hint": "Sends an e-mail, for example a confirmation that a request was received.",
     "add_mapping": "Add mapping",
     "remove_mapping": "Remove mapping",
     "mapping_key": "Variable or input name",
@@ -24024,6 +24165,7 @@
     "does": {
       "message": "This block will really send a message.",
       "message_to": "This block will really send a message to the topic “{topic}”.",
+      "email": "This block will really send an e-mail.",
       "alarm": "This block will really raise a camera alarm.",
       "service": "This block will really call an external service.",
       "file": "This block will really create a file.",
@@ -24254,7 +24396,12 @@
     "pad_dir_forward": "+1 forward",
     "pad_dir_back": "-1 back",
     "pad_dir_left": "+1 left",
-    "pad_dir_right": "-1 right"
+    "pad_dir_right": "-1 right",
+    "map_decode": "Decoding",
+    "map_upload": "Upload to GPU",
+    "map_georef": "Position",
+    "hello": "Wave",
+    "latency": "Latency"
   },
   "video_stream": {
     "connecting": "Connecting to the stream…",
@@ -24366,7 +24513,21 @@
     "stage_commit": "Commit",
     "stage_execute": "Execute",
     "stage_won": "Won",
-    "stage_lost": "Lost"
+    "stage_lost": "Lost",
+    "heatmap_low": "less",
+    "heatmap_high": "more",
+    "kanban_drag_hint": "Space picks the card up, arrows move it, Space drops it, Escape cancels.",
+    "kanban_limit_exceeded": "Column limit exceeded: {n} of {limit}",
+    "kanban_grabbed": "{title} picked up. {column}, position {index} of {count}.",
+    "kanban_moved": "{column}, position {index} of {count}.",
+    "kanban_dropped": "{title} dropped in {column}, position {index}.",
+    "kanban_cancelled": "Move cancelled.",
+    "kanban_empty": "No cards",
+    "kanban_menu": "More",
+    "kanban_add": "Add in this column",
+    "kanban_cards": "{n} {n|card|cards}",
+    "terminal": "Terminal",
+    "terminal_input": "Terminal input"
   },
   "sdk_runtime": {
     "markdown_external_image": "External image ({host}) not loaded",
@@ -24646,7 +24807,31 @@
     "upload_no_files": "The selection contained no files - nothing was uploaded.",
     "copy_aria": "Copy to clipboard",
     "copy_code_aria": "Copy code to clipboard",
-    "row_actions": "Row actions"
+    "row_actions": "Row actions",
+    "blocked_url": "Blocked: only http and https addresses are allowed.",
+    "blocked_pdf": "Blocked: the address of the PDF file is not valid.",
+    "diff_too_large": "Too many changes to show here (over {count} lines). Download the file and compare it in another program.",
+    "filter": "Filter…",
+    "recording": "Recording…",
+    "page_of": "Page {page} of {total}",
+    "fullscreen": "Full screen",
+    "map": "Map",
+    "more_count": "{count} more",
+    "not_available": "not available",
+    "toggle_inspector": "Show or hide the details panel",
+    "toggle_sidebar": "Show or hide the side panel",
+    "wizard_steps": "Steps",
+    "slide_of": "Slide {n} of {total}",
+    "slide_go": "Go to slide {n}",
+    "pagination": "Pages",
+    "page_size": "Rows per page",
+    "page_go": "Go to page",
+    "text_diff": "Text comparison",
+    "json_viewer": "JSON data",
+    "range_from": "{label}: from",
+    "range_to": "{label}: to",
+    "range_min": "{label}: minimum",
+    "range_max": "{label}: maximum"
   },
   "validation": {
     "required": "This field is required.",
@@ -24835,12 +25020,79 @@
       "internal": "Something went wrong on the server. Try again; if it happens again, check the server log."
     }
   },
+  "flow_app": {
+    "title": "Application",
+    "back": "All apps",
+    "again": "Try again",
+    "gone": "This application is gone or is not shared with you.",
+    "error": "It did not work: {message}. Try again.",
+    "send": "Check",
+    "sending": "Sending",
+    "sending_file": "{name}: {percent}%",
+    "file_pick": "Choose a file or drop it here",
+    "file_picked": "{name}, {size}",
+    "file_missing": "Choose a file.",
+    "file_unreadable": "The file “{name}” cannot be read. Choose it again.",
+    "files_too_large": "The files can take up to {max} together.",
+    "field_refused": "Correct the field “{name}”.",
+    "result": "Result",
+    "result_empty": "The result will appear here.",
+    "no_result": "Done. This application returns no result.",
+    "doing_waiting": "Waiting for its turn",
+    "doing_running": "Working on the result",
+    "may_leave": "You can close this page. The result will wait here in the list.",
+    "stop": "Stop",
+    "stopped": "Stopped before the end, so there is no result.",
+    "failed_protection": "Data protection did not allow this data to be processed. Ask the administrator.",
+    "failed_model": "The model this application uses is not available. Tell the administrator.",
+    "failed_busy": "The server is busy now. Try again in a few minutes.",
+    "failed_timeout": "It took too long and was ended. Try with less data.",
+    "failed_interrupted": "The server stopped in the middle. Send the data again.",
+    "failed_other": "The result could not be worked out. Check the data and try again. If it happens again, tell the administrator.",
+    "before": "Your results",
+    "before_hint": "Only you see them. They go after 7 days.",
+    "state_waiting": "waiting",
+    "state_running": "in progress",
+    "state_done": "ready",
+    "state_failed": "failed",
+    "state_cancelled": "stopped",
+    "delete": "Delete this result",
+    "download": "Download ({size})",
+    "file_name": "result"
+  },
+  "flow_form_app": {
+    "enabled": "Offer as an application with a form",
+    "about": "People with the right to this flow will see the tile “{name}” in “All apps”. They fill in the fields and get the result. You grant the right on the “Users” screen.",
+    "field_name": "Field name",
+    "field_id": "In blocks: payload.{id}",
+    "field_kind": "What goes in",
+    "field_required": "Required",
+    "field_up": "Move up",
+    "field_remove": "Remove the field",
+    "field_add": "Add a field",
+    "kind_Text": "Short text",
+    "kind_LongText": "Longer text",
+    "kind_Number": "Number",
+    "kind_Choice": "Choice from a list",
+    "kind_YesNo": "Yes or no",
+    "kind_Date": "Date",
+    "kind_File": "File",
+    "options": "Possible answers",
+    "options_placeholder": "Type an answer and press Enter",
+    "err_name": "Enter the name of the field.",
+    "err_options": "Add at least one answer.",
+    "err_none": "Add at least one field.",
+    "saved": "The application “{name}” is in “All apps”",
+    "saved_off": "The flow is no longer an application"
+  },
   "flow_rest_service": {
     "more": "More settings",
     "enabled": "Offer as a REST service",
     "access": "Only an API key with the right to this flow can call the service. You grant it on the “Access & API keys” screen.",
     "needs_name": "First offer the flow in the API and give it a name. The name is part of the address.",
     "address": "Service address",
+    "job": "Job in the background",
+    "job_hint": "For data the flow needs more time for. The answer comes at once with the number of the job; its state and result are collected later.",
     "description": "OpenAPI description",
     "description_hint": "For developers and systems that call the service. It is read with the same key.",
     "schema": "What data the service requires (JSON Schema)",
@@ -27169,7 +27421,8 @@
       "no_grant": "nobody has given access",
       "person_only": "only a person can do it, not a program",
       "not_administrator": "does not administer the bucket",
-      "compliance_never": "nobody can take this protection off"
+      "compliance_never": "nobody can take this protection off",
+      "tables_bucket": "these are files of tables, only the “Tables and queries” app opens them"
     },
     "policy": {
       "title": "Access rules (JSON)",
@@ -27547,7 +27800,8 @@
       "copy_name_too_long": "The name of the file is too long for the archive.",
       "file_came_back": "This file came from that archive, so it does not go back there.",
       "copy_refused": "The archive did not take this file. Check which names and checksums it requires.",
-      "keeping_failed": "Something went wrong on the server with this bucket, so the files stay here. The server tries again at the full hour. If it keeps happening, tell the administrator of the store."
+      "keeping_failed": "Something went wrong on the server with this bucket, so the files stay here. The server tries again at the full hour. If it keeps happening, tell the administrator of the store.",
+      "tables_bucket": "This belongs to the “Tables and queries” app and changes only with it."
     },
     "field": {
       "name": "name",
@@ -28821,6 +29075,8 @@
       "source": "How do we know?",
       "who_called": "Who called",
       "who_wrote": "Who the e-mail is from",
+      "email": "This person's e-mail address",
+      "email_hint": "We will send the confirmation with the number and the deadlines there.",
       "day": "On which day",
       "hour": "At what time",
       "save": "Save the report",
@@ -28909,6 +29165,11 @@
       "category_given": "Category: {to}. Deadlines counted again.",
       "category_changed": "Category changed from “{from}” to “{to}”. Deadlines counted again.",
       "recounted": "Deadlines counted again after a change of the settings.",
+      "confirmation": "We are sending the confirmation by e-mail to:",
+      "no_confirmation_address": "We are not sending a confirmation: we do not know the e-mail address of the person who reported this.",
+      "no_confirmation_server": "We are not sending a confirmation: the administrator has not set a mail server yet.",
+      "no_confirmation_domain": "We are not sending a confirmation: the administrator does not allow writing to this address:",
+      "no_confirmation_full": "We are not sending a confirmation: too many messages are already waiting to be sent.",
       "repair_until": "Repair {until}.",
       "warning_reaction": "A quarter of the time to respond is left.",
       "warning_repair": "A quarter of the time to repair is left.",
@@ -29152,6 +29413,8 @@
       "service_customer_only": "This step belongs to the customer. You can write to them in the conversation.",
       "service_day_off_reason": "Every day off needs a short reason. Add it or make it shorter.",
       "service_description_missing": "Write what does not work. One sentence is enough.",
+      "service_reporter_email_missing": "Enter the e-mail address of the person who wrote. We will send the confirmation there.",
+      "service_reporter_email": "This is not an e-mail address. It should look like this: anna.nowak@hospital.org",
       "service_element_missing": "Write what causes the fault: which program, device or service.",
       "service_hours": "Deadlines cannot be counted with these hours. Pick at least one day and give a “from” time that is earlier than “to”.",
       "service_off": "Reports are switched off in this project. The owner of the project can switch them on in the project settings.",

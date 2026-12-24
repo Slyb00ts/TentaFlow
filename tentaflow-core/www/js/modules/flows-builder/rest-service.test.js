@@ -48,10 +48,11 @@ async function open({ current = 'próbka nowa', flowJson = STORED, refusal = nul
 test('a published flow gets an address and a description of its data', async () => {
   const { part, flip, type, save, addresses, seen, sent, saved, toggle, schema } = await open();
   flip(toggle);
-  const [address, description] = part.querySelectorAll('tf-input');
-  assert.deepEqual([address, description, schema].map(seen), [true, false, false], 'what only a developer needs is in the fold');
+  const [address, job, description] = part.querySelectorAll('tf-input');
+  assert.deepEqual([address, job, description, schema].map(seen), [true, false, false, false], 'what only a developer needs is in the fold');
   assert.deepEqual(addresses(), [
     `POST ${location.origin}/v1/flows/pr%C3%B3bka%20nowa`,
+    `POST ${location.origin}/v1/flows/pr%C3%B3bka%20nowa/jobs`,
     `GET ${location.origin}/v1/flows/pr%C3%B3bka%20nowa/openapi.json`,
   ]);
   assert.match(part.textContent, /klucz API z prawem do tego przepływu/);
@@ -70,9 +71,9 @@ test('a published flow gets an address and a description of its data', async () 
 test('a part that is switched off shows only its switch', async () => {
   const { win, seen } = await open({ current: null });
   const fields = [...win.querySelectorAll('tf-input, tf-textarea, tf-select')];
-  assert.equal(fields.length, 8);
+  assert.equal(fields.length, 11);
   assert.deepEqual(fields.filter(seen), []);
-  assert.equal([...win.querySelectorAll('tf-toggle')].filter(seen).length, 3);
+  assert.equal([...win.querySelectorAll('tf-toggle')].filter(seen).length, 4);
 });
 
 test('without a name in the API there is no service', async () => {

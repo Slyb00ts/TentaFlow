@@ -357,6 +357,7 @@ mod tests {
             session_name: None,
             session_issued: None,
             forwarded_by: None,
+            trace: None,
         };
         access_log::append_batch(
             &mut log,

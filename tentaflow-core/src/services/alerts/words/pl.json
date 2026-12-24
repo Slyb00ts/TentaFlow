@@ -24,6 +24,7 @@
   "disk_trouble": ["Dyski i udziały (TentaNas): {name}", "Dyski i udziały (TentaNas), już w porządku: {name}"],
   "flow_failed": ["Przepływ „{name}” zakończył się błędem.", "Przepływ „{name}” znowu kończy się poprawnie."],
   "process_stuck": ["Proces „{name}” stanął z powodu błędu. Spraw do naprawienia: {count}.", "Proces „{name}” nie ma już spraw do naprawienia."],
+  "mail_stuck": ["Wiadomości e-mail nie wychodzą. Czekających: {count}.", "Wiadomości e-mail znowu wychodzą."],
   "guessing_account": ["Ktoś próbuje wejść na konto „{name}”. Nieudanych prób w ciągu 20 minut: {count}.", "Nieudane próby wejścia na konto „{name}” ustały."],
   "guessing_address": ["Ktoś próbuje się zalogować z adresu {name}. Nieudanych prób w ciągu 20 minut: {count}.", "Nieudane próby logowania z adresu {name} ustały."],
   "new_administrator": ["Konto „{name}” dostało uprawnienia administratora. Nadano je z konta „{by}”."],

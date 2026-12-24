@@ -239,6 +239,9 @@ pub enum ProjectServicePayload {
         description: String,
         source: ServiceSource,
         reporter: String,
+        /// Where the person who wrote or called gets the confirmation.
+        #[serde(default)]
+        reporter_email: String,
         /// When the e-mail or the call came; now when absent.
         arrived_ms: Option<i64>,
         category: Option<ServiceCategory>,

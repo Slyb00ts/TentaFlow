@@ -129,8 +129,8 @@ function renderDeclaredRow(rule) {
     ? `<tf-chip status="warn">${escapeHtml(I18n.t('addon_network.required'))}</tf-chip>`
     : '';
   const modeChip = rule.mode === 'block'
-    ? `<tf-chip status="warn">${escapeHtml(I18n.t('addon_network.col_mode'))}: block</tf-chip>`
-    : `<tf-chip status="info">${escapeHtml(I18n.t('addon_network.col_mode'))}: allow</tf-chip>`;
+    ? `<tf-chip status="warn">${escapeHtml(I18n.t('addon_network.col_mode'))}: ${escapeHtml(I18n.t('addon_network.mode_block'))}</tf-chip>`
+    : `<tf-chip status="info">${escapeHtml(I18n.t('addon_network.col_mode'))}: ${escapeHtml(I18n.t('addon_network.mode_allow'))}</tf-chip>`;
   const port = rule.port != null
     ? `<span class="port">:${escapeHtml(String(rule.port))}</span>`
     : '';

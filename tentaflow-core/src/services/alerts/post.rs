@@ -39,10 +39,7 @@ impl Post {
 
     async fn letter(&self, to: &str, said: &Said) -> Result<(), NotSent> {
         let Some(server) = &self.server else {
-            return Err(NotSent {
-                trouble: Trouble::NoServer,
-                said: String::new(),
-            });
+            return Err(NotSent::no_server());
         };
         let letter = mail::Letter {
             to,

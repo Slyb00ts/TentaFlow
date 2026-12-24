@@ -128,15 +128,16 @@ impl Drop for Entry {
     }
 }
 
-/// `None` for a file of the console, and where requests are not kept.
+/// `None` for a file of the console, and where or while requests are not kept.
 pub fn begin<B>(req: &Request<B>, ip: &str) -> Option<Entry> {
     begin_in(LOG.get()?, req, ip)
 }
 
 fn begin_in<B>(log: &Arc<RequestLog>, req: &Request<B>, ip: &str) -> Option<Entry> {
     let method = req.method().as_str();
-    Some(Entry {
-        route: route::written(method, req.uri().path())?,
+    let route = route::written(method, req.uri().path())?;
+    log.is_kept.is_on().then(|| Entry {
+        route,
         log: log.clone(),
         time_ms: now_ms(),
         began: Instant::now(),
@@ -198,6 +199,7 @@ static LOG: OnceLock<Arc<RequestLog>> = OnceLock::new();
 pub struct RequestLog {
     pub file: RequestFile,
     db: DbPool,
+    is_kept: crate::audit::data::Switch,
     #[cfg(not(any(target_os = "ios", target_os = "android")))]
     pub database: pg::Database,
 }
@@ -251,6 +253,7 @@ impl RequestLog {
         Ok(Self {
             file: RequestFile::open(path, cutoff_ms)?,
             db: db.clone(),
+            is_kept: crate::audit::data::Switch::new(db.clone()),
             #[cfg(not(any(target_os = "ios", target_os = "android")))]
             database: pg::Database::new(
                 Arc::new(crate::metrics::traffic::ship::BridgeSource {

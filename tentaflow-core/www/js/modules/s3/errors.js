@@ -23,6 +23,7 @@ export const REASONS = [
   'field_unknown', 'field_value', 'description_too_long', 'fields_changed', 'transfer_changed', 'naming_changed', 'name_refused',
   'keeping_changed', 'keeping_removes', 'archive_silent', 'archive_gone', 'archive_denied', 'archive_full', 'archive_unversioned', 'archive_nobody', 'keeping_failed',
   'file_locked', 'file_sealed', 'file_damaged', 'copy_differs', 'copy_name_too_long', 'file_came_back', 'copy_refused',
+  'tables_bucket',
 ];
 
 /** What the browser itself meets on the way: no answer, or the storage's own refusal of a transfer. */

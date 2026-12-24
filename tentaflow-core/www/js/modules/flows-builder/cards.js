@@ -154,7 +154,7 @@ const muted = (key) => `<em>${escapeHtml(I18n.t(key))}</em>`;
 
 const flagHtml = ({ text, cls = '', attrs = '' }) => `<span class="fb-flag ${cls}" ${attrs} role="img" title="${escapeAttr(text)}" aria-label="${escapeAttr(text)}">${svg('alert')}</span>`;
 
-const IDENTITY_KEYS = ['tool', 'query_var', 'expression', 'field'];
+const IDENTITY_KEYS = ['tool', 'query_var', 'expression', 'field', 'to'];
 // Settings a saved flow carries for a block that does not read them: whether an answer is streamed follows
 // from the port it is wired by.
 const UNREAD_SETTINGS = { llm: ['stream', 'prompt_id'], output: ['format'], [HL7_MESSAGE]: HL7_UNREAD, [FHIR_RESOURCE]: FHIR_UNREAD };

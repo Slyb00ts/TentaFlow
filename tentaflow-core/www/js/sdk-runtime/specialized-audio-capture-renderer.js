@@ -423,7 +423,7 @@ function renderAudioCapture(component, ctx) {
       pcmTotalSamples = 0;
       speechStartIdx = 0;
       setRecordingFlag(true);
-      setStatus('Nagrywam…');
+      setStatus(t('recording'));
     } else if (vadActive) {
       stopListening();
     } else {

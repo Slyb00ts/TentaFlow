@@ -193,7 +193,7 @@ test('a topic refused before replication on this node started says why and what 
     translate,
   );
   assert.equal(text, pl.tentabus.errors.replication_not_started);
-  assert.match(text, /nie połączył się z pozostałymi nodami/);
+  assert.match(text, /nie połączył się z pozostałymi węzłami/);
   assert.equal(
     helpers.mapBusErrorMessage("protocol error NotAvailable: bus.partition_unavailable: no partition assignment for 'orders'/0", translate),
     pl.tentabus.errors.partition_unavailable,

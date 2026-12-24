@@ -64,7 +64,7 @@ test('the write card says what the guarantee means at the topic\'s copies', () =
   const text = norm(host.querySelector('[data-card="write"]').textContent);
   assert.match(text, /Gwarancja zapisu/);
   assert.match(text, /potwierdzony dopiero na większości kopii/);
-  assert.match(text, /gdy wiadomość jest na 2 z 3 nodów/);
+  assert.match(text, /gdy wiadomość jest na 2 z 3 węzłów/);
 
   host.innerHTML = S.settingsHtml(view({ ackGuarantee: 'available' }));
   assert.match(norm(host.querySelector('[data-card="write"]').textContent), /potwierdzona wiadomość może zniknąć/);
@@ -81,13 +81,13 @@ test('under the majority guarantee the leading node alone does not confirm a wri
   host.innerHTML = S.settingsHtml(view({ replicationFactor: 2, acks: 'leader', ackGuarantee: 'majority' }));
   const text = norm(host.querySelector('[data-card="write"]').textContent);
   assert.doesNotMatch(text, /nie czeka na kopie/);
-  assert.match(text, /i tak każe czekać, aż wiadomość będzie co najmniej na 2 z 2 nodów/);
+  assert.match(text, /i tak każe czekać, aż wiadomość będzie co najmniej na 2 z 2 węzłów/);
   host.innerHTML = S.settingsHtml(view({ replicationFactor: 2, acks: 'leader', ackGuarantee: 'available' }));
-  assert.match(norm(host.querySelector('[data-card="write"]').textContent), /Zapis nie czeka na kopie na innych nodach/);
+  assert.match(norm(host.querySelector('[data-card="write"]').textContent), /Zapis nie czeka na kopie na innych węzłach/);
 
   const current = { partitions: 3, acks: 'quorum', compression: 'lz4', ackGuarantee: 'majority' };
   const toLeader = S.writeImpact({ current, next: { ...current, acks: 'leader' }, rf: 3 });
-  assert.deepEqual(toLeader, ['Gwarancja zapisu „większość kopii” zostaje, więc każdy zapis dalej poczeka, aż wiadomość będzie co najmniej na 2 z 3 nodów.']);
+  assert.deepEqual(toLeader, ['Gwarancja zapisu „większość kopii” zostaje, więc każdy zapis dalej poczeka, aż wiadomość będzie co najmniej na 2 z 3 węzłów.']);
   const both = S.writeImpact({ current, next: { ...current, acks: 'leader', ackGuarantee: 'available' }, rf: 3 });
   assert.match(both[0], /przestanie czekać na kopie/);
 });
@@ -100,7 +100,7 @@ test('the impact of a guarantee change names the copies a write waits for, or th
   assert.match(toAvailable[0], /podczas podziału sieci może zniknąć/);
   const back = S.writeImpact({ current: { ...current, ackGuarantee: 'available' }, next: current, rf: 2 });
   assert.equal(back.length, 1);
-  assert.match(back[0], /na 2 z 2 nodów/);
+  assert.match(back[0], /na 2 z 2 węzłów/);
   assert.match(back[0], /odrzucony z prośbą o ponowienie/);
 });
 
@@ -173,7 +173,7 @@ test('a server that reports no guarantee gets no guarantee field and no such opt
 
 test('the notice after saving says a write waits for the copies when the guarantee makes it', async () => {
   // Regression (TB-08): after saving, a topic with 2 copies under "większość kopii" read
-  // "zapis jest potwierdzony, gdy zapisze node prowadzący".
+  // "zapis jest potwierdzony, gdy zapisze węzeł prowadzący".
   const notices = [];
   const open = (over) => {
     closeAll();
@@ -191,7 +191,7 @@ test('the notice after saving says a write waits for the copies when the guarant
   await tick();
   document.querySelector('tf-window [data-act="save"]').click();
   await tick();
-  assert.match(notices[0], /zapis jest potwierdzony, gdy wiadomość będzie co najmniej na 2 z 2 nodów/);
+  assert.match(notices[0], /zapis jest potwierdzony, gdy wiadomość będzie co najmniej na 2 z 2 węzłów/);
 
   open({ ackGuarantee: 'majority' });
   await tick();
@@ -199,7 +199,7 @@ test('the notice after saving says a write waits for the copies when the guarant
   await tick();
   document.querySelector('tf-window [data-act="save"]').click();
   await tick();
-  assert.match(notices[1], /zapis jest potwierdzony, gdy zapisze node prowadzący/);
+  assert.match(notices[1], /zapis jest potwierdzony, gdy zapisze węzeł prowadzący/);
   closeAll();
 });
 

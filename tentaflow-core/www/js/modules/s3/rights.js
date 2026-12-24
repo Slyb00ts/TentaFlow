@@ -9,7 +9,7 @@ import { T, fmtDay, fmtList, folderShown } from '/js/modules/s3/format.js';
 /** Why somebody has a right or lacks it. */
 export const GROUNDS = [
   'owner', 'org_admin', 'acl', 'acl_deny', 'policy', 'policy_deny', 'policy_no_lock', 'role', 'key_scope', 'key_address',
-  'no_grant', 'person_only', 'not_administrator', 'compliance_never',
+  'no_grant', 'person_only', 'not_administrator', 'compliance_never', 'tables_bucket',
 ];
 
 const NONE = { allowed: false, folders: [], except: [], reason: { code: 'no_grant', params: {} } };

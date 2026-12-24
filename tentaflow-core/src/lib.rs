@@ -89,6 +89,8 @@ pub mod processes;
 pub mod profiling;
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
 pub mod s3;
+#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
+pub mod tables;
 pub mod tentanas;
 pub mod tentavm;
 pub mod system_check;

@@ -59,6 +59,10 @@ pub struct S3AccessEntry {
     pub bytes_in: u64,
     pub bytes_out: u64,
     pub node: S3NodeRef,
+    /// Number of the work the client made the request for; the journal of
+    /// queries of "Tabele i zapytania" has the same one.
+    #[serde(default)]
+    pub trace: Option<String>,
 }
 
 /// Per-node settings of an instance (plan §5.5).

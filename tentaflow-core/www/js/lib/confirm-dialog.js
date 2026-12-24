@@ -17,6 +17,7 @@
 //   if (!ok) return;
 // =============================================================================
 
+import { I18n } from '/js/i18n.js';
 import { escapeHtml, escapeAttr } from '/js/utils.js';
 // The dialogs are tf-windows: their close, backdrop and focus come from it.
 import '/js/components/tf-window.js';
@@ -78,7 +79,7 @@ export function confirmDialog({
   variant = 'danger',
 } = {}) {
   return new Promise((resolve) => {
-    const cancel = cancelLabel || 'Anuluj';
+    const cancel = cancelLabel || I18n.t('common.cancel');
 
     const peerHtml = peer ? `
       <div class="confirm-dlg__peer">
@@ -127,7 +128,7 @@ export function confirmDialog({
     foot.className = 'confirm-dlg__foot';
     foot.innerHTML = `
       <tf-button variant="ghost" data-action="cancel">${escapeHtml(cancel)}</tf-button>
-      <tf-button variant="${btnVariant}"${confirmIcon ? ` icon="${escapeAttr(confirmIcon)}"` : ''} data-action="confirm">${escapeHtml(confirmLabel || 'OK')}</tf-button>
+      <tf-button variant="${btnVariant}"${confirmIcon ? ` icon="${escapeAttr(confirmIcon)}"` : ''} data-action="confirm">${escapeHtml(confirmLabel || I18n.t('common.ok'))}</tf-button>
     `;
     win.appendChild(foot);
 
@@ -142,20 +143,25 @@ export function confirmDialog({
 
 /**
  * Asks for one line of text in the same window; resolves with the trimmed
- * text, or null on cancel, close, Escape or the backdrop. Enter confirms;
+ * text (a password as it was typed), or null on cancel, close, Escape or the
+ * backdrop. Enter confirms;
  * the confirm button stays disabled while the field is empty.
  *
  * @param {Object}  opts
  * @param {string}  opts.title
  * @param {string}  opts.label         - label of the field
+ * @param {string} [opts.type]         - 'text' | 'password' | 'number'
+ * @param {string} [opts.initial]      - text the field starts with
  * @param {string} [opts.placeholder]
  * @param {string} [opts.hint]         - sentence under the field
  * @param {number} [opts.maxLength]
  * @param {string} [opts.icon]         - sprite id of the header icon
  * @param {string}  opts.confirmLabel
- * @param {string}  opts.cancelLabel
+ * @param {string} [opts.cancelLabel]
  */
-export function promptDialog({ title, label, placeholder, hint, maxLength, icon, confirmLabel, cancelLabel } = {}) {
+export function promptDialog({
+  title, label, type = 'text', initial = '', placeholder, hint, maxLength, icon, confirmLabel, cancelLabel,
+} = {}) {
   return new Promise((resolve) => {
     const win = document.createElement('tf-window');
     win.setAttribute('title', title || '');
@@ -171,10 +177,12 @@ export function promptDialog({ title, label, placeholder, hint, maxLength, icon,
     body.className = 'confirm-dlg__body';
     const input = document.createElement('tf-input');
     input.setAttribute('label', label || '');
+    input.setAttribute('type', type);
+    if (initial) input.setAttribute('value', initial);
     if (placeholder) input.setAttribute('placeholder', placeholder);
     if (hint) input.setAttribute('hint', hint);
     if (maxLength) input.setAttribute('maxlength', String(maxLength));
-    input.setAttribute('autocomplete', 'off');
+    input.setAttribute('autocomplete', type === 'password' ? 'new-password' : 'off');
     input.setAttribute('spellcheck', 'false');
     input.setAttribute('autofocus', '');
     body.append(input);
@@ -186,17 +194,17 @@ export function promptDialog({ title, label, placeholder, hint, maxLength, icon,
     const cancel = document.createElement('tf-button');
     cancel.setAttribute('variant', 'ghost');
     cancel.dataset.action = 'cancel';
-    cancel.textContent = cancelLabel || '';
+    cancel.textContent = cancelLabel || I18n.t('common.cancel');
     const ok = document.createElement('tf-button');
     ok.setAttribute('variant', 'primary');
     ok.dataset.action = 'confirm';
-    ok.setAttribute('disabled', '');
-    ok.textContent = confirmLabel || 'OK';
+    ok.toggleAttribute('disabled', !initial);
+    ok.textContent = confirmLabel || I18n.t('common.ok');
     foot.append(cancel, ok);
     win.appendChild(foot);
 
     const settle = showModalWindow(win, null, resolve);
-    const value = () => input.value.trim();
+    const value = () => (type === 'password' ? input.value : input.value.trim());
     const submit = () => {
       if (value()) settle(value());
     };

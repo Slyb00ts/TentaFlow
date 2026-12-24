@@ -56,10 +56,19 @@ function healthStop(text) {
   }).trim();
 }
 
+// The name beside the code is a field of the message or a domain, never a value.
+const EMAIL = /\bsend_email\.([a-z_]+) \[("(?:[^"\\]|\\.)*")\]: /;
+const EMAIL_STOPS = new Set(['settings', 'field', 'address', 'nobody', 'people', 'text_long', 'no_server', 'domain', 'full']);
+
+function emailStop(text) {
+  const found = EMAIL.exec(text);
+  return found ? I18n.t(`send_email.stop.${EMAIL_STOPS.has(found[1]) ? found[1] : 'other'}`, { name: JSON.parse(found[2]) }) : '';
+}
+
 /** The sentence for a block that stopped with a code of its own or of a service; '' for any other text. */
 export function blockStop(text) {
   const file = FILE_IN_DOCUMENT.exec(text);
-  return file ? I18n.t('flows_config.combine_file_input', { name: JSON.parse(file[1]) }) : healthStop(text) || serviceStop(text);
+  return file ? I18n.t('flows_config.combine_file_input', { name: JSON.parse(file[1]) }) : healthStop(text) || emailStop(text) || serviceStop(text);
 }
 
 /** The sentence for a recorded failure whose reason has a code; '' for any other text. */

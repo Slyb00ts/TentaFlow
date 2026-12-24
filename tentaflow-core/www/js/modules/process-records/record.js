@@ -17,6 +17,7 @@ import { TaskForm, avatarHtml, hasValue, peopleOptions, personHtml, taskErrorTex
 import { openEdit } from '/js/modules/process-records/edit.js';
 import { dayText, daysTo, duePill, fieldSupport, fileRow, moment, openFile, pill, shortName, stageOf, stagePill, t } from '/js/modules/process-records/support.js';
 import '/js/components/tf-spinner.js';
+import { serverText } from '/js/protocol/server-words.js';
 
 const POLL_MS = 5000;
 const STATUS_TONE = { Halted: 'bad', Completed: 'ok', Cancelled: '' };
@@ -65,7 +66,7 @@ export class RecordPage {
       if (!notModified) this.accept(record);
     } catch (error) {
       if (this.gone) return;
-      if (!this.view || /record_missing/.test(error.message ?? '')) this._lost(error);
+      if (!this.view || /record_missing/.test(serverText(error))) this._lost(error);
     } finally { this.loading = false; }
   }
 

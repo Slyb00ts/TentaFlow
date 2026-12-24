@@ -65,7 +65,7 @@ function showError(win, error) {
   if (!win.isConnected) return;
   const el = win.querySelector('[data-error]');
   el.hidden = false;
-  el.setAttribute('message', text('request_error', { error: processPlainError(error.message) ?? error.message }));
+  el.setAttribute('message', text('request_error', { error: processPlainError(error) ?? error.message }));
 }
 
 function jsonSection(label, value, editable = true) {
@@ -1819,7 +1819,7 @@ export async function openProcessMessageDetail(summary, onChanged = () => {}) {
           errorHost.hidden = true;
         } catch (error) {
           if (generation !== loadGeneration || instanceControl.value !== targetInstanceId || !section.isConnected) return;
-          errorHost.setAttribute('message', processPlainError(error.message) ?? error.message);
+          errorHost.setAttribute('message', processPlainError(error) ?? error.message);
           errorHost.hidden = false;
         }
       });

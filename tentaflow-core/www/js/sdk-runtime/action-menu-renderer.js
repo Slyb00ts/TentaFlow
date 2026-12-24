@@ -7,6 +7,7 @@
 //           inline.rs (MenuItem struct).
 // =============================================================================
 
+import { I18n } from '../i18n.js';
 import {
   registerComponentRenderer,
   lookupComponentRenderer,
@@ -370,8 +371,8 @@ function renderMenu(component, ctx) {
   if (search) {
     searchInput = document.createElement('tf-input');
     searchInput.setAttribute('type', 'search');
-    searchInput.setAttribute('placeholder', 'Search...');
-    searchInput.setAttribute('aria-label', 'Search menu');
+    searchInput.setAttribute('placeholder', I18n.t('components.search_placeholder'));
+    searchInput.setAttribute('aria-label', I18n.t('components.search_placeholder'));
     searchInput.classList.add('tf-menu-standalone__search');
     wrapper.appendChild(searchInput);
   }

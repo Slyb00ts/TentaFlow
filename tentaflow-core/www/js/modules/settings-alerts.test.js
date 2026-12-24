@@ -18,7 +18,7 @@ const real = ApiBinary.action;
 let sent = [];
 
 const EMPTY = { server: null, recipients: [], alerts: [], node: 'serwerownia-1' };
-const SERVER = { host: 'poczta.szpital.pl', port: 587, protection: 'start_tls', login: 'tentaflow', from: 'tentaflow@szpital.pl', authority: '', hasPassword: true };
+const SERVER = { host: 'poczta.szpital.pl', port: 587, protection: 'start_tls', login: 'tentaflow', from: 'tentaflow@szpital.pl', authority: '', flowsTo: ['szpital.pl'], hasPassword: true };
 const ANNA = { address: 'anna@szpital.pl', about: ['services', 'nodes', 'storage', 'flows', 'security'], language: 'pl' };
 const PROGRAM = { address: 'https://dyzur.szpital.pl/…', about: ['security'], language: 'en' };
 
@@ -79,7 +79,7 @@ test('what went wrong is told with the time, the reason and who knows of it', as
   const [who, server, history] = cards(host);
   assert.match(who, /anna@szpital\.pl o wszystkim/);
   assert.match(who, /https:\/\/dyzur\.szpital\.pl\/… Bezpieczeństwo/);
-  assert.match(server, /poczta\.szpital\.pl:587.*tentaflow@szpital\.pl.*STARTTLS/);
+  assert.match(server, /poczta\.szpital\.pl:587.*tentaflow@szpital\.pl.*STARTTLS.*mogą pisać do: szpital\.pl/);
   assert.match(history, /trwa.*Usługa „opisy” nie działa\. brak pamięci <karty> od .* Wysłano: anna@szpital\.pl.*Nie wysłano na https:\/\/dyzur\.szpital\.pl\/…: program pod tym adresem nie przyjął/);
   assert.match(history, /zdarzenie.*Konto „ada”/);
 });
@@ -124,6 +124,25 @@ test('the mail server keeps its password unless a new one is typed', async () =>
   const { hasPassword, ...server } = SERVER;
   assert.deepEqual(sent, [['alertsServerSetRequest', { server: { ...server, host: 'inna.szpital.pl' }, password: null }]]);
   assert.match(dialog().querySelector('.tf-act__error').getAttribute('message'), /Wpisz hasło do tego serwera/);
+});
+
+test('flows of a new server write to the domain of its sender, until somebody says otherwise', async () => {
+  const host = await open(EMPTY);
+  await press(host, 'server');
+  type('host', 'poczta.szpital.pl');
+  type('from', 'tentaflow@szpital.pl');
+  dialog().querySelector('[data-field="from"] tf-input').dispatchEvent(new CustomEvent('change', { bubbles: true }));
+  await submit();
+  assert.deepEqual(sent.pop()[1].server.flowsTo, ['szpital.pl']);
+
+  const all = await open({ ...EMPTY, server: { ...SERVER, flowsTo: ['*'] } });
+  assert.match(cards(all)[1], /mogą pisać na każdy adres/);
+  const none = await open({ ...EMPTY, server: { ...SERVER, flowsTo: [] } });
+  assert.match(cards(none)[1], /nie wysyłają poczty/);
+  await press(none, 'server');
+  type('flows_to', '@szpital.pl; przychodnia.pl');
+  await submit();
+  assert.deepEqual(sent.pop()[1].server.flowsTo, ['@szpital.pl', 'przychodnia.pl']);
 });
 
 test('a test message says how it ended', async () => {

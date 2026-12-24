@@ -456,6 +456,21 @@ fn head_of(req: &http::Request<s3s::Body>) -> http::Request<s3s::Body> {
 struct Seen {
     bytes_in: u64,
     user_agent: Option<String>,
+    trace: Option<String>,
+}
+
+/// The number in `Root=1-<8 digits>-<24 digits>;Parent=...`, the way the
+/// clients of AWS write a W3C trace id. Nothing else is kept of the header.
+fn trace_of(h: &http::HeaderMap) -> Option<String> {
+    let text = h.get("x-amzn-trace-id")?.to_str().ok()?;
+    let root = text
+        .split(';')
+        .find_map(|p| p.trim().strip_prefix("Root=1-"))?;
+    let (time, rest) = root.split_once('-')?;
+    let number = format!("{time}{rest}");
+    let whole =
+        time.len() == 8 && rest.len() == 24 && number.bytes().all(|b| b.is_ascii_hexdigit());
+    whole.then(|| number.to_ascii_lowercase())
 }
 
 impl Seen {
@@ -467,6 +482,7 @@ impl Seen {
                 .get(http::header::USER_AGENT)
                 .and_then(|v| v.to_str().ok())
                 .map(|v| v.chars().take(256).collect()),
+            trace: trace_of(req.headers()),
         }
     }
 
@@ -491,6 +507,7 @@ impl Seen {
             session_name: None,
             session_issued: None,
             forwarded_by: None,
+            trace: self.trace.clone(),
         }
     }
 }
@@ -1084,6 +1101,30 @@ mod tests {
     use crate::store::transfer::TransferRules;
     use crate::store::EngineConfig;
     use tokio::io::AsyncWriteExt;
+
+    #[test]
+    fn only_a_whole_trace_number_is_kept() {
+        let of = |text: &str| {
+            let mut h = http::HeaderMap::new();
+            h.insert("x-amzn-trace-id", text.parse().unwrap());
+            trace_of(&h)
+        };
+        let number = "643641f92d01adbcfd0f4714b037689b";
+        for text in [
+            "Root=1-643641f9-2d01adbcfd0f4714b037689b;Parent=9367527a78cfe5f7;Sampled=1",
+            "Parent=9367527a78cfe5f7; Root=1-643641F9-2d01adbcfd0f4714b037689b",
+        ] {
+            assert_eq!(of(text).as_deref(), Some(number), "{text}");
+        }
+        for text in [
+            "Root=1-643641f9-2d01adbcfd0f4714b037689",
+            "Root=1-643641f9-2d01adbcfd0f4714b037689z",
+            "Self=1-643641f9-2d01adbcfd0f4714b037689b",
+            "anything else",
+        ] {
+            assert_eq!(of(text), None, "{text}");
+        }
+    }
 
     /// A volume with the empty bucket `box`, for the key `k`.
     struct Volume {

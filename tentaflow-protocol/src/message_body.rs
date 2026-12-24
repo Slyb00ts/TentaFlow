@@ -9795,6 +9795,12 @@ pub enum MessageBody {
     TakeoutBody(crate::takeout::TakeoutPayload),
     /// What goes wrong on the node, and who is told.
     AlertsBody(crate::alerts::AlertsPayload),
+    /// Applications with a form that a flow answers.
+    FlowAppsBody(crate::flow_apps::FlowAppsPayload),
+    // ----- "Tabele i zapytania" -----
+    // Appended at the END of the enum (ciborium tags by variant NAME). ONE
+    // variant for the family (request+response) in `TablesPayload`.
+    TablesBody(crate::tables::TablesPayload),
 }
 
 /// Most bytes one `MessageBody::AddonClientModuleChunk` carries.

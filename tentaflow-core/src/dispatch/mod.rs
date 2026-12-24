@@ -46,6 +46,7 @@ pub mod compliance_admin;
 pub mod environment;
 pub mod events_browser;
 pub mod external_services;
+pub mod flow_apps;
 pub mod flow_trial;
 pub mod handlers;
 pub mod legal_admin;
@@ -76,6 +77,8 @@ pub mod run_events;
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
 pub mod s3;
 pub mod second_factor;
+#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
+pub mod tables;
 pub mod sla;
 pub mod state;
 pub mod storage_admin;
@@ -279,10 +282,24 @@ pub(crate) fn ask_owner(message: impl Into<String>) -> ProtocolError {
         .because("ask_owner", [("", ""); 0])
 }
 
-/// Writes in the audit log that this session was refused `operation`. An answer
-/// that is no refusal of a right is left out, also the one that only sends the
-/// person to change their password first.
-pub(crate) fn record_refusal(ctx: &HandlerContext, operation: &str, error: &ProtocolError) {
+/// What a request is for, as the audit log names it, where the request says so.
+fn asked_about(body: &MessageBody) -> Option<String> {
+    match body {
+        #[cfg(not(any(target_os = "ios", target_os = "android")))]
+        MessageBody::S3Body(request) => s3::asked_about(request),
+        _ => None,
+    }
+}
+
+/// Writes in the audit log that this session was refused `operation` on
+/// `about`. An answer that is no refusal of a right is left out, also the one
+/// that only sends the person to change their password first.
+pub(crate) fn record_refusal(
+    ctx: &HandlerContext,
+    operation: &str,
+    about: Option<String>,
+    error: &ProtocolError,
+) {
     if error.code != ProtocolErrorCode::PolicyDenied || error.message == PASSWORD_CHANGE_REQUIRED {
         return;
     }
@@ -300,7 +317,8 @@ pub(crate) fn record_refusal(ctx: &HandlerContext, operation: &str, error: &Prot
     crate::audit::access::refused(
         &ctx.state.db,
         user.as_deref(),
-        format!("operation:{operation}"),
+        operation,
+        about,
         reason,
         &error.message,
     );
@@ -434,7 +452,7 @@ pub async fn dispatch(body: &MessageBody, ctx: &HandlerContext) -> (MessageBody,
             "{} requires {:?} session",
             variant_name, handler.required_auth
         ));
-        record_refusal(ctx, variant_name, &error);
+        record_refusal(ctx, variant_name, asked_about(body), &error);
         return (MessageBody::Error(error), true);
     }
 
@@ -474,7 +492,7 @@ pub async fn dispatch(body: &MessageBody, ctx: &HandlerContext) -> (MessageBody,
     };
     timer.finish(result.1);
     if let MessageBody::Error(error) = &result.0 {
-        record_refusal(ctx, variant_name, error);
+        record_refusal(ctx, variant_name, asked_about(body), error);
     }
 
     if let Some(rec) = recorder::global() {
@@ -541,6 +559,20 @@ fn is_sensitive_variant(body: &MessageBody) -> bool {
                 | tentaflow_protocol::s3::S3Payload::KeyBundleImportResponse { .. }
                 | tentaflow_protocol::s3::S3Payload::RemovedInstanceKeysExportRequest { .. }
                 | tentaflow_protocol::s3::S3Payload::RemovedInstanceKeysExportResponse { .. }
+        )
+    ) {
+        return true;
+    }
+    // What a person asks tables about may have somebody's number in it, and the
+    // answer has their data.
+    if matches!(
+        body,
+        MessageBody::TablesBody(
+            tentaflow_protocol::tables::TablesPayload::QueryRequest { .. }
+                | tentaflow_protocol::tables::TablesPayload::QueryResponse { .. }
+                | tentaflow_protocol::tables::TablesPayload::QueryPartResponse { .. }
+                | tentaflow_protocol::tables::TablesPayload::SavedPutRequest { .. }
+                | tentaflow_protocol::tables::TablesPayload::SavedListResponse { .. }
         )
     ) {
         return true;
@@ -1390,6 +1422,21 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
             tentaflow_protocol::PromptsPayload::DeleteRequest { .. } => "PromptsDeleteRequest",
             tentaflow_protocol::PromptsPayload::DeleteResponse { .. } => "PromptsDeleteResponse",
         },
+        MessageBody::FlowAppsBody(p) => {
+            use tentaflow_protocol::flow_apps::FlowAppsPayload as P;
+            match p {
+                P::GetRequest { .. } => "FlowAppsGetRequest",
+                P::GetResponse { .. } => "FlowAppsGetResponse",
+                P::StartRequest { .. } => "FlowAppsStartRequest",
+                P::StartResponse { .. } => "FlowAppsStartResponse",
+                P::RunsRequest { .. } => "FlowAppsRunsRequest",
+                P::RunsResponse { .. } => "FlowAppsRunsResponse",
+                P::ResultRequest { .. } => "FlowAppsResultRequest",
+                P::ResultResponse { .. } => "FlowAppsResultResponse",
+                P::StopRequest { .. } => "FlowAppsStopRequest",
+                P::StopResponse { .. } => "FlowAppsStopResponse",
+            }
+        }
         MessageBody::ImageAppsBody(p) => match p {
             tentaflow_protocol::image_apps::ImageAppsPayload::ModelsRequest { .. } => "ImageAppsModelsRequest",
             tentaflow_protocol::image_apps::ImageAppsPayload::ModelsResponse { .. } => "ImageAppsModelsResponse",
@@ -3662,6 +3709,53 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
                 R::StoreRequest { .. } => "RequestLogStoreRequest",
                 R::StoreSetRequest { .. } => "RequestLogStoreSetRequest",
                 R::StoreResponse { .. } => "RequestLogStoreResponse",
+                R::DataActionsRequest { .. } => "RequestLogDataActionsRequest",
+                R::DataActionsSetRequest { .. } => "RequestLogDataActionsSetRequest",
+                R::DataActionsResponse { .. } => "RequestLogDataActionsResponse",
+            }
+        }
+        MessageBody::TablesBody(p) => {
+            use tentaflow_protocol::tables::TablesPayload as T;
+            match p {
+                T::StatusRequest {} => "TablesStatusRequest",
+                T::StatusResponse { .. } => "TablesStatusResponse",
+                T::EnableRequest { .. } => "TablesEnableRequest",
+                T::DisableRequest {} => "TablesDisableRequest",
+                T::CopyRequest {} => "TablesCopyRequest",
+                T::CopyListRequest {} => "TablesCopyListRequest",
+                T::CopyListResponse { .. } => "TablesCopyListResponse",
+                T::RestoreRequest { .. } => "TablesRestoreRequest",
+                T::TakeNewerRequest { .. } => "TablesTakeNewerRequest",
+                T::LeaveNewerRequest {} => "TablesLeaveNewerRequest",
+                T::DoneResponse {} => "TablesDoneResponse",
+                T::CollectionListRequest {} => "TablesCollectionListRequest",
+                T::CollectionListResponse { .. } => "TablesCollectionListResponse",
+                T::CollectionAddRequest { .. } => "TablesCollectionAddRequest",
+                T::CollectionAddResponse { .. } => "TablesCollectionAddResponse",
+                T::CollectionChangeRequest { .. } => "TablesCollectionChangeRequest",
+                T::CollectionRemoveRequest { .. } => "TablesCollectionRemoveRequest",
+                T::AccessListRequest { .. } => "TablesAccessListRequest",
+                T::AccessListResponse { .. } => "TablesAccessListResponse",
+                T::AccessSetRequest { .. } => "TablesAccessSetRequest",
+                T::TableListRequest { .. } => "TablesTableListRequest",
+                T::TableListResponse { .. } => "TablesTableListResponse",
+                T::TableRequest { .. } => "TablesTableRequest",
+                T::TableResponse { .. } => "TablesTableResponse",
+                T::QueryRequest { .. } => "TablesQueryRequest",
+                T::QueryResponse { .. } => "TablesQueryResponse",
+                T::QueryPartRequest { .. } => "TablesQueryPartRequest",
+                T::QueryPartResponse { .. } => "TablesQueryPartResponse",
+                T::QueryStopRequest { .. } => "TablesQueryStopRequest",
+                T::SavedListRequest {} => "TablesSavedListRequest",
+                T::SavedListResponse { .. } => "TablesSavedListResponse",
+                T::SavedPutRequest { .. } => "TablesSavedPutRequest",
+                T::SavedPutResponse { .. } => "TablesSavedPutResponse",
+                T::SavedRemoveRequest { .. } => "TablesSavedRemoveRequest",
+                T::JournalRequest { .. } => "TablesJournalRequest",
+                T::JournalResponse { .. } => "TablesJournalResponse",
+                T::LimitsRequest {} => "TablesLimitsRequest",
+                T::LimitsResponse { .. } => "TablesLimitsResponse",
+                T::LimitsSetRequest { .. } => "TablesLimitsSetRequest",
             }
         }
         MessageBody::S3Body(p) => {

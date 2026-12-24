@@ -8,6 +8,7 @@
 
 import { I18n } from '/js/i18n.js';
 import { getNodeName, getPortName } from '/js/modules/flows-builder/node-i18n.js';
+import { sentenceOf, serverText } from '/js/protocol/server-words.js';
 
 const STATES = new Set(['running', 'waiting', 'refused', 'halted']);
 
@@ -45,7 +46,8 @@ export function busConsumerChipStatus(state) {
 
 // Blocks which say themselves what is wrong with their settings.
 const BLOCK_ERRORS = {
-  external_service: 'service_call.error', hl7_message: 'hl7_message.error', fhir_resource: 'fhir_resource.error', file: 'file_block.error',
+  external_service: 'service_call.error', hl7_message: 'hl7_message.error', send_email: 'send_email.error',
+  fhir_resource: 'fhir_resource.error', file: 'file_block.error',
 };
 
 /**
@@ -56,9 +58,9 @@ const BLOCK_ERRORS = {
  * minus the prefix.
  */
 export function explainServiceAccountError(message) {
-  const text = String(message ?? '').replace(/^protocol error \w+: /, '');
+  const text = serverText(message).replace(/^protocol error \w+: /, '');
   const m = text.match(/^([\s\S]*?) \[sa:(\w+) (\{[\s\S]*\})\]\s*$/);
-  if (!m) return text;
+  if (!m) return sentenceOf(text, message?.code);
   const [, english, kind, json] = m;
   let params = {};
   try {

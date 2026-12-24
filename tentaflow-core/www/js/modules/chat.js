@@ -43,6 +43,7 @@ import { markWithoutTools, withoutToolsNote } from '/js/lib/tools-note.js';
 import { protectionStop } from '/js/lib/protection-stop.js';
 import { downloadGenerated, openGeneratedPdf, formatTag, formatSize } from '/js/lib/generated-documents.js';
 import { downloadBytes } from '/js/lib/download.js';
+import { serverText } from '/js/protocol/server-words.js';
 
 // The seeded "Default Chat" flow (db/seed.rs) - the same id on every node.
 // Chat has no flow picker: every turn, typed or spoken, runs on this one.
@@ -1071,7 +1072,7 @@ function settleTurn(tn, stored = false) {
 
 function failTurn(tn, err) {
   if (tn.cancelled) return;
-  const raw = String(err?.message || err || '');
+  const raw = serverText(err);
   // Detail stays in the console: it can name a backend the UI must not show.
   console.warn('[chat] generation failed:', raw);
   discardTurnSamples(tn);

@@ -1,0 +1,42 @@
+{
+  "pl": {
+    "subject": "Zgłoszenie nr {no} przyjęte: {title}",
+    "text": "Dzień dobry,\n\nprzyjęliśmy zgłoszenie nr {no}.\n\nProjekt: {project}\nUsterka: {title}\nWpłynęło: {arrived}\nKategoria: {category}\nTermin reakcji: {reaction}\nTermin naprawy: {repair}\n\nCo się dalej dzieje ze zgłoszeniem, widać w programie, w projekcie „{project}”.\n\nTę wiadomość wysłał program. Nie trzeba na nią odpowiadać.\n",
+    "critical": "błąd krytyczny",
+    "serious": "błąd poważny",
+    "low": "błąd niskiej kategorii",
+    "none": "jeszcze nie wybrana, do tego czasu obowiązują terminy jak przy błędzie krytycznym"
+  },
+  "en": {
+    "subject": "Report no. {no} accepted: {title}",
+    "text": "Hello,\n\nwe have accepted report no. {no}.\n\nProject: {project}\nFault: {title}\nReceived: {arrived}\nCategory: {category}\nReaction due: {reaction}\nRepair due: {repair}\n\nYou can follow the report in the program, in the project “{project}”.\n\nThis message was sent by the program. There is no need to answer it.\n",
+    "critical": "critical fault",
+    "serious": "serious fault",
+    "low": "minor fault",
+    "none": "not chosen yet, until then the deadlines of a critical fault apply"
+  },
+  "de": {
+    "subject": "Meldung Nr. {no} angenommen: {title}",
+    "text": "Guten Tag,\n\nwir haben die Meldung Nr. {no} angenommen.\n\nProjekt: {project}\nFehler: {title}\nEingegangen: {arrived}\nKategorie: {category}\nFrist für die Reaktion: {reaction}\nFrist für die Reparatur: {repair}\n\nWie es mit der Meldung weitergeht, sehen Sie im Programm, im Projekt „{project}“.\n\nDiese Nachricht hat das Programm gesendet. Sie müssen nicht darauf antworten.\n",
+    "critical": "kritischer Fehler",
+    "serious": "schwerer Fehler",
+    "low": "geringer Fehler",
+    "none": "noch nicht gewählt, bis dahin gelten die Fristen eines kritischen Fehlers"
+  },
+  "fr": {
+    "subject": "Demande n° {no} acceptée : {title}",
+    "text": "Bonjour,\n\nnous avons accepté la demande n° {no}.\n\nProjet : {project}\nPanne : {title}\nReçue : {arrived}\nCatégorie : {category}\nDélai de réaction : {reaction}\nDélai de réparation : {repair}\n\nLa suite de la demande est visible dans le programme, dans le projet « {project} ».\n\nCe message a été envoyé par le programme. Il n'est pas nécessaire d'y répondre.\n",
+    "critical": "panne critique",
+    "serious": "panne grave",
+    "low": "panne mineure",
+    "none": "pas encore choisie, en attendant les délais d'une panne critique s'appliquent"
+  },
+  "es": {
+    "subject": "Aviso n.º {no} aceptado: {title}",
+    "text": "Hola:\n\nhemos aceptado el aviso n.º {no}.\n\nProyecto: {project}\nFallo: {title}\nRecibido: {arrived}\nCategoría: {category}\nPlazo de reacción: {reaction}\nPlazo de reparación: {repair}\n\nLo que pasa después con el aviso se ve en el programa, en el proyecto «{project}».\n\nEste mensaje lo ha enviado el programa. No hace falta responder.\n",
+    "critical": "fallo crítico",
+    "serious": "fallo grave",
+    "low": "fallo leve",
+    "none": "todavía sin elegir, hasta entonces valen los plazos de un fallo crítico"
+  }
+}

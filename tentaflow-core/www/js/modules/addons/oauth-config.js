@@ -10,6 +10,7 @@
 import { ApiBinary } from '/js/protocol/api-binary-shim.js';
 import { escapeHtml, escapeAttr, toast } from '/js/utils.js';
 import { I18n } from '/js/i18n.js';
+import { confirmDialog } from '/js/lib/confirm-dialog.js';
 import { runOAuthPopup } from '/js/modules/addons/oauth-popup.js';
 
 let currentAddonId = null;
@@ -389,7 +390,12 @@ function attachProviderHandlers(container, p) {
   });
 
   block.querySelector('[data-role="clear-secret"]')?.addEventListener('click', async () => {
-    if (!window.confirm(I18n.t('addon_oauth.clear_secret_confirm_body'))) return;
+    const sure = await confirmDialog({
+      title: I18n.t('addon_oauth.clear_secret_title'),
+      lead: I18n.t('addon_oauth.clear_secret_confirm_body'),
+      confirmLabel: I18n.t('addon_oauth.clear_secret'),
+    });
+    if (!sure) return;
     try {
       await ApiBinary.action('addonOAuthConfigClearSecretRequest', {
         addonId: currentAddonId,

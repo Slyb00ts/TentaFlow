@@ -690,6 +690,25 @@ pub(crate) static REGISTRY: &[NativeAppHooks] = &[
         // placed inside the data directory stays (review S3-6-3 B5).
         keeps_unknown_data: true,
     },
+    #[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
+    NativeAppHooks {
+        package_id: crate::tables::PACKAGE_ID,
+        manifest: include_str!("../tables/app-manifest.toml"),
+        // Not to be installed before it has a screen.
+        catalog_name: None,
+        init: crate::tables::native::native_init,
+        on_enable: Some(crate::tables::native::native_on_enable),
+        on_disable: Some(crate::tables::native::native_on_disable),
+        teardown_plan: crate::tables::native::native_teardown_plan,
+        teardown: crate::tables::native::native_teardown,
+        disable_consequences: Some(crate::tables::native::native_disable_consequences),
+        refusable_teardown: false,
+        teardown_node_info: None,
+        arm_teardown: None,
+        disarm_teardown: None,
+        install_step: None,
+        keeps_unknown_data: false,
+    },
 ];
 
 /// Removes an instance's data directory after its teardown ran. For an app
