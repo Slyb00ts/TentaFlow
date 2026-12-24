@@ -135,7 +135,7 @@ const AuditScreen = {
     await loadEntries();
 
     refresher = createRefresher({
-      run: () => Promise.all([recording.refresh(), shown === 'events' ? loadEntries() : opened[shown].refresh()]),
+      run: () => Promise.all([recording.refresh(), refreshShown()]),
       intervalMs: REFRESH_MS,
       hiddenIntervalMs: REFRESH_MS * 4,
     });
@@ -165,8 +165,12 @@ const AuditScreen = {
   },
 };
 
+const refreshShown = () => (shown === 'events' ? loadEntries() : opened[shown].refresh());
+
 function showTab(tab) {
   shown = tab;
+  // A tab seen before still shows what it had then.
+  if (tab === 'events' || opened[tab]) void refreshShown();
   for (const el of document.querySelectorAll('.audit-screen [data-on-tab]')) el.hidden = el.dataset.onTab !== tab;
   if (tab === 'files') opened.files ??= mountFiles(byId('audit-files'));
   if (tab === 'api') opened.api ??= mountRequests(byId('audit-api'), { says: (text) => { byId('audit-api-sub').textContent = text; } });

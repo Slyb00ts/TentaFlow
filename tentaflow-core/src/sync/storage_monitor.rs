@@ -60,7 +60,13 @@ pub fn current_report() -> LedgerResult<StoragePressureReport> {
 }
 
 pub fn report_for_root(root: &Path) -> LedgerResult<StoragePressureReport> {
-    let disk = find_disk_space(root);
+    let disk =
+        crate::services::storage_admin::disk_space(root).map(|(total_bytes, available_bytes)| {
+            DiskSpace {
+                total_bytes,
+                available_bytes,
+            }
+        });
     report_for_root_with_disk(root, disk)
 }
 
@@ -180,27 +186,6 @@ fn path_size(path: &Path) -> LedgerResult<u64> {
         total = total.saturating_add(path_size(&entry.path())?);
     }
     Ok(total)
-}
-
-fn find_disk_space(root: &Path) -> Option<DiskSpace> {
-    let root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
-    let disks = sysinfo::Disks::new_with_refreshed_list();
-    let mut best: Option<DiskSpace> = None;
-    let mut best_len = 0usize;
-    for disk in disks.list() {
-        let mount = disk.mount_point();
-        if root.starts_with(mount) {
-            let mount_len = mount.components().count();
-            if mount_len >= best_len {
-                best_len = mount_len;
-                best = Some(DiskSpace {
-                    total_bytes: disk.total_space(),
-                    available_bytes: disk.available_space(),
-                });
-            }
-        }
-    }
-    best
 }
 
 #[cfg(test)]
