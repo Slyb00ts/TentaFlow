@@ -13,6 +13,7 @@ const TEXTS = new Set([
   'denied', 'not_found', 'disabled', 'secret_missing', 'unsupported', 'unavailable', 'settings', 'no_callback_address',
   'name', 'address', 'network', 'certificate', 'login', 'timeout', 'redirect', 'too_large', 'protocol', 'path', 'result_path',
   'header', 'value', 'form', 'status', 'wait_limit', 'job_failed', 'cancelled', 'service_removed',
+  'operation', 'soap_description', 'soap_value', 'soap_security', 'soap_fault', 'soap_answer', 'soap_expired',
 ]);
 // Answers which say more than that the service failed.
 const STATUSES = { 401: 'login', 403: 'login', 404: 'status_404', 429: 'status_429' };

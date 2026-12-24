@@ -11,12 +11,14 @@ const OTHER = 'Wywołanie usługi zewnętrznej się nie udało.';
 
 test('every reason the server gives for an external service has a sentence', () => {
   const root = new URL('../../../src/', import.meta.url);
-  const source = ['external_services/mod.rs', 'external_services/waits.rs', 'external_services/client.rs', 'flow_engine/node_adapters/external_service.rs']
+  const source = ['external_services/mod.rs', 'external_services/waits.rs', 'external_services/client.rs', 'external_services/soap.rs', 'flow_engine/node_adapters/external_service.rs']
     .map((name) => readFileSync(new URL(name, root), 'utf8')).join('\n');
   const codes = new Set([
     ...source.matchAll(/external_service\.([a-z_]+): /g),
     ...source.matchAll(/\breason\(\s*"([a-z_]+)"/g),
     ...source.matchAll(/\bcode: "([a-z_]+)"\.into\(\)/g),
+    ...source.matchAll(/\b(?:refused|failed)\(\s*"([a-z_]+)"/g),
+    ...source.matchAll(/=> "(soap_[a-z]+)",/g),
     ...source.matchAll(/Fault::\w+ => "([a-z_]+)",/g),
   ].map((found) => found[1]));
   assert.ok(codes.size > 20, [...codes].join(' '));
