@@ -92,6 +92,8 @@ pub enum Place {
     Y(f64),
     W(f64),
     H(f64),
+    /// Drawn that many times larger, around the point it lies at.
+    Scale(f64),
     /// A named value the stylesheet reads, e.g. the template of the columns.
     Var(&'static str, String),
     /// It is seen to come from `by` pixels lower to where it stands. A new `nth`
@@ -116,6 +118,7 @@ impl Place {
             Place::Y(_) => "y",
             Place::W(_) => "w",
             Place::H(_) => "h",
+            Place::Scale(_) => "scale",
             Place::Var(name, _) => name,
             Place::Slide { .. } => "slide",
             Place::Grow { .. } => "grow",
@@ -155,6 +158,11 @@ pub enum On {
     /// The pointer moves over the node, or a finger lies on it (`Move`), and goes
     /// away from it (`Cancel`).
     Move,
+    /// What the node shows is to be larger or smaller (`grow` times, around
+    /// `in_x, in_y`) and to go by `dx, dy`: two fingers do both, a wheel goes
+    /// both ways, and with Ctrl or Command it grows. With the attribute `wheel`
+    /// of `page` a wheel alone is left to the page around.
+    Zoom,
     /// The node takes files. A press on it opens the window of the system to
     /// choose them; what was chosen or dropped comes in `files` (`End`). Files
     /// held over it are told too (`Start`, `Cancel`). What may be chosen stands
@@ -244,6 +252,8 @@ pub struct Event {
     /// Way of the pointer since the press.
     pub dx: f64,
     pub dy: f64,
+    /// For `Zoom`: 1 when nothing changes.
+    pub grow: f64,
     /// Size of the node.
     pub width: f64,
     pub height: f64,

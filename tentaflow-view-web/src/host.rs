@@ -12,7 +12,7 @@ use tentaflow_view::data::Value;
 use tentaflow_view::{Control, Cx, Does, Effect, Event, Key, Kind, Live, On, Phase, Written};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
-use web_sys::{AddEventListenerOptions, DataTransfer, DragEvent, Element, HtmlElement, HtmlInputElement, HtmlTextAreaElement, InputEvent, KeyboardEvent, MouseEvent, PointerEvent, ResizeObserver, ResizeObserverEntry};
+use web_sys::{AddEventListenerOptions, DataTransfer, DragEvent, Element, HtmlElement, HtmlInputElement, HtmlTextAreaElement, InputEvent, KeyboardEvent, MouseEvent, PointerEvent, ResizeObserver, ResizeObserverEntry, WheelEvent};
 
 use crate::screen::{number_of, Screen};
 use crate::settle::{self, now as web_time};
@@ -64,6 +64,8 @@ struct Running<C: Control> {
     walks: Cell<Option<u32>>,
     /// The node something is carried over.
     under: Cell<Option<u32>>,
+    /// Fingers on a node that can grow, each with its place.
+    fingers: RefCell<Vec<(i32, f64, f64)>>,
     /// The window of the system for choosing files lives as long as its field.
     picker: RefCell<Option<HtmlInputElement>>,
     tip: Option<Rc<Tip>>,
@@ -123,6 +125,7 @@ pub fn mount<C: Control + 'static>(control: C, root: Element) -> Mounted<C> {
         held: Cell::new(None),
         walks: Cell::new(None),
         under: Cell::new(None),
+        fingers: RefCell::new(Vec::new()),
         picker: RefCell::new(None),
         tip,
         composes: Cell::new(false),
@@ -198,6 +201,7 @@ impl<C: Control + 'static> Running<C> {
             ("dragleave", false),
             ("drop", false),
             ("scroll", true),
+            ("wheel", false),
         ] {
             self.catch(root.clone(), name, capture);
         }
@@ -248,8 +252,8 @@ impl<C: Control + 'static> Running<C> {
         });
         let options = AddEventListenerOptions::new();
         options.set_capture(capture);
-        if name == "scroll" {
-            options.set_passive(true);
+        if matches!(name, "scroll" | "wheel") {
+            options.set_passive(name == "scroll");
         }
         let _ = target.add_event_listener_with_callback_and_add_event_listener_options(name, closure.as_ref().unchecked_ref(), &options);
         self.listeners.borrow_mut().push(Listener { target, name, capture, closure });
@@ -359,8 +363,93 @@ impl<C: Control + 'static> Running<C> {
                 }
             }
             "keydown" => self.key(node, event),
+            "wheel" => self.wheeled(node, event),
             _ => self.pointed(name, node, event),
         }
+    }
+
+    fn wheeled(self: &Rc<Self>, node: u32, event: &web_sys::Event) {
+        let Some(wheel) = event.dyn_ref::<WheelEvent>() else { return };
+        let Some(on) = self.inside.borrow().live.listener(node, On::Zoom) else { return };
+        let Some(element) = self.inside.borrow().screen.element(on).cloned() else { return };
+        let grows = wheel.ctrl_key() || wheel.meta_key();
+        if !grows && element.get_attribute("wheel").as_deref() == Some("page") {
+            return;
+        }
+        event.prevent_default();
+        // Lines and pages are told by some mice instead of pixels.
+        let step = match wheel.delta_mode() {
+            WheelEvent::DOM_DELTA_LINE => 18.0,
+            WheelEvent::DOM_DELTA_PAGE => 400.0,
+            _ => 1.0,
+        };
+        let (mut dx, mut dy) = (wheel.delta_x() * step, wheel.delta_y() * step);
+        // Fingers on a touchpad tell a little many times, a wheel a lot at once.
+        let grow = if grows { (-dy.clamp(-30.0, 30.0) * 0.0085).exp() } else { 1.0 };
+        if grows {
+            (dx, dy) = (0.0, 0.0);
+        } else if wheel.shift_key() && dx == 0.0 {
+            (dx, dy) = (dy, 0.0);
+        }
+        let rect = element.get_bounding_client_rect();
+        let (x, y) = (f64::from(wheel.client_x()), f64::from(wheel.client_y()));
+        self.answer(on, On::Zoom, Event { x, y, in_x: x - rect.left(), in_y: y - rect.top(), dx: -dx, dy: -dy, grow, width: rect.width(), height: rect.height(), phase: Phase::Move, ..Event::default() });
+    }
+
+    /// Two fingers on something that can grow. `true` when the pointer is one of
+    /// them, and nothing else is to be done with it.
+    fn pinched(self: &Rc<Self>, name: &str, node: u32, pointer: &PointerEvent) -> bool {
+        let id = pointer.pointer_id();
+        let (x, y) = (f64::from(pointer.client_x()), f64::from(pointer.client_y()));
+        if name == "pointerdown" {
+            // The first finger is there again only when the ones before are gone.
+            if pointer.is_primary() {
+                self.fingers.borrow_mut().clear();
+            }
+            if pointer.pointer_type() != "touch" || self.inside.borrow().live.listener(node, On::Zoom).is_none() {
+                return false;
+            }
+            self.fingers.borrow_mut().push((id, x, y));
+            if self.fingers.borrow().len() != 2 {
+                return self.fingers.borrow().len() > 2;
+            }
+            // One finger was moving it, or something on it; now both do.
+            let had = self.pointer.borrow_mut().take();
+            if let Some(own) = had.filter(|own| own.moved) {
+                if own.lifts {
+                    self.put_down();
+                }
+                self.answer(own.node, On::Drag, Event { phase: Phase::Cancel, touch: true, ..Event::default() });
+            }
+            return true;
+        }
+        let at = self.fingers.borrow().iter().position(|own| own.0 == id);
+        let Some(at) = at else { return false };
+        let two = self.fingers.borrow().len() >= 2;
+        if name != "pointermove" {
+            self.fingers.borrow_mut().remove(at);
+            if two {
+                self.swallow.set(true);
+            }
+            return two;
+        }
+        if !two || at > 1 {
+            self.fingers.borrow_mut()[at] = (id, x, y);
+            return two;
+        }
+        let middle = |own: &[(i32, f64, f64)]| ((own[0].1 + own[1].1) / 2.0, (own[0].2 + own[1].2) / 2.0, (own[0].1 - own[1].1).hypot(own[0].2 - own[1].2).max(1.0));
+        let (then, now) = {
+            let mut all = self.fingers.borrow_mut();
+            let then = middle(&all);
+            all[at] = (id, x, y);
+            (then, middle(&all))
+        };
+        let on = self.inside.borrow().live.listener(node, On::Zoom);
+        let Some(rect) = on.and_then(|on| self.inside.borrow().screen.element(on).map(Element::get_bounding_client_rect)) else { return true };
+        // It grows around the place where the fingers were, and goes where they are.
+        let at = Event { x: then.0, y: then.1, in_x: then.0 - rect.left(), in_y: then.1 - rect.top(), dx: now.0 - then.0, dy: now.1 - then.1, grow: now.2 / then.2, width: rect.width(), height: rect.height(), touch: true, phase: Phase::Move, ..Event::default() };
+        self.answer(node, On::Zoom, at);
+        true
     }
 
     fn key(self: &Rc<Self>, node: u32, event: &web_sys::Event) {
@@ -694,6 +783,9 @@ impl<C: Control + 'static> Running<C> {
 
     fn pointed(self: &Rc<Self>, name: &str, node: u32, event: &web_sys::Event) {
         let Some(pointer) = event.dyn_ref::<PointerEvent>() else { return };
+        if self.pinched(name, node, pointer) {
+            return;
+        }
         self.walked(name, node, pointer);
         let (x, y) = (f64::from(pointer.client_x()), f64::from(pointer.client_y()));
         if name == "pointerdown" {
@@ -730,8 +822,15 @@ impl<C: Control + 'static> Running<C> {
         let lifts = own.lifts;
         if lifts && own.touch && !own.moved {
             // It scrolls, or was only touched.
-            if name != "pointermove" || dx.hypot(dy) > RESTS {
+            if name != "pointermove" {
                 *held = None;
+            } else if dx.hypot(dy) > RESTS {
+                // What it lies on may go with the finger: a place that `pans`.
+                let inside = self.inside.borrow();
+                match inside.live.dragged_beyond(node).filter(|beyond| inside.screen.element(*beyond).is_some_and(|own| own.has_attribute("pans"))) {
+                    Some(beyond) => (own.node, own.lifts, own.x, own.y) = (beyond, false, x, y),
+                    None => *held = None,
+                }
             }
             return;
         }
@@ -785,7 +884,7 @@ impl<C: Control + 'static> Running<C> {
             let Some(running) = running.upgrade().filter(|running| !running.ended.get()) else { return };
             let taken = {
                 let mut held = running.pointer.borrow_mut();
-                let Some(own) = held.as_mut().filter(|own| own.id == id && !own.moved) else { return };
+                let Some(own) = held.as_mut().filter(|own| own.id == id && own.lifts && !own.moved) else { return };
                 own.moved = true;
                 (own.node, own.now)
             };

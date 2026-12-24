@@ -11,6 +11,7 @@ mod carry;
 mod charts;
 mod codes;
 mod consoles;
+mod maps;
 mod demo;
 mod gallery;
 mod host;

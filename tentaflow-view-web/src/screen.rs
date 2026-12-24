@@ -30,6 +30,8 @@ pub const PHONE: f64 = 640.0;
 struct Spot {
     element: Element,
     kind: Kind,
+    /// It has a size of its own (`Place::Scale`).
+    scaled: bool,
     x: f64,
     y: f64,
     /// Which node an overlay stands next to, as written in its attributes.
@@ -305,7 +307,7 @@ impl Surface for Screen {
         if self.spots.len() <= id as usize {
             self.spots.resize_with(id as usize + 1, || None);
         }
-        self.spots[id as usize] = Some(Spot { element, kind, x: 0.0, y: 0.0, anchor: None, at: None, side_end: false, fits: false, takes: false, lifts: false, by_caret: false, above: false });
+        self.spots[id as usize] = Some(Spot { element, kind, scaled: false, x: 0.0, y: 0.0, anchor: None, at: None, side_end: false, fits: false, takes: false, lifts: false, by_caret: false, above: false });
     }
 
     fn text(&mut self, id: u32, text: &str) {
@@ -409,6 +411,13 @@ impl Surface for Screen {
             }
             Place::W(wide) => self.style(id, "width", &format!("{wide}px")),
             Place::H(high) => self.style(id, "height", &format!("{high}px")),
+            Place::Scale(scale) => {
+                if !std::mem::replace(&mut self.spot(id).scaled, true) {
+                    self.style(id, "transform", "");
+                    self.shift(id);
+                }
+                self.style(id, "scale", &format!("{scale:.4}"));
+            }
             Place::Var(name, value) => self.style(id, name, value),
             Place::Slide { by, .. } => self.play(id, "translate", &format!("0 {by}px"), "0 0", "add"),
             Place::Grow { from, to, .. } => self.play(id, "height", &format!("{from}px"), &format!("{to}px"), "replace"),
@@ -521,7 +530,12 @@ impl Screen {
         if let Some(spot) = self.spots.get(id as usize).and_then(Option::as_ref) {
             let points = web_sys::window().map_or(1.0, |window| window.device_pixel_ratio());
             let whole = |at: f64| (at * points).round() / points;
-            self.style(id, "transform", &format!("translate({}px, {}px)", whole(spot.x), whole(spot.y)));
+            if spot.scaled {
+                // First to its place, then larger; a transform would do it the other way.
+                self.style(id, "translate", &format!("{}px {}px", whole(spot.x), whole(spot.y)));
+            } else {
+                self.style(id, "transform", &format!("translate({}px, {}px)", whole(spot.x), whole(spot.y)));
+            }
         }
     }
 

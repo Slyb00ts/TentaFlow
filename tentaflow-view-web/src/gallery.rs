@@ -23,6 +23,7 @@ use crate::cards::{Cards, CardsMsg};
 use crate::charts::{Charts, ChartsMsg};
 use crate::codes::{Codes, CodesMsg};
 use crate::consoles::{Consoles, ConsolesMsg};
+use crate::maps::{Maps, MapsMsg};
 use crate::notes::{Notes, NotesMsg};
 use crate::versions::{Versions, VersionsMsg};
 use crate::talks::{Talks, TalksMsg};
@@ -48,6 +49,7 @@ pub enum Page {
     Code,
     Versions,
     Console,
+    Maps,
 }
 
 impl Page {
@@ -67,6 +69,7 @@ impl Page {
             "code" => Page::Code,
             "versions" => Page::Versions,
             "console" => Page::Console,
+            "maps" => Page::Maps,
             _ => return None,
         })
     }
@@ -98,6 +101,7 @@ pub enum GalleryMsg {
     Code(CodesMsg),
     Versions(VersionsMsg),
     Consoles(ConsolesMsg),
+    Maps(MapsMsg),
 }
 
 /// A file that is being sent in the picture of it.
@@ -139,6 +143,7 @@ pub struct Gallery {
     code: Codes,
     versions: Versions,
     consoles: Consoles,
+    maps: Maps,
 }
 
 fn sample(name: &str, size: f64) -> Taken {
@@ -204,6 +209,7 @@ impl Gallery {
             code: Codes::new(locale.clone()),
             versions: Versions::new(locale.clone()),
             consoles: Consoles::new(locale.clone()),
+            maps: Maps::new(locale.clone()),
             agenda: Agenda::new(locale.clone(), locale.present().unwrap_or(0)),
             talks: Talks::new(locale.clone(), locale.present().unwrap_or(0)),
             locale,
@@ -426,6 +432,7 @@ impl Control for Gallery {
                 Page::Code => self.code.view().map(GalleryMsg::Code),
                 Page::Versions => self.versions.view().map(GalleryMsg::Versions),
                 Page::Console => self.consoles.view().map(GalleryMsg::Consoles),
+                Page::Maps => self.maps.view().map(GalleryMsg::Maps),
             })
             .child(self.toasts.view(GalleryMsg::Toasts))
     }
@@ -476,6 +483,7 @@ impl Control for Gallery {
                     Page::Charts => cx.inside(GalleryMsg::Charts, |cx| self.charts.begin(cx)),
                     Page::Cards | Page::States => cx.inside(GalleryMsg::Cards, |cx| self.cards.begin(cx)),
                     Page::Console => cx.inside(GalleryMsg::Consoles, |cx| self.consoles.begin(cx)),
+                    Page::Maps => cx.inside(GalleryMsg::Maps, |cx| self.maps.begin(cx)),
                     Page::Boards | Page::Agenda | Page::Notes | Page::Code | Page::Versions => {}
                     _ => self.hear_on(cx),
                 }
@@ -495,6 +503,7 @@ impl Control for Gallery {
             GalleryMsg::Code(message) => cx.inside(GalleryMsg::Code, |cx| self.code.update(message, cx)),
             GalleryMsg::Versions(message) => cx.inside(GalleryMsg::Versions, |cx| self.versions.update(message, cx)),
             GalleryMsg::Consoles(message) => cx.inside(GalleryMsg::Consoles, |cx| self.consoles.update(message, cx)),
+            GalleryMsg::Maps(message) => cx.inside(GalleryMsg::Maps, |cx| self.maps.update(message, cx)),
             GalleryMsg::Notes(message) => cx.inside(GalleryMsg::Notes, |cx| self.notes.update(message, cx)),
             GalleryMsg::Agenda(message) => cx.inside(GalleryMsg::Agenda, |cx| self.agenda.update(message, cx)),
             GalleryMsg::Boards(message) => cx.inside(GalleryMsg::Boards, |cx| self.boards.update(message, cx)),

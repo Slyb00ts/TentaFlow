@@ -117,6 +117,11 @@ impl<M: 'static> Live<M> {
         None
     }
 
+    /// The one a drag goes to when this one gives it up.
+    pub fn dragged_beyond(&self, id: u32) -> Option<u32> {
+        self.dragged(self.spots.get(id as usize)?.as_ref()?.parent?)
+    }
+
     /// Tells the surface what the branch is made of, after somebody else wrote in it.
     pub fn mend(&self, id: u32, surface: &mut impl Surface) {
         let mut branch = vec![id];

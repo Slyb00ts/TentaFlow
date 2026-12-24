@@ -126,7 +126,7 @@ impl Surface for Paper {
     }
     fn place(&mut self, id: u32, place: &Place) {
         let value = match place {
-            Place::X(n) | Place::Y(n) | Place::W(n) | Place::H(n) => n.to_string(),
+            Place::X(n) | Place::Y(n) | Place::W(n) | Place::H(n) | Place::Scale(n) => n.to_string(),
             Place::Var(_, value) => value.clone(),
             Place::Slide { by, .. } => by.to_string(),
             Place::Grow { from, to, .. } => format!("{from} {to}"),
