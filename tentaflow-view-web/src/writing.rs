@@ -21,8 +21,15 @@ fn all(root: &Element, what: &str) -> Vec<Element> {
     list.map(|list| (0..list.length()).filter_map(|at| list.get(at)?.dyn_into().ok()).collect()).unwrap_or_default()
 }
 
-fn lines(writing: &Element) -> Vec<Element> {
-    all(writing, "[line]")
+/// The lines that are drawn. A long text draws only some of them, and says in the
+/// attribute which ones; without it they are all there, one after another.
+fn lines(writing: &Element) -> Vec<(usize, Element)> {
+    let number = |(nth, line): (usize, Element)| (line.get_attribute("line").and_then(|own| own.parse().ok()).unwrap_or(nth), line);
+    all(writing, "[line]").into_iter().enumerate().map(number).collect()
+}
+
+fn line_of(all: &[(usize, Element)], nth: usize) -> Option<&Element> {
+    all.iter().find(|(own, _)| *own == nth).map(|(_, line)| line)
 }
 
 fn range(from: (&Node, u32), to: (&Node, u32)) -> Option<Range> {
@@ -38,10 +45,9 @@ fn letters(range: &Range) -> usize {
 
 /// The line the cursor is in, and what it says.
 pub fn line(writing: &Element, nth: usize) -> Option<(Element, String)> {
-    lines(writing).into_iter().nth(nth).map(|line| {
-        let says = says(&line);
-        (line, says)
-    })
+    let line = line_of(&lines(writing), nth)?.clone();
+    let says = says(&line);
+    Some((line, says))
 }
 
 fn says(line: &Element) -> String {
@@ -55,14 +61,14 @@ fn caret_of(writing: &Element, node: &Node, offset: u32) -> Option<Caret> {
     let element = node.dyn_ref::<Element>().cloned().or_else(|| node.parent_element())?;
     let all = lines(writing);
     if let Some(line) = element.closest("[line]").ok().flatten() {
-        let nth = all.iter().position(|own| *own == line)?;
+        let nth = all.iter().find(|(_, own)| *own == line)?.0;
         return Some(Caret { line: nth, at: letters(&range((&line, 0), (node, offset))?) });
     }
     // Between two lines: the next one, or the end of the last.
     let point = range((node, offset), (node, offset))?;
-    match all.iter().position(|line| point.compare_point(line, 0).unwrap_or(-1) >= 0) {
-        Some(nth) => Some(Caret { line: nth, at: 0 }),
-        None => Some(Caret { line: all.len().checked_sub(1)?, at: says(all.last()?).chars().count() }),
+    match all.iter().find(|(_, line)| point.compare_point(line, 0).unwrap_or(-1) >= 0) {
+        Some((nth, _)) => Some(Caret { line: *nth, at: 0 }),
+        None => all.last().map(|(nth, line)| Caret { line: *nth, at: says(line).chars().count() }),
     }
 }
 
@@ -123,7 +129,7 @@ pub fn mark(writing: &Element, from: Caret, to: Caret) -> bool {
         return false;
     }
     let all = lines(writing);
-    let (Some(a), Some(b), Some(selection)) = (all.get(from.line), all.get(to.line), selection(writing)) else { return false };
+    let (Some(a), Some(b), Some(selection)) = (line_of(&all, from.line), line_of(&all, to.line), selection(writing)) else { return false };
     let ((a, at), (b, to)) = (place_of(a, from.at), place_of(b, to.at));
     selection.set_base_and_extent(&a, at, &b, to).is_ok()
 }
@@ -132,7 +138,7 @@ pub fn mark(writing: &Element, from: Caret, to: Caret) -> bool {
 pub fn rect(writing: &Element, from: Caret, to: Caret) -> Option<DomRect> {
     let (from, to) = (from.min(to), from.max(to));
     let all = lines(writing);
-    let (a, b) = (all.get(from.line)?, all.get(to.line)?);
+    let (a, b) = (line_of(&all, from.line)?, line_of(&all, to.line)?);
     let ((start, at), (end, till)) = (place_of(a, from.at), place_of(b, to.at));
     let rect = range((&start, at), (&end, till))?.get_bounding_client_rect();
     if rect.height() > 0.0 {
@@ -150,8 +156,20 @@ pub fn show(writing: &Element, at: Caret) {
     const ROOM: f64 = 14.0;
     let mut around = writing.parent_element();
     while let Some(own) = around {
-        let flows = web_sys::window().and_then(|window| window.get_computed_style(&own).ok()?).and_then(|style| style.get_property_value("overflow-y").ok());
-        if own.scroll_height() > own.client_height() && matches!(flows.as_deref(), Some("auto" | "scroll")) {
+        let style = web_sys::window().and_then(|window| window.get_computed_style(&own).ok()?);
+        let says = |name: &str| style.as_ref().and_then(|style| style.get_property_value(name).ok()).unwrap_or_default();
+        let flows = |name: &str| matches!(says(name).as_str(), "auto" | "scroll");
+        if own.scroll_width() > own.client_width() && flows("overflow-x") {
+            let (Some(caret), frame) = (rect(writing, at, at), own.get_bounding_client_rect()) else { return };
+            // Something may stand at the left edge, over what scrolls under it.
+            let covered: f64 = says("scroll-padding-left").trim_end_matches("px").parse().unwrap_or(0.0);
+            let before = frame.left() + covered + ROOM - caret.left();
+            let behind = caret.right() + 2.0 * ROOM - frame.left() - f64::from(own.client_width());
+            if before > 0.0 || behind > 0.0 {
+                own.set_scroll_left(own.scroll_left() + if before > 0.0 { -before } else { behind }.round() as i32);
+            }
+        }
+        if own.scroll_height() > own.client_height() && flows("overflow-y") {
             let (Some(caret), frame) = (rect(writing, at, at), own.get_bounding_client_rect()) else { return };
             let over = frame.top() + ROOM - caret.top();
             let under = caret.bottom() + ROOM - frame.bottom();
@@ -200,7 +218,7 @@ pub fn intends(writing: &Element, event: &InputEvent, now: (Caret, Caret)) -> Op
                 return told(Does::Erase, from, to, String::new());
             }
             let ahead = kind.ends_with("Forward");
-            let long = lines(writing).get(to.line).map(says).unwrap_or_default().chars().count();
+            let long = line_of(&lines(writing), to.line).map(says).unwrap_or_default().chars().count();
             if ahead && to.at >= long {
                 return told(Does::Ahead, to, to, String::new());
             }

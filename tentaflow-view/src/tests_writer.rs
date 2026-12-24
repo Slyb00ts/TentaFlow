@@ -489,7 +489,7 @@ fn blocks_are_moved_and_the_cursor_with_them() {
 #[test]
 fn saved_when_the_hand_rests() {
     let mut page = Page::new("");
-    let kept = |page: &Page| page.desk.words("tv-writer__kept").join("");
+    let kept = |page: &Page| page.desk.words("tv-kept").join("");
     assert_eq!(kept(&page), "");
     page.types("ab");
     assert!(kept(&page).contains("Niezapisane"));

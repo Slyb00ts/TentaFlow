@@ -368,6 +368,10 @@ impl<C: Control + 'static> Running<C> {
         if key.is_composing() {
             return;
         }
+        // The browser says that the cursor moved only after a while.
+        if self.writing_of(node).is_some() {
+            self.selected();
+        }
         let pressed = Event { text: key.key(), shift: key.shift_key(), command: key.ctrl_key() || key.meta_key(), alt: key.alt_key(), ..Event::default() };
         let kind = self.inside.borrow().live.kind(node);
         if let Some(own) = Self::target(event).filter(|own| matches!(own.get_attribute("role").as_deref(), Some("radio" | "tab"))) {

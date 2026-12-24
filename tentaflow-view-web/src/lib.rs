@@ -9,6 +9,7 @@ mod boards;
 mod cards;
 mod carry;
 mod charts;
+mod codes;
 mod demo;
 mod gallery;
 mod host;

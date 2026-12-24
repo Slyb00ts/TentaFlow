@@ -62,6 +62,7 @@ const KINDS = [
   ['boards', 'Tablica', 'karty w kolumnach, przenoszenie myszą, palcem i klawiaturą'],
   ['agenda', 'Kalendarz', 'dzień, tydzień, miesiąc i lista, przeciąganie wydarzeń'],
   ['notes', 'Notatka', 'pisanie z listami, zadaniami, tabelą, kodem i obrazem'],
+  ['code', 'Kod', 'zapytania, skrypty i ustawienia: kolory, zwijanie, szukanie, błędy przy wierszach'],
   ['steps', 'Kreator', 'nowa rzecz krok po kroku'],
   ['rights', 'Uprawnienia', 'jedna matryca: ma, nie ma, dziedziczy oraz odczyt, zapis, usuwanie'],
   ['scans', 'Grid', 'pół miliona wierszy w przeglądarce, wszystkie funkcje włączone', 500000],
@@ -87,7 +88,7 @@ const whole = what === 'program';
 const long = rows === undefined && !whole;
 document.body.classList.toggle('is-whole', whole);
 document.body.classList.toggle('is-long', long);
-const grid = whole ? showProgram(host, document.getElementById('logo').src, asked.get('ekran') || '', language) : ['files', 'voice', 'news', 'heads', 'talk', 'charts', 'cards', 'states', 'boards', 'agenda', 'notes'].includes(what) ? showGallery(host, what, language) : long ? showControls(host, what, language) : showGrid(host, what, language, Number(asked.get('wiersze')) || rows);
+const grid = whole ? showProgram(host, document.getElementById('logo').src, asked.get('ekran') || '', language) : ['files', 'voice', 'news', 'heads', 'talk', 'charts', 'cards', 'states', 'boards', 'agenda', 'notes', 'code'].includes(what) ? showGallery(host, what, language) : long ? showControls(host, what, language) : showGrid(host, what, language, Number(asked.get('wiersze')) || rows);
 window.tookMs = Math.round(performance.now() - began);
 const tell = document.getElementById('tell');
 let hide;

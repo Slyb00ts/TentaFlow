@@ -21,6 +21,7 @@ use crate::agenda::Agenda;
 use crate::boards::{Boards, BoardsMsg};
 use crate::cards::{Cards, CardsMsg};
 use crate::charts::{Charts, ChartsMsg};
+use crate::codes::{Codes, CodesMsg};
 use crate::notes::{Notes, NotesMsg};
 use crate::talks::{Talks, TalksMsg};
 
@@ -42,6 +43,7 @@ pub enum Page {
     Boards,
     Agenda,
     Notes,
+    Code,
 }
 
 impl Page {
@@ -58,6 +60,7 @@ impl Page {
             "boards" => Page::Boards,
             "agenda" => Page::Agenda,
             "notes" => Page::Notes,
+            "code" => Page::Code,
             _ => return None,
         })
     }
@@ -86,6 +89,7 @@ pub enum GalleryMsg {
     Boards(BoardsMsg),
     Agenda(CalendarMsg),
     Notes(NotesMsg),
+    Code(CodesMsg),
 }
 
 /// A file that is being sent in the picture of it.
@@ -124,6 +128,7 @@ pub struct Gallery {
     boards: Boards,
     agenda: Agenda,
     notes: Notes,
+    code: Codes,
 }
 
 fn sample(name: &str, size: f64) -> Taken {
@@ -186,6 +191,7 @@ impl Gallery {
             cards: Cards::new(locale.clone(), locale.present().unwrap_or(0)),
             boards: Boards::new(locale.clone(), locale.present().unwrap_or(0)),
             notes: Notes::new(locale.clone()),
+            code: Codes::new(locale.clone()),
             agenda: Agenda::new(locale.clone(), locale.present().unwrap_or(0)),
             talks: Talks::new(locale.clone(), locale.present().unwrap_or(0)),
             locale,
@@ -405,6 +411,7 @@ impl Control for Gallery {
                 Page::Boards => self.boards.view().map(GalleryMsg::Boards),
                 Page::Agenda => self.agenda.view().map(GalleryMsg::Agenda),
                 Page::Notes => self.notes.view().map(GalleryMsg::Notes),
+                Page::Code => self.code.view().map(GalleryMsg::Code),
             })
             .child(self.toasts.view(GalleryMsg::Toasts))
     }
@@ -454,7 +461,7 @@ impl Control for Gallery {
                     Page::Talks => cx.inside(GalleryMsg::Talks, |cx| self.talks.update(TalksMsg::Tick, cx)),
                     Page::Charts => cx.inside(GalleryMsg::Charts, |cx| self.charts.begin(cx)),
                     Page::Cards | Page::States => cx.inside(GalleryMsg::Cards, |cx| self.cards.begin(cx)),
-                    Page::Boards | Page::Agenda | Page::Notes => {}
+                    Page::Boards | Page::Agenda | Page::Notes | Page::Code => {}
                     _ => self.hear_on(cx),
                 }
             }
@@ -470,6 +477,7 @@ impl Control for Gallery {
             GalleryMsg::Fold(at) => self.folds[at] = !self.folds[at],
             GalleryMsg::Talks(message) => cx.inside(GalleryMsg::Talks, |cx| self.talks.update(message, cx)),
             GalleryMsg::Charts(message) => cx.inside(GalleryMsg::Charts, |cx| self.charts.update(message, cx)),
+            GalleryMsg::Code(message) => cx.inside(GalleryMsg::Code, |cx| self.code.update(message, cx)),
             GalleryMsg::Notes(message) => cx.inside(GalleryMsg::Notes, |cx| self.notes.update(message, cx)),
             GalleryMsg::Agenda(message) => cx.inside(GalleryMsg::Agenda, |cx| self.agenda.update(message, cx)),
             GalleryMsg::Boards(message) => cx.inside(GalleryMsg::Boards, |cx| self.boards.update(message, cx)),

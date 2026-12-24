@@ -20,6 +20,7 @@ pub use text::{Look, Piece, Text};
 use crate::data::{Taken, Value, Wants};
 use crate::locale::Locale;
 use crate::node::{Caret, Does, Phase, Str, Written};
+use crate::parts::Kept;
 use crate::prose;
 use crate::run::{Control, Cx, Nested};
 use crate::voice::{Dictation, VoiceMsg};
@@ -38,17 +39,6 @@ pub enum Mode {
     /// As Markdown.
     Marks,
     Read,
-}
-
-/// Whether what is written is safe.
-#[derive(Clone, Debug, PartialEq)]
-pub enum Kept {
-    /// Nothing was changed yet.
-    Quiet,
-    Changed,
-    Saving,
-    Saved,
-    Failed(Str),
 }
 
 /// What is open over the note.

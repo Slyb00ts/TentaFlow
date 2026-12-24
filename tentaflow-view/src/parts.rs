@@ -8,6 +8,7 @@
 use std::borrow::Cow;
 
 use crate::data::{Right, Tone, Value};
+use crate::locale::Locale;
 use crate::node::{boxed, icon, text, Kind, Node, On, Place, Str};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -236,6 +237,33 @@ pub fn right<M: 'static>(kind: Right, value: &Value, says: Str) -> Node<M> {
     };
     let node = node.attr("data-kind", if kind == Right::Has { "has" } else { "level" }).attr_if(!own, "data-from", "above");
     if says.is_empty() { node } else { node.attr("title", says) }
+}
+
+/// Whether what is written is safe.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Kept {
+    /// Nothing was changed yet.
+    Quiet,
+    Changed,
+    Saving,
+    Saved,
+    Failed(Str),
+}
+
+/// The same in a word, with a way to try again.
+pub fn kept<M: Clone + 'static>(locale: &Locale, kept: &Kept, again: M) -> Node<M> {
+    let (tone, says) = match kept {
+        Kept::Quiet => (Tone::Plain, ""),
+        Kept::Changed => (Tone::Plain, "note.changed"),
+        Kept::Saving => (Tone::Accent, "note.saving"),
+        Kept::Saved => (Tone::Good, "note.saved"),
+        Kept::Failed(_) => (Tone::Bad, "note.failed"),
+    };
+    let failed = match kept {
+        Kept::Failed(why) => vec![text("tv-kept__why", why.clone()).attr("title", why.clone()), Button::new(locale.t("note.again")).small().weight(Weight::Quiet).sends(again)],
+        _ => Vec::new(),
+    };
+    boxed("tv-kept").attr("role", "status").maybe((!says.is_empty()).then(|| state(tone, locale.t(says).into()).key(tone.name()))).all(failed)
 }
 
 /// Switches between a few views of one thing. Each says its name or shows its picture.

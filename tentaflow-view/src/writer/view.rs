@@ -6,7 +6,6 @@
 
 use super::*;
 use crate::code;
-use crate::data::Tone;
 use crate::files::taking;
 use crate::node::{boxed, icon, text, Key, Kind, Node, On, Place};
 use crate::parts::{self, Button, Weight};
@@ -507,17 +506,6 @@ impl Writer {
         let minutes = self.words.div_ceil(READS).max(1);
         let words = self.locale.count("note.words", self.words);
         let says = if self.words == 0 || self.is_narrow() { words } else { format!("{words} · {}", self.locale.with("note.reads", &[&minutes.to_string()])) };
-        let (tone, kept): (Tone, Str) = match &self.kept {
-            Kept::Quiet => (Tone::Plain, "".into()),
-            Kept::Changed => (Tone::Plain, self.t("note.changed").into()),
-            Kept::Saving => (Tone::Accent, self.t("note.saving").into()),
-            Kept::Saved => (Tone::Good, self.t("note.saved").into()),
-            Kept::Failed(_) => (Tone::Bad, self.t("note.failed").into()),
-        };
-        let failed = match &self.kept {
-            Kept::Failed(why) => Some(why.clone()),
-            _ => None,
-        };
         let modes = [(Mode::Write, "edit", "note.write"), (Mode::Marks, "hash", "note.marks"), (Mode::Read, "eye", "note.read")];
         let narrow = self.is_narrow();
         let modes = modes.into_iter().map(|(mode, glyph, key)| (narrow.then_some(glyph), if narrow { "".into() } else { self.t(key).into() }, mode == self.mode, WriterMsg::Mode(mode)));
@@ -527,7 +515,7 @@ impl Writer {
         }
         boxed("tv-writer__foot")
             .child(text("tv-writer__count", says))
-            .child(boxed("tv-writer__kept").attr("role", "status").maybe((!kept.is_empty()).then(|| parts::state(tone, kept).key(tone.name()))).maybe(failed.map(|why| Button::new(self.t("note.again")).small().weight(Weight::Quiet).sends(WriterMsg::SaveNow).attr("title", why))))
+            .child(parts::kept(&self.locale, &self.kept, WriterMsg::SaveNow))
             .child(modes)
     }
 
