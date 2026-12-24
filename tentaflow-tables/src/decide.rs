@@ -93,6 +93,9 @@ pub struct Place {
     /// Of a new table.
     #[serde(default)]
     pub properties: HashMap<String, Value>,
+    /// Those a query reads, or a list keeps out.
+    #[serde(default)]
+    pub columns: Vec<String>,
 }
 
 /// What a person needs to do something.
@@ -232,6 +235,17 @@ fn ours(a: &Action) -> bool {
     }
 }
 
+/// What a check of TentaFlow's own may do: read these columns of this table,
+/// not its other columns, its sides (`"table$files"`) or anything else.
+pub fn reads_only(
+    _a: &Action,
+    _schema: &str,
+    _table: &str,
+    _columns: &std::collections::BTreeSet<String>,
+) -> bool {
+    false
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -341,6 +355,56 @@ mod tests {
             needs("AccessCatalog", r#"{"catalog":{"name":"system"}}"#, "{}"),
             None
         );
+    }
+
+    #[test]
+    fn a_check_reads_the_columns_it_was_given_of_one_table_and_nothing_else() {
+        let given: std::collections::BTreeSet<String> = ["skan".to_string()].into();
+        let asks = |operation: &str, resource: &str| {
+            let text = format!(r#"{{"operation":"{operation}","resource":{resource}}}"#);
+            let action: Action = serde_json::from_str(&text).unwrap();
+            reads_only(&action, "onkologia", "badania", &given)
+        };
+        let table = |catalog: &str, schema: &str, name: &str, columns: &str| {
+            format!(
+                r#"{{"table":{{"catalogName":"{catalog}","schemaName":"{schema}","tableName":"{name}","columns":[{columns}]}}}}"#
+            )
+        };
+        let ours = |columns: &str| table("dane", "onkologia", "badania", columns);
+        assert!(asks("ExecuteQuery", "{}"));
+        assert!(asks("AccessCatalog", r#"{"catalog":{"name":"dane"}}"#));
+        assert!(asks("SelectFromColumns", &ours(r#""skan""#)));
+        assert!(asks("FilterColumns", &ours(r#""skan","pesel""#)));
+        for (operation, resource) in [
+            (
+                "AccessCatalog",
+                r#"{"catalog":{"name":"system"}}"#.to_string(),
+            ),
+            ("SelectFromColumns", ours(r#""skan","pesel""#)),
+            ("SelectFromColumns", ours(r#""pesel""#)),
+            (
+                "SelectFromColumns",
+                table("dane", "onkologia", "badania$files", r#""skan""#),
+            ),
+            (
+                "SelectFromColumns",
+                table("dane", "onkologia", "inne", r#""skan""#),
+            ),
+            (
+                "SelectFromColumns",
+                table("dane", "kardiologia", "badania", r#""skan""#),
+            ),
+            (
+                "SelectFromColumns",
+                table("system", "onkologia", "badania", r#""skan""#),
+            ),
+            ("InsertIntoTable", ours("")),
+            ("DeleteFromTable", ours("")),
+            ("ShowSchemas", r#"{"catalog":{"name":"dane"}}"#.to_string()),
+            ("ImpersonateUser", r#"{"user":{"user":"jan"}}"#.to_string()),
+        ] {
+            assert!(!asks(operation, &resource), "{operation} {resource}");
+        }
     }
 
     #[test]

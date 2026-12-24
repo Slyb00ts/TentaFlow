@@ -11,6 +11,7 @@ pub mod decide;
 pub mod door;
 #[cfg(any(test, feature = "fake"))]
 pub mod fake;
+pub mod files;
 pub mod gate;
 pub mod issuer;
 pub mod jobs;

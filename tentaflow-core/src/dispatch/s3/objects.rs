@@ -202,6 +202,24 @@ pub(crate) async fn give_file(
     }
 }
 
+/// Refuses unless the person may read the file, as the console would.
+pub(crate) async fn may_read(
+    ctx: &HandlerContext,
+    instance_id: &str,
+    bucket: &str,
+    key: &str,
+) -> Result<(), ProtocolError> {
+    let reader = person(ctx, instance_id, bucket)?;
+    let may = reader.may("GetObject", bucket, Some(key), None).await;
+    match may.map_err(engine_err)? {
+        true => Ok(()),
+        false => Err(error_of(reason(
+            "access_denied",
+            [("operation", "GetObject".to_string())],
+        ))),
+    }
+}
+
 /// An ETag as the store keeps it: without its quotes.
 fn bare_etag(etag: &str) -> Option<String> {
     let bare = etag

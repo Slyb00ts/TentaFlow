@@ -13,6 +13,7 @@
 //       (`db/repository/tables.rs::tables_in`).
 // =============================================================================
 
+pub mod files;
 pub mod jobs;
 pub mod journal;
 pub mod native;
@@ -20,6 +21,7 @@ pub mod queries;
 #[cfg(test)]
 mod tests;
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -39,6 +41,7 @@ use crate::db::repository::tables as repo;
 use crate::db::DbPool;
 use crate::s3::setup::refusal;
 
+use files::Files;
 use journal::Journal;
 
 pub use crate::db::repository::tables::TABLES_PACKAGE_ID as PACKAGE_ID;
@@ -59,6 +62,10 @@ static SERVICE: Mutex<Option<Arc<Service>>> = Mutex::new(None);
 /// The journal of this node's queries, from the first start of the programs.
 static JOURNAL: Mutex<Option<Arc<Journal>>> = Mutex::new(None);
 
+/// What the tables name in the store, by the instance of the app: opened at
+/// the first need, also while the programs are off.
+static FILES: Mutex<BTreeMap<String, Arc<Files>>> = Mutex::new(BTreeMap::new());
+
 /// One change of the settings at a time.
 static CHANGING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
@@ -74,6 +81,40 @@ pub fn running() -> Option<Arc<Service>> {
 
 pub fn journal() -> Option<Arc<Journal>> {
     JOURNAL.lock().clone()
+}
+
+/// The files of the store the tables name; `None`: they were never checked
+/// on this node.
+pub fn files(db: &DbPool) -> Result<Option<Arc<Files>>> {
+    let Some(instance) = repo::tables_instance(db)? else {
+        return Ok(None);
+    };
+    let mut all = FILES.lock();
+    if let Some(files) = all.get(&instance) {
+        return Ok(Some(files.clone()));
+    }
+    let path = crate::s3::instance_data_dir(&instance)?.join(files::FILES);
+    if !path.exists() {
+        return Ok(None);
+    }
+    let files = Arc::new(Files::open(&path)?);
+    all.insert(instance, files.clone());
+    Ok(Some(files))
+}
+
+fn open_files(instance_id: &str, data_dir: &Path) -> Result<()> {
+    let mut all = FILES.lock();
+    if !all.contains_key(instance_id) {
+        let files = Files::open(&data_dir.join(files::FILES))?;
+        all.insert(instance_id.to_string(), Arc::new(files));
+    }
+    Ok(())
+}
+
+/// The list of files of an instance of the app, in a test.
+#[cfg(test)]
+pub fn files_at(instance_id: &str, files: Arc<Files>) {
+    FILES.lock().insert(instance_id.to_string(), files);
 }
 
 /// What a query may take, as the administrator set it.
@@ -136,6 +177,8 @@ pub fn apply(db: &DbPool, instance_id: &str, data_dir: &Path) -> Result<()> {
             journal.keep(settings.limits.journal_days);
         }
     }
+    open_files(instance_id, data_dir)?;
+    files::every_day(db.clone());
     let store_instance = settings.store_instance;
     let config = Config {
         project: project(data_dir),
@@ -154,7 +197,9 @@ pub fn apply(db: &DbPool, instance_id: &str, data_dir: &Path) -> Result<()> {
         }),
         rights: {
             let db = db.clone();
-            Arc::new(move |asked| queries::decide(&db, asked))
+            Arc::new(move |asked| {
+                files::decide(asked).unwrap_or_else(|| queries::decide(&db, asked))
+            })
         },
     };
     let secrets = unsealed(db, instance_id)?;
@@ -183,8 +228,9 @@ async fn gone(data_dir: &Path) -> Result<()> {
         );
         stack.down().await?;
     }
-    // Its file goes with the directory of the app.
+    // Its files go with the directory of the app.
     *JOURNAL.lock() = None;
+    FILES.lock().clear();
     Ok(())
 }
 

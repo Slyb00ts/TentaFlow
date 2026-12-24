@@ -51,7 +51,7 @@ pub struct Sort {
 }
 
 /// A name in quotes, when it needs them.
-fn name(name: &str) -> String {
+pub(crate) fn name(name: &str) -> String {
     let mut letters = name.chars();
     let plain = letters.next().is_some_and(|c| c.is_ascii_lowercase())
         && letters.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_');
@@ -142,7 +142,7 @@ const RESERVED: [&str; 76] = [
     "with",
 ];
 
-fn text(value: &str) -> String {
+pub(crate) fn text(value: &str) -> String {
     format!("'{}'", value.replace('\'', "''"))
 }
 

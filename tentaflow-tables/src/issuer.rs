@@ -26,6 +26,9 @@ pub const FOR_CATALOG: &str = "catalog";
 /// Who TentaFlow itself is towards the programs. A person's name in a token is
 /// their id, which never looks like this.
 pub const OURSELVES: &str = "tentaflow";
+/// Who TentaFlow is when it reads the files the tables name: it may read those
+/// columns and nothing else ([`crate::decide::reads_only`]).
+pub const CHECKER: &str = "tentaflow-files";
 const LIFE_SECS: u64 = 600;
 
 pub struct Issuer {

@@ -71,7 +71,7 @@ impl<'a> Who<'a> {
         })
     }
 
-    fn level(&self, collection: &Collection) -> Result<Option<Level>, ProtocolError> {
+    pub(super) fn level(&self, collection: &Collection) -> Result<Option<Level>, ProtocolError> {
         records::level_of(
             &self.ctx.state.db,
             collection,

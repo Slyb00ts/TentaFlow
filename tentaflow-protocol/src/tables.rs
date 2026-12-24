@@ -203,6 +203,36 @@ pub enum TablesPayload {
     JobResponse {
         job: TablesJob,
     },
+
+    // ---- the files of the store the tables name ----
+    /// Checks every file every table names now, beside the check once a day;
+    /// `tables.admin`. It goes on after the answer.
+    FilesCheckRequest {},
+    /// What the last check found. `collection_id`: of its tables, for whoever
+    /// may read it; `None`: of every collection the administrator of the app
+    /// may read. The files not there as they were come first; `all`: the
+    /// others too.
+    FilesRequest {
+        collection_id: Option<String>,
+        #[serde(default)]
+        all: bool,
+    },
+    FilesResponse {
+        /// The check that runs, or the last one; `None`: none ran.
+        check: Option<TablesFilesCheck>,
+        files: Vec<TablesFileUse>,
+        /// There are more than these.
+        more: bool,
+    },
+    /// The tables that name a file, for whoever may read it: who deletes it
+    /// is told. Tables the person may not read are only counted.
+    FileUsesRequest {
+        file: TablesFile,
+    },
+    FileUsesResponse {
+        uses: Vec<TablesFileUse>,
+        hidden: u64,
+    },
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -508,6 +538,50 @@ pub struct TablesJob {
     pub rows: Option<u64>,
     /// Why it was refused or failed.
     pub reason: Option<ErrorReason>,
+}
+
+/// A file of "Magazyn danych" a row of a table names, and what became of it
+/// at the last check.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TablesFileUse {
+    pub collection_id: String,
+    pub table: String,
+    pub column: String,
+    /// The version the row names; `None`: whatever is the latest.
+    pub file: TablesFile,
+    /// What the row says the file holds, in hex.
+    pub sha256: Option<String>,
+    /// `there` | `changed`: it reads, but another version or a deletion took
+    /// its place, or it holds something else | `gone`: the version does not
+    /// read any more | `unchecked`: its store did not answer.
+    pub state: String,
+    /// Since when it is so, as far as the checks saw.
+    pub since_ms: i64,
+    pub checked_ms: i64,
+}
+
+/// How a check of the files went.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TablesFilesCheck {
+    pub began_ms: i64,
+    /// `None`: it runs.
+    pub ended_ms: Option<i64>,
+    /// Tables with a column of files, and the files they name.
+    pub tables: u64,
+    pub files: u64,
+    pub changed: u64,
+    pub gone: u64,
+    pub unchecked: u64,
+    /// Tables that could not be read; what they named stays as it was.
+    pub failed: Vec<TablesFilesFailed>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TablesFilesFailed {
+    pub collection_id: String,
+    /// Empty: none of the collection's tables could be listed.
+    pub table: String,
+    pub reason: ErrorReason,
 }
 
 /// What a query may take, and how long the journal is kept.
