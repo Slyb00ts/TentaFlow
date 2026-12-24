@@ -51,6 +51,7 @@ const PLACES = [
   [/^TentaQuant/, 'apps.tentaquant.name'],
   [/^Bus/, 'apps.tentabus.name'],
   [/^S3/, 's3.title'],
+  [/^Tables/, 'apps.tables.name'],
   [/^Sla/, 'sla.title'],
   [/^Process(Task|UserTask|ManualTask)/, 'bpmn.my_work'],
   [/^Process/, 'places.processes'],
