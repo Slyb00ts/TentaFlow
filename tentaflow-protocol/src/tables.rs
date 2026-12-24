@@ -166,6 +166,18 @@ pub enum TablesPayload {
     LimitsSetRequest {
         limits: TablesLimits,
     },
+
+    // ---- people to give rights to ----
+    /// People and groups of the organization whose name or login has
+    /// `text`, for whoever may give rights to some collection.
+    WhoFindRequest {
+        text: String,
+    },
+    WhoFindResponse {
+        found: Vec<TablesWho>,
+        /// More would match: the person types more.
+        more: bool,
+    },
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -280,6 +292,16 @@ pub struct TablesGrant {
     pub subject_id: String,
     pub name: String,
     pub level: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TablesWho {
+    /// `user` | `group`.
+    pub subject_type: String,
+    pub subject_id: String,
+    pub name: String,
+    /// Of a person; empty for a group.
+    pub login: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

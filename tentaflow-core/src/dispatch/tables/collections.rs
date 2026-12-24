@@ -11,7 +11,7 @@ use std::collections::HashMap;
 
 use tentaflow_protocol::tables::{
     TablesAbout, TablesChange, TablesCollection, TablesColumn, TablesGrant, TablesPayload as P,
-    TablesTable,
+    TablesTable, TablesWho,
 };
 use tentaflow_tables::catalog::{self, Described, Kind};
 use unicode_normalization::char::is_combining_mark;
@@ -24,6 +24,10 @@ use crate::services::org_structure::import::columns::fold;
 
 const NAME_LETTERS: usize = 100;
 const DESCRIPTION_LETTERS: usize = 1_000;
+/// Most people and groups in one answer.
+const MOST_FOUND: usize = 20;
+/// Fewer letters would list half of the organization.
+const FIND_FROM: usize = 2;
 
 /// A person who may use the app.
 pub(super) struct Who<'a> {
@@ -334,6 +338,71 @@ pub(super) fn give(
     Ok(P::DoneResponse {})
 }
 
+/// People and groups of the organization, for whoever gives rights to some
+/// collection: the administrators of the app and those who run a collection.
+pub(super) fn who_find(ctx: &HandlerContext, text: &str) -> Result<P, ProtocolError> {
+    let who = Who::of(ctx)?;
+    let db = &ctx.state.db;
+    if !who.administers {
+        let all = records::collections(db).map_err(refused)?;
+        let mut runs_one = false;
+        for c in &all {
+            runs_one = runs_one || who.level(c)? == Some(Level::Manage);
+        }
+        if !runs_one {
+            return Err(ProtocolError::new(
+                ProtocolErrorCode::PolicyDenied,
+                "the person runs no collection",
+            )
+            .because("tables_level", [("level", Level::Manage.as_str())]));
+        }
+    }
+    let text = text.trim().to_lowercase();
+    if text.chars().count() < FIND_FROM {
+        return Err(invalid("text"));
+    }
+    let users = repository::list_org_user_names(db, who.org_id).map_err(refused)?;
+    let groups = repository::list_org_groups(db, who.org_id).map_err(refused)?;
+    let people = users.into_iter().map(|(id, name, login)| TablesWho {
+        subject_type: "user".into(),
+        subject_id: id,
+        name: if name.trim().is_empty() {
+            login.clone()
+        } else {
+            name
+        },
+        login,
+    });
+    let groups = groups.into_iter().map(|g| TablesWho {
+        subject_type: "group".into(),
+        subject_id: g.id,
+        name: g.name,
+        login: String::new(),
+    });
+    let (found, more) = matching(people.chain(groups), &text);
+    Ok(P::WhoFindResponse { found, more })
+}
+
+/// Those whose name or login has `text` (in lower case), the ones with a word
+/// that begins with it first, and whether more would match.
+fn matching(all: impl Iterator<Item = TablesWho>, text: &str) -> (Vec<TablesWho>, bool) {
+    let mut found: Vec<((bool, String), TablesWho)> = all
+        .filter_map(|w| {
+            let (name, login) = (w.name.to_lowercase(), w.login.to_lowercase());
+            let begins = login.starts_with(text)
+                || name.split_whitespace().any(|word| word.starts_with(text));
+            let has = begins || name.contains(text) || login.contains(text);
+            has.then_some(((!begins, name), w))
+        })
+        .collect();
+    found.sort_by(|(a, _), (b, _)| a.cmp(b));
+    let more = found.len() > MOST_FOUND;
+    (
+        found.into_iter().take(MOST_FOUND).map(|(_, w)| w).collect(),
+        more,
+    )
+}
+
 // ---- tables -------------------------------------------------------------------
 
 pub(super) async fn tables(ctx: &HandlerContext, id: &str) -> Result<P, ProtocolError> {
@@ -413,5 +482,51 @@ mod tests {
         ] {
             assert_eq!(schema_for(name, &taken), schema);
         }
+    }
+
+    fn who(subject_type: &str, name: &str, login: &str) -> TablesWho {
+        TablesWho {
+            subject_type: subject_type.into(),
+            subject_id: format!("{subject_type}-{login}{name}"),
+            name: name.into(),
+            login: login.into(),
+        }
+    }
+
+    #[test]
+    fn people_and_groups_whose_word_begins_with_the_letters_come_first() {
+        let all = [
+            who("user", "Ewa Makowska", "emakowska"),
+            who("user", "Jan Kowalski", "jkowalski"),
+            who("user", "Marek Nowak", "mnowak"),
+            who("group", "Koordynatorzy badań", ""),
+            who("user", "Adam Zieliński", "kozie"),
+        ];
+        let (found, more) = matching(all.into_iter(), "ko");
+        let names: Vec<_> = found.iter().map(|w| w.name.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "Adam Zieliński",
+                "Jan Kowalski",
+                "Koordynatorzy badań",
+                "Ewa Makowska"
+            ]
+        );
+        assert!(!more);
+    }
+
+    #[test]
+    fn an_answer_holds_twenty_and_says_that_more_would_match() {
+        let all = (0..25).map(|n| who("user", &format!("Osoba {n:02}"), &format!("o{n}")));
+        let (found, more) = matching(all, "osoba");
+        assert_eq!(found.len(), MOST_FOUND);
+        assert_eq!(found[0].name, "Osoba 00");
+        assert!(more);
+        let (found, more) = matching(
+            (0..3).map(|n| who("user", &format!("Osoba {n}"), "")),
+            "osoba",
+        );
+        assert_eq!((found.len(), more), (3, false));
     }
 }

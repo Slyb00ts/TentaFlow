@@ -352,6 +352,7 @@ pub async fn tables_dispatch(
         } => queries::journal(ctx, filters, after.as_deref(), *limit)?,
         P::LimitsRequest {} => queries::limits(ctx)?,
         P::LimitsSetRequest { limits } => queries::set_limits(ctx, limits).await?,
+        P::WhoFindRequest { text } => collections::who_find(ctx, text)?,
         P::StatusResponse { .. }
         | P::CopyListResponse { .. }
         | P::DoneResponse {}
@@ -365,7 +366,8 @@ pub async fn tables_dispatch(
         | P::SavedListResponse { .. }
         | P::SavedPutResponse { .. }
         | P::JournalResponse { .. }
-        | P::LimitsResponse { .. } => {
+        | P::LimitsResponse { .. }
+        | P::WhoFindResponse { .. } => {
             return Err(ProtocolError::bad_request("an answer is no request"));
         }
     };
@@ -485,4 +487,8 @@ tables_handler_entry!("TablesLimitsRequest", "tentaflow_ws_handler_tables_limits
 tables_handler_entry!(
     "TablesLimitsSetRequest",
     "tentaflow_ws_handler_tables_limits_set"
+);
+tables_handler_entry!(
+    "TablesWhoFindRequest",
+    "tentaflow_ws_handler_tables_who_find"
 );
