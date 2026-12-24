@@ -32,8 +32,8 @@ pub mod llm;
 pub mod log;
 pub mod network;
 pub mod oauth;
-#[cfg(feature = "camera")]
 pub mod process_records;
+#[cfg(feature = "camera")]
 pub mod recording;
 pub mod robot;
 pub mod secrets;

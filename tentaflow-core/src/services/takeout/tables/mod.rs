@@ -128,6 +128,9 @@ pub struct Table<'a> {
     /// A column and what must be true of it for a row to be taken. The other
     /// rows are private.
     pub only: Option<(&'a str, &'a str)>,
+    /// The column with the packed files of a SOAP service. An access key in an
+    /// address inside them is taken out, the rest leaves as it is.
+    pub packed: Option<&'a str>,
 }
 
 pub const fn take<'a>(name: &'a str, about: &'a str) -> Table<'a> {
@@ -140,6 +143,7 @@ pub const fn take<'a>(name: &'a str, about: &'a str) -> Table<'a> {
         keyed: None,
         owner: None,
         only: None,
+        packed: None,
     }
 }
 
@@ -181,6 +185,11 @@ impl<'a> Table<'a> {
 
     const fn keyed(mut self, key: &'a str, value: &'a str) -> Self {
         self.keyed = Some((key, value));
+        self
+    }
+
+    const fn packed(mut self, column: &'a str) -> Self {
+        self.packed = Some(column);
         self
     }
 }

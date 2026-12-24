@@ -68,7 +68,7 @@ _MAX_CROPS = 200_000
 _MAX_IMAGE_PIXELS = 178_956_970
 # Nazwa atrybutu i wartości trafiają do metadanych i logów; treść walidowana też po
 # stronie Rust - tu drugi bezpiecznik przed nietypowymi znakami.
-_SAFE_NAME_RE = re.compile(r"^[A-Za-z0-9_.\- ]{1,64}$")
+_SAFE_NAME_RE = re.compile(r"^[\w.\- ]{1,64}$")
 
 _JOBS: dict[str, "JobState"] = {}
 _JOBS_LOCK = threading.Lock()

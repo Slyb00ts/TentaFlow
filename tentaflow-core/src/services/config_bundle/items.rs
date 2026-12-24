@@ -20,6 +20,7 @@ use tentaflow_protocol::BusTopicOptionsWire;
 use crate::bus::bridge::store as bridges;
 use crate::bus::schema_registry::registry;
 use crate::bus::topics::{self, TopicConfig};
+use crate::code_studio::redact::redact_url;
 use crate::db::repository::{self, external_services, resource_permissions};
 use crate::db::DbPool;
 use crate::processes::transfer;
@@ -31,6 +32,8 @@ pub const BRIDGE: &str = "bus_bridge";
 pub const SERVICE: &str = "external_service";
 pub const PROMPT: &str = "prompt";
 pub const PROCESS: &str = "process";
+/// The setting of a SOAP service that holds its packed description.
+pub const SERVICE_FILES: &str = "soap_files";
 pub const SCHEDULE: &str = "schedule";
 
 /// In the order they are imported: a topic names its pattern, a bridge its
@@ -284,10 +287,21 @@ fn services(pool: &DbPool, org_id: &str, items: &mut Vec<Item>) -> Result<()> {
         if !std::mem::take(&mut form.callback_base_url).is_empty() {
             left.push(Need::new("callback_address", ""));
         }
+        form.openapi_url = redact_url(&form.openapi_url);
+        let files = match (
+            &mut form.soap,
+            external_services::files(pool, &row.service_id)?,
+        ) {
+            (Some(soap), Some(files)) => crate::external_services::soap::without_keys(soap, files),
+            _ => None,
+        };
         let mut data = serde_json::to_value(&form)?;
         if let Some(fields) = data.as_object_mut() {
             fields.remove("enabled");
             fields.remove("callback_base_url");
+            if let Some(files) = files {
+                fields.insert(SERVICE_FILES.to_string(), Value::String(files));
+            }
         }
         items.push(Item {
             kind: SERVICE.to_string(),

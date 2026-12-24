@@ -1,9 +1,13 @@
 // ===== File: services/takeout/rows_tests.rs - what a table looks like in the files =====
 
+use std::io::{Read, Write};
+
+use base64::engine::general_purpose::STANDARD as BASE64;
+use base64::Engine;
 use rusqlite::{params, Connection};
 
 use super::rows::Snapshot;
-use super::tables::{take, Table};
+use super::tables::{database as list_of, take, Fate, Table};
 
 fn database() -> (tempfile::TempDir, std::path::PathBuf, Connection) {
     let dir = tempfile::tempdir().unwrap();
@@ -68,6 +72,47 @@ fn rows_go_out_whole_and_without_secrets() {
         json.contains(r#"{"key":"language","value":"pl","is_secret":0}"#),
         "{json}"
     );
+}
+
+/// The files of a SOAP service are packed, so what is in them is checked the way
+/// the list of tables says to open them.
+#[test]
+fn the_files_of_a_service_open_without_the_program_and_have_no_key() {
+    let file = |key: &str| {
+        serde_json::json!([
+            [
+                format!("https://a.example/u.svc?wsdl&token={key}"),
+                format!("<import location=\"?part=1&amp;token={key}\"/>")
+            ],
+            [
+                format!("https://a.example/u.svc?part=1&token={key}"),
+                "<schema password=\"wzór\"/>"
+            ]
+        ])
+    };
+    let mut deflate = flate2::write::DeflateEncoder::new(Vec::new(), Default::default());
+    write!(deflate, "{}", file("tajny-klucz")).unwrap();
+    let (_dir, path, conn) = database();
+    conn.execute_batch("CREATE TABLE external_service_files(service_id TEXT, files TEXT);")
+        .unwrap();
+    conn.execute(
+        "INSERT INTO external_service_files VALUES('s-1', ?1)",
+        [BASE64.encode(deflate.finish().unwrap())],
+    )
+    .unwrap();
+    let main = list_of("tentaflow.db").unwrap();
+    let Fate::Taken(_, table) = main.fate("external_service_files") else {
+        panic!("not taken");
+    };
+    let (json, _) = written(&Snapshot::open(&path).unwrap(), &table);
+    let row: serde_json::Value = serde_json::from_str(json.trim_end()).unwrap();
+    let packed = BASE64.decode(row["files"].as_str().unwrap()).unwrap();
+    let mut plain = String::new();
+    flate2::read::DeflateDecoder::new(packed.as_slice())
+        .read_to_string(&mut plain)
+        .unwrap();
+    let files: serde_json::Value = serde_json::from_str(&plain).unwrap();
+    assert_eq!(files, file("[redacted]"));
 }
 
 /// People work while a database is read: their writes go through at once, and

@@ -29,7 +29,7 @@ use crate::db::DbPool;
 use crate::external_services::waits::{
     self, CallbackToken, Handover, Held, Hold, NewWait, Outcome,
 };
-use crate::external_services::{ExternalServices, OpenError};
+use crate::external_services::{soap, ExternalServices, OpenError};
 use crate::flow_engine::dispatcher::{DispatchError, FlowDispatcher};
 use crate::flow_engine::envelope::FlowExecutionOutcome;
 use crate::flow_engine::node_adapters::external_service::{self, Settings};
@@ -113,10 +113,14 @@ pub(super) fn prepare(job: &ServiceJob<'_>, config: &Value) -> Result<Option<Ext
             now_ms,
         )?;
     }
-    let held = services
-        .holds
-        .hold(&claimed.request_id, Hold::new(callback_url));
+    let message_id = settings.calls_operation().then(|| message_id(claimed));
+    let hold = Hold::new(callback_url, message_id);
+    let held = services.holds.hold(&claimed.request_id, hold);
     Ok(Some(ExternalStep { settings, held }))
+}
+
+fn message_id(claimed: &ClaimedProcessJob) -> String {
+    soap::step_message_id(&claimed.invocation_id, claimed.job.attempt)
 }
 
 impl ExternalStep {
@@ -176,13 +180,37 @@ pub(super) fn is_answered(job: &ServiceJob<'_>) -> Result<bool> {
 }
 
 fn recorded(job: &ServiceJob<'_>, settings: &Settings) -> Option<ObservedActivityResult> {
-    match waits::outcome_of(job.pool, &job.claimed.invocation_id) {
+    let outcome = waits::outcome_of(job.pool, &job.claimed.invocation_id).and_then(|outcome| {
+        outcome
+            .map(|outcome| read(job, settings, outcome))
+            .transpose()
+    });
+    match outcome {
         Ok(outcome) => Some(step_result(job, settings, outcome?, None)),
         Err(error) => {
             tracing::warn!(job_id = %job.claimed.job.job_id, "result of an external service could not be read: {error:#}");
             None
         }
     }
+}
+
+/// The recorded outcome as the step hands it on: an envelope a SOAP service
+/// sent is kept as it came and read only here.
+fn read(job: &ServiceJob<'_>, settings: &Settings, outcome: Outcome) -> Result<Outcome> {
+    if !settings.calls_operation() {
+        return Ok(outcome);
+    }
+    let services = job
+        .dispatcher
+        .external_services()
+        .ok_or(OpenError::Unavailable)?;
+    services.read_late(
+        &job.claimed.actor.org_id,
+        &settings.service_id,
+        settings.soap_operation.trim(),
+        &message_id(job.claimed),
+        outcome,
+    )
 }
 
 /// A step whose service has given its result since: finishes it and says so.

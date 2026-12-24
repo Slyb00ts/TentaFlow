@@ -486,8 +486,12 @@
 .fb-openapi { display: flex; flex-direction: column; gap: 12px; }
 .fb-service-path { font-size: 13px; font-weight: 600; color: var(--tf-text); overflow-wrap: anywhere; }
 /* Names from the description are written as the service writes them. */
-.fb-service-call [data-call*="."] .tf-label, .fb-combine-fields .tf-label { text-transform: none; }
+.fb-service-value .tf-label, .fb-combine-fields .tf-label { text-transform: none; }
+.fb-service-value { display: flex; flex-direction: column; gap: 8px; }
 .fb-service-answer { margin: 0; padding-left: 18px; font-size: 12px; line-height: 1.6; color: var(--tf-text-2); overflow-wrap: anywhere; }
+/* An address to hand out, with its "Copy" in the same line. */
+.fb-address { display: flex; align-items: flex-end; gap: 8px; }
+.fb-address tf-input { flex: 1; min-width: 0; }
 /* A place of an HL7 message beside its name or its value. */
 .fb-hl7, .fb-hl7-rows, .fb-hl7-list { display: flex; flex-direction: column; gap: 12px; }
 .fb-hl7-rows { gap: 6px; }

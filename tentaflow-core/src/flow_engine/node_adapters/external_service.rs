@@ -5,11 +5,14 @@
 // path below the service's address and fills it, the headers and the body from
 // the message with CEL expressions.
 //
+// A SOAP service has operations instead of paths: the block names one and fills
+// its message in, and `external_services::soap` writes and reads the envelopes.
+//
 // Two ways out: `full` with the JSON answer, `error` with what went wrong. An
 // `error` port nobody wired ends the run with the same reason.
 //
-// A call is repeated only when repeating is harmless: GET, HEAD, or any method
-// whose call carries an `Idempotency-Key`.
+// A call is repeated only when repeating is harmless: GET, HEAD, an operation
+// its author says only reads, or any call that carries an `Idempotency-Key`.
 //
 // `wait` is for a service that starts a job and has its result later: the block
 // asks for it (`poll`) or lets the service send it (`callback`). A flow waits
@@ -21,6 +24,7 @@
 
 use std::borrow::Cow;
 use std::collections::BTreeMap;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, Result};
@@ -32,6 +36,7 @@ use serde_json::{json, Value};
 
 use crate::external_services::client::{self, Answer, Call, CallError};
 use crate::external_services::release::Consent;
+use crate::external_services::soap::{self, Question};
 use crate::external_services::waits::{
     self, answer_value, fault_outcome, field, status_outcome, CallbackToken, Handover, Hold,
     Outcome, Plan, PollPlan,
@@ -92,6 +97,11 @@ enum Wait {
 #[serde(default)]
 pub struct Settings {
     pub service_id: String,
+    /// Name of the operation of a SOAP service; empty for any other call.
+    pub soap_operation: String,
+    /// The author says that the operation changes nothing, so it may be asked
+    /// again. A description does not tell.
+    only_reads: bool,
     method: String,
     path: String,
     path_params: BTreeMap<String, String>,
@@ -100,6 +110,9 @@ pub struct Settings {
     body_mode: BodyMode,
     body_format: BodyFormat,
     body_fields: BTreeMap<String, String>,
+    /// Names of the body fields that are left out when they come out empty.
+    /// Any other field goes as `null` then, which tells a service to clear it.
+    skip_empty: Vec<String>,
     timeout_secs: u64,
     retries: u32,
     wait: Wait,
@@ -118,6 +131,8 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             service_id: String::new(),
+            soap_operation: String::new(),
+            only_reads: false,
             method: "GET".into(),
             path: String::new(),
             path_params: BTreeMap::new(),
@@ -126,6 +141,7 @@ impl Default for Settings {
             body_mode: BodyMode::None,
             body_format: BodyFormat::Json,
             body_fields: BTreeMap::new(),
+            skip_empty: Vec::new(),
             timeout_secs: 30,
             retries: 2,
             wait: Wait::None,
@@ -158,12 +174,24 @@ impl Settings {
             "choose the external service",
         )?;
         let method = self.method()?;
-        let reads = matches!(method, Method::GET | Method::HEAD);
+        let has_no_body = matches!(method, Method::GET | Method::HEAD);
         require(
-            !(reads && self.body_mode != BodyMode::None),
+            !(has_no_body && self.body_mode != BodyMode::None),
             "body",
             format!("a {method} call has no body; choose \"no body\" or another method"),
         )?;
+        if self.calls_operation() {
+            require(
+                self.path.is_empty() && self.query.is_empty(),
+                "operation_path",
+                "an operation is called at the address of the service, without a path and parameters",
+            )?;
+            require(
+                self.wait != Wait::Poll,
+                "operation_poll",
+                "nobody can ask for the result of an operation later; the service can only send it",
+            )?;
+        }
         check_path(&self.path, |name| self.path_params.contains_key(name)).map_err(|name| {
             match name {
                 Some(name) => {
@@ -219,7 +247,15 @@ impl Settings {
         Ok(())
     }
 
+    /// Whether the block calls a SOAP service.
+    pub fn calls_operation(&self) -> bool {
+        !self.soap_operation.trim().is_empty()
+    }
+
     fn method(&self) -> Result<Method, SettingsError> {
+        if self.calls_operation() {
+            return Ok(Method::POST);
+        }
         Ok(match self.method.as_str() {
             "GET" => Method::GET,
             "HEAD" => Method::HEAD,
@@ -234,6 +270,11 @@ impl Settings {
                 ))
             }
         })
+    }
+
+    /// Whether the call changes nothing in the service.
+    fn reads(&self) -> Result<bool, SettingsError> {
+        Ok(self.only_reads || matches!(self.method()?, Method::GET | Method::HEAD))
     }
 
     pub fn waits(&self) -> bool {
@@ -332,7 +373,10 @@ fn fill(settings: &Settings, scope: &ExprScope) -> Result<Filled> {
         BodyMode::Fields => {
             let mut body = json!({});
             for (name, expression) in &settings.body_fields {
-                put(&mut body, name, read("body field", name, expression)?)?;
+                let value = read("body field", name, expression)?;
+                if !(value.is_null() && settings.skip_empty.contains(name)) {
+                    put(&mut body, name, value)?;
+                }
             }
             Some(body)
         }
@@ -361,6 +405,11 @@ fn put(body: &mut Value, name: &str, value: Value) -> Result<()> {
     }
     *place = value;
     Ok(())
+}
+
+/// Work over a whole message or a whole description, off the async worker.
+async fn off_worker<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Result<T> {
+    Ok(tokio::task::spawn_blocking(work).await?)
 }
 
 /// The body as it goes over the wire, with its content type.
@@ -425,22 +474,27 @@ fn build(
 enum Called {
     Answered(Answer),
     Failed(CallError),
+    /// The question cannot be put into a message.
+    Refused(Outcome),
 }
 
 /// Makes the call, again after a passing failure when that is harmless, still
 /// allowed and the run has time for it. The call ends shortly before the run would be cut off, so
 /// the author reads that the service was slow and not that the run was stopped.
+/// Every try of a SOAP call is a new message: a service refuses one whose
+/// one-time number it has seen.
 async fn call_with_retries(
     consent: &Consent<'_>,
     mut call: Call,
-    retries: u32,
+    question: Option<&Arc<Question>>,
+    settings: &Settings,
     deadline: Option<Instant>,
 ) -> Result<Called> {
     let Consent {
         services, service, ..
     } = consent;
     let timeout = call.timeout;
-    let harmless = matches!(call.method, Method::GET | Method::HEAD)
+    let harmless = settings.reads()?
         || call
             .headers
             .contains_key(HeaderName::from_static("idempotency-key"));
@@ -451,6 +505,13 @@ async fn call_with_retries(
             call.timeout = timeout
                 .min(left.saturating_sub(BEFORE_DEADLINE))
                 .max(BEFORE_DEADLINE);
+        }
+        if let Some(question) = question.cloned() {
+            let put = off_worker(move || question.put_into(&mut call).map(|()| call)).await?;
+            call = match put {
+                Ok(call) => call,
+                Err(outcome) => return Ok(Called::Refused(outcome)),
+            };
         }
         consent.check().await?;
         let result = services.call(service, &call).await;
@@ -464,7 +525,7 @@ async fn call_with_retries(
             }) => None,
             Ok(_) | Err(_) => return Ok(finish(result)),
         };
-        if !harmless || attempt >= retries {
+        if !harmless || attempt >= settings.retries {
             return Ok(finish(result));
         }
         let pause = asked_pause
@@ -499,7 +560,7 @@ impl ExternalServiceNodeAdapter {
     /// The service, if whoever the run belongs to may use it now.
     async fn open(
         &self,
-        services: &std::sync::Arc<ExternalServices>,
+        services: &Arc<ExternalServices>,
         settings: &Settings,
         ctx: &ExecutionContext,
     ) -> Result<Service> {
@@ -573,23 +634,49 @@ impl ExternalServiceNodeAdapter {
             .flatten()
             .cloned()
             .collect();
+        let answer_to = callback_url
+            .clone()
+            .filter(|_| settings.waits_for_callback());
         let body = consent
             .protect(named, filled.body.take(), callback_url)
-            .await?
-            .map(|body| encode(body, settings.body_format))
-            .transpose()?;
+            .await?;
+        let (body, said) = match settings.calls_operation() {
+            true => (None, body.unwrap_or_default()),
+            false => {
+                let encoded = body.map(|body| encode(body, settings.body_format));
+                (encoded.transpose()?, Value::Null)
+            }
+        };
         let call = match build(service, settings, filled, body) {
             Ok(call) => call,
             Err(outcome) => return Ok(Finished::Known(outcome, None)),
         };
-        let reads = matches!(call.method, Method::GET | Method::HEAD);
+        let mut question = None;
+        if settings.calls_operation() {
+            let (services, service) = (Arc::clone(services), (*service).clone());
+            let asked = soap::Asked {
+                operation: settings.soap_operation.trim().to_string(),
+                value: said,
+                to: call.url.clone(),
+                message_id: hold.and_then(|hold| hold.message_id.clone()),
+                reply_to: answer_to,
+            };
+            match off_worker(move || Question::ask(&services, &service, asked)).await? {
+                Ok(asked) => question = Some(Arc::new(asked)),
+                Err(outcome) => return Ok(Finished::Known(outcome, None)),
+            }
+        }
+        let reads = settings.reads()?;
         if let (Some(hold), false) = (hold, reads) {
             // Stands when this run is stopped in the middle of the call.
             hold.tell(Handover::Unclear);
         }
         let deadline = ctx.effective_deadline();
-        let answer = match call_with_retries(consent, call, settings.retries, deadline).await? {
+        let called =
+            call_with_retries(consent, call, question.as_ref(), settings, deadline).await?;
+        let answer = match called {
             Called::Answered(answer) => answer,
+            Called::Refused(outcome) => return Ok(Finished::Known(outcome, None)),
             Called::Failed(error) if error.sent && !reads => {
                 return Ok(Finished::Unclear(fault_outcome(error.fault)));
             }
@@ -598,17 +685,29 @@ impl ExternalServiceNodeAdapter {
             }
         };
         let status = answer.status.as_u16();
-        let body = answer_value(&answer);
-        if !answer.status.is_success() {
-            return Ok(Finished::Known(status_outcome(status, body), Some(status)));
-        }
-        let plan = match settings.wait {
-            Wait::None => return Ok(Finished::Known(Outcome::Done { body }, Some(status))),
-            Wait::Callback => Plan::Callback,
-            Wait::Poll => match poll_plan(settings, &body) {
+        let known = |outcome| Ok(Finished::Known(outcome, Some(status)));
+        let (outcome, settled) = match question.clone() {
+            Some(question) => {
+                let read = off_worker(move || question.read(&answer)).await?;
+                (read.outcome, read.settled)
+            }
+            None => {
+                let body = answer_value(&answer);
+                match answer.status.is_success() {
+                    true => (Outcome::Done { body }, false),
+                    false => (status_outcome(status, body), true),
+                }
+            }
+        };
+        let plan = match (settings.wait, &outcome) {
+            _ if settled => return known(outcome),
+            (Wait::None, _) => return known(outcome),
+            (Wait::Callback, _) => Plan::Callback,
+            (Wait::Poll, Outcome::Done { body }) => match poll_plan(settings, body) {
                 Ok(plan) => Plan::Poll(plan),
-                Err(outcome) => return Ok(Finished::Known(outcome, Some(status))),
+                Err(outcome) => return known(outcome),
             },
+            (Wait::Poll, Outcome::Failed { .. }) => return known(outcome),
         };
         if let Some(hold) = hold {
             hold.tell(Handover::Waiting(plan));
@@ -619,7 +718,10 @@ impl ExternalServiceNodeAdapter {
             limit.min(end.checked_sub(BEFORE_DEADLINE).unwrap_or(end))
         });
         let outcome = wait_here(consent, &plan, listening, limit).await?;
-        Ok(Finished::Known(outcome, Some(status)))
+        match question {
+            Some(question) => known(off_worker(move || question.late(outcome)).await?),
+            None => known(outcome),
+        }
     }
 }
 
@@ -853,7 +955,7 @@ mod tests {
         };
 
         approve();
-        let read = settings(json!({"service_id": id, "path": "/busy"}));
+        let read = settings(json!({"service_id": id, "path": "/busy", "retries": 3}));
         let filled = Filled {
             method: Method::GET,
             path: vec![],
@@ -865,7 +967,7 @@ mod tests {
             panic!("a complete call");
         };
         withdrawn(
-            call_with_retries(&consent_now, call, 3, None)
+            call_with_retries(&consent_now, call, None, &read, None)
                 .await
                 .err()
                 .expect("the second try is refused"),
@@ -943,6 +1045,16 @@ mod tests {
             (json!({"service_id": "s", "retries": 6}), "retries", ""),
             (json!({"service_id": "s", "wait": "poll"}), "poll_path", ""),
             (json!({"service_id": "s", "retries": "x"}), "value", ""),
+            (
+                json!({"service_id": "s", "soap_operation": "Zlec", "path": "/a"}),
+                "operation_path",
+                "",
+            ),
+            (
+                json!({"service_id": "s", "soap_operation": "Zlec", "wait": "poll", "poll_path": "/a"}),
+                "operation_poll",
+                "",
+            ),
         ] {
             assert_eq!(
                 refused(config.clone()),
@@ -963,6 +1075,38 @@ mod tests {
         let end = crate::flow_engine::node_adapters::OutputNodeAdapter::new();
         let ways = end.input_ports();
         assert!(ways.iter().any(|way| way.data_type == answer.data_type));
+    }
+
+    #[test]
+    fn a_value_a_message_may_go_without_is_asked_about_step_by_step() {
+        // As flows-builder/service-fields.js writes them.
+        let settings = Settings::parse(&json!({"service_id": "s", "query": {
+            "wiek": "has(payload.pacjent) && has(payload.pacjent.wiek) ? payload.pacjent.wiek : null",
+            "kod": "'kod-badania' in payload ? payload['kod-badania'] : null"}}))
+        .unwrap();
+        let query = |payload: Value| {
+            let message = FlowEnvelope::with_payload(FlowValue::Json(payload));
+            let scope = ExprScope {
+                vars: &message.variables,
+                payload: &message.payload,
+                artifacts: &message.artifacts,
+                meta: &message.meta,
+                extras: &[],
+            };
+            fill(&settings, &scope).unwrap().query
+        };
+        let filled = |name: &str, value: &str| (name.to_string(), value.to_string());
+        assert_eq!(
+            query(json!({"pacjent": {"wiek": 7}, "kod-badania": "MORF"})),
+            [filled("kod", "MORF"), filled("wiek", "7")]
+        );
+        for payload in [
+            json!({}),
+            json!({"pacjent": {}}),
+            json!({"pacjent": null, "kod-badania": null}),
+        ] {
+            assert!(query(payload.clone()).is_empty(), "{payload}");
+        }
     }
 
     #[test]

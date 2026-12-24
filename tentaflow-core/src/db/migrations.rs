@@ -1588,6 +1588,11 @@ fn get_migrations() -> Vec<(i64, &'static str, MigrationStep)> {
             MigrationStep::Rust(crate::bus::bridge::store::keep_secret_places),
         ),
         (
+            266,
+            "external_service_files",
+            MigrationStep::Sql(EXTERNAL_SERVICE_FILES),
+        ),
+        (
             267,
             "tables_collections",
             MigrationStep::Sql(super::repository::tables_collections::CREATE),
@@ -1677,6 +1682,16 @@ ALTER TABLE scheduled_jobs ADD COLUMN node_id TEXT;
 UPDATE scheduled_jobs SET next_run_at = NULL
     WHERE schedule_kind = 'cron' AND next_run_at > strftime('%Y-%m-%dT%H:%M:%S', 'now');
 UPDATE scheduled_jobs SET enabled = 0 WHERE schedule_kind = 'once' AND next_run_at IS NULL;
+"#;
+
+// external_service_files - the WSDL and XSD files a SOAP service is called by, packed into one text
+// (`external_services::soap::pack`). They may be megabytes, so they stand apart from the row that
+// every call and the list read, and are read only when the service is described.
+const EXTERNAL_SERVICE_FILES: &str = r#"
+CREATE TABLE external_service_files (
+    service_id TEXT PRIMARY KEY REFERENCES external_services(service_id) ON DELETE CASCADE,
+    files      TEXT NOT NULL
+);
 "#;
 
 // external_service_releases - the policy may name an external service as a destination of
@@ -17606,6 +17621,7 @@ mod tests {
                 (263, "prompt_library".into()),
                 (264, "model_history".into()),
                 (265, "bridge_secret_place".into()),
+                (266, "external_service_files".into()),
                 (267, "tables_collections".into()),
                 (268, "bus_bridges_mllp_kind".into()),
                 (269, "system_alerts".into()),
@@ -17876,6 +17892,7 @@ mod tests {
         assert_eq!(applied_after_179[83], "prompt_library");
         assert_eq!(applied_after_179[84], "model_history");
         assert_eq!(applied_after_179[85], "bridge_secret_place");
+        assert_eq!(applied_after_179[86], "external_service_files");
         let tables = |conn: &Connection| -> Vec<String> {
             conn.prepare("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")
                 .unwrap()

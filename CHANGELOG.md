@@ -565,6 +565,14 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
 - „Wybierz z OpenAPI” w bloku „Wywołaj usługę” pokazuje listę wywołań z opisu
   usługi (OpenAPI 3.x albo Swagger 2.0, z adresu albo z pliku) i wypełnia blok:
   metodę, ścieżkę, pola z objaśnieniami i pola odpowiedzi dla kolejnych bloków.
+- Blok „Wywołaj usługę” wywołuje także usługi SOAP. Administrator podaje adres albo
+  plik WSDL, a program sam czyta dołączane pliki, adres i listę czynności. W bloku
+  wybiera się czynność i wypełnia pola wiadomości, bez pisania XML. Wiadomość jest
+  przed wysłaniem sprawdzana ze wzorem XSD, a błąd usługi (Fault) wychodzi portem
+  „błąd”. Działa logowanie nazwą i hasłem w wiadomości (WS-Security). Podpisu
+  i szyfrowania wiadomości jeszcze nie ma. Opis: `docs/USLUGI_ZEWNETRZNE.md`.
+- Nieobowiązkowe pole wywołania z opisu (OpenAPI albo SOAP) ma w bloku „Wywołaj
+  usługę” przełącznik „Pomiń, gdy wiadomość go nie ma”.
 - Blok „Połącz” może oddać jeden dokument JSON z polem na każde wejście, zamiast
   tekstów jeden pod drugim. Nazwy pól wpisuje się w bloku, program podpowiada je
   z nazw bloków. Gałąź, która się nie wykonała, nie ma w dokumencie pola. Istniejące
@@ -655,7 +663,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   zepsuje, i drugi, gdy wszystko wróci do normy. Mówi o usłudze, która przestała
   działać albo odpowiada za wolno, serwerze bez łączności, kończącym się
   certyfikacie, pełnym dysku, magazynie danych, który nie działa, przepływie
-  z błędem, procesie, który stanął, zgadywaniu haseł, nowym administratorze,
+  z błędem, procesie, który stanął, zadaniu z harmonogramu, które się nie udało,
+  nie ruszyło albo ruszyło za późno, zgadywaniu haseł, nowym administratorze,
   zdjęciu kodu z telefonu i zabieraniu danych. Każda osoba wybiera, o czym chce
   wiedzieć i w jakim języku. Zamiast osoby można wpisać adres https programu,
   który dostanie to samo jako JSON. Wiadomość, która nie wyszła, jest ponawiana
