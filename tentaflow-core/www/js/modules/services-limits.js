@@ -1,122 +1,160 @@
-// ===== File: modules/services-limits.js - the limits in the service edit window =====
+// ===== File: modules/services-limits.js - the "Limity" section of the service edit window =====
 //
-// How many requests run at once (`max_concurrent`), how long the next one waits
-// (`timeout_ms`, shown in seconds) and how many processor cores the service may
-// use (`cpu_cores`). The first two apply at once, the cores from the next start
-// of the service. A service whose node cannot hold it to a number of cores has
-// no such field. The rules here are pure; the window only draws the answer.
+// Two limits of the requests to a service: how many may run at once on the node
+// (`max_concurrent`) and how long one waits for a free slot (`timeout_ms`). They
+// apply at once, without restarting the service. The rules here are pure, so the
+// window only reads the fields, asks for the plan and draws the answer.
 
 import { I18n } from '/js/i18n.js';
-import { serverText } from '/js/protocol/server-words.js';
+
+export const LIMIT_RANGES = { max_concurrent: [1, 1024], timeout_ms: [100, 86_400_000] };
 
 const tk = (key, vars) => I18n.t(`services_edit.${key}`, vars);
 const escapeHtml = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
-const number = (n) => new Intl.NumberFormat(I18n.getLanguage()).format(n);
+
 const positive = (value) => (Number.isInteger(Number(value)) && Number(value) > 0 ? Number(value) : null);
 
-// What the server uses when nothing is set.
-const DEFAULT_WAIT_S = 30;
-
-/** Every limit by the name the server gives it; `unit` is how much of its number one on the screen is. */
-const LIMITS = {
-  max_concurrent: { key: 'maxConcurrent', text: 'requests', unit: 1, min: 1, max: () => 1024 },
-  timeout_ms: { key: 'timeoutMs', text: 'wait', unit: 1000, min: 0.1, max: () => 86_400 },
-  cpu_cores: { key: 'cpuCores', text: 'cores', unit: 1, min: 1, max: (limits) => limits.coresMax },
-};
-
-/** The limits a service has now, from its list row; `null` for "not set". */
-export function limitsOf(svc) {
-  const now = Object.fromEntries(Object.values(LIMITS).map(({ key }) => [key, positive(svc?.[key])]));
-  // Only an explicit `false`, a node from before the feature, says that the two cannot be changed.
-  return { ...now, coresMax: positive(svc?.cpuCoresMax), editable: svc?.limitsEditable !== false };
+/** The limits the service has now, from its list row (`maxConcurrent`, `timeoutMs`); `null` for "not set". */
+export function limitsFromService(svc) {
+  return { maxConcurrent: positive(svc?.maxConcurrent), timeoutMs: positive(svc?.timeoutMs) };
 }
 
-/** The limits after a save that sent `delta`; 0 cleared one. */
-export const limitsAfterSave = (limits, delta) => Object.fromEntries(
-  Object.values(LIMITS).map(({ key }) => [key, key in delta ? positive(delta[key]) : limits[key]]),
-);
-
-const shown = (limits, { key, unit }) => (limits[key] == null ? '' : String(limits[key] / unit));
-
-export function renderLimits(limits) {
-  const field = (name, extra = '') => {
-    const limit = LIMITS[name];
-    const id = `svc-limit-${limit.text}`;
-    return `
-      <div class="form-row">
-        <label for="${id}">${escapeHtml(tk(`limits_${limit.text}`))}</label>
-        <input class="tf-input" id="${id}" type="number" inputmode="decimal" step="any" data-limit="${name}" value="${shown(limits, limit)}" ${extra} aria-describedby="${id}-hint ${id}-error">
-        <div class="limit-hint" id="${id}-hint">${escapeHtml(tk(`limits_${limit.text}_hint`, { count: limits.coresMax }))}</div>
-        <div class="limit-error" id="${id}-error" data-limit-error="${name}" role="alert" hidden></div>
-      </div>`;
+/** The limits after a save that sent `delta` (see `limitsDelta`): 0 clears the thread limit. */
+export function limitsAfterSave(initial, delta) {
+  return {
+    maxConcurrent: 'maxConcurrent' in delta ? positive(delta.maxConcurrent) : initial.maxConcurrent,
+    timeoutMs: 'timeoutMs' in delta ? delta.timeoutMs : initial.timeoutMs,
   };
-  const unlimited = `placeholder="${escapeHtml(tk('limits_none'))}"`;
-  const queue = limits.editable ? '' : 'disabled';
+}
+
+/**
+ * Whether the node hosting the service can change limits: the service row's `limitsEditable`.
+ * Only an explicit `false` (a node from before the feature) says no; a row that does not carry
+ * the flag at all is left editable and the server's answer decides.
+ */
+export const limitsEditable = (svc) => svc?.limitsEditable !== false;
+
+/**
+ * The section's markup, filled from `initial` (see `limitsFromService`). With `editable: false`
+ * the fields are disabled and a note says why; the window then sends no limits.
+ */
+export function renderLimitsSection(initial, { editable = true } = {}) {
+  const field = (key, attr, label, value, extra) => `
+    <div class="form-row">
+      <label for="svc-limit-${attr}">${escapeHtml(label)}</label>
+      <input class="tf-input mono" id="svc-limit-${attr}" type="number" inputmode="numeric" data-limit="${key}" value="${escapeHtml(value ?? '')}" ${extra}${editable ? '' : ' disabled'}
+        aria-describedby="svc-limit-${attr}-error">
+      <div id="svc-limit-${attr}-error" data-limit-error="${key}" role="alert" hidden style="color:var(--danger);font-size:11.5px;margin-top:4px"></div>
+    </div>`;
   return `
-    <div class="body-section">
+    <div class="body-section" id="limity">
       <div class="body-section-title">${escapeHtml(tk('limits_title'))}</div>
       <div class="adv-row-2 limits-grid">
-        ${field('max_concurrent', `${unlimited} ${queue}`)}
-        ${field('timeout_ms', `placeholder="${DEFAULT_WAIT_S}" ${queue}`)}
-        ${limits.coresMax ? field('cpu_cores', unlimited) : ''}
+        ${field('max_concurrent', 'threads', tk('limits_threads'), initial.maxConcurrent, `min="1" max="1024" placeholder="${escapeHtml(tk('limits_threads_placeholder'))}"`)}
+        ${field('timeout_ms', 'timeout', tk('limits_timeout'), initial.timeoutMs, 'min="100"')}
       </div>
-      ${limits.editable ? '' : `<div class="limit-hint" role="note" data-limits-old-node>${escapeHtml(tk('limits_old_node'))}</div>`}
+      ${editable ? '' : `<div class="form-hint" data-limits-old-node role="note" style="color:var(--warning, var(--text-2))">${escapeHtml(tk('limits_old_node'))}</div>`}
+      <div class="form-hint">${escapeHtml(tk('limits_hint_threads'))}</div>
+      <div class="form-hint">${escapeHtml(tk('limits_hint_apply'))}</div>
     </div>`;
 }
 
-function problem(name, limits) {
-  const { text, min, max } = LIMITS[name];
-  return tk(`limits_error_${text}`, { min: number(min), max: number(max(limits)) });
+/** The field texts of a service whose limits are left as they are. */
+export const initialValues = (initial) => ({ max_concurrent: initial.maxConcurrent == null ? '' : String(initial.maxConcurrent), timeout_ms: initial.timeoutMs == null ? '' : String(initial.timeoutMs) });
+
+/** The raw text of both fields. */
+export function readLimits(root) {
+  return {
+    max_concurrent: root.querySelector('[data-limit="max_concurrent"]')?.value.trim() ?? '',
+    timeout_ms: root.querySelector('[data-limit="timeout_ms"]')?.value.trim() ?? '',
+  };
 }
 
 /**
- * What the fields ask for: `delta` holds only the limits that changed, 0 for one that was
- * emptied, and `problems` a message for every field that breaks its range. The server enforces
- * the same ranges. An emptied wait is a problem, because a service always has one.
+ * `{ field: message }` for every field that breaks its range, with the same ranges the server
+ * enforces. An empty thread limit is fine (no limit); an empty timeout is not, once it had a value.
  */
-export function readLimits(root, limits) {
-  const delta = {};
+export function validateLimits(values, initial) {
   const problems = {};
-  for (const input of root.querySelectorAll('[data-limit]')) {
-    const name = input.dataset.limit;
-    const { key, unit, min, max } = LIMITS[name];
-    const text = input.value.trim();
-    const unreadable = Boolean(input.validity?.badInput);
-    if (input.disabled || (text === shown(limits, LIMITS[name]) && !unreadable)) continue;
-    const value = Math.round(Number(text) * unit);
-    // 2.3 s is 2300 ms although the product is not exactly that; half a request is no request.
-    const inRange = Number(text) >= min && Number(text) <= max(limits) && Math.abs(Number(text) * unit - value) < 1e-6;
-    if (text === '' && !unreadable && name !== 'timeout_ms') delta[key] = 0;
-    else if (text !== '' && inRange) delta[key] = value;
-    else problems[name] = problem(name, limits);
+  const whole = (text) => /^\d+$/.test(text);
+  const [tMin, tMax] = LIMIT_RANGES.max_concurrent;
+  const threads = values.max_concurrent;
+  if (threads !== '' && (!whole(threads) || Number(threads) < tMin || Number(threads) > tMax)) {
+    problems.max_concurrent = tk('limits_error_threads', { min: tMin, max: tMax });
   }
-  return { delta, problems };
+  const [wMin, wMax] = LIMIT_RANGES.timeout_ms;
+  const timeout = values.timeout_ms;
+  const required = timeout === '' && initial.timeoutMs != null;
+  if (required || (timeout !== '' && (!whole(timeout) || Number(timeout) < wMin || Number(timeout) > wMax))) {
+    problems.timeout_ms = tk('limits_error_timeout', { min: new Intl.NumberFormat(I18n.getLanguage()).format(wMin), max: new Intl.NumberFormat(I18n.getLanguage()).format(wMax) });
+  }
+  return problems;
 }
 
-/** Shows `problems` at their fields and clears the others; returns the first field with one. */
+/**
+ * Only the limits that changed, as the request names them. An emptied thread limit that
+ * had a value is sent as `0` (clears it); one that was empty and stays empty is not sent.
+ */
+export function limitsDelta(initial, values) {
+  const delta = {};
+  const threads = values.max_concurrent === '' ? null : Number(values.max_concurrent);
+  if (threads !== initial.maxConcurrent) delta.maxConcurrent = threads ?? 0;
+  const timeout = values.timeout_ms === '' ? null : Number(values.timeout_ms);
+  if (timeout !== initial.timeoutMs && timeout != null) delta.timeoutMs = timeout;
+  return delta;
+}
+
+const UNCHANGED = {
+  modelRepo: null, modelPresetId: null, gpuMemoryUtilization: null, maxModelLen: null, maxNumSeqs: null,
+  maxNumBatchedTokens: null, kvCacheDtype: null, chunkedPrefill: null, vllmArgsOverride: null, pinned: null, paused: null,
+};
+
+/**
+ * What to send. `full` is the window's whole payload now, `baseline` the one it opened with.
+ * When nothing but the limits differs, the request carries only the limits (the server then
+ * saves them without a restart); otherwise the limits that changed ride along with the rest.
+ */
+export function savePlan({ full, baseline, delta }) {
+  const others = (payload) => JSON.stringify({ ...payload, serviceId: 0, maxConcurrent: undefined, timeoutMs: undefined });
+  const limitsOnly = Object.keys(delta).length > 0 && others(full) === others(baseline);
+  if (limitsOnly) {
+    return { limitsOnly, payload: { serviceId: full.serviceId, nodeId: full.nodeId, ...UNCHANGED, ...delta, restartAfterSave: false } };
+  }
+  return { limitsOnly, payload: { ...full, ...delta } };
+}
+
+/**
+ * The localized text of a refusal of the limits. The server's English text is only used to
+ * find which field it is about; `field` is `null` when it names none.
+ */
+export function limitRefusal(err) {
+  const code = typeof err?.code === 'string' ? err.code.toLowerCase() : err?.code;
+  if (code !== 10 && code !== 'bad_request' && code !== 'badrequest') return null;
+  const text = String(err?.message ?? '');
+  if (/too old/i.test(text)) return { field: null, message: tk('limits_old_node') };
+  const field = ['max_concurrent', 'timeout_ms'].find((name) => text.includes(name)) ?? null;
+  const [min, max] = LIMIT_RANGES[field ?? 'max_concurrent'];
+  if (field === 'max_concurrent') return { field, message: tk('limits_error_threads', { min, max }) };
+  if (field === 'timeout_ms') {
+    const fmt = (n) => new Intl.NumberFormat(I18n.getLanguage()).format(n);
+    return { field, message: tk('limits_error_timeout', { min: fmt(LIMIT_RANGES.timeout_ms[0]), max: fmt(LIMIT_RANGES.timeout_ms[1]) }) };
+  }
+  return { field: null, message: tk('limits_error_server') };
+}
+
+/** Shows `problems` (`{ field: message }`) against the fields and clears the others; returns the first field with a problem. */
 export function showLimitProblems(root, problems) {
   let first = null;
-  for (const input of root.querySelectorAll('[data-limit]')) {
-    const message = problems[input.dataset.limit] ?? '';
-    const box = root.querySelector(`[data-limit-error="${input.dataset.limit}"]`);
-    box.textContent = message;
-    box.hidden = !message;
-    input.classList.toggle('tf-input-error', Boolean(message));
-    if (message) input.setAttribute('aria-invalid', 'true'); else input.removeAttribute('aria-invalid');
+  for (const field of Object.keys(LIMIT_RANGES)) {
+    const box = root.querySelector(`[data-limit-error="${field}"]`);
+    const input = root.querySelector(`[data-limit="${field}"]`);
+    const message = problems[field] ?? '';
+    if (box) { box.textContent = message; box.hidden = !message; }
+    if (input) {
+      input.classList.toggle('tf-input-error', Boolean(message));
+      if (message) input.setAttribute('aria-invalid', 'true'); else input.removeAttribute('aria-invalid');
+    }
     if (message && !first) first = input;
   }
   return first;
-}
-
-/**
- * The refusal of a limit in the reader's words, `null` for any other. The server's English text
- * is only used to find the field it is about; a node that is too old names none.
- */
-export function limitRefusal(err, limits) {
-  const code = typeof err?.code === 'string' ? err.code.toLowerCase() : err?.code;
-  if (code !== 10 && code !== 'bad_request' && code !== 'badrequest') return null;
-  const text = serverText(err);
-  if (/too old/i.test(text)) return { field: null, message: tk('limits_old_node') };
-  const field = Object.keys(LIMITS).find((name) => text.includes(name));
-  return field ? { field, message: problem(field, limits) } : null;
 }

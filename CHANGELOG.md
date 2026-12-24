@@ -311,10 +311,6 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   nie myśli na głos, odpowiada zwykłym tekstem zamiast w okienku „THINKING”.
   Modele wdrożone wcześniej trzeba wdrożyć ponownie.
 - Wstrzymany model nie wraca już sam na kartę graficzną.
-- W edycji serwisu można ograniczyć, ile rdzeni procesora zajmuje kontener albo
-  wbudowany silnik liczący na procesorze. Pole jest tylko tam, gdzie limit naprawdę
-  działa. Dawna „Maks. liczba wątków” nazywa się teraz „Zapytania naraz”, bo tym
-  była. Opis: `docs/SLA_POLITYKI_ADMIN.md`.
 - Zapis w oknie edycji serwisu nie zmienia już modelu, którego nikt nie wybierał.
   Wcześniej okno zaznaczało model zalecany przez silnik i każdy zapis, nawet samego
   limitu, przestawiał na niego serwis.
