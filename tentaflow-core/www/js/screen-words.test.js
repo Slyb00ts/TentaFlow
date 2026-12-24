@@ -49,7 +49,8 @@ const wordsOf = (text) => (text
 
 test('a Polish text equal to the English one holds only names and shared words', () => {
   const known = new Set([...NAMES, ...SHARED]);
-  const same = [...pl].filter(([key, text]) => en.get(key) === text);
+  // The edit window of a service keeps its own words on the owner's request.
+  const same = [...pl].filter(([key, text]) => en.get(key) === text && !key.startsWith('services_edit.'));
   assert.deepEqual(same.filter(([, text]) => wordsOf(text).some((word) => !known.has(word))), []);
   const used = new Set(same.flatMap(([, text]) => wordsOf(text)));
   assert.deepEqual([...known].filter((word) => !used.has(word)), [], 'a word no text needs is off the list');
