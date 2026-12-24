@@ -29,7 +29,7 @@
 .tq-row { display: grid; grid-template-columns: 256px minmax(0, 1fr); align-items: center; gap: 12px; min-height: 50px; padding: 6px 0; border-bottom: 1px solid var(--tf-border); }
 .tq-row:last-child { border-bottom: 0; }
 .tq-row-label { font-size: 13px; color: var(--tf-text-2); }
-.tq-row-value { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13px; font-weight: 600; color: var(--tf-text); }
+.tq-row-value { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; overflow-wrap: anywhere; font-size: 13px; font-weight: 600; color: var(--tf-text); }
 .tq-progress { display: flex; align-items: center; gap: 14px; }
 .tq-danger { border-color: color-mix(in srgb, var(--tf-danger) 45%, var(--tf-border)); }
 
