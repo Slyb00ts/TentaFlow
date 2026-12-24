@@ -309,6 +309,7 @@ pub use message_body::{
     ApiKeyBridgeRef,
     ApiKeySummary,
     ApiKeyTopicRight,
+    ApiAddress,
     ApiSite,
     AppEntryWire,
     BusConsumerStatus,

@@ -10,7 +10,7 @@ import { bytesToHex, escapeAttr, escapeHtml, formatBytes } from '/js/utils.js';
 import { ApiBinary } from '/js/protocol/api-binary-shim.js';
 import { Router } from '/js/router.js';
 import { protectionStop } from '/js/lib/protection-stop.js';
-import { serviceStop } from '/js/lib/failure-reason.js';
+import { blockStop } from '/js/lib/failure-reason.js';
 import { focusTarget } from '/js/lib/actions/fields.js';
 import '/js/components/tf-window.js';
 import '/js/components/tf-button.js';
@@ -84,8 +84,8 @@ export function runOutcome(end, { streamed = '', otherOutput = false, ownPath = 
   const finish = String(end.finishReason ?? '').toLowerCase();
   const refusal = protectionStop(error);
   if (refusal) return { state: 'refused', message: refusal, text: '' };
-  const service = serviceStop(error);
-  if (service) return { state: 'failed', message: service, text: '' };
+  const stop = blockStop(error);
+  if (stop) return { state: 'failed', message: stop, text: '' };
   if (error || !FINISHED.has(finish)) {
     const known = FAILURES.find(([pattern]) => pattern.test(error));
     return withoutText(known ? known[1] : finish === 'cancelled' ? 'cancelled' : 'failed');

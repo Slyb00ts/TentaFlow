@@ -682,6 +682,15 @@
                     <master_item>
                         <key>tentaflow_metrics_raw</key>
                     </master_item>
+                    <triggers>
+                        <trigger>
+                            <uuid>b208401c129047249c867a39ddaf4fe3</uuid>
+                            <expression>min(/TentaFlow Node/tentaflow_fs_used_percent,5m)&gt;{$TENTAFLOW.DISK.USED.MAX}</expression>
+                            <name>TentaFlow: the disk is more than {$TENTAFLOW.DISK.USED.MAX}% full</name>
+                            <priority>HIGH</priority>
+                            <description>The disk TentaFlow keeps its data on is running out of space. When it is full, the node can no longer save anything.</description>
+                        </trigger>
+                    </triggers>
                 </item>
                 <item>
                     <uuid>0241a4faace04f7ab6b3de7d39f7dbe0</uuid>
@@ -704,6 +713,15 @@
                     <master_item>
                         <key>tentaflow_metrics_raw</key>
                     </master_item>
+                    <triggers>
+                        <trigger>
+                            <uuid>e3c81c7bd8c84914ae926cf01da0a964</uuid>
+                            <expression>nodata(/TentaFlow Node/tentaflow_system_uptime_seconds,{$TENTAFLOW.NODATA_FOR})=1</expression>
+                            <name>TentaFlow: no data from the node for {$TENTAFLOW.NODATA_FOR}</name>
+                            <priority>HIGH</priority>
+                            <description>The node does not answer, is switched off, no longer lets Zabbix in (the switch or the key in Ustawienia, Dostępy zewnętrzne, Podgląd w Zabbix), or Zabbix does not trust its certificate. The item &quot;TentaFlow metrics (raw)&quot; says which.</description>
+                        </trigger>
+                    </triggers>
                 </item>
                 <item>
                     <uuid>10aca75d18cd4d1cb84553ec548474a2</uuid>
@@ -2082,6 +2100,11 @@
                     <description>How long bus replication of an instance may not run on a node whose mesh is configured before its trigger fires (a Zabbix time suffix). A node that starts normally runs it within seconds.</description>
                 </macro>
                 <macro>
+                    <macro>{$TENTAFLOW.DISK.USED.MAX}</macro>
+                    <value>90</value>
+                    <description>How full, in percent, the disk with the data of TentaFlow may be before its trigger fires.</description>
+                </macro>
+                <macro>
                     <macro>{$TENTAFLOW.METRICS.URL}</macro>
                     <value>https://tentaflow-node:8090/v1/metrics/zabbix</value>
                     <description>Full URL of the node&apos;s GET /v1/metrics/zabbix endpoint. One host per node -- do not point two hosts at the same URL.</description>
@@ -2090,7 +2113,12 @@
                     <macro>{$TENTAFLOW.METRICS.TOKEN}</macro>
                     <type>SECRET_TEXT</type>
                     <value></value>
-                    <description>Value of the node&apos;s monitoring_zabbix_token setting. Not required for GET .../template (public, unauthenticated), only for GET .../zabbix (the metrics body).</description>
+                    <description>The key made in the console of the node: Ustawienia, Dostępy zewnętrzne, Podgląd w Zabbix (kept as the setting monitoring_zabbix_token). Not required for GET .../template (public, unauthenticated), only for GET .../zabbix (the metrics body).</description>
+                </macro>
+                <macro>
+                    <macro>{$TENTAFLOW.NODATA_FOR}</macro>
+                    <value>5m</value>
+                    <description>How long the node may give no data before its trigger fires (a Zabbix time suffix). The items are read once a minute.</description>
                 </macro>
             </macros>
         </template>

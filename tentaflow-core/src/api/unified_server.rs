@@ -19,6 +19,7 @@ use tokio::net::TcpListener;
 use tokio_rustls::TlsAcceptor;
 use tracing::{debug, error, info, warn};
 
+use crate::api::addresses;
 use crate::config::NodeConfig;
 use crate::crypto::{generate_master_key, SecretsCipher, SettingsCipher};
 use crate::db;
@@ -114,6 +115,23 @@ pub(crate) fn identity_for_api_key(
         }
         _ => Err(INVALID_API_KEY_BODY),
     }
+}
+
+/// An answer given before any handler runs, with the security headers every answer has.
+fn refusal(status: u16, body: &'static str) -> hyper::Response<crate::api::AnswerBody> {
+    let full = http_body_util::Full::new(hyper::body::Bytes::from(body));
+    let mut resp = hyper::Response::builder()
+        .status(status)
+        .header("Content-Type", "application/json")
+        .body(UnsyncBoxBody::new(full.map_err(
+            |e| -> Box<dyn std::error::Error + Send + Sync> { match e {} },
+        )))
+        .unwrap();
+    crate::api::mtls::apply_universal_security_headers(
+        resp.headers_mut(),
+        &crate::api::tls_store::node(),
+    );
+    resp
 }
 
 const INVALID_API_KEY_BODY: &str = r#"{"error":{"type":"authentication_error","message":"Niepoprawny API key","code":"invalid_api_key"}}"#;
@@ -551,6 +569,16 @@ pub fn start_unified_server_with_permissions(
                         let served = async move {
                             let path = req.uri().path().to_string();
 
+                            // Before any key is looked at: from an address no key
+                            // may work from, keys cannot be guessed either.
+                            if is_openai_path(&path)
+                                && !is_public_openai_path(&path)
+                                && !addresses::may_use(&db, None)
+                            {
+                                crate::audit::access::key_refused(&db, None, "address");
+                                return Ok(refusal(403, addresses::REFUSAL));
+                            }
+
                             // Zabbix metrics/template routes. Handled BEFORE
                             // `is_openai_path` on purpose: `/v1/metrics/zabbix*`
                             // matches that prefix, but auth here is a
@@ -699,6 +727,14 @@ pub fn start_unified_server_with_permissions(
                                                         &db,
                                                         &api_key_row,
                                                     ) {
+                                                        Ok(_) if !addresses::may_use(&db, Some(&api_key_row.uid)) => {
+                                                            crate::audit::access::key_refused(
+                                                                &db,
+                                                                Some(&api_key_row),
+                                                                "address",
+                                                            );
+                                                            Some(addresses::REFUSAL)
+                                                        }
                                                         Ok(identity) => {
                                                             owner_user_ctx = identity.user_ctx;
                                                             flow_actor = Some(identity.actor);
@@ -745,25 +781,9 @@ pub fn start_unified_server_with_permissions(
                                     };
 
                                     if let Some(err_body) = auth_error_msg {
-                                        let full = http_body_util::Full::new(
-                                            hyper::body::Bytes::from(err_body),
-                                        );
-                                        let mut resp = hyper::Response::builder()
-                                            .status(401)
-                                            .header("Content-Type", "application/json")
-                                            .body(UnsyncBoxBody::new(full.map_err(
-                                                |e| -> Box<dyn std::error::Error + Send + Sync> {
-                                                    match e {}
-                                                },
-                                            )))
-                                            .unwrap();
-                                        // Early auth failure bypasses the handler path - apply the
-                                        // same unconditional security headers (HSTS etc.).
-                                        crate::api::mtls::apply_universal_security_headers(
-                                            resp.headers_mut(),
-                                            &crate::api::tls_store::node(),
-                                        );
-                                        return Ok(resp);
+                                        let status =
+                                            if err_body == addresses::REFUSAL { 403 } else { 401 };
+                                        return Ok(refusal(status, err_body));
                                     }
 
                                     // Per-key rate limit (token bucket keyed by key uid, not IP).

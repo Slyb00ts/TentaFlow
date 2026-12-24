@@ -231,6 +231,12 @@ pub enum FlowSaveValidationError {
     /// An `external_service` block whose settings cannot make a call.
     #[error("node '{node_id}': {error}")]
     ExternalServiceConfig { node_id: String, error: external_service::SettingsError },
+    /// A `combine` block whose inputs cannot become the fields of one document.
+    #[error("node '{node_id}': {error}")]
+    CombineFields {
+        node_id: String,
+        error: crate::flow_engine::node_adapters::combine::FieldsError,
+    },
     /// A block points at a prompt, or a version of it, this server does not have.
     #[error("node '{node_id}': the {} does not exist", if *.version { "chosen version of its prompt" } else { "prompt it points at" })]
     PromptGone { node_id: String, version: bool },
@@ -338,6 +344,7 @@ const EXPRESSION_ROOTS: [&str; 4] = ["payload", "vars", "meta", "artifacts"];
 /// [`validate_bus_consume_configs`]: a flow already stored must still load.
 fn validate_rules_and_expressions(def: &FlowDefinition) -> Result<(), FlowSaveValidationError> {
     use crate::flow_engine::expr;
+    use crate::flow_engine::node_adapters::combine;
     for node in &def.nodes {
         if node.node_type == "condition" {
             crate::flow_engine::node_adapters::condition::check_rule(&node.config).map_err(
@@ -346,6 +353,14 @@ fn validate_rules_and_expressions(def: &FlowDefinition) -> Result<(), FlowSaveVa
                     error,
                 },
             )?;
+        }
+        if node.node_type == combine::NODE_TYPE {
+            combine::check_fields(def, node).map_err(|error| {
+                FlowSaveValidationError::CombineFields {
+                    node_id: node.id.clone(),
+                    error,
+                }
+            })?;
         }
         for (key, expression, extra) in node_expressions(node) {
             let known: Vec<&str> = EXPRESSION_ROOTS.iter().chain(extra).copied().collect();
@@ -3493,6 +3508,10 @@ mod tests {
         assert!(matches!(
             save_refusal("condition", not_a_name),
             Some(FlowSaveValidationError::ConditionRule { error: RuleError::UnknownOperator(_), .. })
+        ));
+        assert!(matches!(
+            save_refusal("combine", serde_json::json!({"result": "xml"})),
+            Some(FlowSaveValidationError::CombineFields { .. })
         ));
         for (operator, value) in [("matches", "^alarm"), ("gt", "7.5"), ("gt", "7,5"), ("gt", ""), ("eq", "x")] {
             assert!(rule(operator, value).is_none(), "{operator} {value}");

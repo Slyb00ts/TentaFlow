@@ -9,6 +9,7 @@ import { getNodeDisplayTitle, getNodeName, getPortName, settingCaption } from '/
 import { nodeGroup, nodeIconId, nodeTone } from '/js/modules/flows-builder/node-visuals.js';
 import { ModelModalities } from '/js/modules/flows-builder/model-modalities.js';
 import { busConsumerText } from '/js/modules/flows-builder/bus-consumer.js';
+import { NODE_TYPE as COMBINE, combineUnread, givesDocument } from './combine-fields.js';
 import { conditionOperatorKnown, conditionRequired, conditionUnused } from './condition.js';
 import { protectionMissing, protectionPort, protectionSources, protectionSummary } from './data-protection.js';
 import { pinSettings } from './prompt-pin.js';
@@ -88,6 +89,7 @@ export function portsForNode(node, template) {
     else outputs = [{ name: 'full', type: 'any' }];
   }
   if (node.type === 'data_protection') for (const port of outputs) port.label = protectionPort(port.name);
+  if (givesDocument(node)) for (const port of outputs) port.type = 'json';
   markUnsupported(node, inputs, true);
   markUnsupported(node, outputs, false);
   return { inputs, outputs };
@@ -172,7 +174,7 @@ function blockSettings(node, template) {
   const props = { ...LOOP_SETTINGS, ...pinSettings(config, schema.properties ?? {}), ...schema.properties };
   // A rule computed at run time is not known here, so all of it is shown.
   const unread = node.type === 'condition' && schema.properties?.operator && !Object.keys(mapped).length
-    ? conditionUnused(config, schema) : UNREAD_SETTINGS[node.type] ?? [];
+    ? conditionUnused(config, schema) : node.type === COMBINE ? combineUnread(config) : UNREAD_SETTINGS[node.type] ?? [];
   const found = [...new Set([...Object.keys(config), ...Object.keys(mapped)])]
     .filter((key) => !['input_mapping', 'output_mapping'].includes(key) && !unread.includes(key) && (Object.hasOwn(mapped, key) || isSet(config[key])))
     .map((key) => {

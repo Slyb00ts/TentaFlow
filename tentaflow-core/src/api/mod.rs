@@ -49,6 +49,7 @@ pub mod flow_service;
 /// Results that other systems send to a one-time address.
 pub mod callbacks;
 pub mod request_log;
+pub mod addresses;
 pub mod sites;
 
 pub mod unified_server;

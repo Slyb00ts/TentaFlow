@@ -7725,6 +7725,21 @@ export const encode = {
     const body = requests.encodeIamApiSiteRemoveRequest(String(p.address));
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
+  iamApiAddressesRequest(correlationId, _payload, sequence = 1) {
+    assertReady();
+    const body = requests.encodeIamApiAddressesRequest();
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+  iamApiAddressSetRequest(correlationId, p, sequence = 1) {
+    assertReady();
+    const body = requests.encodeIamApiAddressSetRequest(p);
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+  iamApiAddressRemoveRequest(correlationId, p, sequence = 1) {
+    assertReady();
+    const body = requests.encodeIamApiAddressRemoveRequest(p);
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
   /** How long nobody has done anything on this page; the answer says after how long the server ends the session. */
   iamSessionActivityRequest(correlationId, p, sequence = 1) {
     assertReady();

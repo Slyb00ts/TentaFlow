@@ -5096,6 +5096,14 @@ tf-screen {
 .settings-tls .tls-body .form-hint { margin: 0; }
 .settings-tls .tls-files { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; }
 
+/* Settings -> External access: Zabbix (modules/settings-zabbix.js). */
+.zabbix-body { display: flex; flex-direction: column; gap: 16px; }
+.zabbix-body p { margin: 0; }
+.zabbix-steps { display: flex; flex-direction: column; gap: 20px; margin: 0; padding-left: 20px; }
+.zabbix-steps li > * + * { margin-top: 10px; }
+.zabbix-copy { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: end; }
+.zabbix-key-set { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+
 /* Settings -> External services (modules/settings-services.js). */
 .settings-services { display: flex; flex-direction: column; gap: 16px; max-width: 860px; }
 .settings-services .form-hint { margin: 0; padding: 0; }

@@ -25,6 +25,7 @@ import { groupName, isRoleGroup } from '/js/lib/ready-roles.js';
 import { speechSettings } from '/js/modules/ml-speech.js';
 import { renderMeshTab, bindMeshTab } from '/js/modules/settings-network.js';
 import { renderAlertCollectorsCard, bindAlertCollectorsCard, ALLOWLIST_SETTING } from '/js/modules/settings-alert-collectors.js';
+import { renderZabbixCard, bindZabbixCard, ZABBIX_ENABLED, ZABBIX_KEY } from '/js/modules/settings-zabbix.js';
 import { loadServicesTab, renderServicesTab, bindServicesTab } from '/js/modules/settings-services.js';
 import { loadTlsTab, renderTlsTab, bindTlsTab } from '/js/modules/settings-tls.js';
 import {
@@ -49,6 +50,10 @@ const DEDICATED_KEYS = new Set([
   'oauth_redirect_base_url',
   'ngc_api_key',
   'node_environment',
+  'api.allowed_sites',
+  'api.allowed_addresses',
+  ZABBIX_ENABLED,
+  ZABBIX_KEY,
 ]);
 
 // Klucze martwe - nie pokazywane w zakladce Ogólne (czekaja na usuniecie z DB
@@ -785,6 +790,7 @@ function renderExternalAccessTab() {
         </table>
       </div>
     </div>
+    ${renderZabbixCard(settings)}
     ${renderAlertCollectorsCard(getSetting(ALLOWLIST_SETTING, ''))}
   `;
 }
@@ -793,6 +799,7 @@ function bindExternalAccessTab() {
   bindAlertCollectorsCard(byId('settings-tab-body') || document, (value) => {
     settings[ALLOWLIST_SETTING] = { value, isSecret: false };
   });
+  bindZabbixCard(byId('settings-tab-body') || document, settings);
   bindConfiguredSecretInput('hf-token', hasConfiguredSetting('hf_token'));
   bindConfiguredSecretInput('ngc-key', hasConfiguredSetting('ngc_api_key'));
 

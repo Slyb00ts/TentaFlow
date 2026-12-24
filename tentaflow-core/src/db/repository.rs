@@ -1212,6 +1212,8 @@ pub const SHARED_SETTING_KEYS: &[&str] = &[
     crate::auth::sessions::IDLE_KEY,
     // The sites whose pages may use the API from a browser.
     crate::api::sites::KEY,
+    // The network addresses the API may be used from.
+    crate::api::addresses::KEY,
     // The record of requests to the API: how long and where it is kept.
     crate::api::request_log::settings::KEEP_DAYS_KEY,
     crate::api::request_log::settings::STORAGE_KEY,

@@ -106,7 +106,6 @@ pub(super) fn start(
         language,
     };
     let id = job.run.clone();
-    live_view::register_local_run(&id);
     let ctx = ctx.clone();
     tokio::spawn(async move {
         let run = job.run.clone();
@@ -157,7 +156,11 @@ pub(super) fn enlist(
             return Err(Error::Conflict.into());
         }
     }
-    Ok(tx.commit()?)
+    // Before the row can be read, as in `repository::create_training_run`.
+    live_view::register_local_run(run);
+    tx.commit()
+        .inspect_err(|_| live_view::forget_local_run(run))?;
+    Ok(())
 }
 
 async fn cancelled(run: &str) {
