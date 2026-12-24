@@ -1,6 +1,11 @@
 # TentaFlow Design System
 
-System projektowy TentaFlow mieszka w katalogu **[`design/`](design/README.md)**.
+**Nowe rzeczy** (ekrany, okna, ustawienia, widoki dodatków) powstają według jednego wyglądu
+opisanego w **[`mockups_unified/README.md`](mockups_unified/README.md)**, z kontrolek w Ruście
+(`tentaflow-view`). Tam zacznij.
+
+Dzisiejsze ekrany w JavaScripcie opisuje katalog **[`design/`](design/README.md)**; obowiązuje
+do czasu, aż dany ekran zostanie zastąpiony.
 
 - Tokeny (kolory, typografia, odstępy, promienie, cienie, ruch, breakpointy):
   [`design/tokens/tokens.json`](design/tokens/tokens.json) - jedyne źródło wartości.

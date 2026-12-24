@@ -728,7 +728,11 @@ specific rule for a specific task.
    (`// ===== File: <name> - <purpose> =====`). Inline comments only for non-obvious intent
    (a workaround, an invariant, a perf trick). No `// CRITICAL:`, `// Fixed in this PR`,
    `// Changed from X to Y` - git blame carries history.
-7. **Always use `tf-*` web components - never roll your own UI primitive.** 60+ components in
+7. **One look for everything.** New screens, windows, settings and addon views follow
+   `mockups_unified/README.md`: only controls of `tentaflow-view` (Rust), a picture first and code
+   after the owner's clear yes, phone and desktop together, everything animated, nothing of its
+   own on a screen. Present JavaScript screens stay as they are until they are replaced one by one.
+   **Fixing one of them: always use `tf-*` web components - never roll your own UI primitive.** 60+ components in
    `tentaflow-core/www/js/components/` (tf-button, tf-input, tf-select, tf-toggle, tf-checkbox,
    tf-radio, tf-textarea, tf-modal, tf-window, tf-table, tf-tabs, tf-menu, tf-searchbox,
    tf-combobox, tf-datepicker, tf-file-input, tf-toast, tf-tooltip, tf-chip, …). Use them for

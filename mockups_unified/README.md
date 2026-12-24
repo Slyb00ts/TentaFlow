@@ -1,0 +1,243 @@
+# Jeden wygląd TentaFlow
+
+Ten katalog mówi, jak ma wyglądać i zachowywać się **każda nowa rzecz** w TentaFlow: ekran,
+okno, ustawienie, widok dodatku. Obok opisu jest katalog wszystkich kontrolek, który można
+otworzyć i poklikać.
+
+Kontrolki są napisane w Ruście (`tentaflow-view`), a przeglądarka dostaje z nich HTML, CSS
+i animacje. Dzisiejsze ekrany w JavaScripcie działają po staremu i są zastępowane po kolei.
+
+## Najważniejsze zasady
+
+1. **Ekran tylko układa kontrolki.** Przycisk, pole, okno, tabela, kalendarz, zakładki, menu:
+   zawsze z `tentaflow-view`. Ekran nie ma własnego przycisku ani własnego arkusza stylów.
+2. **Najpierw obrazek, potem kod.** Każda zmiana widoczna w programie zaczyna się od makiety
+   z prawdziwych kontrolek. Kod ekranu powstaje dopiero po wyraźnym „tak” właściciela.
+3. **Brakuje funkcji: rozbuduj kontrolkę.** Nie rób jednorazowej wersji na swoim ekranie.
+   Rzecz potrzebna w dwóch miejscach staje się kontrolką.
+4. **Komputer i telefon naraz.** Rzecz jest gotowa, gdy działa myszą, klawiaturą i palcem,
+   a na szerokości 390 px nic nie wystaje.
+5. **Wszystko się rusza i nic nie miga.** Szczegóły w części [Ruch](#ruch).
+6. **Prosto i zwarcie.** Lista jest prosta, szczegóły są o krok dalej. Miejsce należy do pracy,
+   nie do ozdób.
+
+## Jak otworzyć katalog
+
+```bash
+bash mockups_unified/lib/view.sh            # buduje kontrolki (potrzebne wasm-bindgen)
+node mockups_unified/lib/serve.mjs          # wypisze adres
+node mockups_unified/lib/single.mjs plik.html   # wszystko w jednym pliku, do wysłania
+```
+
+Strony mają adresy `rust.html?co=<nazwa>`. Dodatkowo: `&jezyk=en`, `&wiersze=500000` (grid),
+`&widok=cards` (grid), `&ekran=` (program).
+
+## Droga nowej rzeczy
+
+1. **Nazwij, co człowiek chce zrobić**, jednym zdaniem. Jeśli jest już ekran do podobnej rzeczy,
+   rozbuduj go, zamiast robić nowy.
+2. **Wybierz rodzaj ekranu i kontrolki** z tabel niżej.
+3. **Zrób makietę** z kontrolek w `tentaflow-view-web` jako stronę katalogu, z danymi, które
+   wyglądają jak prawdziwe, ale są zmyślone. Pokaż stan zwykły, pusty, wczytywanie, błąd
+   i widok na telefonie.
+4. **Poczekaj na „tak”.** Uwagi popraw i pokaż jeszcze raz.
+5. **Napisz ekran** w Ruście. Dane przychodzą przez jedno [źródło](#dane).
+6. **Sprawdź** według [listy na końcu](#zanim-pokażesz).
+
+## Rodzaje ekranów
+
+Każdy ekran stoi w ramie (`frame`): menu z lewej ma 236 px, zwinięte 56 px, a na telefonie
+wysuwa się z lewej krawędzi. Na górze jest nagłówek (`head`): droga, nazwa, stan, działania,
+zakładki.
+
+| Rodzaj | Kiedy | Z czego |
+|---|---|---|
+| Lista | szukam jednej z wielu rzeczy | `head` + `grid` |
+| Rzecz i jej szczegóły | wybrałem jedną | `head` z zakładkami, `cards`, `parts::split` |
+| Przegląd | chcę wiedzieć, czy jest dobrze | liczby i alarmy z `cards`, `chart`, `agents` |
+| Ustawienia | zmieniam, jak coś działa | `form` w kartach `parts::named_card` |
+| Nowa rzecz | zakładam coś krok po kroku | `wizard` |
+| Praca | piszę, rozmawiam, programuję | `talk`, `writer`, `editor`, `terminal` na całą wysokość |
+| Plan | układam w czasie albo po kolei | `calendar`, `board` |
+
+## Kontrolki
+
+| Potrzeba | Moduł | Strona katalogu |
+|---|---|---|
+| Menu programu i ekran aplikacji | `frame`, `apps` | `program` |
+| Przycisk, stan, etykieta, licznik, wiadomość w treści | `parts` | `buttons` |
+| Pole na każdy rodzaj danych, cały formularz | `form` (rodzaj pola wybiera kontrolkę) | `fields` |
+| Okno, pytanie, panel z boku | `windows` | `windows` |
+| Wgrywanie plików i folderów | `files` | `files` |
+| Dyktowanie | `voice` | `voice` |
+| Krótka wiadomość w rogu | `toasts` (`cx.say(..)`) | `news` |
+| Góra ekranu, zakładki, wybór widoku, zwijana część | `head`, `parts` | `heads` |
+| Rozmowa z modelem, praca agentów | `talk`, `compose`, `agents` | `talk` |
+| Liczby, opis rzeczy, historia, alarmy | `cards` | `cards` |
+| Wybór osoby, grupy, agenta | `people` | `cards` |
+| Wczytywanie, postęp, błąd, kroki | `busy` | `states` |
+| Wykres | `chart` | `charts` |
+| Karty w kolumnach | `board` | `boards` |
+| Dzień, tydzień, miesiąc | `calendar` | `agenda` |
+| Notatka | `writer` | `notes` |
+| Kod, zapytanie, plik ustawień | `editor` | `code` |
+| Dwie wersje obok siebie, konflikt | `changes` | `versions` |
+| Powłoka serwera, dziennik zadania | `terminal`, `output` | `console` |
+| Mapa powiązań, kto komu podlega | `relations`, `org` (na `plane`) | `maps` |
+| Obwód kwantowy i stan kubitów | `quantum` | `quantum` |
+| Wynik komórki notatnika | `outcome` | `outcomes` |
+| Rozmowa głosowa, twarz asystenta | `call`, `face` | `call` |
+| Nowa rzecz w krokach | `wizard` | `steps` |
+| Uprawnienia | `FieldKind::Right` w `grid` i `form` | `rights` |
+| Tabela, lista, kafle, drzewo | `grid` | `scans`, `slow`, `events`, `buckets`, `detail`, `plain` |
+
+**Grid** ma tylko te funkcje, które właściciel włączy w `Options`: szukanie, sortowanie, filtry,
+szerokość i kolejność kolumn, zaznaczanie, dodawanie, zmianę, usuwanie, rozwijanie wiersza.
+Zwykła mała lista nie potrzebuje żadnej z nich.
+
+**Uprawnienia** wyglądają wszędzie tak samo. `Right::Has`: ma, nie ma, dziedziczy.
+`Right::Level`: brak, odczyt, zapis, usuwanie albo dziedziczy; wyższy poziom zawiera niższe.
+Dziedziczona wartość ma przerywaną ramkę, a jej podpowiedź mówi, skąd pochodzi.
+
+**Kreator** działa jak dodawanie serwisu: najpierw wybór kafla, potem krótkie kroki, na końcu
+wszystko jeszcze raz przed zapisaniem. Do każdego kroku można wrócić, nic nie przepada.
+
+## Wygląd
+
+Wartości są w jednym miejscu: `tentaflow-view/style/tokens.css`. W arkuszach używa się nazw
+(`var(--tf-…)`), nie liczb.
+
+- **Tło** jest ciemne i granatowe, karty odrobinę jaśniejsze, z cienką ramką. Bez poświat
+  i bez unoszenia kart pod myszą.
+- **Fiolet** (`--tf-accent-1`, `--tf-accent-2`) znaczy: tu można działać albo to jest wybrane.
+  Jeden główny przycisk na ekran albo okno, reszta jest zwykła lub cicha.
+- **Zielony, żółty, czerwony, niebieski** znaczą tylko stan: dobrze, uwaga, źle, wiadomość.
+  Stan to kropka 7 px i spokojny tekst. Kolor nigdy nie jest jedynym znakiem.
+- **Rodzaje rzeczy i serie wykresu** mają pięć osobnych kolorów `--tf-data-1..5`. Rzecz ma swój
+  kolor na stałe, nie według miejsca na liście.
+- **Pismo:** Manrope, a dla kodu JetBrains Mono. Treść 13 px, podpisy 12 px, najmniej 10 px.
+  Zwykłe zdania, bez napisów wielkimi literami.
+- **Wysokość** przycisku i pola: 32 px, mała 28 px. Pod palcem 40 i 36 px; robi to arkusz,
+  kontrolka o tym nie wie.
+- **Zaokrąglenia:** 6 px drobne znaki, 9 px przyciski i pola, 14 px karty, 16 px okna.
+- **Odstępy:** 14 px między kartami, 8 px między rzeczami w wierszu.
+- **Bez:** kolorowych pasków z lewej strony, emoji zamiast ikon, ramek w ramkach, opisów, które
+  powtarzają nazwę.
+
+## Ruch
+
+Czasy: 140 ms (`--tf-quick`) dla odpowiedzi na dotyk, 240 ms (`--tf-calm`) dla pojawiania się,
+420 ms (`--tf-slow`) dla dużych powierzchni.
+
+- To, co się pojawia, wchodzi; to, co znika, wychodzi (`leaves`). Zwijanie jest płynne.
+- Rzecz przeniesiona jedzie na nowe miejsce, nie przeskakuje.
+- **Bez migania:** szary kształt pokazuje się dopiero, gdy na dane czeka się dłużej niż 160 ms,
+  i ma ten sam rozmiar co treść. Stare wiersze stoją, aż przyjdą nowe.
+- Kto w systemie wybrał mniej ruchu, dostaje obraz, który stoi.
+- To, co rusza się stale (twarz, fala głosu), jest sceną (`scene`) i nie dotyka reszty ekranu.
+
+## Telefon
+
+- Okno, menu i lista wyboru wychodzą od dołu jako arkusz.
+- Droga w nagłówku skraca się do jednego kroku wstecz, zakładki przewijają się w bok.
+- Kalendarz pokazuje dzień, schemat organizacji listę, a tabela listę, gdy właściciel wybrał
+  ją w `Options::on_phone`. Wybiera się ją prawie zawsze.
+- Klawiatura ekranowa nie zasłania pola, w którym się pisze.
+- Nic nie zależy od najechania myszą: podpowiedź ma też zwykłą drogę.
+
+## Słowa
+
+- Zwykłe zdania po polsku, bez żargonu i bez nazw z kodu.
+- Przycisk mówi, co się stanie: „Usuń zbiór”, nie „OK”.
+- Błąd mówi, co się nie udało i co można zrobić.
+- Pusta lista mówi, co tu będzie, i daje przycisk, żeby zacząć.
+- Nazwy znane z menu zostają po angielsku: Addons, Clusters, Dashboard, Flow Builder, Mesh,
+  Playground, Scheduler, Skills.
+- Każde słowo kontrolki jest w pięciu językach w `tentaflow-view/words/`. Liczba z rzeczownikiem
+  idzie przez `locale.count`, nigdy przez sklejanie.
+
+## Dane
+
+Grid, tablica, kalendarz, formularz i kreator biorą to samo źródło `Source`:
+
+- `fields`: jakie są pola i jakiego rodzaju. Od rodzaju zależy, jak wartość wygląda, jak się ją
+  filtruje i czym się ją zmienia.
+- `can`: co wolno. Kontrolka nie pokazuje przycisku, który zostałby odrzucony.
+- `load`: kawałek wierszy dla pytania z filtrem i sortowaniem.
+- `facets`: jakie wartości są w kolumnie i ile ich jest.
+- `apply`: dodanie, zmiana, przeniesienie, usunięcie i cofnięcie usunięcia.
+
+Odpowiedź może być od razu (`Reply::Now`) albo później (`Reply::Later`). Dlatego kontrolka nie
+wie, czy dane są w przeglądarce, czy na serwerze. `Memory` trzyma wiersze w przeglądarce.
+
+## Kontrolka w Ruście
+
+Kontrolka to stan i dwie funkcje: `update` odpowiada na wiadomość, `view` opisuje, co widać.
+
+```rust
+use tentaflow_view::parts::{self, Button, Weight};
+use tentaflow_view::{Control, Cx, Node};
+
+struct Counter {
+    many: u32,
+}
+
+#[derive(Clone)]
+enum CounterMsg {
+    More,
+    Save,
+}
+
+impl Control for Counter {
+    type Msg = CounterMsg;
+
+    fn view(&self) -> Node<CounterMsg> {
+        parts::line([
+            Button::new(format!("Dodaj ({})", self.many)).icon("plus").sends(CounterMsg::More),
+            Button::new("Zapisz").weight(Weight::Main).off(self.many == 0).sends(CounterMsg::Save),
+        ])
+    }
+
+    fn update(&mut self, message: CounterMsg, cx: &mut Cx<CounterMsg>) {
+        match message {
+            CounterMsg::More => self.many += 1,
+            // The owner decides what saving means.
+            CounterMsg::Save => cx.emit("save", Vec::new()),
+        }
+    }
+}
+# fn main() {}
+```
+
+- **`tentaflow-view`** nie wie, że istnieje przeglądarka, i nie ma żadnych zależności. Rysuje
+  przez `Surface`: dziś HTML (`tentaflow-view-web`), w testach zwykły tekst, kiedyś wgpu.
+- Kontrolka w kontrolce: `Nested`. To, co wewnętrzna mówi, wraca do zewnętrznej.
+- Dzieci, które mogą zmienić kolejność albo zniknąć, mają `key`.
+- Wiadomość, która nic nie zmienia na ekranie, ustawia `cx.draw = false`. Test pilnuje, żeby nie
+  kłamała.
+- Klasa ma główną regułę w jednym arkuszu w `tentaflow-view/style/`. Wszystkie klasy zaczynają
+  się od `tv-` i żyją w shadow root, więc stary i nowy wygląd nie wchodzą sobie w drogę.
+- Kod, nazwy i komentarze są po angielsku.
+- Test używa kontrolki jak człowiek (`paper::Desk`): naciska to, co widać, i czyta to, co widać.
+
+Mały, pełny przykład z danymi: `tentaflow-view-web/src/agenda.rs`.
+
+## Czego jeszcze nie ma
+
+- Źródła danych z serwera przez CBOR. Dziś katalog tylko je naśladuje.
+- Żadnego ekranu programu na nowych kontrolkach. Pierwszy powstanie po „tak” właściciela.
+- Prawdziwego mikrofonu, wysyłania plików i powłoki pod nowymi kontrolkami.
+- Jasnego motywu.
+- Prób w Firefoxie, na prawdziwym telefonie i z czytnikiem ekranu.
+
+## Zanim pokażesz
+
+- [ ] Każda rzecz na ekranie jest kontrolką z `tentaflow-view`.
+- [ ] Widać stan zwykły, pusty, wczytywanie, błąd i brak uprawnień.
+- [ ] Szerokości 390, 768 i 1280 px: nic nie wystaje, nic się nie nakłada.
+- [ ] Da się wszystko zrobić samą klawiaturą i widać, gdzie ona jest.
+- [ ] Długie nazwy, zero, jeden i tysiąc rzeczy wyglądają dobrze.
+- [ ] Nic nie miga przy wczytywaniu, zwijaniu i przewijaniu.
+- [ ] Słowa są w pięciu językach, a polskie przeczytane na głos brzmią naturalnie.
+- [ ] Obejrzane w Chrome i Safari.
+- [ ] Testy: `cargo test -p tentaflow-view`.

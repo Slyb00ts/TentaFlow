@@ -1,5 +1,8 @@
 # Checklist: nowa strona
 
+> Nowe strony robi się według [`../../mockups_unified/README.md`](../../mockups_unified/README.md)
+> (kontrolki w Ruście). Ta lista dotyczy tylko poprawek dzisiejszych stron w JavaScripcie.
+
 Krok po kroku, od mockupu do wdrożenia. Skrócona wersja żyje w
 [`../README.md`](../README.md#jak-dodać-nową-stronę); to jest pełna,
 kopiowalna lista. Każdy krok odsyła do realnego pliku, nie do teorii.

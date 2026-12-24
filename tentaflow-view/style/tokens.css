@@ -1,9 +1,9 @@
 /* =============================================================================
    File: tentaflow-view/style/tokens.css
-   Purpose: The values every control is drawn with. The same values are in the
-            catalogue (mockups_unified/kit/css/controls.css); a screen that still
-            has the old look around it is not touched, they live in the shadow
-            root of the control.
+   Purpose: The values every control is drawn with, and the only place they are
+            written in; mockups_unified/README.md says what each is for. They live
+            in the shadow root of the control, so a screen that still has the old
+            look around it is not touched.
    ============================================================================= */
 
 :host {

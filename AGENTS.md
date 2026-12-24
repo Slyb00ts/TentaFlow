@@ -467,7 +467,18 @@ These rules apply to humans AND to every AI agent working on this repo. No excep
 ### 7. No cosmetic edits outside the task
 - Do not reorder imports, rewrap lines, fix unrelated whitespace, or rename unrelated symbols while making a feature change. Those belong in a separate formatting commit if at all.
 
-### 8. Always use project web components - never roll your own UI primitive
+### 8. One look for everything - never roll your own UI primitive
+
+**New things** (a screen, a window, a settings page, an addon view) follow `mockups_unified/README.md`:
+
+- Every visible part is a control of `tentaflow-view` (Rust; drawn as HTML, CSS and animation by `tentaflow-view-web`). A screen only arranges controls: no buttons, fields, windows, tables, calendars or stylesheets of its own.
+- **A picture first.** Any change a person can see starts as a mockup made of the real controls, with its phone width, empty, loading and error states. The code of the screen is written only after the owner clearly said yes to that picture.
+- Something is missing in a control: extend the control and its page in the catalogue (`mockups_unified/rust.html`), never a one-off on a screen.
+- Values come from `tentaflow-view/style/tokens.css`, never as literals. Everything that appears, leaves, folds or moves is animated, and nothing flickers while data load.
+- Data come through one `Source`; permissions are always the one matrix (`FieldKind::Right`); a new thing is made in steps with the one `wizard`.
+- It works with a mouse, a keyboard and a finger, and nothing sticks out at 390 px.
+
+**Present screens** in JavaScript keep working as they are and are replaced one by one, each after its own yes. Do not restyle them on the way. When one of them needs a fix, the rules below hold.
 
 Project components live under `tentaflow-core/www/js/components/` - currently: `tf-button`, `tf-chip`, `tf-input`, `tf-menu`, `tf-searchbox`, `tf-select`, `tf-table`, `tf-tabs`, `tf-toggle`, `tf-window`.
 

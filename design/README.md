@@ -1,5 +1,10 @@
 # TentaFlow Design System
 
+> **Nowa rzecz?** Ten katalog opisuje dzisiejsze ekrany w JavaScripcie. Nowe ekrany, okna
+> i ustawienia robi się według [`../mockups_unified/README.md`](../mockups_unified/README.md),
+> z kontrolek w Ruście. Ich wartości są w `tentaflow-view/style/tokens.css`, nie w `tokens.json`.
+> Gdzie oba opisy mówią co innego, dla nowych rzeczy ważny jest tamten.
+
 Jedno miejsce, w którym opisujemy **jak wygląda i jak się zachowuje** UI TentaFlow -
 niezależnie od tego, czy renderuje je dziś HTML/CSS (`tentaflow-core/www`), protokół
 komponentów addonów (`tentaflow-sdk-spec::protocol::ui`), czy jutro natywny silnik
