@@ -138,14 +138,57 @@ pub struct Failed {
 /// What the store says of a named file: `at` of the version it names (the
 /// latest when it names none), `latest` of the file's key.
 pub fn state_of(named: &Named, at: Option<&VersionState>, latest: Option<&VersionState>) -> State {
-    let _ = (named, at, latest);
-    State::Unchecked
+    let Some(at) = at.filter(|v| !v.is_delete_marker) else {
+        return State::Gone;
+    };
+    let differs = match (&named.sha256, &at.sha256) {
+        (Some(said), Some(held)) => !said.eq_ignore_ascii_case(held),
+        _ => false,
+    };
+    let latest = latest.is_some_and(|l| l.version_id == at.version_id);
+    if differs || !latest {
+        State::Changed
+    } else {
+        State::There
+    }
 }
 
 /// What became of each file, in their order.
 pub async fn states(db: &DbPool, named: &[Named]) -> Vec<State> {
-    let _ = db;
-    vec![State::Unchecked; named.len()]
+    let mut out = vec![State::Unchecked; named.len()];
+    let mut by_bucket: BTreeMap<(&str, &str), Vec<usize>> = BTreeMap::new();
+    for (i, n) in named.iter().enumerate() {
+        let at = (n.store.as_str(), n.bucket.as_str());
+        by_bucket.entry(at).or_default().push(i);
+    }
+    for ((store, bucket), all) in by_bucket {
+        let Some(run) = crate::s3::running(store) else {
+            continue;
+        };
+        for part in all.chunks(ASKED_AT_ONCE) {
+            let asked = part.iter().flat_map(|&i| {
+                let n = &named[i];
+                [(n.key.clone(), n.version.clone()), (n.key.clone(), None)]
+            });
+            match run.engine.version_states(bucket, asked.collect()).await {
+                Ok(found) => {
+                    for (j, &i) in part.iter().enumerate() {
+                        let at = found.get(2 * j).and_then(Option::as_ref);
+                        let latest = found.get(2 * j + 1).and_then(Option::as_ref);
+                        out[i] = state_of(&named[i], at, latest);
+                    }
+                }
+                // A bucket kept on another node is not this node's to judge.
+                Err(tentaflow_s3::Error::NoSuchBucket) if !registered(db, store, bucket) => {
+                    for &i in part {
+                        out[i] = State::Gone;
+                    }
+                }
+                Err(e) => tracing::warn!(store, bucket, "tables: files not checked: {e}"),
+            }
+        }
+    }
+    out
 }
 
 fn registered(db: &DbPool, store: &str, bucket: &str) -> bool {
@@ -166,8 +209,14 @@ static ASKED: Mutex<BTreeMap<String, Asked>> = Mutex::new(BTreeMap::new());
 
 /// Trino's question about a query of the check; `None`: it is none.
 pub fn decide(input: &Input) -> Option<bool> {
-    let _ = (input, reads_only, CHECKER);
-    None
+    let identity = &input.context.identity;
+    if identity.user != CHECKER {
+        return None;
+    }
+    let asked = ASKED.lock();
+    let run = identity.extra_credentials.get("run");
+    let query = run.and_then(|r| asked.get(r));
+    Some(query.is_some_and(|q| reads_only(&input.action, &q.schema, &q.table, &q.columns)))
 }
 
 /// Known to [`decide`] while it lives.
@@ -213,8 +262,68 @@ fn now_ms() -> i64 {
 
 /// Checks every file every table names. `None`: a check runs already.
 pub async fn check(db: &DbPool, service: &Service, files: &Files) -> Result<Option<Check>> {
-    let _ = (db, service, files, &CHECKING, MOST, now_ms);
-    Ok(None)
+    if CHECKING.swap(true, Ordering::SeqCst) {
+        return Ok(None);
+    }
+    struct Done;
+    impl Drop for Done {
+        fn drop(&mut self) {
+            CHECKING.store(false, Ordering::SeqCst);
+        }
+    }
+    let _done = Done;
+    let mut check = Check {
+        began_ms: now_ms(),
+        ..Default::default()
+    };
+    files.checked(&check)?;
+    let mut seen = BTreeSet::new();
+    let mut unlisted = BTreeSet::new();
+    for c in records::collections(db)? {
+        let names = match service.catalog.names(&c.schema).await {
+            Ok(names) => names,
+            Err(e) => {
+                tracing::warn!(schema = %c.schema, "tables: no tables to check: {e:#}");
+                check.failed.push(Failed {
+                    schema: c.schema.clone(),
+                    table: String::new(),
+                    code: "catalog".into(),
+                });
+                unlisted.insert(c.schema);
+                continue;
+            }
+        };
+        for table in names {
+            seen.insert((c.schema.clone(), table.clone()));
+            match one_table(db, service, files, &c.schema, &table).await {
+                Ok(None) => {}
+                Ok(Some(states)) => {
+                    check.tables += 1;
+                    check.files += states.len() as u64;
+                    for s in states {
+                        match s {
+                            State::There => {}
+                            State::Changed => check.changed += 1,
+                            State::Gone => check.gone += 1,
+                            State::Unchecked => check.unchecked += 1,
+                        }
+                    }
+                }
+                Err(code) => check.failed.push(Failed {
+                    schema: c.schema.clone(),
+                    table,
+                    code: code.into(),
+                }),
+            }
+        }
+    }
+    let kept = |schema: &str, table: &str| {
+        unlisted.contains(schema) || seen.contains(&(schema.to_string(), table.to_string()))
+    };
+    files.forget_others(kept)?;
+    check.ended_ms = Some(now_ms());
+    files.checked(&check)?;
+    Ok(Some(check))
 }
 
 /// The states of the files one table names; `None`: it has no column of
@@ -259,7 +368,31 @@ async fn one_table(
 /// Checks the files a while after the start, then once a day, as long as the
 /// programs work.
 pub fn every_day(db: DbPool) {
-    let _ = (db, &DAILY, EVERY, FIRST);
+    if DAILY.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    tokio::spawn(async move {
+        let mut wait = FIRST;
+        loop {
+            tokio::time::sleep(wait).await;
+            wait = FIRST;
+            let Some(service) = super::running().filter(|s| s.status().works) else {
+                continue;
+            };
+            let files = match super::files(&db) {
+                Ok(Some(files)) => files,
+                Ok(None) => continue,
+                Err(e) => {
+                    tracing::warn!("tables: the list of files does not open: {e:#}");
+                    continue;
+                }
+            };
+            wait = EVERY;
+            if let Err(e) = check(&db, &service, &files).await {
+                tracing::warn!("tables: the files were not checked: {e:#}");
+            }
+        }
+    });
 }
 
 /// Of these files of a bucket, those a table names, each with the first such
@@ -270,8 +403,22 @@ pub fn named_in(
     bucket: &str,
     keys: &[String],
 ) -> Result<HashMap<String, String>> {
-    let _ = (db, store, bucket, keys);
-    Ok(HashMap::new())
+    let Some(files) = super::files(db)? else {
+        return Ok(HashMap::new());
+    };
+    let held = files.holders(store, bucket, keys)?;
+    if held.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let called: HashMap<String, String> = records::collections(db)?
+        .into_iter()
+        .map(|c| (c.schema, c.name))
+        .collect();
+    let named = held.into_iter().map(|(key, (schema, table))| {
+        let collection = called.get(&schema).unwrap_or(&schema);
+        (key, format!("{collection}: {table}"))
+    });
+    Ok(named.collect())
 }
 
 // ---- the file ---------------------------------------------------------------------
@@ -300,38 +447,126 @@ impl Files {
         found: &[(Named, State)],
         now: i64,
     ) -> Result<()> {
-        let _ = (schema, table, found, now, COLUMNS);
+        let mut file = self.file.lock();
+        let tx = file.transaction()?;
+        let mut before: HashMap<[String; 5], (String, i64)> = HashMap::new();
+        {
+            let mut st = tx.prepare(
+                "SELECT col, store, bucket, key, version, state, since_ms FROM named \
+                 WHERE schema = ?1 AND tab = ?2",
+            )?;
+            let mut rows = st.query(params![schema, table])?;
+            while let Some(r) = rows.next()? {
+                let at = [r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?];
+                before.insert(at, (r.get(5)?, r.get(6)?));
+            }
+        }
+        tx.execute(
+            "DELETE FROM named WHERE schema = ?1 AND tab = ?2",
+            params![schema, table],
+        )?;
+        {
+            let mut st = tx.prepare(&format!(
+                "INSERT OR REPLACE INTO named ({COLUMNS}) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)"
+            ))?;
+            for (n, state) in found {
+                let version = n.version.clone().unwrap_or_default();
+                let at = [
+                    n.column.clone(),
+                    n.store.clone(),
+                    n.bucket.clone(),
+                    n.key.clone(),
+                    version.clone(),
+                ];
+                let since = match before.get(&at) {
+                    Some((was, since)) if was == state.as_str() => *since,
+                    _ => now,
+                };
+                st.execute(params![
+                    schema,
+                    table,
+                    n.column,
+                    n.store,
+                    n.bucket,
+                    n.key,
+                    version,
+                    n.sha256.clone().unwrap_or_default(),
+                    state.as_str(),
+                    since,
+                    now,
+                ])?;
+            }
+        }
+        tx.commit()?;
         Ok(())
     }
 
     /// Forgets the tables that are not `kept`: dropped, or of a collection
     /// that is gone.
     pub fn forget_others(&self, kept: impl Fn(&str, &str) -> bool) -> Result<()> {
-        let _ = kept;
+        let mut file = self.file.lock();
+        let tx = file.transaction()?;
+        let tables: Vec<(String, String)> = {
+            let mut st = tx.prepare("SELECT DISTINCT schema, tab FROM named")?;
+            let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            rows.collect::<rusqlite::Result<_>>()?
+        };
+        for (schema, table) in tables.iter().filter(|(s, t)| !kept(s, t)) {
+            tx.execute(
+                "DELETE FROM named WHERE schema = ?1 AND tab = ?2",
+                params![schema, table],
+            )?;
+        }
+        tx.commit()?;
         Ok(())
     }
 
     pub fn checked(&self, check: &Check) -> Result<()> {
-        let _ = check;
+        self.file.lock().execute(
+            "INSERT INTO checks (id, report) VALUES (1, ?1) \
+             ON CONFLICT (id) DO UPDATE SET report = excluded.report",
+            [serde_json::to_string(check)?],
+        )?;
         Ok(())
     }
 
     /// The check that runs, or the last one.
     pub fn last(&self) -> Result<Option<Check>> {
-        Ok(None)
+        let file = self.file.lock();
+        let report: Option<String> = file
+            .query_row("SELECT report FROM checks WHERE id = 1", [], |r| r.get(0))
+            .optional()?;
+        Ok(report.and_then(|r| serde_json::from_str(&r).ok()))
     }
 
     /// What the tables of these schemas name, at most `most`: those not
     /// there as they were first, then, when `all`, the others.
     pub fn of(&self, schemas: &[String], all: bool, most: usize) -> Result<Vec<Use>> {
-        let _ = (schemas, all, most);
-        Ok(Vec::new())
+        let file = self.file.lock();
+        let mut st = file.prepare(&format!(
+            "SELECT {COLUMNS} FROM named WHERE schema = ?1 AND (?2 OR state <> 'there') \
+             ORDER BY state = 'there', tab, col, key, version LIMIT ?3"
+        ))?;
+        let mut out = Vec::new();
+        for schema in schemas {
+            let left = most.saturating_sub(out.len());
+            let rows = st.query_map(params![schema, all, left as i64], use_of)?;
+            out.extend(rows.collect::<rusqlite::Result<Vec<_>>>()?);
+        }
+        out.sort_by_key(|u| u.state == State::There);
+        Ok(out)
     }
 
     /// The tables that name this file, in any of its versions.
     pub fn naming(&self, store: &str, bucket: &str, key: &str) -> Result<Vec<Use>> {
-        let _ = (store, bucket, key);
-        Ok(Vec::new())
+        let file = self.file.lock();
+        let mut st = file.prepare(&format!(
+            "SELECT {COLUMNS} FROM named WHERE store = ?1 AND bucket = ?2 AND key = ?3 \
+             ORDER BY schema, tab, col, version"
+        ))?;
+        let rows = st.query_map(params![store, bucket, key], use_of)?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
     /// Of these files of a bucket, those a table names, each with the first
@@ -342,8 +577,21 @@ impl Files {
         bucket: &str,
         keys: &[String],
     ) -> Result<HashMap<String, (String, String)>> {
-        let _ = (store, bucket, keys);
-        Ok(HashMap::new())
+        let file = self.file.lock();
+        let mut st = file.prepare_cached(
+            "SELECT schema, tab FROM named WHERE store = ?1 AND bucket = ?2 AND key = ?3 \
+             ORDER BY schema, tab LIMIT 1",
+        )?;
+        let mut held = HashMap::new();
+        for key in keys {
+            let found = st
+                .query_row(params![store, bucket, key], |r| Ok((r.get(0)?, r.get(1)?)))
+                .optional()?;
+            if let Some(table) = found {
+                held.insert(key.clone(), table);
+            }
+        }
+        Ok(held)
     }
 }
 

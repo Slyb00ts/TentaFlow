@@ -9,6 +9,10 @@
 
 use serde_json::Value;
 
+use crate::catalog::FILE_FIELDS;
+use crate::decide::CATALOG;
+use crate::look::{name, text};
+
 /// So many files of one table at most; a table that names more is not
 /// checked.
 pub const MOST: usize = 200_000;
@@ -30,14 +34,43 @@ pub struct Named {
 
 /// The query for every file these columns of a table name, each once, and one
 /// row beyond [`MOST`].
-pub fn query(_schema: &str, _table: &str, _columns: &[String]) -> String {
-    String::new()
+pub fn query(schema: &str, table: &str, columns: &[String]) -> String {
+    let from = format!("{}.{}.{}", name(CATALOG), name(schema), name(table));
+    let one = |column: &String| {
+        let at = format!("r.{}", name(column));
+        let fields = FILE_FIELDS.map(|f| format!("{at}.\"{f}\""));
+        format!(
+            "SELECT DISTINCT {}, {} FROM {from} AS r WHERE {at}.\"key\" IS NOT NULL",
+            text(column),
+            fields.join(", ")
+        )
+    };
+    let each: Vec<String> = columns.iter().map(one).collect();
+    format!(
+        "SELECT * FROM (\n{}\n) AS f LIMIT {}",
+        each.join("\nUNION ALL\n"),
+        MOST + 1
+    )
 }
 
 /// The files of an answer to [`query`]; a row without a store, a bucket or a
 /// key names none.
-pub fn read(_rows: &[Vec<Value>]) -> Vec<Named> {
-    Vec::new()
+pub fn read(rows: &[Vec<Value>]) -> Vec<Named> {
+    let text = |row: &[Value], at: usize| {
+        let t = row.get(at)?.as_str()?;
+        (!t.is_empty()).then(|| t.to_string())
+    };
+    let named = |row: &Vec<Value>| {
+        Some(Named {
+            column: text(row, 0)?,
+            store: text(row, 1)?,
+            bucket: text(row, 2)?,
+            key: text(row, 3)?,
+            version: text(row, 4),
+            sha256: text(row, 5).map(|s| s.to_lowercase()),
+        })
+    };
+    rows.iter().filter_map(named).collect()
 }
 
 #[cfg(test)]

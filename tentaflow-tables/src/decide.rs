@@ -238,12 +238,23 @@ fn ours(a: &Action) -> bool {
 /// What a check of TentaFlow's own may do: read these columns of this table,
 /// not its other columns, its sides (`"table$files"`) or anything else.
 pub fn reads_only(
-    _a: &Action,
-    _schema: &str,
-    _table: &str,
-    _columns: &std::collections::BTreeSet<String>,
+    a: &Action,
+    schema: &str,
+    table: &str,
+    columns: &std::collections::BTreeSet<String>,
 ) -> bool {
-    false
+    let here = a.resource.catalog() == Some(CATALOG);
+    let this = |t: &&Place| t.schema_name == schema && t.table_name == table;
+    let target = a.resource.table.as_ref().filter(this);
+    match a.operation.as_str() {
+        "ExecuteQuery" => true,
+        "AccessCatalog" => here && a.resource.table.is_none() && a.resource.schema.is_none(),
+        "FilterColumns" => here && target.is_some(),
+        "SelectFromColumns" => {
+            here && target.is_some_and(|t| t.columns.iter().all(|c| columns.contains(c)))
+        }
+        _ => false,
+    }
 }
 
 #[cfg(test)]
