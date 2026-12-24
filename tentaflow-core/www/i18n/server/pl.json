@@ -670,7 +670,7 @@
     "the account is not active": "To konto jest wyłączone.",
     "the administrator requires a code from a phone": "Administrator wymaga kodu z telefonu, więc nie można go wyłączyć.",
     "the application no longer exists": "Tej aplikacji już nie ma.",
-    "the application was changed in the flow builder": "Tę aplikację zmieniono w edytorze przepływów. Tam ją popraw.",
+    "the application was changed in the flow builder": "Tę aplikację zmieniono w Flow Builderze. Tam ją popraw.",
     "the bucket belongs to another organization": "Ten bucket należy do innej organizacji.",
     "the bucket is registered on node {}: it is not removed from here": "Ten bucket należy do węzła {1}, więc nie można go stąd usunąć.",
     "the bucket's database records no name: give one": "Nie zapisano nazwy tego bucketu. Podaj ją.",
