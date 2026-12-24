@@ -1028,12 +1028,32 @@ impl CoreNode {
             Some(self.settings_cipher.clone()),
             self.router.service_manager().shutdown_rx.clone(),
         );
+        crate::api::flow_jobs::start(self.router.service_manager().shutdown_rx.clone());
 
         // Removes the data of deleted topics and organizations, starting with what
         // was deleted while this node was off.
         crate::services::org::erasure::spawn(
             self.db.clone(),
             Some(self.settings_cipher.clone()),
+            self.router.service_manager().shutdown_rx.clone(),
+        );
+
+        // Sends the letters of flows and processes.
+        crate::services::mail::outbox::spawn(
+            self.db.clone(),
+            self.settings_cipher.clone(),
+            self.local_node_id.clone(),
+            self.router.service_manager().shutdown_rx.clone(),
+        );
+
+        // Tells people when something breaks on this node.
+        crate::services::alerts::spawn(
+            crate::services::alerts::Watcher::new(
+                self.db.clone(),
+                self.settings_cipher.clone(),
+                self.local_node_id.clone(),
+                self.peer_store.clone(),
+            ),
             self.router.service_manager().shutdown_rx.clone(),
         );
 

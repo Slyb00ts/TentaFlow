@@ -65,7 +65,10 @@ pub fn names_secret(name: &str) -> bool {
 /// Whether the value kept under `key` in a table of names and values is a
 /// secret.
 pub fn keeps_secret(key: &str) -> bool {
-    SettingsCipher::should_encrypt(key) || names_secret(key)
+    SettingsCipher::should_encrypt(key)
+        || names_secret(key)
+        // Whoever knows the web address of a program can write to it.
+        || key == crate::services::alerts::recipients::KEY
 }
 
 /// A text without the secrets in it.

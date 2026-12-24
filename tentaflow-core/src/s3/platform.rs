@@ -187,6 +187,8 @@ pub struct CorePlatform {
     touched: Mutex<HashMap<String, i64>>,
     node_secret: [u8; 32],
     log: Option<Arc<AccessLog>>,
+    /// Whether `log` gets anything.
+    is_logged: crate::audit::data::Switch,
     pub metrics: Arc<InstanceMetrics>,
     quota_view: Mutex<Option<Arc<QuotaView>>>,
     keys_view: Mutex<Option<KeysView>>,
@@ -261,6 +263,9 @@ pub enum Ground {
     Address,
     /// The instance matrix lacks `s3.<action>`.
     Role(&'static str),
+    /// The bucket keeps the tables of "Tabele i zapytania": its files are for
+    /// the programs of that app, people reach the tables through it.
+    Tables,
     AclDeny,
     MayNotCreate,
     /// Removing a legal hold: an ACL deny, a session, a program, or a person
@@ -286,6 +291,7 @@ impl Ground {
             Self::Scope => "The access key's scope does not allow this request.",
             Self::Address => "The access key may not be used from this address.",
             Self::MayNotCreate => "The access key may not create buckets.",
+            Self::Tables => "The files of the tables are open to their own programs only.",
             Self::Session => "A legal hold is not removed through a session: use your own key.",
             Self::HoldAclDeny | Self::NotAPerson | Self::NotAdministrator => {
                 "Removing a legal hold needs admin rights on the bucket."
@@ -367,6 +373,7 @@ impl CorePlatform {
         log: Option<Arc<AccessLog>>,
     ) -> Self {
         Self {
+            is_logged: crate::audit::data::Switch::new(db.clone()),
             db,
             instance_id,
             node_id,
@@ -1073,6 +1080,9 @@ impl CorePlatform {
         let Some(record) = self.registered(bucket, req.bucket_id)? else {
             return Ok(Ground::NoBucket);
         };
+        if self.kept_from(&record, row)? {
+            return Ok(Ground::Tables);
+        }
         if record.owner_subject() == row.subject() {
             return Ok(Ground::Owner);
         }
@@ -1087,6 +1097,16 @@ impl CorePlatform {
             // No entry speaks of the caller, so the bucket policy may.
             None => Ground::NoGrant,
         })
+    }
+
+    /// Whether the bucket keeps the tables and the key is not one of theirs.
+    fn kept_from(
+        &self,
+        bucket: &repo::DbS3Bucket,
+        key: &repo::DbS3AccessKey,
+    ) -> tentaflow_s3::Result<bool> {
+        let tables = repository::tables::tables_in(&self.db, bucket).map_err(internal)?;
+        Ok(tables.is_some_and(|t| !t.keys.contains(&key.access_key_id)))
     }
 
     /// What the bucket's access entries say about `subject` doing `action`.
@@ -1147,6 +1167,9 @@ impl CorePlatform {
         let Some(record) = self.registered(bucket, req.bucket_id)? else {
             return Ok(Ground::NoBucket);
         };
+        if self.kept_from(&record, row)? {
+            return Ok(Ground::Tables);
+        }
         match self.acl(&record, "admin", ActorKind::User, user)? {
             Some(true) => return Ok(Ground::Acl),
             Some(false) => return Ok(Ground::HoldAclDeny),
@@ -1668,7 +1691,7 @@ impl Platform for CorePlatform {
         m.bytes_out.fetch_add(rec.bytes_out, Ordering::Relaxed);
         m.duration_us.fetch_add(rec.duration_us, Ordering::Relaxed);
         crate::audit::access::s3_request(&self.db, &self.instance_id, &rec);
-        if let Some(log) = &self.log {
+        if let Some(log) = self.log.as_ref().filter(|_| self.is_logged.is_on()) {
             log.record(rec);
         }
     }

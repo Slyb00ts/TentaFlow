@@ -15,6 +15,7 @@ import { windowEl, openChangeWindow, openConfirmWindow, partialSave } from '/js/
 import { openRetypeDialog } from '/js/lib/retype-dialog.js';
 import * as M from '/js/modules/tentabus/bridge-model.js';
 import { connectionFieldsHtml, wireConnectionFields, routeFieldsHtml, wireRouteFields, labelCells } from '/js/modules/tentabus/bridge-forms.js';
+import { messageFieldsHtml, wireMessageFields } from '/js/modules/tentabus/mllp-bridge.js';
 import { setRoutesSequentially } from '/js/modules/tentabus/bridge-api.js';
 import '/js/components/tf-button.js';
 import '/js/components/tf-input.js';
@@ -117,14 +118,14 @@ export function openConnectionWindow({ api, detail, describeError, onDone }) {
     icon: 'settings',
     width: 760,
     cls: 'tb-change-window tb-bridge-window',
-    fields: () => `<div class="muted">${escapeHtml(TB('connection.lead'))}</div>${connectionFieldsHtml(draft)}`,
+    fields: () => `<div class="muted">${escapeHtml(TB(M.listens(draft) ? 'mllp.change_lead' : 'connection.lead'))}</div>${connectionFieldsHtml(draft)}`,
     wire: (win, sync) => { form = wireConnectionFields(win.querySelector('[slot="body"]'), draft, { secretsSet, onChange: sync }); },
     draft: () => flat(draft),
     current: flat(stored),
     problem: () => {
       const p = form?.problems() || {};
       const first = Object.keys(p)[0];
-      if (first) return TB(`connection.lacks.${first in LACKS ? first : 'other'}`);
+      if (first) return TB(`${draft.kind === 'mllp' && MLLP_LACKS.has(first) ? 'mllp' : 'connection'}.lacks.${first in LACKS ? first : 'other'}`);
       if (draft.security === 'off' && !draft.confirmPlain) return draft.kind === 'message_log' ? M.TC('encryption.not_allowed') : TB('connection.lacks.plain');
       return null;
     },
@@ -161,7 +162,9 @@ export function openConnectionWindow({ api, detail, describeError, onDone }) {
     onSaved: (_d, result) => onDone?.(result),
   });
 }
-const LACKS = { host: 1, extraHosts: 1, port: 1, username: 1, password: 1, login: 1, cert: 1, clientKey: 1, pin: 1 };
+const LACKS = { host: 1, extraHosts: 1, port: 1, username: 1, password: 1, login: 1, cert: 1, clientKey: 1, pin: 1, allow: 1, ca: 1 };
+// What a hospital system lacks in words of its own: whose certificate it is, and who may connect.
+const MLLP_LACKS = new Set(['host', 'allow', 'ca', 'cert', 'clientKey']);
 
 /** "Zmień hasło": write-only. */
 export function openPasswordWindow({ api, detail, describeError, onDone }) {
@@ -197,7 +200,10 @@ export function openPasswordWindow({ api, detail, describeError, onDone }) {
 export function openCertificateWindow({ api, detail, describeError, onDone }) {
   const stored = M.connectionDraftFromConfig(detail.config);
   const state = { ca: '', cert: '', key: '', caName: '', certName: '', keyName: '' };
-  const mutual = stored.security === 'mutual';
+  const own = M.hasOwnCertificate(stored);
+  const mllp = stored.kind === 'mllp';
+  // A port of ours checks the certificates of the others only when they have to show one.
+  const checks = stored.security !== 'off' && (!M.listens(stored) || stored.security === 'mutual');
   const fileRow = (role, labelKey, accept) => `
     <div><tf-file-input data-role="${role}" accept="${accept}" label="${escapeAttr(TB(labelKey))}"></tf-file-input>
     <div class="tb-vr-hint" data-role="${role}-name">${escapeHtml(TB('certificate.keep'))}</div></div>`;
@@ -207,8 +213,8 @@ export function openCertificateWindow({ api, detail, describeError, onDone }) {
     width: 640,
     cls: 'tb-change-window tb-bridge-window',
     fields: () => `<div class="muted">${escapeHtml(TB(stored.security === 'off' ? 'certificate.off' : 'certificate.lead'))}</div>
-      ${stored.security === 'off' ? '' : fileRow('ca', 'form.ca', '.pem,.crt,.cer')}
-      ${mutual ? `${fileRow('cert', 'form.cert', '.pem,.crt,.cer')}${fileRow('key', 'form.key', '.pem,.key')}<div class="muted">${escapeHtml(TB('form.key_format'))}</div>` : ''}`,
+      ${checks ? fileRow('ca', M.listens(stored) ? 'mllp.their_ca' : 'form.ca', '.pem,.crt,.cer') : ''}
+      ${own ? `${fileRow('cert', mllp ? 'mllp.own_cert' : 'form.cert', '.pem,.crt,.cer')}${fileRow('key', mllp ? 'mllp.own_key' : 'form.key', '.pem,.key')}<div class="muted">${escapeHtml(TB('form.key_format'))}</div>` : ''}`,
     wire: (win, sync) => {
       const bind = (role, field, check) => {
         const input = win.querySelector(`[data-role="${role}"]`);
@@ -349,7 +355,8 @@ const routeSummary = (draft) => (draft.kind === 'amqp' ? M.routeDraftPlace(draft
 export function openRouteWindow({ api, detail, route = null, topics, topicEnvironment = null, nodeEnvironment = '', describeError, onDone }) {
   const editing = Boolean(route);
   const kind = detail.config.kind;
-  const draft = editing ? M.routeToDraft(route, kind) : M.newRouteDraft('out', kind);
+  const mllp = kind === 'mllp';
+  const draft = editing ? M.routeToDraft(route, kind) : M.newRouteDraft(mllp ? M.mllpDirection(M.connectionDraftFromConfig(detail.config)) : 'out', kind);
   const initial = { ...draft };
   const version = () => M.connectionDraftFromConfig(detail.config).version;
   const others = (detail.config.routes || []).filter((r) => !editing || r.routeId !== route.routeId);
@@ -362,8 +369,8 @@ export function openRouteWindow({ api, detail, route = null, topics, topicEnviro
     icon: 'share',
     width: 760,
     cls: 'tb-change-window tb-bridge-window',
-    fields: () => routeFieldsHtml(draft, { directions: editing ? [route.direction] : ['out', 'in', 'both'], switchable: editing }),
-    wire: (win, sync) => { form = wireRouteFields(win.querySelector('[slot="body"]'), draft, { topics, queues: otherQueues, version, onChange: sync, lockDirection: editing, topicEnvironment, environment: () => nodeEnvironment }); },
+    fields: () => (mllp ? messageFieldsHtml(draft, { topics, switchable: editing }) : routeFieldsHtml(draft, { directions: editing ? [route.direction] : ['out', 'in', 'both'], switchable: editing })),
+    wire: (win, sync) => { form = (mllp ? wireMessageFields : wireRouteFields)(win.querySelector('[slot="body"]'), draft, { topics, queues: otherQueues, version, onChange: sync, lockDirection: editing, topicEnvironment, environment: () => nodeEnvironment }); },
     draft: () => ({ ...draft }),
     current: initial,
     problem: (d) => {
@@ -374,7 +381,7 @@ export function openRouteWindow({ api, detail, route = null, topics, topicEnviro
       return null;
     },
     impact: (d) => [
-      TB(editing ? 'route.will_change' : 'route.will_add', { topic: d.topic, place: routeSummary(d) }),
+      mllp ? TB(`mllp.will_route_${d.direction}`, { topic: d.topic }) : TB(editing ? 'route.will_change' : 'route.will_add', { topic: d.topic, place: routeSummary(d) }),
       // A new route, or one moved to another topic, sends only what is published after it is saved.
       ...((d.direction === 'out' || d.direction === 'both') && (!editing || d.topic !== initial.topic) ? [TB('route.from_newest')] : []),
       ...(d.enabled === false && initial.enabled !== false ? [TB('route.enabled_desc')] : []),
@@ -505,7 +512,7 @@ export function openRouteRemoveWindow({ api, detail, route, describeError, onDon
   return openConfirmWindow({
     title: TB('route.remove_title', { topic: route.topic }),
     icon: 'trash',
-    lead: `<div class="muted">${escapeHtml(M.routeLine(route))}</div>`,
+    lead: `<div class="muted">${escapeHtml(M.routeLine(route, detail.config.kind))}</div>`,
     impactTitle: TB('route.remove_impact_title'),
     // Only a route that sends out reads the topic as a consumer; its consumer goes with it.
     impact: route.direction === 'in' ? [TB('route.remove_impact_in')] : [TB('route.remove_impact_out'), TB('route.remove_impact_consumer')],

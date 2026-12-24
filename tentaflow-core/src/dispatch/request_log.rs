@@ -4,7 +4,8 @@
 // The requests of all nodes together, newest first: what the PostgreSQL
 // database has, when one is chosen, and what every node has in its own file
 // (`api::request_log`). Reading needs the right to read the audit log; for how
-// long the requests are kept, and where, is for an administrator.
+// long the requests are kept, and where, is for an administrator. So is the switch
+// that stops them, with everything else written about data (`audit::data`).
 // =============================================================================
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -23,6 +24,7 @@ use super::{app_route, read_rights, HandlerContext};
 use crate::api::request_log::plan::{Place, Question, Search};
 use crate::api::request_log::settings::Settings;
 use crate::api::request_log::{self, Kept, RequestLog, TooLong};
+use crate::audit::data;
 use crate::auth::ready_roles::right;
 use crate::db::{repository, DbPool};
 use crate::metrics::traffic::{PgBridgeRef, StatsStorage};
@@ -631,6 +633,62 @@ async fn store(ctx: &HandlerContext) -> Result<RequestLogStore, ProtocolError> {
         }
     }
     Ok(store)
+}
+
+// ---- whether what is done with data is written down ---------------------------
+
+async fn data_actions(ctx: &HandlerContext) -> Result<MessageBody, ProtocolError> {
+    let db = ctx.state.db.clone();
+    let (state, by) = blocking(move || {
+        let state = data::State::load(&db)?;
+        let by = match repository::get_user_account_by_id(&db, &state.by)? {
+            Some(account) => account.username,
+            None => state.by.clone(),
+        };
+        Ok((state, by))
+    })
+    .await?;
+    Ok(MessageBody::RequestLogBody(P::DataActionsResponse {
+        on: state.on,
+        by,
+        at_ms: state.at_ms,
+        reason: state.reason,
+    }))
+}
+
+#[handler(variant = "RequestLogDataActionsRequest", since = (1, 0))]
+#[policy(UserSession)]
+#[observed]
+pub async fn request_log_data_actions(
+    _req: &MessageBody,
+    ctx: &HandlerContext,
+) -> Result<MessageBody, ProtocolError> {
+    read_rights::require(ctx, right::AUDIT_READ)?;
+    data_actions(ctx).await
+}
+
+#[handler(variant = "RequestLogDataActionsSetRequest", since = (1, 0))]
+#[policy(Admin)]
+#[observed]
+pub async fn request_log_data_actions_set(
+    req: &MessageBody,
+    ctx: &HandlerContext,
+) -> Result<MessageBody, ProtocolError> {
+    let MessageBody::RequestLogBody(P::DataActionsSetRequest { on, reason }) = req else {
+        return Err(ProtocolError::bad_request("expected DataActionsSetRequest"));
+    };
+    let state = data::State {
+        on: *on,
+        by: person(ctx)?,
+        at_ms: chrono::Utc::now().timestamp_millis(),
+        reason: reason.trim().to_string(),
+    };
+    state
+        .check()
+        .map_err(|e| ProtocolError::bad_request(e.to_string()))?;
+    let (db, node_id) = (ctx.state.db.clone(), ctx.state.local_node_id.clone());
+    blocking(move || state.save(&db, &node_id)).await?;
+    data_actions(ctx).await
 }
 
 #[cfg(test)]

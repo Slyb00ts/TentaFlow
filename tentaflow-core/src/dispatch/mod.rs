@@ -28,6 +28,7 @@ pub mod addon_files;
 mod addon_client;
 pub mod addon_perm_broadcast;
 pub mod app_gate;
+pub mod alerts;
 pub mod api_addresses;
 pub mod api_sites;
 pub mod app_route;
@@ -45,6 +46,7 @@ pub mod compliance_admin;
 pub mod environment;
 pub mod events_browser;
 pub mod external_services;
+pub mod flow_apps;
 pub mod flow_trial;
 pub mod handlers;
 pub mod legal_admin;
@@ -75,6 +77,8 @@ pub mod run_events;
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
 pub mod s3;
 pub mod second_factor;
+#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
+pub mod tables;
 pub mod sla;
 pub mod state;
 pub mod storage_admin;
@@ -544,6 +548,20 @@ fn is_sensitive_variant(body: &MessageBody) -> bool {
     ) {
         return true;
     }
+    // What a person asks tables about may have somebody's number in it, and the
+    // answer has their data.
+    if matches!(
+        body,
+        MessageBody::TablesBody(
+            tentaflow_protocol::tables::TablesPayload::QueryRequest { .. }
+                | tentaflow_protocol::tables::TablesPayload::QueryResponse { .. }
+                | tentaflow_protocol::tables::TablesPayload::QueryPartResponse { .. }
+                | tentaflow_protocol::tables::TablesPayload::SavedPutRequest { .. }
+                | tentaflow_protocol::tables::TablesPayload::SavedListResponse { .. }
+        )
+    ) {
+        return true;
+    }
     // Passwords typed again, codes from a phone, its secret and the recovery codes.
     if matches!(
         body,
@@ -565,6 +583,17 @@ fn is_sensitive_variant(body: &MessageBody) -> bool {
         MessageBody::ExternalServiceBody(
             tentaflow_protocol::ExternalServicePayload::SaveRequest { .. }
                 | tentaflow_protocol::ExternalServicePayload::CheckRequest { .. }
+        )
+    ) {
+        return true;
+    }
+    // The password of the mail server, on its way in, and web addresses with a secret in them.
+    if matches!(
+        body,
+        MessageBody::AlertsBody(
+            tentaflow_protocol::alerts::AlertsPayload::ServerSetRequest { .. }
+                | tentaflow_protocol::alerts::AlertsPayload::RecipientSetRequest { .. }
+                | tentaflow_protocol::alerts::AlertsPayload::TrialRequest { .. }
         )
     ) {
         return true;
@@ -1378,6 +1407,21 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
             tentaflow_protocol::PromptsPayload::DeleteRequest { .. } => "PromptsDeleteRequest",
             tentaflow_protocol::PromptsPayload::DeleteResponse { .. } => "PromptsDeleteResponse",
         },
+        MessageBody::FlowAppsBody(p) => {
+            use tentaflow_protocol::flow_apps::FlowAppsPayload as P;
+            match p {
+                P::GetRequest { .. } => "FlowAppsGetRequest",
+                P::GetResponse { .. } => "FlowAppsGetResponse",
+                P::StartRequest { .. } => "FlowAppsStartRequest",
+                P::StartResponse { .. } => "FlowAppsStartResponse",
+                P::RunsRequest { .. } => "FlowAppsRunsRequest",
+                P::RunsResponse { .. } => "FlowAppsRunsResponse",
+                P::ResultRequest { .. } => "FlowAppsResultRequest",
+                P::ResultResponse { .. } => "FlowAppsResultResponse",
+                P::StopRequest { .. } => "FlowAppsStopRequest",
+                P::StopResponse { .. } => "FlowAppsStopResponse",
+            }
+        }
         MessageBody::ImageAppsBody(p) => match p {
             tentaflow_protocol::image_apps::ImageAppsPayload::ModelsRequest { .. } => "ImageAppsModelsRequest",
             tentaflow_protocol::image_apps::ImageAppsPayload::ModelsResponse { .. } => "ImageAppsModelsResponse",
@@ -3629,6 +3673,19 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
                 T::MissedResponse { .. } => "TakeoutMissedResponse",
             }
         }
+        MessageBody::AlertsBody(p) => {
+            use tentaflow_protocol::alerts::AlertsPayload as A;
+            match p {
+                A::StateRequest { .. } => "AlertsStateRequest",
+                A::StateResponse { .. } => "AlertsStateResponse",
+                A::ServerSetRequest { .. } => "AlertsServerSetRequest",
+                A::RecipientSetRequest { .. } => "AlertsRecipientSetRequest",
+                A::RecipientRemoveRequest { .. } => "AlertsRecipientRemoveRequest",
+                A::ChangedResponse {} => "AlertsChangedResponse",
+                A::TrialRequest { .. } => "AlertsTrialRequest",
+                A::TrialResponse { .. } => "AlertsTrialResponse",
+            }
+        }
         MessageBody::RequestLogBody(p) => {
             use tentaflow_protocol::request_log::RequestLogPayload as R;
             match p {
@@ -3639,6 +3696,53 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
                 R::StoreRequest { .. } => "RequestLogStoreRequest",
                 R::StoreSetRequest { .. } => "RequestLogStoreSetRequest",
                 R::StoreResponse { .. } => "RequestLogStoreResponse",
+                R::DataActionsRequest { .. } => "RequestLogDataActionsRequest",
+                R::DataActionsSetRequest { .. } => "RequestLogDataActionsSetRequest",
+                R::DataActionsResponse { .. } => "RequestLogDataActionsResponse",
+            }
+        }
+        MessageBody::TablesBody(p) => {
+            use tentaflow_protocol::tables::TablesPayload as T;
+            match p {
+                T::StatusRequest {} => "TablesStatusRequest",
+                T::StatusResponse { .. } => "TablesStatusResponse",
+                T::EnableRequest { .. } => "TablesEnableRequest",
+                T::DisableRequest {} => "TablesDisableRequest",
+                T::CopyRequest {} => "TablesCopyRequest",
+                T::CopyListRequest {} => "TablesCopyListRequest",
+                T::CopyListResponse { .. } => "TablesCopyListResponse",
+                T::RestoreRequest { .. } => "TablesRestoreRequest",
+                T::TakeNewerRequest { .. } => "TablesTakeNewerRequest",
+                T::LeaveNewerRequest {} => "TablesLeaveNewerRequest",
+                T::DoneResponse {} => "TablesDoneResponse",
+                T::CollectionListRequest {} => "TablesCollectionListRequest",
+                T::CollectionListResponse { .. } => "TablesCollectionListResponse",
+                T::CollectionAddRequest { .. } => "TablesCollectionAddRequest",
+                T::CollectionAddResponse { .. } => "TablesCollectionAddResponse",
+                T::CollectionChangeRequest { .. } => "TablesCollectionChangeRequest",
+                T::CollectionRemoveRequest { .. } => "TablesCollectionRemoveRequest",
+                T::AccessListRequest { .. } => "TablesAccessListRequest",
+                T::AccessListResponse { .. } => "TablesAccessListResponse",
+                T::AccessSetRequest { .. } => "TablesAccessSetRequest",
+                T::TableListRequest { .. } => "TablesTableListRequest",
+                T::TableListResponse { .. } => "TablesTableListResponse",
+                T::TableRequest { .. } => "TablesTableRequest",
+                T::TableResponse { .. } => "TablesTableResponse",
+                T::QueryRequest { .. } => "TablesQueryRequest",
+                T::QueryResponse { .. } => "TablesQueryResponse",
+                T::QueryPartRequest { .. } => "TablesQueryPartRequest",
+                T::QueryPartResponse { .. } => "TablesQueryPartResponse",
+                T::QueryStopRequest { .. } => "TablesQueryStopRequest",
+                T::SavedListRequest {} => "TablesSavedListRequest",
+                T::SavedListResponse { .. } => "TablesSavedListResponse",
+                T::SavedPutRequest { .. } => "TablesSavedPutRequest",
+                T::SavedPutResponse { .. } => "TablesSavedPutResponse",
+                T::SavedRemoveRequest { .. } => "TablesSavedRemoveRequest",
+                T::JournalRequest { .. } => "TablesJournalRequest",
+                T::JournalResponse { .. } => "TablesJournalResponse",
+                T::LimitsRequest {} => "TablesLimitsRequest",
+                T::LimitsResponse { .. } => "TablesLimitsResponse",
+                T::LimitsSetRequest { .. } => "TablesLimitsSetRequest",
             }
         }
         MessageBody::S3Body(p) => {

@@ -21,6 +21,8 @@ import { topicNote, topicSuggestions } from '/js/modules/flows-builder/bus-topic
 import { bindCondition, conditionForm } from '/js/modules/flows-builder/condition.js';
 import { celPath, knownFields, loadPatternFields, messageFields, messageOrigin, readMessageFields } from '/js/modules/flows-builder/message-fields.js';
 import { NODE_TYPE as COMBINE, drawFields, givesDocument } from '/js/modules/flows-builder/combine-fields.js';
+import { NODE_TYPE as HL7_MESSAGE, mountHl7Message } from '/js/modules/flows-builder/hl7-message.js';
+import { NODE_TYPE as SEND_EMAIL, mountSendEmail } from '/js/modules/flows-builder/send-email.js';
 import { NODE_TYPE as SERVICE_CALL, mountServiceCall } from '/js/modules/flows-builder/service-call.js';
 import { bindProtection, fixedSetting, protectionForm, protectionMismatches, protectionPatch, protectionPort } from '/js/modules/flows-builder/data-protection.js';
 import { consumerLabel } from '/js/modules/tentabus/format.js';
@@ -733,7 +735,7 @@ export class FlowConfig {
         <p class="fb-field-hint">${escapeHtml(I18n.t('bpmn.agent_hint'))}</p>`
         : blockTask
         ? `<tf-select data-process="blockType" label="${escapeAttr(I18n.t('bpmn.block_type'))}" value="${escapeAttr(blockTask.nodeType)}" ${disabled}>${blocks.map((block) => `<option value="${escapeAttr(block.nodeType)}">${escapeHtml(processBlockLabel(block))}</option>`).join('')}${blocks.some((block) => block.nodeType === blockTask.nodeType) ? '' : `<option value="${escapeAttr(blockTask.nodeType)}" disabled>${escapeHtml(blockTask.nodeType)}</option>`}</tf-select>
-        ${blockTask.nodeType === SERVICE_CALL ? '<div data-role="service-call"></div>'
+        ${blockTask.nodeType === SERVICE_CALL ? '<div data-role="service-call"></div>' : blockTask.nodeType === SEND_EMAIL ? '<div data-role="send-email"></div>'
     : `${textarea('blockConfig', 'block_config', JSON.stringify(blockTask.config, null, 2), 5)}
         <p class="fb-field-hint">${escapeHtml(I18n.t('bpmn.block_hint'))}</p>`}`
         : tool
@@ -1620,15 +1622,13 @@ export class FlowConfig {
   }
 
   _mountServiceStep(node) {
-    const host = this.root.querySelector('[data-role="service-call"]');
-    if (!host) return;
     const current = () => node.config.implementation.Block.config ?? {};
-    mountServiceCall(host, {
-      config: current,
-      change: (patch) => this._changeBlockConfig(node, { ...current(), ...patch }),
-      process: true,
-      readOnly: this.readOnly,
-    });
+    const form = { config: current, change: (patch) => this._changeBlockConfig(node, { ...current(), ...patch }), readOnly: this.readOnly };
+    const call = this.root.querySelector('[data-role="service-call"]');
+    if (call) mountServiceCall(call, { ...form, process: true });
+    const email = this.root.querySelector('[data-role="send-email"]');
+    // What a case keeps is the message of its steps.
+    if (email) mountSendEmail(email, form).offer((this.opts.getCanvas().processModel.fields ?? []).map(({ id, name }) => ({ path: ['payload', id], note: name })));
   }
 
   // The criteria limit is in bytes, which no length attribute counts: the
@@ -1869,6 +1869,8 @@ export class FlowConfig {
       return html + protectionForm(n.config, (key, def, needed) => this._renderField(key, { ...props[key], ...def }, n.config[key], needed));
     }
     if (n.type === SERVICE_CALL) return `${html}<div data-role="service-call"></div>${MESSAGE_FIELDS}`;
+    if (n.type === HL7_MESSAGE) return `${html}<div data-role="hl7-message"></div>`;
+    if (n.type === SEND_EMAIL) return `${html}<div data-role="send-email"></div>${MESSAGE_FIELDS}`;
     const harness = HARNESS_FIELDS[n.type] || [];
     const harnessKeys = new Set(harness.map((f) => f.key));
     const isCondition = n.type === 'condition' && !!props.operator;
@@ -2159,6 +2161,21 @@ export class FlowConfig {
         messageFields: () => this._messageFieldsAt(this.opts.getCanvas()).fields,
       });
     }
+    const message = body.querySelector('[data-role="hl7-message"]');
+    if (message) {
+      mountHl7Message(message, {
+        config: () => node.config ?? {},
+        change: (patch) => this.opts.onConfigChange?.(node.id, patch),
+        drawn: () => this.refreshContext(),
+        readOnly: this.readOnly,
+      });
+    }
+    const email = body.querySelector('[data-role="send-email"]');
+    this.emailForm = email && mountSendEmail(email, {
+      config: () => node.config ?? {},
+      change: (patch) => this.opts.onConfigChange?.(node.id, patch),
+      readOnly: this.readOnly,
+    });
     const drawPin = (host) => drawPromptPin(host, node, {
       readOnly: this.readOnly,
       change: (patch) => this.opts.onConfigChange?.(node.id, patch),
@@ -2294,6 +2311,7 @@ export class FlowConfig {
     // Drawn again only when it changed: the list may be open under the cursor.
     if (host.dataset.shown === shown) return;
     host.dataset.shown = shown;
+    this.emailForm?.offer(fields.map(({ path, note }) => ({ path, note: note ? I18n.t(`flows_config.message_fields.note_${note}`) : '' })));
 
     // An example must work when it is copied, so it names a field this flow has.
     const example = (fields.find(({ path }) => path[0] === 'payload' && path.length > 1) ?? { path: ['payload'] }).path;

@@ -120,6 +120,28 @@ test('an empty list says what it is for and starts the first report', async () =
   assert.equal(panel.querySelector('[data-part="category"]'), null, 'and does not judge it');
 });
 
+test('a report from an e-mail asks where to send the confirmation', async () => {
+  const refuse = ({ reporterEmail }) => { throw Object.assign(new Error('raw'), { reason: { code: reporterEmail ? 'service_text_long' : 'service_reporter_email_missing' } }); };
+  const { panel, sent } = await open(CONTRACTOR, { ReportsList: list([]), StartPreview: { arrivedMs: NOW, countedFromMs: NOW }, ReportCreate: refuse });
+  panel.querySelector('[data-act="new"]').click();
+  await settle();
+  const email = panel.querySelector('[data-f="email"]');
+  const save = async () => { panel.querySelector('[data-act="save"]').click(); await settle(); };
+  assert.ok(panel.querySelector('[data-part="told"]').hidden, 'nobody else told about it');
+  const source = panel.querySelector('tf-choice-group');
+  source.value = 'email';
+  source.dispatchEvent(new Event('change', { bubbles: true }));
+  panel.querySelector('tf-textarea').value = 'Nie drukują się etykiety.';
+  await save();
+  assert.match(email.getAttribute('error'), /Wpisz adres e-mail osoby, która napisała/);
+  assert.ok(panel.querySelector('[data-part="error"]').hidden, 'the field says it, not the whole form');
+  email.value = ' ewa@szpital.pl ';
+  email.dispatchEvent(new Event('input', { bubbles: true }));
+  assert.equal(email.getAttribute('error'), null);
+  await save();
+  assert.equal(sent.at(-1).payload.reporterEmail, 'ewa@szpital.pl');
+});
+
 test('a workaround stands on the way only while it may still come or when it was given', () => {
   const stops = (more) => trackOf(report(more), NOW).filter((stop) => stop.key === 'workaround');
   assert.deepEqual(stops({ workaroundDueMs: at(23, 16) }).map((stop) => stop.note), ['if_possible']);
@@ -176,10 +198,12 @@ test('the history tells apart what was said from what was done', async () => {
     entry({ entryId: 2, kind: 'category', categoryBefore: 'serious', categoryAfter: 'critical', text: 'Stoi cała pracownia.', repairDueBeforeMs: at(30, 9), repairDueAfterMs: at(28, 9) }),
     entry({ entryId: 3, author: '', kind: 'warning', target: 'reaction' }),
     entry({ entryId: 4, author: 'Marek Sikora', kind: 'comment', text: '<b>Już patrzę</b>' }),
+    entry({ entryId: 5, author: '', kind: 'confirmation', text: 'ewa@szpital.pl' }),
   ];
   const shown = [];
   const { panel } = await open(CONTRACTOR, { ReportGet: { report: report({ entries }), nowMs: NOW } }, { reportId: 'r1', openFile: (file, id) => shown.push([file.name, id]) });
   assert.deepEqual([...panel.querySelectorAll('.sr-entry')].map((item) => [...item.querySelectorAll('strong, p')].map((part) => part.textContent)), [
+    ['Program', 'Potwierdzenie przyjęcia wysyłamy e-mailem na adres:', 'ewa@szpital.pl'],
     ['Marek Sikora', '<b>Już patrzę</b>'],
     ['Program', 'Została ćwierć czasu na reakcję.'],
     ['Ewa Zielińska', 'Zmiana kategorii z „poważny” na „krytyczny”. Terminy policzone od nowa. Naprawa do pon. 28 grudnia, 9:00.', 'Stoi cała pracownia.'],

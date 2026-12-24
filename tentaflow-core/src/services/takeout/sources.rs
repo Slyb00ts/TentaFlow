@@ -23,6 +23,7 @@ use super::tables::{Group, Why};
 use super::vectors;
 use crate::bus::dlq::DLQ_TOPIC_PREFIX;
 use crate::bus::topics::is_internal;
+use crate::db::repository::tables::{TABLES_COPIES, TABLES_OWNER};
 use crate::paths::{self, StorageCategory};
 use crate::project_studio::ingest::VECTOR_NAMESPACE;
 use crate::services::knowledge::scope::project_vector_scope;
@@ -94,6 +95,8 @@ const DATA: &[(&str, Rule)] = &[
         "api-requests.db",
         Database("api-requests.db", "api-requests"),
     ),
+    // Results of jobs sent to flows, kept for a week for whoever sent them.
+    ("flow-jobs", Left(Why::Working)),
     ("bus-log", EachDatabase("bus-log")),
     (
         "process-files",
@@ -200,6 +203,12 @@ const MODULE: &[(&str, Rule)] = &[
     ("token.tmp", Left(Why::Secret)),
     // Made again from the files of the buckets.
     ("file_index.db", Left(Why::Rebuilt)),
+    ("queries.db", Database("queries.db", "")),
+    // The list of tables, with the secrets of the programs that use it. The
+    // bucket of the tables has the same list in words.
+    ("database", Left(Why::Secret)),
+    ("installed.json", Left(Why::Working)),
+    ("put-back", Left(Why::Working)),
     ("log", Topics),
     (
         "files",
@@ -465,13 +474,15 @@ impl Found {
 
     /// The buckets this server keeps. Other servers of a cluster have theirs.
     fn buckets(&mut self, node: &str) -> Result<()> {
-        let listed = Snapshot::open(&self.main)?
-            .listed("SELECT instance_id, bucket, home_node, '' FROM s3_buckets ORDER BY 1, 2")?;
+        let listed = Snapshot::open(&self.main)?.listed(
+            "SELECT instance_id, bucket, home_node, owner_kind || ':' || owner_id \
+             FROM s3_buckets ORDER BY 1, 2",
+        )?;
         let stores: BTreeSet<&String> = listed.iter().map(|[store, ..]| store).collect();
         let many = stores.len() > 1;
-        for [store, bucket, home, _] in &listed {
+        for [store, bucket, home, owner] in &listed {
             if home == node {
-                self.work.push(Work::Bucket(buckets::Source {
+                let source = buckets::Source {
                     instance: store.clone(),
                     bucket: bucket.clone(),
                     under: if many {
@@ -479,7 +490,13 @@ impl Found {
                     } else {
                         bucket.clone()
                     },
-                }));
+                    without: (owner == TABLES_OWNER).then(|| format!("{TABLES_COPIES}/")),
+                };
+                if let Some(folder) = &source.without {
+                    let folder = format!("{}/{folder}", source.place());
+                    self.leave(Why::Secret, Path::new(folder.trim_end_matches('/')));
+                }
+                self.work.push(Work::Bucket(source));
             }
         }
         Ok(())

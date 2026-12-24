@@ -40,15 +40,21 @@
 // component or escape sequence. An empty field stays empty.
 //
 // Segment terminator: the spec mandates bare CR (0x0D), but real-world
-// producers routinely use LF or CRLF - this parser treats any of CR, LF,
-// or CRLF as a segment boundary (`split_segments`) and always normalizes
-// `project`'s OUTPUT to bare CR between segments; it does not attempt to
-// preserve the original terminator byte-for-byte.
+// producers routinely use LF or CRLF - any of them ends a segment here, and
+// `project` always normalizes its OUTPUT to bare CR between segments; it does
+// not attempt to preserve the original terminator byte-for-byte.
+//
+// A message is written in the letters its MSH-18 names and stays so in the topic:
+// `text` decodes it for whoever reads it and a projection is encoded back.
+//
+// A message is cut into segments and fields by `tentaflow_health::hl7v2`, the
+// same code that reads, changes and checks messages in a flow.
 // =============================================================================
 
 use std::collections::BTreeSet;
 
 use bytes::Bytes;
+use tentaflow_health::hl7v2::{self, Letters, RawSegment, Rule, Separators};
 
 use super::{FieldReplacer, FormatError, PayloadFieldFormat, ValueShape};
 
@@ -59,14 +65,15 @@ const SEGMENT_TERMINATOR: char = '\r';
 /// small integer so address handling can never overflow.
 pub(crate) const MAX_FIELD_NUMBER: usize = 999;
 
-/// Number of the first element `segment_fields` returns: every segment starts
-/// at field 1 except MSH, whose first element is MSH-2 (MSH-1 is the
-/// separator itself).
-fn first_field_number(id: &str) -> usize {
-    if id == "MSH" {
+const HEADER: &str = "MSH";
+
+/// How many fields of a segment only say how the message is cut: in MSH the
+/// first two, wherever the segment repeats.
+fn structural(name: &str) -> usize {
+    if name == HEADER {
         2
     } else {
-        1
+        0
     }
 }
 
@@ -87,75 +94,45 @@ fn separator_safe(replacement: String, separators: &[char]) -> String {
         .collect()
 }
 
-fn split_segments(text: &str) -> Vec<&str> {
-    text.split(['\r', '\n']).filter(|s| !s.is_empty()).collect()
+fn malformed(problem: hl7v2::Problem) -> FormatError {
+    FormatError(format!("hl7: {problem}"))
 }
 
-/// Extracts a segment's 3-character id and its ordinary (non-MSH) fields.
-/// `fields[0]` is `SEG-1`, `fields[1]` is `SEG-2`, etc.
-fn segment_fields<'a>(seg: &'a str, fsep: char) -> Result<(&'a str, Vec<&'a str>), FormatError> {
-    let probe: String = seg.chars().take(3).collect();
-    if probe.chars().count() != 3 || !probe.chars().all(|c| c.is_ascii_alphanumeric()) {
-        return Err(FormatError("hl7: segment id is not valid".to_string()));
-    }
-    let (id, rest) = seg.split_at(3); // safe: the id is 3 single-byte ASCII chars
-    let fields: Vec<&str> = if rest.is_empty() {
-        Vec::new()
-    } else if let Some(stripped) = rest.strip_prefix(fsep) {
-        stripped.split(fsep).collect()
-    } else {
-        return Err(FormatError(
-            "hl7: a segment is missing the field separator after its id".to_string(),
-        ));
-    };
-    Ok((id, fields))
+fn decoded(payload: &[u8]) -> Result<(String, Letters), FormatError> {
+    hl7v2::decode(payload, None).map_err(malformed)
 }
 
-/// Extracts MSH's field separator (MSH-1) and its own fields starting at
-/// MSH-2 (`msh_fields[0]` is `MSH-2`, `msh_fields[1]` is `MSH-3`, ...) - see
-/// this module's header for why MSH's layout is offset by one relative to
-/// every other segment.
-fn parse_msh<'a>(msh_segment: &'a str) -> Result<(char, Vec<&'a str>), FormatError> {
-    if !msh_segment.starts_with("MSH") {
-        return Err(FormatError(
-            "hl7: message does not start with an MSH segment".to_string(),
-        ));
+pub(super) fn text(payload: &[u8]) -> Result<String, FormatError> {
+    decoded(payload).map(|(text, _)| text)
+}
+
+/// A topic without a pattern takes anything, so what is no message goes as it is.
+pub(super) fn bytes(text: String) -> Result<Bytes, FormatError> {
+    match hl7v2::encode(&text) {
+        Ok(bytes) => Ok(Bytes::from(bytes)),
+        Err(problem) if problem.rule == Rule::NotAMessage => Ok(Bytes::from(text)),
+        Err(problem) => Err(malformed(problem)),
     }
-    let rest = &msh_segment[3..];
-    let fsep = rest
-        .chars()
-        .next()
-        .ok_or_else(|| FormatError("hl7: MSH segment has no field separator".to_string()))?;
-    let after_fsep = &rest[fsep.len_utf8()..];
-    let msh_fields: Vec<&str> = after_fsep.split(fsep).collect();
-    Ok((fsep, msh_fields))
+}
+
+fn split(text: &str) -> Result<(Separators, Vec<RawSegment<'_>>), FormatError> {
+    hl7v2::split(text).map_err(malformed)
 }
 
 /// Walks every segment of an ER7 message in order, handing the visitor the
 /// segment id, its field values and the number of the FIRST field in that
 /// slice (`fields[i]` is field `first_number + i`; MSH starts at 3 because
-/// MSH-1/MSH-2 are structural). Shares the segment/MSH parsing with
+/// MSH-1/MSH-2 are structural). Shares the cutting with
 /// `list_fields`/`project`, so profile validation and field policies can
 /// never disagree about what a message contains.
 pub(crate) fn for_each_segment<'a>(
-    payload: &'a [u8],
+    message: &'a str,
     mut visit: impl FnMut(&'a str, &[&'a str], usize) -> Result<(), FormatError>,
 ) -> Result<(), FormatError> {
-    let text = std::str::from_utf8(payload)
-        .map_err(|e| FormatError(format!("hl7: not valid utf-8: {e}")))?;
-    let segments = split_segments(text);
-    let Some(first) = segments.first() else {
-        return Err(FormatError("hl7: empty message".to_string()));
-    };
-    let (fsep, msh_fields) = parse_msh(first)?;
-    visit("MSH", &msh_fields[1..], 3)?;
-    for seg in &segments[1..] {
-        let (id, fields) = segment_fields(seg, fsep)?;
-        // A repeated MSH is laid out like the first one: skip the structural
-        // MSH-2 so the numbering matches `list_fields` and `project`.
-        let first = first_field_number(id);
-        let skip = first - 1;
-        visit(id, fields.get(skip..).unwrap_or(&[]), first + skip)?;
+    for segment in split(message)?.1 {
+        let first = structural(segment.name);
+        let fields = segment.fields.get(first..).unwrap_or(&[]);
+        visit(segment.name, fields, first + 1)?;
     }
     Ok(())
 }
@@ -164,30 +141,11 @@ pub struct Hl7V2Format;
 
 impl PayloadFieldFormat for Hl7V2Format {
     fn list_fields(&self, payload: &[u8]) -> Result<BTreeSet<String>, FormatError> {
-        let text = std::str::from_utf8(payload)
-            .map_err(|e| FormatError(format!("hl7: not valid utf-8: {e}")))?;
-        let segments = split_segments(text);
-        let Some(first) = segments.first() else {
-            return Err(FormatError("hl7: empty message".to_string()));
-        };
-        let (fsep, msh_fields) = parse_msh(first)?;
         let mut out = BTreeSet::new();
-        // `msh_fields[0]` is MSH-2 (encoding characters) - structural,
-        // never an addressable field (see module header), so skipped here
-        // exactly as `project` always copies it through.
-        for (idx, _) in msh_fields.iter().enumerate().skip(1) {
-            out.insert(format!("MSH-{}", idx + 2));
-        }
-        for seg in &segments[1..] {
-            let (id, fields) = segment_fields(seg, fsep)?;
-            let first = first_field_number(id);
-            for (idx, _) in fields.iter().enumerate() {
-                // MSH-2 is structural wherever the segment repeats.
-                if first + idx > 2 || id != "MSH" {
-                    out.insert(format!("{id}-{}", first + idx));
-                }
-            }
-        }
+        for_each_segment(&text(payload)?, |name, fields, first| {
+            out.extend((0..fields.len()).map(|at| format!("{name}-{}", first + at)));
+            Ok(())
+        })?;
         Ok(out)
     }
 
@@ -197,17 +155,9 @@ impl PayloadFieldFormat for Hl7V2Format {
         visible: &BTreeSet<String>,
         replacer: Option<&dyn FieldReplacer>,
     ) -> Result<Bytes, FormatError> {
-        let text = std::str::from_utf8(payload)
-            .map_err(|e| FormatError(format!("hl7: not valid utf-8: {e}")))?;
-        let segments = split_segments(text);
-        let Some(first) = segments.first() else {
-            return Err(FormatError("hl7: empty message".to_string()));
-        };
-        let (fsep, msh_fields) = parse_msh(first)?;
-
-        let separators: Vec<char> = std::iter::once(fsep)
-            .chain(msh_fields.first().copied().unwrap_or("").chars())
-            .collect();
+        let (message, letters) = decoded(payload)?;
+        let (signs, segments) = split(&message)?;
+        let separators = signs.all();
         // A visible field's text as the projection shows it.
         let render = |addr: &str, value: &str| -> String {
             if !visible.contains(addr) {
@@ -222,46 +172,24 @@ impl PayloadFieldFormat for Hl7V2Format {
             }
         };
 
-        let mut out_segments: Vec<String> = Vec::with_capacity(segments.len());
-
-        // MSH-1/MSH-2 are structural, never filtered (see module header).
-        let msh_rendered: Vec<String> = msh_fields
-            .iter()
-            .enumerate()
-            .map(|(idx, v)| {
-                if idx == 0 {
-                    v.to_string()
+        let mut out = String::with_capacity(payload.len());
+        for segment in &segments {
+            let name = segment.name;
+            out.push_str(name);
+            // MSH-1 is the separator the loop writes in front of MSH-2.
+            let fields = segment.fields.iter().enumerate();
+            for (at, value) in fields.skip(usize::from(name == HEADER)) {
+                out.push(signs.field);
+                // Structural fields are never filtered (see module header).
+                if at < structural(name) {
+                    out.push_str(value);
                 } else {
-                    render(&format!("MSH-{}", idx + 2), v)
+                    out.push_str(&render(&format!("{name}-{}", at + 1), value));
                 }
-            })
-            .collect();
-        out_segments.push(format!("MSH{fsep}{}", msh_rendered.join(&fsep.to_string())));
-
-        for seg in &segments[1..] {
-            let (id, fields) = segment_fields(seg, fsep)?;
-            let first = first_field_number(id);
-            let rendered: Vec<String> = fields
-                .iter()
-                .enumerate()
-                .map(|(idx, v)| {
-                    if id == "MSH" && idx == 0 {
-                        v.to_string()
-                    } else {
-                        render(&format!("{id}-{}", first + idx), v)
-                    }
-                })
-                .collect();
-            if rendered.is_empty() {
-                out_segments.push(id.to_string());
-            } else {
-                out_segments.push(format!("{id}{fsep}{}", rendered.join(&fsep.to_string())));
             }
+            out.push(SEGMENT_TERMINATOR);
         }
-
-        let mut joined = out_segments.join(&SEGMENT_TERMINATOR.to_string());
-        joined.push(SEGMENT_TERMINATOR);
-        Ok(Bytes::from(joined.into_bytes()))
+        Ok(Bytes::from(letters.write(&out).map_err(malformed)?))
     }
 
     fn empty_projection(&self) -> Bytes {
@@ -315,8 +243,12 @@ pub(super) static HL7V2_FORMAT: Hl7V2Format = Hl7V2Format;
 
 #[cfg(test)]
 mod tests {
-    use super::super::TestReplacer;
+    use super::super::{PayloadFormat, TestReplacer};
     use super::*;
+
+    fn split_segments(text: &str) -> Vec<&str> {
+        text.split('\r').collect()
+    }
 
     const SAMPLE: &str =
         "MSH|^~\\&|APP|FAC|RAPP|RFAC|20260902||ADT^A01|MSG1|P|2.5\rPID|1||MRN123||Doe^Jan||19800101|M\r";
@@ -374,5 +306,22 @@ mod tests {
         };
         let got = project_hl7(star, &["PID-3"], &mask);
         assert_eq!(split_segments(&got)[1], "PID***###");
+    }
+
+    #[test]
+    fn a_message_stays_in_the_letters_it_names() {
+        let message = "MSH|^~\\&|LAB||||||ADT^A01|1|P|2.5.1||||||8859/2\rPID|||7||Żak\r";
+        let sent = PayloadFormat::Hl7V2.bytes(message.to_string()).unwrap();
+        assert!(sent.len() < message.len(), "a letter is one byte");
+        assert_eq!(PayloadFormat::Hl7V2.text(&sent).unwrap(), message);
+        let shown = fields(&["MSH-18", "PID-5"]);
+        let out = HL7V2_FORMAT.project(&sent, &shown, None).unwrap();
+        let out = PayloadFormat::Hl7V2.text(&out).unwrap();
+        assert_eq!(split_segments(&out)[1], "PID|||||Żak");
+        // A letter the set does not have is not sent as another one.
+        let refused = PayloadFormat::Hl7V2.bytes(message.replace("Żak", "Жак"));
+        assert!(refused.unwrap_err().0.ends_with("MSH-18"));
+        let other = PayloadFormat::Hl7V2.bytes("no message".to_string());
+        assert_eq!(other.unwrap(), "no message");
     }
 }

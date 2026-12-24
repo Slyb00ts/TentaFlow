@@ -429,8 +429,12 @@ pub fn secret_context(instance_id: &str, org_id: &str, bridge_id: &str, name: &s
 /// one that does not parse by its raw `hosts` and `port`. The bridge row and its
 /// secrets reach another node one after the other, so each secret says the place
 /// it was entered for, and only a connection to that place gets it: a password
-/// must never follow an endpoint somebody redirected.
-pub fn place_of(endpoint: &serde_json::Map<String, serde_json::Value>) -> String {
+/// must never follow an endpoint somebody redirected. A bridge that listens
+/// sends its secrets nowhere, so its address may change.
+pub fn place_of(kind: &str, endpoint: &serde_json::Map<String, serde_json::Value>) -> String {
+    if model::listens(kind, endpoint) {
+        return "listen".to_string();
+    }
     match parse_hosts(endpoint) {
         Ok(hosts) => {
             let mut hosts: Vec<String> = hosts
@@ -451,7 +455,7 @@ pub fn place_of(endpoint: &serde_json::Map<String, serde_json::Value>) -> String
 /// [`place_of`] the endpoint of a stored bridge.
 pub fn place(bridge: &DbBusBridge) -> String {
     match serde_json::from_str(&bridge.endpoint_json) {
-        Ok(endpoint) => place_of(&endpoint),
+        Ok(endpoint) => place_of(&bridge.kind, &endpoint),
         Err(_) => format!("raw:{}", bridge.endpoint_json),
     }
 }
@@ -462,8 +466,8 @@ pub fn keep_secret_places(conn: &rusqlite::Connection) -> anyhow::Result<()> {
     conn.execute_batch(
         "ALTER TABLE bus_bridge_secrets ADD COLUMN place TEXT NOT NULL DEFAULT '';",
     )?;
-    let mut bridges =
-        conn.prepare("SELECT instance_id, org_id, bridge_id, endpoint_json FROM bus_bridges")?;
+    let mut bridges = conn
+        .prepare("SELECT instance_id, org_id, bridge_id, endpoint_json, kind FROM bus_bridges")?;
     let mut rows = bridges.query([])?;
     while let Some(row) = rows.next()? {
         let endpoint: String = row.get(3)?;
@@ -474,7 +478,7 @@ pub fn keep_secret_places(conn: &rusqlite::Connection) -> anyhow::Result<()> {
                 row.get::<_, String>(0)?,
                 row.get::<_, String>(1)?,
                 row.get::<_, String>(2)?,
-                place_of(&serde_json::from_str(&endpoint)?),
+                place_of(&row.get::<_, String>(4)?, &serde_json::from_str(&endpoint)?),
             ],
         )?;
     }

@@ -173,6 +173,7 @@ use crate::bus::dlq::{DlqOutcome, DlqReason};
 use crate::bus::evidence::Records;
 use crate::bus::groups::CommitMode;
 use crate::bus::instance::BusInstanceId;
+use crate::bus::payload_format::PayloadFormat;
 use crate::bus::{
     BusCallContext, BusService, BusServiceError, ConsumerConfig, ConsumerHandle, FetchedBatch,
     FetchedRecordMeta, TopicPartition,
@@ -181,6 +182,7 @@ use crate::db::{repository, DbPool};
 use crate::dispatch::app_gate;
 use crate::flow_engine::dispatcher::{DispatchError, FlowActor, FlowOrigin};
 use crate::flow_engine::envelope::{FlowEnvelope, FlowValue};
+use crate::flow_engine::expr::flow_value_to_json;
 use crate::flow_engine::node_adapters::bus_consume::{self, ConsumeConfig, OnError};
 use crate::flow_engine::types::FlowDefinition;
 use crate::metrics::traffic::{self, StatsCell, TrafficKind};
@@ -929,10 +931,29 @@ fn apply_correlation_meta(env: &mut FlowEnvelope, corr: &BatchCorrelation) {
     }
 }
 
+/// A record as a flow reads it, by the content type its topic had when it was
+/// written: JSON, or the text of an XML document or an HL7 message.
+fn decode_payload(record: &FetchedRecordMeta) -> Result<FlowValue, String> {
+    let content_type = record
+        .headers
+        .iter()
+        .find(|(name, _)| name == super::CONTENT_TYPE_HEADER)
+        .and_then(|(_, value)| std::str::from_utf8(value).ok())
+        .unwrap_or_default();
+    match PayloadFormat::from_content_type(content_type) {
+        PayloadFormat::Json => serde_json::from_slice(&record.payload)
+            .map(FlowValue::Json)
+            .map_err(|e| format!("payload is not valid JSON: {e}")),
+        format => format
+            .text(&record.payload)
+            .map(FlowValue::Text)
+            .map_err(|e| format!("payload does not read as {}: {e}", format.as_str())),
+    }
+}
+
 /// Builds the seed envelope a `bus_consume` entry emits (PLAN §6.3): a single
-/// decoded record's JSON for `batch_size == 1` (matching `bus_consume`'s own
-/// `active_output_ports`, which activates "message" for a non-array Json
-/// payload), a JSON array for a larger batch (activating "batch"). `meta`
+/// decoded record for `batch_size == 1` (activating the port "message"), a
+/// JSON array of them for a larger batch (activating "batch"). `meta`
 /// carries delivery metadata directly as scalar keys - ports in this flow
 /// engine only gate which OUTGOING EDGES are followed, they do not select
 /// sub-values of the envelope, so downstream nodes read `meta.bus_*` off the
@@ -940,7 +961,7 @@ fn apply_correlation_meta(env: &mut FlowEnvelope, corr: &BatchCorrelation) {
 fn build_envelope(
     config: &ConsumeConfig,
     records: &[FetchedRecordMeta],
-    values: &[serde_json::Value],
+    values: &[FlowValue],
 ) -> FlowEnvelope {
     let mut env = FlowEnvelope::empty();
     env.meta
@@ -954,7 +975,7 @@ fn build_envelope(
             .unwrap_or_else(|| config.group.clone())),
     );
     if let ([record], [value]) = (records, values) {
-        env.payload = FlowValue::Json(value.clone());
+        env.payload = value.clone();
         env.meta
             .insert("bus_partition".into(), serde_json::json!(record.partition));
         env.meta
@@ -972,7 +993,7 @@ fn build_envelope(
         env.meta
             .insert("bus_headers".into(), headers_json(&record.headers));
     } else {
-        env.payload = FlowValue::Json(serde_json::Value::Array(values.to_vec()));
+        env.payload = FlowValue::Json(values.iter().map(flow_value_to_json).collect());
         env.meta
             .insert("bus_batch_count".into(), serde_json::json!(records.len()));
     }
@@ -1423,17 +1444,13 @@ impl CycleCtx<'_> {
 
     async fn run_unit(&self, unit: &Unit) -> UnitFate {
         let records = &unit.records;
-        let decoded: Result<Vec<serde_json::Value>, serde_json::Error> = records
-            .iter()
-            .map(|r| serde_json::from_slice::<serde_json::Value>(&r.payload))
-            .collect();
+        let decoded: Result<Vec<FlowValue>, String> = records.iter().map(decode_payload).collect();
         let values = match decoded {
             Ok(values) => values,
-            Err(e) => {
+            Err(msg) => {
                 // The records go to the dead letters without a flow having
                 // seen them: a delivery that failed, counted as one.
                 self.count_delivery(records, None, true);
-                let msg = format!("payload is not valid JSON: {e}");
                 return self
                     .fail(records, DlqReason::SchemaViolation, &msg, None)
                     .await;
@@ -1457,7 +1474,7 @@ impl CycleCtx<'_> {
     async fn run_decoded(
         &self,
         records: &[FetchedRecordMeta],
-        values: &[serde_json::Value],
+        values: &[FlowValue],
         batch_corr: &BatchCorrelation,
     ) -> UnitFate {
         let _slot = match &self.slots {
@@ -2504,10 +2521,37 @@ mod tests {
         one.headers = [("source", "his"), ("source", "copy"), ("tf.internal", "x")]
             .map(|(k, v)| (Bytes::from(k), Bytes::from(v)))
             .to_vec();
-        let env = build_envelope(&config, &[one], &[json!({"kod": "K"})]);
+        let env = build_envelope(&config, &[one], &[FlowValue::Json(json!({"kod": "K"}))]);
         assert_eq!(env.payload, FlowValue::Json(json!({"kod": "K"})));
         assert_eq!(env.meta["bus_key"], json!("lab-1"));
         assert_eq!(env.meta["bus_headers"], json!({"source": "his"}));
+    }
+
+    #[test]
+    fn a_record_that_is_no_json_comes_as_text() {
+        let decoded = |content_type: &'static str, payload: &str| {
+            let mut one = record("lab.raw", 0, 1, payload);
+            let header = Bytes::from_static(super::super::CONTENT_TYPE_HEADER.as_bytes());
+            one.headers = vec![(header, Bytes::from_static(content_type.as_bytes()))];
+            decode_payload(&one)
+        };
+        let message = "MSH|^~\\&|LAB||||||ADT^A01|1|P|2.5.1\rPID|||7||Nowak\r";
+        let text = |text: &str| Ok(FlowValue::Text(text.to_string()));
+        assert_eq!(decoded("application/hl7-v2", message), text(message));
+        assert_eq!(decoded("application/xml", "<a/>"), text("<a/>"));
+        let json = Ok(FlowValue::Json(json!("MSH")));
+        assert_eq!(decoded("application/json", "\"MSH\""), json);
+        // The reason goes to the dead letters and holds no word of the message.
+        let refused = decoded("application/hl7-v2", "Nowak").unwrap_err();
+        assert!(refused.starts_with("payload does not read as hl7v2: "));
+        assert!(!refused.contains("Nowak"));
+
+        // A batch is a list whatever its records are.
+        let config = consume_config(TEST_KEY_UID, json!({}));
+        let records = [1, 2].map(|at| record("lab.raw", 0, at, message));
+        let values = [1, 2].map(|_| FlowValue::Text(message.to_string()));
+        let env = build_envelope(&config, &records, &values);
+        assert_eq!(env.payload, FlowValue::Json(json!([message, message])));
     }
 
     /// No-op `ReactorFlowDispatch` for `reconcile` tests - they only care

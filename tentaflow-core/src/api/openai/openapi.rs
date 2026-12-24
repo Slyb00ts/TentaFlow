@@ -606,6 +606,9 @@ fn build_paths() -> Value {
         if let Value::Object(flows) = build_flow_service_paths() {
             map.extend(flows);
         }
+        if let Value::Object(jobs) = build_flow_job_paths() {
+            map.extend(jobs);
+        }
         if let Value::Object(bus) = openapi_bus::bus_paths() {
             map.extend(bus);
         }
@@ -653,6 +656,106 @@ fn build_flow_service_paths() -> Value {
                     "content": { "application/json": { "schema": { "type": "object" } } } },
                 "401": { "$ref": "#/components/responses/Unauthorized" },
                 "404": refused
+            }
+        } }
+    })
+}
+
+/// Zlecenia w tle dla przeplywow-uslug (`api/flow_jobs.rs`).
+fn build_flow_job_paths() -> Value {
+    let name = json!({
+        "name": "name", "in": "path", "required": true, "schema": { "type": "string" },
+        "description": "Nazwa, pod którą przepływ jest udostępniony w API."
+    });
+    let id = json!({
+        "name": "id", "in": "path", "required": true, "schema": { "type": "string" },
+        "description": "Numer zadania z odpowiedzi na jego przyjęcie."
+    });
+    let refused = |text: &str| {
+        json!({
+            "description": text,
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+        })
+    };
+    let job = |text: &str| {
+        json!({
+            "description": text,
+            "content": { "application/json": { "schema": {
+                "type": "object",
+                "properties": {
+                    "id": { "type": "string" },
+                    "state": {
+                        "type": "string",
+                        "enum": ["waiting", "running", "done", "failed", "cancelled"]
+                    },
+                    "created_at": { "type": "string", "format": "date-time" },
+                    "started_at": { "type": ["string", "null"], "format": "date-time" },
+                    "ended_at": { "type": ["string", "null"], "format": "date-time" },
+                    "error": { "type": ["object", "null"], "properties": {
+                        "code": { "type": "string" },
+                        "message": { "type": "string" }
+                    } },
+                    "status_url": { "type": "string" },
+                    "result_url": { "type": "string" }
+                }
+            } } }
+        })
+    };
+    let no_service = refused("Nie ma takiej usługi albo klucz nie ma do niej prawa");
+    let no_job = refused("Nie ma takiego zadania albo wysłano je innym kluczem");
+    json!({
+        "/v1/flows/{name}/jobs": { "post": {
+            "tags": ["Flows"],
+            "summary": "Zleć przepływowi pracę w tle",
+            "description": "Przyjmuje te same dane co usługa i od razu zwraca numer zadania. \
+                Stan i wynik pobiera się osobno, tym samym kluczem.",
+            "operationId": "sendFlowJob",
+            "parameters": [name.clone()],
+            "requestBody": { "content": { "application/json": { "schema": {} } } },
+            "responses": {
+                "202": job("Zadanie przyjęte; jego adres jest w nagłówku Location"),
+                "400": refused("Treść nie jest JSON-em albo nie pasuje do opisu danych"),
+                "401": { "$ref": "#/components/responses/Unauthorized" },
+                "404": no_service,
+                "503": refused("Za dużo zadań czeka; ponów po czasie z nagłówka Retry-After")
+            }
+        } },
+        "/v1/flows/{name}/jobs/{id}": {
+            "get": {
+                "tags": ["Flows"],
+                "summary": "Stan zadania",
+                "operationId": "getFlowJob",
+                "parameters": [name.clone(), id.clone()],
+                "responses": {
+                    "200": job("Zadanie"),
+                    "401": { "$ref": "#/components/responses/Unauthorized" },
+                    "404": no_job.clone()
+                }
+            },
+            "delete": {
+                "tags": ["Flows"],
+                "summary": "Zatrzymaj zadanie albo usuń zakończone",
+                "operationId": "stopFlowJob",
+                "parameters": [name.clone(), id.clone()],
+                "responses": {
+                    "204": { "description": "Zadanie zatrzymane albo usunięte" },
+                    "401": { "$ref": "#/components/responses/Unauthorized" },
+                    "404": no_job.clone()
+                }
+            }
+        },
+        "/v1/flows/{name}/jobs/{id}/result": { "get": {
+            "tags": ["Flows"],
+            "summary": "Wynik zadania",
+            "description": "Wynik w tej samej postaci co z usługi. Serwer trzyma go 7 dni.",
+            "operationId": "getFlowJobResult",
+            "parameters": [name, id],
+            "responses": {
+                "200": { "description": "Wynik przepływu", "content": { "application/json": { "schema": {} } } },
+                "204": { "description": "Przepływ zakończył się bez wyniku" },
+                "401": { "$ref": "#/components/responses/Unauthorized" },
+                "404": no_job,
+                "409": refused("Zadanie jeszcze trwa, nie powiodło się albo zostało zatrzymane")
             }
         } }
     })

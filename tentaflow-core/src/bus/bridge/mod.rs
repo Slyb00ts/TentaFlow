@@ -25,6 +25,8 @@ pub mod journal;
 pub mod kafka;
 pub mod mapping;
 pub mod metrics;
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
+pub mod mllp;
 pub mod model;
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
 pub mod mqtt;
@@ -134,6 +136,10 @@ fn drivers() -> KindRouter {
             model::BridgeKind::MessageLog,
             std::sync::Arc::new(journal::JournalDriverFactory::new()),
         ),
+        (
+            model::BridgeKind::Mllp,
+            std::sync::Arc::new(mllp::MllpDriverFactory),
+        ),
     ])
 }
 
@@ -191,6 +197,7 @@ mod kind_router_tests {
             addresses: Vec::new(),
             env: tentaflow_protocol::environment::NodeEnvironment::Dev,
             cursor: None,
+            server_tls: None,
         }
     }
 
@@ -236,6 +243,7 @@ mod kind_router_tests {
             BridgeKind::Amqp,
             BridgeKind::Kafka,
             BridgeKind::MessageLog,
+            BridgeKind::Mllp,
         ] {
             assert!(router.advertised_kinds().contains(&kind), "{kind:?}");
         }

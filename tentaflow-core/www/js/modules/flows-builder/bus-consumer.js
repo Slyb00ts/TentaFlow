@@ -43,11 +43,14 @@ export function busConsumerChipStatus(state) {
   return { running: 'ok', waiting: 'info', refused: 'warn', halted: 'err' }[state] || 'info';
 }
 
+// Blocks which say themselves what is wrong with their settings.
+const BLOCK_ERRORS = { external_service: 'service_call.error', hl7_message: 'hl7_message.error', send_email: 'send_email.error' };
+
 /**
  * The text of a refused flow save. The server's English message ends with
  * `[sa:<kind> <json>]` when it is a service-account refusal; this swaps it for
  * the localised `flows_config.sa_error.<kind>` string (node by its label, key by
- * its name; a block that calls a service gives a code of its own) and drops the transport prefix. Anything else comes back as it was,
+ * its name; a block that checks its own settings gives a code of its own) and drops the transport prefix. Anything else comes back as it was,
  * minus the prefix.
  */
 export function explainServiceAccountError(message) {
@@ -64,7 +67,8 @@ export function explainServiceAccountError(message) {
   // A block nobody named is cited by its type.
   for (const key of ['node', 'input', 'to']) if (params[key]) params[key] = getNodeName(params[key], params[key]);
   for (const key of ['from_type', 'to_type']) if (params[key]) params[key] = getPortName(params[key]);
-  const key = kind === 'external_service' ? `service_call.error.${params.code}` : `flows_config.sa_error.${kind}`;
+  const own = BLOCK_ERRORS[kind];
+  const key = own ? `${own}.${params.code}` : `flows_config.sa_error.${kind}`;
   const localised = I18n.t(key, params);
   return localised && localised !== key ? localised : english;
 }

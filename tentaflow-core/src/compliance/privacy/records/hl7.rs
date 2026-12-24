@@ -17,7 +17,7 @@ pub(super) fn edit_hl7(
     );
     let mut fields = Vec::new();
     let mut segments = 0;
-    for_each_segment(raw.as_bytes(), |segment, values, first| {
+    for_each_segment(raw, |segment, values, first| {
         if (segment == "MSH" && segments > 0)
             || values.len() + first > 1000
             || segments == 100_000

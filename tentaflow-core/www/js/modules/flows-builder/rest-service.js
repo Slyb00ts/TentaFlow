@@ -104,6 +104,7 @@ export function buildRestServiceSection(current) {
   toggleField.append(toggle, note);
 
   const call = readonlyAddress(T('address'), 'POST');
+  const job = readonlyAddress(T('job'), 'POST', T('job_hint'));
   const description = readonlyAddress(T('description'), 'GET', T('description_hint'));
   const schema = buildField({
     key: 'rest_schema', kind: 'area', label: T('schema'), hint: T('schema_hint'),
@@ -111,13 +112,13 @@ export function buildRestServiceSection(current) {
     value: current?.input_schema ? JSON.stringify(current.input_schema, null, 2) : '',
   });
 
-  // Only a developer needs these two.
+  // Only a developer needs these.
   const more = document.createElement('tf-disclosure');
   more.setAttribute('label', T('more'));
   more.className = 'tf-act__field--wide';
   const inside = document.createElement('div');
   inside.className = 'tf-act__content';
-  inside.append(description.el, schema.el);
+  inside.append(job.el, description.el, schema.el);
   more.append(inside);
 
   let name = '';
@@ -127,6 +128,7 @@ export function buildRestServiceSection(current) {
     note.textContent = T(name ? 'access' : 'needs_name');
     for (const el of [call.el, more]) el.hidden = !enabled();
     call.show(name && serviceAddress(name));
+    job.show(name && `${serviceAddress(name)}/jobs`);
     description.show(name && `${serviceAddress(name)}/openapi.json`);
   };
   toggle.addEventListener('change', refresh);

@@ -16,6 +16,7 @@ import { BRIDGE_SECTIONS } from '/js/modules/tentabus/routes.js';
 import * as M from '/js/modules/tentabus/bridge-model.js';
 import { loadErrorHtml } from '/js/modules/tentabus/overview.js';
 import { labelCells } from '/js/modules/tentabus/bridge-forms.js';
+import { isMllp, peersText } from '/js/modules/tentabus/mllp-bridge.js';
 import { isJournal, journalSections, paintJournalTable, paintJournalTopics, journalFile } from '/js/modules/tentabus/journal-bridge.js';
 import '/js/components/tf-tabs.js';
 import '/js/components/tf-select.js';
@@ -89,6 +90,7 @@ export function subtitleText(view) {
   const addresses = M.draftAddresses(c);
   const address = addresses.length > 1 ? `${addresses[0]} +${addresses.length - 1}` : M.hostPort(c.host, c.port);
   if (isJournal(d)) return [M.kindLabel(d.config.kind), c.backend === 'sqlite' ? TB('journal.file_address') : `PostgreSQL · ${address}`, TB('journal.subtitle_topics', { count: routes, n: routes })].join(' · ');
+  if (isMllp(d)) return [M.kindLabel(d.config.kind), address, TB(`mllp.role_${c.role}`)].join(' · ');
   return [M.kindLabel(d.config.kind), address, TB('detail.subtitle_routes', { count: routes, n: routes })].filter(Boolean).join(' · ');
 }
 
@@ -122,6 +124,7 @@ export function attentionAlerts(view, nodeName = (id) => id) {
   else if (state === 'access_refused') add('danger', 'refused', { since }, [['password', TB('attention.act_password')], ['connection', TB('attention.act_connection')]]);
   else if (state === 'key_disabled') add('danger', 'key_disabled', {}, [['key-enable', TB('attention.act_enable_key')]]);
   else if (state === 'key_missing') add('danger', 'key_missing', {}, []);
+  else if (state === 'reconnecting' && M.listens(M.connectionDraftFromConfig(d.config))) add('warning', 'port', { since }, [['test', TB('detail.act_test')], ['connection', TB('attention.act_connection')]]);
   else if (state === 'reconnecting') add('warning', 'reconnecting', { since, detail: coded || '' }, [['test', TB('detail.act_test')]]);
   else if (state === 'config_invalid' && routePlaceRefused(view.figures)) add('danger', 'config_route', {}, [['goto-routes', routesAction]]);
   else if (state === 'config_invalid') add('danger', 'config_invalid', {}, [['connection', TB('attention.act_connection')]]);
@@ -144,7 +147,7 @@ export function attentionAlerts(view, nodeName = (id) => id) {
     const lines = sick.map((f) => {
       const route = (d.config.routes || []).find((r) => r.routeId === f.routeId);
       const what = [f.lastError ? M.errorText(f.lastError.code) : '', f.rejected > 0 ? TB('state.routes_rejected', { count: fmtCount(f.rejected), n: f.rejected }) : ''].filter(Boolean).join(', ');
-      return `${route ? M.routeLine(route) : f.topic}: ${what}`;
+      return `${route ? M.routeLine(route, d.config.kind) : f.topic}: ${what}`;
     });
     out.push({ tone: 'warning', title: TB('attention.routes_title', { count: sick.length, n: sick.length }), text: lines.join('; '), actions: [['goto-routes', routesAction]] });
   }
@@ -230,7 +233,7 @@ function paintState(root, view) {
   const routesEl = root.querySelector('[data-role="routes"]');
   patchHtml(routesEl, card('share', TB(isJournal(d) ? 'journal.topics_title' : 'state.routes_title'), routes.length
     ? `<table class="tb-table tb-table--cards"><thead><tr><th>${escapeHtml(TB('state.routes_route'))}</th><th>${escapeHtml(TB('state.routes_state'))}</th><th class="num">${escapeHtml(TB('state.routes_msgs'))}</th><th class="num">${escapeHtml(TB('state.routes_lag'))}</th><th>${escapeHtml(TB('state.routes_error'))}</th></tr></thead><tbody>${routes.map((r) => `
-      <tr data-route="${escapeAttr(r.routeId)}"><td class="mono tb-cell-topic">${escapeHtml(M.routeLine(r))}</td><td data-cell="state"></td><td class="num" data-cell="msgs"></td><td class="num" data-cell="lag"></td><td data-cell="error"></td></tr>`).join('')}</tbody></table>`
+      <tr data-route="${escapeAttr(r.routeId)}"><td class="mono tb-cell-topic">${escapeHtml(M.routeLine(r, d.config.kind))}</td><td data-cell="state"></td><td class="num" data-cell="msgs"></td><td class="num" data-cell="lag"></td><td data-cell="error"></td></tr>`).join('')}</tbody></table>`
     : `<div class="muted">${escapeHtml(TB('state.routes_none'))}</div>`));
   for (const r of routes) {
     const tr = [...routesEl.querySelectorAll('tr[data-route]')].find((el) => el.dataset.route === r.routeId);
@@ -327,6 +330,7 @@ function paintChart(root, view) {
 function connectionExtraRows(d, c, protocol) {
   if (d.config.kind === 'amqp') return vrow(TB('form.vhost'), `<span class="mono">${escapeHtml(c.vhost)}</span>`, protocol ? TB('connection.row_version_running', { protocol }) : '');
   if (d.config.kind === 'kafka') return '';
+  if (isMllp(d)) return vrow(TB('mllp.role'), escapeHtml(TB(`mllp.role_${c.role}`)), TB(`mllp.role_${c.role}_desc`)) + (M.listens(c) ? vrow(TB('mllp.allow'), `<span class="mono">${escapeHtml(peersText(c))}</span>`) : '');
   if (d.config.kind === 'message_log') return vrow(TB('form.database'), `<span class="mono">${escapeHtml(c.database)}</span>`) + vrow(TB('form.schema'), `<span class="mono">${escapeHtml(c.schema)}</span>`);
   return vrow(TB('connection.row_version'), escapeHtml(TB(`form.version_${c.version}`)), protocol ? TB('connection.row_version_running', { protocol }) : '');
 }
@@ -354,10 +358,10 @@ function paintConnection(root, view) {
   const rows = [
     vrow(TB('connection.row_kind'), escapeHtml(M.kindLabel(d.config.kind))),
     // Every server of the connection, in the order the bridge tries them.
-    vrow(TB(addresses.length > 1 ? 'connection.row_addresses' : 'connection.row_address'), addresses.map((a) => `<div class="mono">${escapeHtml(a)}</div>`).join(''), TB(addresses.length > 1 ? 'connection.row_addresses_hint' : 'connection.row_address_hint')),
+    vrow(TB(addresses.length > 1 ? 'connection.row_addresses' : 'connection.row_address'), addresses.map((a) => `<div class="mono">${escapeHtml(a)}</div>`).join(''), TB(M.listens(c) ? 'mllp.own_address' : addresses.length > 1 ? 'connection.row_addresses_hint' : 'connection.row_address_hint')),
     connectionExtraRows(d, c, protocol),
-    d.config.kind === 'message_log' ? journalSecurityRow(view, c) : vrow(TB('connection.row_security'), escapeHtml(TB(`form.security_${c.security}`)), c.security === 'off' ? TB('connection.row_security_plain') : ''),
-    vrow(TB('connection.row_login'), escapeHtml(M.loginText(c))),
+    d.config.kind === 'message_log' ? journalSecurityRow(view, c) : vrow(TB('connection.row_security'), escapeHtml(M.securityText(c)), c.security === 'off' ? TB('connection.row_security_plain') : ''),
+    isMllp(d) ? '' : vrow(TB('connection.row_login'), escapeHtml(M.loginText(c))),
     c.security !== 'off' && c.serverName ? vrow(TB('form.server_name'), `<span class="mono">${escapeHtml(c.serverName)}</span>`) : '',
     c.security !== 'off' && c.pin ? vrow(TB('form.pin'), `<span class="mono">${escapeHtml(c.pin)}</span>`) : '',
     c.security !== 'off' && c.minVersion ? vrow(TB('form.min_version'), escapeHtml(TB(`form.min_version_opt.${c.minVersion.replace('.', '_')}`))) : '',
@@ -367,9 +371,9 @@ function paintConnection(root, view) {
   ].join('');
   const secretRows = [
     M.loginHasPassword(c.login) && d.config.kind !== 'message_log' || d.config.kind === 'message_log' && c.login === 'plain' ? vrow(TB('form.password'), escapeHtml(M.secretLine(secrets.get('password'), (ms) => fmtDate(ms))), TB('connection.secret_hint'), w ? button('password', TB('connection.change_secret')) : '') : '',
-    c.security === 'mutual' ? vrow(TB('connection.row_cert'), escapeHtml(c.certPem ? TB('connection.cert_set') : TB('connection.cert_missing')), '', '') : '',
-    c.security === 'mutual' ? vrow(TB('form.key'), escapeHtml(M.secretLine(secrets.get('client_key_pem'), (ms) => fmtDate(ms))), TB('connection.secret_hint'), w ? button('certificate', TB('connection.change_secret')) : '') : '',
-    c.security !== 'off' && c.caPem ? vrow(TB('form.ca'), escapeHtml(TB('connection.ca_set')), '', w ? button('certificate', TB('connection.change_secret')) : '') : '',
+    M.hasOwnCertificate(c) ? vrow(TB(isMllp(d) ? 'mllp.own_cert' : 'connection.row_cert'), escapeHtml(c.certPem ? TB('connection.cert_set') : TB('connection.cert_missing')), '', '') : '',
+    M.hasOwnCertificate(c) ? vrow(TB(isMllp(d) ? 'mllp.own_key' : 'form.key'), escapeHtml(M.secretLine(secrets.get('client_key_pem'), (ms) => fmtDate(ms))), TB('connection.secret_hint'), w ? button('certificate', TB('connection.change_secret')) : '') : '',
+    c.security !== 'off' && c.caPem ? vrow(TB(M.listens(c) ? 'mllp.their_ca' : 'form.ca'), escapeHtml(TB('connection.ca_set')), '', w ? button('certificate', TB('connection.change_secret')) : '') : '',
   ].join('');
   patchHtml(root, `
     ${card('network', TB('connection.card'), `<div class="tb-vrows">${rows}</div>`, w ? button('connection', TB('connection.edit'), { icon: 'edit' }) : '')}
@@ -384,7 +388,7 @@ export function advancedText(c) {
 
 /** The advanced settings a connection sets, as [label, value] pairs (none for a connection that keeps the defaults). */
 export function advancedPairs(c) {
-  const set = [...M.advancedEndpoint(c.kind), ...M.LIMIT_KEYS].map((a) => a[1]).filter((field) => String(c[field] ?? '').trim() !== '');
+  const set = [...M.advancedEndpoint(c), ...M.limitKeys(c.kind)].map((a) => a[1]).filter((field) => String(c[field] ?? '').trim() !== '');
   const pairs = set.map((field) => [TB(`form.adv.${field}`), String(c[field]).trim()]);
   if (c.kind === 'kafka') {
     // The two Kafka settings that are not numbers: the name the cluster sees and the compression of what is sent.
@@ -399,20 +403,23 @@ function paintRoutes(root, view) {
   const routes = d.config.routes || [];
   const w = view.canWrite;
   const figures = view.figures || new Map();
+  // An MLLP message has no headers, and a port of ours takes messages into one topic.
+  const mllp = isMllp(d);
+  const single = mllp && M.listens(M.connectionDraftFromConfig(d.config));
   const rows = routes.map((r) => {
-    const extras = M.routeExtras(r).map((line) => `<div class="muted">${escapeHtml(line)}</div>`).join('');
-    return `<tr data-route="${escapeAttr(r.routeId)}"><td class="tb-cell-topic"><span class="mono">${escapeHtml(M.routeLine(r))}</span>${extras}</td>
+    const extras = M.routeExtras(r, d.config.kind).map((line) => `<div class="muted">${escapeHtml(line)}</div>`).join('');
+    return `<tr data-route="${escapeAttr(r.routeId)}"><td class="tb-cell-topic"><span class="mono">${escapeHtml(M.routeLine(r, d.config.kind))}</span>${extras}</td>
       <td>${escapeHtml(M.confirmText(r))}</td>
-      <td>${escapeHtml(M.headersText(r))}</td>
+      ${mllp ? '' : `<td>${escapeHtml(M.headersText(r))}</td>`}
       <td>${r.enabled === false ? chip('neutral', TB('routes.off')) : chip('ok', TB('routes.on'))}</td>
       <td class="num" data-cell="msgs"></td>
-      <td class="tb-row-actions">${w ? `${button('route-edit', TB('routes.edit'), { data: `data-route-id="${escapeAttr(r.routeId)}"` })} ${button('route-remove', TB('routes.remove'), { variant: 'ghost', data: `data-route-id="${escapeAttr(r.routeId)}"` })}` : ''}</td></tr>`;
+      <td class="tb-row-actions">${w ? `${button('route-edit', TB('routes.edit'), { data: `data-route-id="${escapeAttr(r.routeId)}"` })} ${single ? '' : button('route-remove', TB('routes.remove'), { variant: 'ghost', data: `data-route-id="${escapeAttr(r.routeId)}"` })}` : ''}</td></tr>`;
   }).join('');
   patchHtml(root, card('share', TB('routes.card'), routes.length
-    ? `<table class="tb-table tb-table--cards"><thead><tr><th>${escapeHtml(TB('routes.col_route'))}</th><th>${escapeHtml(TB('routes.col_confirm'))}</th><th>${escapeHtml(TB('routes.col_headers'))}</th><th>${escapeHtml(TB('routes.col_on'))}</th><th class="num">${escapeHtml(TB('routes.col_msgs'))}</th><th></th></tr></thead><tbody>${rows}</tbody></table>
-       <div class="tb-table-footer">${escapeHtml(TB('routes.footer', { count: routes.length, n: routes.length, max: M.MAX_ROUTES }))}</div>`
+    ? `<table class="tb-table tb-table--cards"><thead><tr><th>${escapeHtml(TB('routes.col_route'))}</th><th>${escapeHtml(TB('routes.col_confirm'))}</th>${mllp ? '' : `<th>${escapeHtml(TB('routes.col_headers'))}</th>`}<th>${escapeHtml(TB('routes.col_on'))}</th><th class="num">${escapeHtml(TB('routes.col_msgs'))}</th><th></th></tr></thead><tbody>${rows}</tbody></table>
+       ${single ? '' : `<div class="tb-table-footer">${escapeHtml(TB('routes.footer', { count: routes.length, n: routes.length, max: M.MAX_ROUTES }))}</div>`}`
     : `<div class="muted">${escapeHtml(TB('state.routes_none'))}</div>`,
-  w ? button('route-add', TB('routes.add'), { icon: 'plus', variant: 'primary', disabled: routes.length >= M.MAX_ROUTES }) : ''));
+  w && !(single && routes.length) ? button('route-add', TB('routes.add'), { icon: 'plus', variant: 'primary', disabled: routes.length >= M.MAX_ROUTES }) : ''));
   for (const tr of root.querySelectorAll('tr[data-route]')) {
     const f = figures.get(tr.dataset.route);
     setCell(tr.querySelector('[data-cell="msgs"]'), f ? escapeHtml(fmtCount(f.msgs)) : '-');
@@ -481,7 +488,7 @@ function paintAdvanced(root, view) {
     vrow(TB('advanced.generation'), escapeHtml(String(d.generation ?? '-')), TB('advanced.generation_hint')),
   ].join('');
   // Where MQTT and RabbitMQ keep the read position is said below the cards; a Kafka bridge has its own card for it.
-  const gaps = view.detail.config.kind === 'kafka' ? '' : `<div class="muted">${escapeHtml(TB('advanced.gaps'))}</div>`;
+  const gaps = ['kafka', 'mllp'].includes(d.config.kind) ? '' : `<div class="muted">${escapeHtml(TB('advanced.gaps'))}</div>`;
   // Three hosts: the read-position card keeps its table between polls (its cells are written in place), the others are patched as text.
   if (!root.__built) {
     root.__built = true;
@@ -505,6 +512,8 @@ function paintCursor(host, view) {
   const kind = d.config.kind;
   const ins = (d.config.routes || []).filter((r) => r.direction === 'in');
   const figures = view.figures || new Map();
+  // A hospital system keeps no place to read from: it sends a message again until it hears an answer.
+  if (kind === 'mllp') { patchHtml(host, ''); return; }
   if (kind !== 'kafka' || !ins.length) {
     patchHtml(host, card('layers', TB('cursor.title'), `<div class="muted">${escapeHtml(TB(kind === 'mqtt' ? 'cursor.none_mqtt' : kind === 'amqp' ? 'cursor.none_amqp' : 'cursor.none_routes'))}</div>`));
     return;

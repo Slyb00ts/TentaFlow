@@ -1176,6 +1176,7 @@ pub const SHARED_SECRET_SETTING_KEYS: &[&str] = &[
     "ngc_api_key",
     "api_key_pepper",
     API_KEY_PEPPER_RETIRED_KEY,
+    crate::services::mail::PASSWORD_KEY,
 ];
 
 /// Followed by the id of an account: what its codes from a phone are checked by
@@ -1280,6 +1281,12 @@ pub const SHARED_SETTING_KEYS: &[&str] = &[
     crate::api::request_log::settings::KEEP_DAYS_KEY,
     crate::api::request_log::settings::STORAGE_KEY,
     crate::api::request_log::settings::PG_BRIDGE_KEY,
+    // Whether what is done with data is written down at all.
+    crate::audit::data::KEY,
+    // The mail server the letters go through, and who is told when something
+    // goes wrong.
+    crate::services::mail::SERVER_KEY,
+    crate::services::alerts::recipients::KEY,
 ];
 
 /// Prefixes of per-instance non-secret keys that replicate fleet-wide: a key
@@ -4792,6 +4799,20 @@ pub fn list_active_flows_of(pool: &DbPool, service_type: &str) -> Result<Vec<DbF
     ))?;
     let rows = stmt
         .query_map([service_type], row_to_flow)?
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    Ok(rows)
+}
+
+/// Active flows that are applications with a form (`FlowDefinition::app`).
+pub fn list_active_flow_apps(pool: &DbPool) -> Result<Vec<DbFlow>> {
+    let conn = acquire_read(pool)?;
+    let mut stmt = conn.prepare_cached(&format!(
+        "SELECT {FLOW_COLS} FROM flows WHERE status = 'active' AND \
+             CASE WHEN json_valid(flow_json) THEN json_type(flow_json, '$.app') END = 'object' \
+         ORDER BY name"
+    ))?;
+    let rows = stmt
+        .query_map([], row_to_flow)?
         .collect::<std::result::Result<Vec<_>, _>>()?;
     Ok(rows)
 }
@@ -28126,6 +28147,8 @@ pub mod external_services;
 pub mod previous_access;
 pub mod ready_roles;
 pub mod s3;
+pub mod tables;
+pub mod tables_collections;
 
 const BUS_FIELD_POLICY_COLUMNS: &str = "instance_id, org_id, topic, subject_type, subject_id, \
      direction, fields_json, required_fields_json, created_at_ms, updated_at_ms, \

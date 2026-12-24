@@ -102,6 +102,37 @@ impl Router {
         })
     }
 
+    /// Runs a flow on a document for a person of the console, with the rights
+    /// they have at this moment.
+    pub async fn run_flow_for(
+        &self,
+        flow_id: &str,
+        input: serde_json::Value,
+        user_id: &str,
+        org_id: &str,
+    ) -> Result<FlowValue> {
+        use crate::flow_engine::dispatcher::{FlowActor, FlowOrigin};
+
+        let flows = self
+            .flow_dispatcher()
+            .ok_or_else(|| anyhow::anyhow!("no flow engine"))?;
+        let refused = |error| crate::routing::dispatch_error_to_core(error, flow_id);
+        let origin = FlowOrigin::Dashboard;
+        let meta = flows
+            .authorize_flow_run(flow_id, user_id, org_id, origin)
+            .map_err(refused)?;
+        let actor = FlowActor::user(user_id);
+        let envelope = document_envelope(input, origin, actor, &flows.blobs()).await?;
+        let outcome = flows
+            .dispatch_by_flow_id(flow_id.to_string(), envelope, meta)
+            .await
+            .map_err(refused)?;
+        if outcome.error.is_some() {
+            return Err(flow_failure_to_core(&outcome, flow_id).into());
+        }
+        Ok(outcome.final_envelope.payload)
+    }
+
     /// The answer, and next to it the result of the flow if one ran. `input`
     /// replaces the text of the request as the payload of that flow.
     async fn route_chat(

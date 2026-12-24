@@ -190,6 +190,7 @@ pub fn spec_as(
         }],
         env: NodeEnvironment::Prod,
         cursor: None,
+        server_tls: None,
     }
 }
 

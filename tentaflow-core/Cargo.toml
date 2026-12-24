@@ -130,6 +130,8 @@ tentaflow-macros = { workspace = true }
 # Linker-based handler registration (per-handler submit, no monolithic const array)
 inventory = { workspace = true }
 ipnet = { workspace = true }
+# Keepalive of the connections hospital systems keep open for days (MLLP).
+socket2 = { workspace = true }
 
 # Async runtime
 tokio = { workspace = true, features = ["full"] }
@@ -300,6 +302,7 @@ getrandom = { workspace = true }
 base64 = { workspace = true }
 data-encoding = { workspace = true }
 hex = { workspace = true, default-features = true }
+lettre = { workspace = true }
 regex = { workspace = true }
 regex-automata = { workspace = true }
 semver = { workspace = true }
@@ -341,6 +344,7 @@ tentaflow-wrappers = { workspace = true, optional = true }
 # Generic WebRTC channel for robot/device transport. Always compiled - webrtc is
 # core transport (robot/camera), not an opt-in feature, on every platform.
 tentaflow-hardware = { workspace = true, default-features = true }
+tentaflow-health = { workspace = true }
 
 # STT - Whisper (optional)
 # dlopen: libMLXBridge.dylib (inference-mlx-*), libgstcuda for the NVDEC stream
@@ -468,6 +472,15 @@ tentaflow-s3 = { workspace = true }
 # wasmi backend (regression guard for the WASI preview1 shim). Normal Desktop
 # builds never pull wasmi.
 wasmi = { workspace = true, optional = true }
+
+# "Tabele i zapytania" native app (src/tables/): it hands sockets to its
+# containers over a Unix socket.
+[target.'cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))'.dependencies]
+tentaflow-tables = { workspace = true }
+
+[target.'cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))'.dev-dependencies]
+# A stand-in for Trino: what stops a query is tried without the programs.
+tentaflow-tables = { workspace = true, features = ["fake"] }
 
 [target.'cfg(any(target_os = "ios", target_os = "android"))'.dependencies]
 wasmi = { workspace = true }

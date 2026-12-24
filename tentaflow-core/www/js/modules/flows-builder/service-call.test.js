@@ -279,8 +279,7 @@ test('a refused save names the block and the reason in the language of the reade
 test('every setting and every refusal of the server has a text in every language', () => {
   const adapter = source('flow_engine/node_adapters/external_service.rs');
   const refused = new Set([
-    ...[...adapter.matchAll(/(?<!fn )(?:wrong\(|require\([^"]*?,)\s*"([a-z_]+)",/g)].map((m) => m[1]),
-    ...[...adapter.matchAll(/code: "([a-z_]+)",/g)].map((m) => m[1]),
+    ...[...adapter.matchAll(/(?:SettingsError::new\(|SettingsError::about\(\w+, |require\([^"]*?,)\s*"([a-z_]+)",/g)].map((m) => m[1]),
     ...[...source('dispatch/handlers.rs').matchAll(/(?:refused\(|PolicyDenied, node, )"([a-z_]+)", (?:""|name), &/g)].map((m) => m[1]),
   ]);
   for (const code of ['service', 'path_part', 'poll_state', 'denied', 'unavailable', 'header']) assert.ok(refused.has(code), code);

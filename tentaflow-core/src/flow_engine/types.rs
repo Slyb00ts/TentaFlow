@@ -258,6 +258,9 @@ pub struct FlowDefinition {
     /// Set when the flow is offered as a REST service (`api::flow_service`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rest_service: Option<FlowRestService>,
+    /// Set when the flow is an application with a form (`dispatch::flow_apps`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app: Option<FlowApp>,
 }
 
 impl FlowDefinition {
@@ -316,6 +319,12 @@ pub struct FlowRestService {
     /// JSON Schema of the data a request has to carry; none = any JSON.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub input_schema: Option<serde_json::Value>,
+}
+
+/// A flow as an application: people fill in the fields and read the result.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FlowApp {
+    pub fields: Vec<tentaflow_protocol::flow_apps::AppField>,
 }
 
 /// What a flow tool works on. The server binds it after an access check; the

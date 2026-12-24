@@ -28,7 +28,7 @@ use super::backoff::{Clock, AUTH_REFUSALS_BEFORE_PAUSE, AUTH_RETRY};
 use super::cursor_store::{CursorReset, CursorStore};
 use super::journal::RecordMeta;
 use super::model::{BridgeKind, BridgeSecret};
-use super::tls::TlsBuilt;
+use super::tls::{ServerTls, TlsBuilt};
 
 // ---------------------------------------------------------------------------
 // Errors
@@ -273,6 +273,17 @@ pub struct AuditNote {
     pub details: String,
 }
 
+/// What a source that others connect to turned away by itself
+/// (`BridgeDriver::take_refusals`): messages, callers or both.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Refusals {
+    /// How many messages; `0` when only callers were turned away.
+    pub messages: u64,
+    /// The last reason: a stable code and a sentence without any content.
+    pub code: &'static str,
+    pub text: String,
+}
+
 /// What `BridgeDriver::probe` found for one route.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlaceState {
@@ -372,6 +383,13 @@ pub trait BridgeDriver: Send + Sync {
     /// sources that keep a log. Default: none.
     fn take_gap(&self, _route: &DriverRoute) -> u64 {
         0
+    }
+
+    /// What was refused at the door since the last call, before the pump could see it
+    /// (an unreadable message, a caller that may not send). Only sources that others
+    /// connect to. Default: nothing.
+    fn take_refusals(&self, _route: &DriverRoute) -> Option<Refusals> {
+        None
     }
 
     /// Whether the read position of `route` was moved on (a newer epoch of
@@ -520,6 +538,9 @@ pub struct DriverSpec {
     /// of its own for the bridge (Kafka). `None` where there is nothing to
     /// keep (and in the connection test, which reads nothing).
     pub cursor: Option<Arc<dyn CursorStore>>,
+    /// The TLS of a bridge others connect to (`BridgeConfig::listens`); `tls` is then
+    /// `None`.
+    pub server_tls: Option<ServerTls>,
 }
 
 impl std::fmt::Debug for DriverSpec {
@@ -1102,6 +1123,7 @@ mod tests {
             addresses: Vec::new(),
             env: NodeEnvironment::Dev,
             cursor: None,
+            server_tls: None,
         }
     }
 

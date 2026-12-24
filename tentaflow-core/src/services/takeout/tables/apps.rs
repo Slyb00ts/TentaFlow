@@ -252,6 +252,20 @@ pub(super) const S3_LOG: Database = Database {
     left: &[leave(Why::Working, &["archive_state"])],
 };
 
+pub(super) const TABLES: Database = Database {
+    file: "queries.db",
+    taken: &[(
+        Group::Log,
+        &[take(
+            "queries",
+            "Questions asked about tables, without the answers",
+        )
+        .csv()],
+    )],
+    private: &[],
+    left: &[],
+};
+
 /// One file for every connection to another message system that keeps a journal.
 pub(super) const BUS_JOURNAL: Database = Database {
     file: "bus-log",

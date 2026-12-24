@@ -4,7 +4,9 @@
 // steps: kind and name, connection, routes, data and access, summary,
 // created. A message journal has no routes (a topic is switched on from its
 // card): PostgreSQL goes kind, connection, table and retention, summary,
-// created; a SQLite file skips the connection (`journal-bridge.js`). Nothing is sent until the summary's "Utwórz mostek": then the
+// created; a SQLite file skips the connection (`journal-bridge.js`). A hospital
+// system carries the messages of one topic, so it has one step for them instead
+// of a list of routes (`mllp-bridge.js`). Nothing is sent until the summary's "Utwórz mostek": then the
 // config goes in one `BridgeCreate`, and the secrets (password, client key)
 // follow as `BridgeSecretSet` calls - they are never part of the config. The
 // bridge is created paused; "Włącz mostek" on the last page switches it on.
@@ -16,6 +18,7 @@ import * as M from '/js/modules/tentabus/bridge-model.js';
 import { kindCardsHtml, connectionFieldsHtml, wireConnectionFields, routeFieldsHtml, wireRouteFields, labelCells } from '/js/modules/tentabus/bridge-forms.js';
 import { renderTestResult } from '/js/modules/tentabus/bridge-windows.js';
 import { backendCardsHtml, tableFieldsHtml, wireTableFields, openScriptWindow, journalFile } from '/js/modules/tentabus/journal-bridge.js';
+import { roleCardsHtml, messageFieldsHtml, wireMessageFields, mllpSummaryRows } from '/js/modules/tentabus/mllp-bridge.js';
 import '/js/components/tf-window.js';
 import '/js/components/tf-button.js';
 import '/js/components/tf-input.js';
@@ -25,33 +28,35 @@ const { TB } = M;
 const sprite = (id) => `<svg class="icon" aria-hidden="true"><use href="#i-${id}"/></svg>`;
 const STEPS = ['kind', 'connection', 'routes', 'access', 'summary', 'created'];
 const JOURNAL_STEPS = { postgres: ['kind', 'connection', 'table', 'summary', 'created'], sqlite: ['kind', 'table', 'summary', 'created'] };
+const MLLP_STEPS = ['kind', 'connection', 'messages', 'summary', 'created'];
 /** What the "table" step checks; the rest of a PostgreSQL journal is checked on "connection". */
 const TABLE_FIELDS = ['table', 'retentionDays', 'maxFileMb'];
 
 /**
  * Opens the wizard. `api` = `bridge-api.js`; `kinds` = `bridge_kinds` of the
- * capabilities; `topics` = names of the user topics a route can name;
+ * capabilities; `topics` = names of the user topics a route can name and
+ * `hl7Topics` = the ones of them for HL7 v2 messages;
  * `topicEnvironment(name)` = a topic's environment and `nodeEnvironment` = this
  * node's, which the new bridge takes (a topic of another one is warned about);
  * `existingNames` = bridges that exist; `blockers` = the list's blockers (a
  * node that cannot run a bridge). `onCreated(detail)` runs when the bridge
  * exists (the list reloads); `onOpen(detail)` opens its page.
  */
-export function openBridgeWizard({ instanceLabel, api, kinds, topics, topicEnvironment = null, nodeEnvironment = '', existingNames, blockers = [], nodeName = (id) => id, describeError, onCreated, onOpen, onHiding, initialKind = null, call = null, instanceId = () => '' }) {
+export function openBridgeWizard({ instanceLabel, api, kinds, topics, hl7Topics = [], topicEnvironment = null, nodeEnvironment = '', existingNames, blockers = [], nodeName = (id) => id, describeError, onCreated, onOpen, onHiding, initialKind = null, call = null, instanceId = () => '' }) {
   const firstKind = initialKind && (kinds || []).includes(initialKind) ? initialKind : (kinds || []).includes('mqtt') ? 'mqtt' : (kinds || [])[0] || 'mqtt';
   const draft = {
     kind: firstKind,
     name: '',
     connection: M.newConnectionDraft(firstKind),
     routes: [],
-    routeDraft: M.newRouteDraft('out', firstKind),
+    routeDraft: firstRoute(firstKind),
     visibility: 'everyone',
   };
   const st = { step: 0, editing: null, busy: false, error: '', nameTouched: false, test: null, created: null, secretFault: false, discard: false, testTurn: 0 };
   const blocked = M.blockingBlockers(blockers);
 
   const win = document.createElement('tf-window');
-  win.className = 'tb-window tb-creator';
+  win.className = 'tb-window tb-creator tb-bridge-window';
   win.setAttribute('title', TB('wizard.title'));
   win.setAttribute('icon', 'network');
   win.setAttribute('buttons', 'close');
@@ -62,14 +67,17 @@ export function openBridgeWizard({ instanceLabel, api, kinds, topics, topicEnvir
   win.setAttribute('initial-x', 'center');
   win.setAttribute('initial-y', 'center');
 
+  // A hospital system has one route, whose direction follows from who connects; a new connection waits for the other side.
+  function firstRoute(kind) { return M.newRouteDraft(kind === 'mllp' ? 'in' : 'out', kind); }
   const nameProblem = () => M.bridgeNameProblem(draft.name, existingNames);
-  const wireRoutes = () => draft.routes.flatMap((r) => r.wire);
+  const wireRoutes = () => (mllp() ? M.routesFromDraft(draft.routeDraft) : draft.routes.flatMap((r) => r.wire));
   // Only MQTT has a protocol version, and the loop rules of AMQP and Kafka do not look at one.
   const versionNow = () => (draft.kind === 'mqtt' ? draft.connection.version : undefined);
   const loop = () => M.routeLoop(wireRoutes().map(M.asStored), versionNow());
   const connProblems = () => M.connectionProblems(draft.connection);
   const journal = () => draft.kind === 'message_log';
-  const steps = () => (journal() ? JOURNAL_STEPS[draft.connection.backend] : STEPS);
+  const mllp = () => draft.kind === 'mllp';
+  const steps = () => (journal() ? JOURNAL_STEPS[draft.connection.backend] : mllp() ? MLLP_STEPS : STEPS);
   const stepName = () => steps()[st.step];
   const problemsOn = (name) => {
     const found = Object.keys(connProblems());
@@ -82,13 +90,14 @@ export function openBridgeWizard({ instanceLabel, api, kinds, topics, topicEnvir
     if (name === 'kind') return !nameProblem() && (kinds || []).includes(draft.kind) && !blocked.length;
     if (name === 'connection') return !problemsOn(name).length && (draft.connection.security !== 'off' || draft.connection.confirmPlain);
     if (name === 'routes') return draft.routes.length > 0 && !loop() && !st.editing;
+    if (name === 'messages') return !Object.keys(M.routeProblems(draft.routeDraft, { topics: hl7Topics })).length;
     if (name === 'table') return !problemsOn(name).length;
     return true;
   };
 
   const header = () => `
     <div class="install-header">
-      <div class="big-ico">${sprite(journal() ? 'database' : 'network')}</div>
+      <div class="big-ico">${sprite(journal() ? 'database' : mllp() ? 'building' : 'network')}</div>
       <div class="install-header-meta">
         <h1><span class="mono">${escapeHtml(draft.name || TB('wizard.heading_placeholder'))}</span> <span class="version">${escapeHtml(TB('wizard.instance_tag', { name: instanceLabel }))}</span></h1>
         <div class="sub">${escapeHtml(TB(journal() ? 'journal.wizard_sub' : 'wizard.sub'))}</div>
@@ -96,7 +105,11 @@ export function openBridgeWizard({ instanceLabel, api, kinds, topics, topicEnvir
     </div>
     <div class="install-progress">${steps().map((s, i) => `<div class="install-step ${i === st.step ? 'active' : i < st.step ? 'done' : ''}"><span class="num">${i < st.step ? sprite('check') : i + 1}</span><span class="label">${escapeHtml(TB(s === 'table' && draft.connection.backend === 'sqlite' ? 'wizard.step_file' : `wizard.step_${s}`))}</span></div>`).join('')}</div>`;
 
-  const title = (key) => `<h2 class="wizard-section-title">${escapeHtml(TB(`wizard.${key}_title`))}</h2><p class="wizard-section-sub">${escapeHtml(TB(`wizard.${key}_sub`))}</p>`;
+  const heading = (key) => `<h2 class="wizard-section-title">${escapeHtml(TB(`${key}_title`))}</h2><p class="wizard-section-sub">${escapeHtml(TB(`${key}_sub`))}</p>`;
+  const title = (key) => heading(`wizard.${key}`);
+  // What only the first step of a kind asks for.
+  const kindQuestion = () => (journal() ? backendCardsHtml(draft.connection) : mllp() ? roleCardsHtml(draft.connection) : '');
+  const keyInfo = () => (journal() ? ['journal.key_info_a', 'journal.key_info_b'] : ['wizard.key_info_a', mllp() ? 'mllp.key_info_b' : 'wizard.key_info_b']);
 
   const blockerAlert = () => (blocked.length
     ? `<tf-alert tone="warning" title="${escapeAttr(TB('list.blocked_title'))}" message="${escapeAttr(`${blocked.map((b) => M.blockerLine(b, nodeName)).join(' ')} ${TB('list.blocked_text')}`)}"></tf-alert>`
@@ -106,9 +119,9 @@ export function openBridgeWizard({ instanceLabel, api, kinds, topics, topicEnvir
     ${title('kind')}
     ${blockerAlert()}
     ${kindCardsHtml(draft.kind, kinds)}
-    ${journal() ? backendCardsHtml(draft.connection) : ''}
+    ${kindQuestion()}
     <div class="tb-name-field"><tf-input data-role="name" label="${escapeAttr(TB('wizard.name'))}" hint="${escapeAttr(TB('wizard.name_hint'))}" value="${escapeAttr(draft.name)}" maxlength="${M.BRIDGE_NAME_MAX}" autocomplete="off" spellcheck="false"></tf-input></div>
-    <div class="tb-will-happen">${sprite('key')}<div>${escapeHtml(TB(journal() ? 'journal.key_info_a' : 'wizard.key_info_a'))}<b class="mono" data-role="key-name">${escapeHtml(draft.name || TB('wizard.heading_placeholder'))}</b>${escapeHtml(TB(journal() ? 'journal.key_info_b' : 'wizard.key_info_b'))}</div></div>`;
+    <div class="tb-will-happen">${sprite('key')}<div>${escapeHtml(TB(keyInfo()[0]))}<b class="mono" data-role="key-name">${escapeHtml(draft.name || TB('wizard.heading_placeholder'))}</b>${escapeHtml(TB(keyInfo()[1]))}</div></div>`;
 
   const stepTable = () => `
     <h2 class="wizard-section-title">${escapeHtml(TB(draft.connection.backend === 'sqlite' ? 'journal.file_title' : 'journal.table_title'))}</h2>
@@ -116,10 +129,14 @@ export function openBridgeWizard({ instanceLabel, api, kinds, topics, topicEnvir
     ${tableFieldsHtml(draft.connection)}`;
 
   const stepConnection = () => `
-    ${title('connection')}
+    ${mllp() ? heading(`mllp.${draft.connection.role}`) : title('connection')}
     ${connectionFieldsHtml(draft.connection)}
     <div class="tb-test-row"><tf-button variant="secondary" icon="refresh" data-act="test">${escapeHtml(TB('wizard.test'))}</tf-button> <span class="muted">${escapeHtml(TB('wizard.test_hint'))}</span></div>
     <div data-role="test-result"></div>`;
+
+  const stepMessages = () => `
+    ${heading(`mllp.messages_${draft.connection.role}`)}
+    <div class="stack" data-role="message-form">${messageFieldsHtml(draft.routeDraft, { topics: hl7Topics })}</div>`;
 
   const arrowOf = (d) => (d === 'in' ? '←' : d === 'out' ? '→' : '↔');
   const placeOf = (r) => M.routeDraftPlace(r.draft);
@@ -184,8 +201,27 @@ export function openBridgeWizard({ instanceLabel, api, kinds, topics, topicEnvir
     <div class="muted">${escapeHtml(TB('summary.audit_note'))}</div>`;
   };
 
+  const leavesAlert = (outs) => (outs.length ? `<tf-alert tone="warning" title="${escapeAttr(TB('summary.leaves_title'))}" message="${escapeAttr(TB('summary.leaves_text', { topics: outs.join(', '), host: M.draftAddresses(draft.connection).join(', ') }))}"></tf-alert>` : '');
+
+  const mllpSummary = () => {
+    const rows = [
+      [TB('summary.name'), draft.name],
+      [TB('summary.kind'), M.kindLabel(draft.kind)],
+      ...mllpSummaryRows(draft.connection, draft.routeDraft),
+      [TB('summary.key'), TB('summary.key_value', { name: draft.name })],
+      [TB('summary.state'), TB('summary.state_paused')],
+    ];
+    return `
+    ${title('summary')}
+    <div class="tb-will-happen">${sprite('info')}<div><b>${escapeHtml(TB('summary.will_happen'))}</b> ${escapeHtml(TB(`mllp.will_${draft.connection.role}`))}</div></div>
+    <div class="tb-kv-grid">${rows.map(([k, v]) => `<div class="k">${escapeHtml(k)}</div><div class="v">${escapeHtml(v)}</div>`).join('')}</div>
+    ${leavesAlert(M.outTopics(wireRoutes()))}
+    <div class="muted">${escapeHtml(TB('summary.audit_note'))}</div>`;
+  };
+
   const stepSummary = () => {
     if (journal()) return journalSummary();
+    if (mllp()) return mllpSummary();
     const c = draft.connection;
     const rights = M.rightsOf(wireRoutes());
     const outs = M.outTopics(wireRoutes());
@@ -204,7 +240,7 @@ export function openBridgeWizard({ instanceLabel, api, kinds, topics, topicEnvir
     ${title('summary')}
     <div class="tb-will-happen">${sprite('info')}<div><b>${escapeHtml(TB('summary.will_happen'))}</b> ${escapeHtml(TB('summary.will_text'))}</div></div>
     <div class="tb-kv-grid">${rows.map(([k, v]) => `<div class="k">${escapeHtml(k)}</div><div class="v">${escapeHtml(v)}</div>`).join('')}</div>
-    ${outs.length ? `<tf-alert tone="warning" title="${escapeAttr(TB('summary.leaves_title'))}" message="${escapeAttr(TB('summary.leaves_text', { topics: outs.join(', '), host: M.draftAddresses(c).join(', ') }))}"></tf-alert>` : ''}
+    ${leavesAlert(outs)}
     <div class="muted">${escapeHtml(TB('summary.audit_note'))}</div>`;
   };
 
@@ -212,14 +248,14 @@ export function openBridgeWizard({ instanceLabel, api, kinds, topics, topicEnvir
     <div class="tb-created">
       <div class="big-ico ok">${sprite('check')}</div>
       <h2 class="wizard-section-title">${escapeHtml(TB('created.title', { name: draft.name }))}</h2>
-      <p class="wizard-section-sub">${escapeHtml(TB(journal() ? 'journal.created_sub' : 'created.sub'))}</p>
+      <p class="wizard-section-sub">${escapeHtml(mllp() ? TB(`mllp.created_${draft.connection.role}`, { address: M.draftAddresses(draft.connection).join(', ') }) : TB(journal() ? 'journal.created_sub' : 'created.sub'))}</p>
       ${st.secretFault ? `<tf-alert tone="warning" title="${escapeAttr(TB('created.secret_fault_title'))}" message="${escapeAttr(TB('created.secret_fault_text'))}"></tf-alert>` : ''}
       <div class="tb-will-happen">${sprite('info')}<div>${escapeHtml(TB('created.paused'))}</div></div>
       ${journal() ? `<div class="tb-will-happen">${sprite('database')}<div>${escapeHtml(TB('journal.created_next'))}</div></div>` : ''}
       ${draft.visibility === 'own' && M.outTopics(wireRoutes()).length ? `<div class="tb-will-happen">${sprite('shield')}<div>${escapeHtml(TB('created.hiding_text'))} <tf-button variant="secondary" size="sm" data-act="hiding">${escapeHtml(TB('created.hiding'))}</tf-button></div></div>` : ''}
     </div>`;
 
-  const bodies = { kind: stepKind, connection: stepConnection, routes: stepRoutes, access: stepAccess, table: stepTable, summary: stepSummary, created: stepCreated };
+  const bodies = { kind: stepKind, connection: stepConnection, routes: stepRoutes, access: stepAccess, table: stepTable, messages: stepMessages, summary: stepSummary, created: stepCreated };
 
   const footer = () => {
     if (stepName() === 'created') {
@@ -271,8 +307,16 @@ export function openBridgeWizard({ instanceLabel, api, kinds, topics, topicEnvir
     draft.kind = kind;
     draft.connection = M.newConnectionDraft(kind);
     draft.routes = [];
-    draft.routeDraft = M.newRouteDraft('out', kind);
+    draft.routeDraft = firstRoute(kind);
     st.editing = null;
+    st.test = null;
+  }
+
+  // An address and certificates typed for one direction mean something else in the other.
+  function chooseRole(role) {
+    if (role === draft.connection.role) return;
+    draft.connection = { ...M.newConnectionDraft('mllp'), role };
+    draft.routeDraft = M.newRouteDraft(M.mllpDirection(draft.connection), 'mllp');
     st.test = null;
   }
 
@@ -282,6 +326,7 @@ export function openBridgeWizard({ instanceLabel, api, kinds, topics, topicEnvir
       // Another kind has other fields below the cards and other steps in the rail.
       win.querySelector('[data-role="kind"]')?.addEventListener('change', (e) => { chooseKind(e.detail.value); draw(); });
       win.querySelector('[data-role="backend"]')?.addEventListener('change', (e) => { draft.connection.backend = e.detail.value; st.test = null; draw(); });
+      win.querySelector('[data-role="mllp-role"]')?.addEventListener('change', (e) => chooseRole(e.detail.value));
       const name = win.querySelector('[data-role="name"]');
       const read = () => {
         draft.name = name.value.trim();
@@ -303,6 +348,8 @@ export function openBridgeWizard({ instanceLabel, api, kinds, topics, topicEnvir
         onChange: syncNext,
         onScript: () => openScriptWindow({ call, instanceId: instanceId(), schema: draft.connection.schema, table: draft.connection.table, role: draft.connection.username, describeError }),
       });
+    } else if (current === 'messages') {
+      wireMessageFields(win.querySelector('[data-role="message-form"]'), draft.routeDraft, { topics: hl7Topics, topicEnvironment, environment: () => nodeEnvironment, onChange: syncNext });
     } else if (current === 'connection') {
       const form = win.querySelector('.install-step-body');
       // A result shown for the connection as it was says nothing about the one that is typed now: it goes with the first change.
@@ -420,7 +467,7 @@ export function openBridgeWizard({ instanceLabel, api, kinds, topics, topicEnvir
     if (lacking.length) {
       // Say what is missing: a client certificate is not an address or a login.
       const cert = lacking.filter((k) => k === 'cert' || k === 'clientKey').length;
-      out.textContent = TB(cert === 0 ? 'wizard.test_incomplete' : cert === lacking.length ? 'wizard.test_incomplete_cert' : 'wizard.test_incomplete_all');
+      out.textContent = TB(mllp() ? 'mllp.test_incomplete' : cert === 0 ? 'wizard.test_incomplete' : cert === lacking.length ? 'wizard.test_incomplete_cert' : 'wizard.test_incomplete_all');
       return;
     }
     out.textContent = TB('wizard.testing');

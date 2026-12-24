@@ -52,6 +52,8 @@ const TYPE_ICON = {
   exec_command: 'terminal', delegate_cli: 'bot',
   bus_consume: 'bus', bus_publish: 'bus', bus_transform: 'bus',
   external_service: 'globe',
+  hl7_message: 'activity',
+  send_email: 'mail',
 };
 
 const CATEGORY_ICON = {
@@ -80,14 +82,15 @@ const GROUP_BLOCKS = {
     'rag_query_seed', 'rag_subqueries', 'rag_accumulate', 'rag_followup', 'rag_finalize'],
   transform: ['template', 'transform', 'router', 'sentence_buffer', 'conversation_history', 'session_context', 'speaker_context',
     'compact_context', 'persist_turn', 'interval', 'bus_transform', 'external_service'],
+  health: ['hl7_message'],
   logic: ['condition', 'switch', 'combine', 'map', 'loop', 'subflow', 'platform_switch'],
-  output: ['output', 'end', 'activity_result', 'flow_result', 'document_create', 'bus_publish'],
+  output: ['output', 'end', 'activity_result', 'flow_result', 'document_create', 'bus_publish', 'send_email'],
 };
 const GROUP_OF = new Map(Object.entries(GROUP_BLOCKS).flatMap(([group, types]) => types.map((type) => [type, group])));
 const CATEGORY_GROUP = { trigger: 'trigger', service: 'model', memory: 'transform', transform: 'transform', logic: 'logic', filter: 'model', output: 'output' };
 export const NODE_GROUPS = [...Object.keys(GROUP_BLOCKS), 'other'];
 
-const GROUP_TONE = { trigger: 'success', model: 'accent', agent: 'info', knowledge: 'accent-2', transform: 'neutral', logic: 'warning', output: 'danger' };
+const GROUP_TONE = { trigger: 'success', model: 'accent', agent: 'info', knowledge: 'accent-2', transform: 'neutral', health: 'info', logic: 'warning', output: 'danger' };
 const PROCESS_TONE = {
   bpmn_start: 'success', bpmn_timer_start: 'success', bpmn_message_start: 'success',
   bpmn_end: 'danger', bpmn_error_end: 'danger', bpmn_terminate_end: 'danger',

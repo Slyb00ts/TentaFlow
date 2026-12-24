@@ -2,9 +2,11 @@
 //
 // A report lives in the project's own database. `clock` knows the deadlines,
 // `steps` what each side may do, `marks` writes warnings and overruns, `watch`
-// looks at the deadlines nobody clicks, `notices` tells the people.
+// looks at the deadlines nobody clicks, `notices` tells the people and
+// `confirmation` writes to whoever reported.
 
 pub mod clock;
+pub mod confirmation;
 pub mod marks;
 pub mod notices;
 pub mod settings;

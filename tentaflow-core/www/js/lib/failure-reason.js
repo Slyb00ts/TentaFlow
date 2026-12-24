@@ -29,10 +29,40 @@ export function serviceStop(text) {
 
 const FILE_IN_DOCUMENT = /\bcombine\.file_input ("(?:[^"\\]|\\.)*")/;
 
+// The places and the rules come beside the code (`health.rs`); a value of the message never does.
+const HL7 = /\bhl7_message\.([a-z_]+) (\[.*?\]): /;
+const HL7_STOPS = new Set(['settings', 'unreadable', 'no_message', 'several', 'not_valid', 'value', 'no_list', 'not_written']);
+
+/** What is wrong and where: `PID-7: the value is written wrongly`. A line without a name is told by its number. */
+function hl7Problem({ place, rule }) {
+  const says = I18n.t(`hl7_message.rule.${rule}`);
+  const where = place.startsWith('#') ? I18n.t('hl7_message.stop.line', { number: place.slice(1) }) : place;
+  return where ? I18n.t('hl7_message.stop.at', { place: where, rule: says }) : says;
+}
+
+function hl7Stop(text) {
+  const found = HL7.exec(text);
+  if (!found) return '';
+  const problems = JSON.parse(found[2]);
+  const list = problems.filter(({ rule }) => rule).map(hl7Problem).join('; ');
+  return I18n.t(`hl7_message.stop.${HL7_STOPS.has(found[1]) ? found[1] : 'other'}`, {
+    place: problems[0]?.place ?? '', problems: list ? `${list[0].toUpperCase()}${list.slice(1)}.` : '',
+  }).trim();
+}
+
+// The name beside the code is a field of the message or a domain, never a value.
+const EMAIL = /\bsend_email\.([a-z_]+) \[("(?:[^"\\]|\\.)*")\]: /;
+const EMAIL_STOPS = new Set(['settings', 'field', 'address', 'nobody', 'people', 'text_long', 'no_server', 'domain', 'full']);
+
+function emailStop(text) {
+  const found = EMAIL.exec(text);
+  return found ? I18n.t(`send_email.stop.${EMAIL_STOPS.has(found[1]) ? found[1] : 'other'}`, { name: JSON.parse(found[2]) }) : '';
+}
+
 /** The sentence for a block that stopped with a code of its own or of a service; '' for any other text. */
 export function blockStop(text) {
   const file = FILE_IN_DOCUMENT.exec(text);
-  return file ? I18n.t('flows_config.combine_file_input', { name: JSON.parse(file[1]) }) : serviceStop(text);
+  return file ? I18n.t('flows_config.combine_file_input', { name: JSON.parse(file[1]) }) : hl7Stop(text) || emailStop(text) || serviceStop(text);
 }
 
 /** The sentence for a recorded failure whose reason has a code; '' for any other text. */

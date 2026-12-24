@@ -27,6 +27,7 @@ fn fresh(file: &str, dir: &Path) -> PathBuf {
         }
         "api-requests.db" => drop(crate::api::request_log::file::connect(&path).unwrap()),
         "access_log.db" => drop(crate::s3::access_log::open_db(&path).unwrap()),
+        "queries.db" => drop(crate::tables::journal::Journal::open(&path).unwrap()),
         "bus-log" => {
             use crate::bus::bridge::journal::sqlite;
             let bridge = "3f0c8c8e-5a51-4a0e-9a0b-0d5f3f1f0a11";

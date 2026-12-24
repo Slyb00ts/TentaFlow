@@ -254,6 +254,10 @@ pub struct AccessRecord {
     /// Node that took the request and passed it to this one, the bucket's
     /// home; `remote_ip` is still the caller's address.
     pub forwarded_by: Option<String>,
+    /// Number of the work the request was made for, when the client told one
+    /// (`x-amzn-trace-id`): 32 hexadecimal digits. The client's own word, as
+    /// the user agent.
+    pub trace: Option<String>,
 }
 
 /// What [`Platform::withdraw_orphan`] found.

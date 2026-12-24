@@ -25,6 +25,7 @@ use crate::bus::{
     PublishRecord,
 };
 use crate::crypto::SettingsCipher;
+use crate::db::repository::tables::{TABLES_COPIES, TABLES_OWNER};
 use crate::db::{repository, DbPool};
 use crate::paths;
 use crate::services::org::repo::add_membership;
@@ -241,6 +242,7 @@ fn a_topic(db: &DbPool) -> Broker {
 }
 
 const STORE: &str = "s3-0000a0a0";
+const TABLES: &str = "tabele-i-zapytania";
 
 /// Keeps the key of the store, which the program only borrows.
 struct Store {
@@ -253,7 +255,16 @@ impl Drop for Store {
     }
 }
 
-/// A store of files with a bucket that holds two versions of one file.
+/// What the programs of the tables keep beside their bucket.
+fn a_list_of_tables() {
+    let home = paths::orgs_dir().join(ORG).join("addons/tables");
+    std::fs::create_dir_all(home.join("database")).unwrap();
+    std::fs::write(home.join("database/PG_VERSION"), "tajne").unwrap();
+    std::fs::write(home.join("installed.json"), "{}").unwrap();
+}
+
+/// A store of files with a bucket that holds two versions of one file, and the
+/// bucket of the tables.
 fn a_store(db: &DbPool, runtime: &Runtime, volume: &Path) -> Store {
     let home = paths::orgs_dir().join(ORG).join("addons").join(STORE);
     std::fs::create_dir_all(&home).unwrap();
@@ -284,7 +295,22 @@ fn a_store(db: &DbPool, runtime: &Runtime, volume: &Path) -> Store {
             .create_bucket("wyniki", &owner, locked)
             .await
             .unwrap();
-        for content in ["pierwszy opis", "drugi opis"] {
+        let programs = tentaflow_s3::Principal {
+            owner_id: TABLES_OWNER.into(),
+            tenant: Some(ORG.into()),
+            ..Default::default()
+        };
+        engine
+            .create_bucket(TABLES, &programs, false)
+            .await
+            .unwrap();
+        let copy = format!("{TABLES_COPIES}/2026-12-24.dump");
+        for (bucket, name, content) in [
+            ("wyniki", "RTG/Kolano.txt", "pierwszy opis"),
+            ("wyniki", "RTG/Kolano.txt", "drugi opis"),
+            (TABLES, &copy, "tajne-hasla-spisu"),
+            (TABLES, "spis-tabel.json", "lista tabel"),
+        ] {
             let body = futures::stream::iter([Ok(Bytes::from(content))]);
             let params = PutParams {
                 content_length: Some(content.len() as u64),
@@ -298,7 +324,7 @@ fn a_store(db: &DbPool, runtime: &Runtime, volume: &Path) -> Store {
                 sse: Default::default(),
             };
             engine
-                .put_object("wyniki", "RTG/Kolano.txt", Box::pin(body), params)
+                .put_object(bucket, name, Box::pin(body), params)
                 .await
                 .unwrap();
         }
@@ -356,6 +382,7 @@ fn everything_of_a_server_comes_out() {
         a_project(&indexes);
         a_repository();
         notes();
+        a_list_of_tables();
         let _broker = a_topic(&db);
         let runtime = Runtime::new().unwrap();
         let disk = tempfile::tempdir().unwrap();
@@ -364,6 +391,9 @@ fn everything_of_a_server_comes_out() {
 
         let found = sources::find(&main, &crate::s3::local_node_id(), "u-1").unwrap();
         assert_eq!(found.unknown, [paths::data_dir().join("nowe.db")]);
+        let secret = &found.left().paths[&Why::Secret];
+        let copies = format!("files/{TABLES}/{TABLES_COPIES}");
+        assert!(secret.contains(&copies), "{secret:?}");
 
         let mut people = BTreeSet::new();
         for work in &found.work {
@@ -432,6 +462,13 @@ fn everything_of_a_server_comes_out() {
         let older = versions.iter().find(|one| one["current"] == false);
         let older = older.unwrap()["file"].as_str().unwrap();
         assert_eq!(text(older), "pierwszy opis");
+
+        // Another program reads the tables with this list, without ours.
+        assert_eq!(
+            text(&format!("files/{TABLES}/spis-tabel.json")),
+            "lista tabel"
+        );
+        assert_eq!(lines(&format!("files/{TABLES}/list.jsonl")).len(), 1);
 
         let messages: Vec<Value> = files
             .keys()

@@ -16,6 +16,7 @@
 // ============================================================================
 
 pub mod account_ref;
+pub mod alerts;
 pub mod benchmark;
 pub mod bus;
 pub mod camera;
@@ -27,6 +28,7 @@ pub mod environment;
 pub mod events;
 pub mod external_services;
 pub mod features;
+pub mod flow_apps;
 pub mod image_apps;
 pub mod legal;
 pub mod mesh;
@@ -49,6 +51,7 @@ pub mod sla;
 pub mod s3;
 pub mod storage;
 pub mod stream;
+pub mod tables;
 pub mod takeout;
 pub mod tentanas;
 pub mod tentavm;

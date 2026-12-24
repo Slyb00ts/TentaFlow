@@ -10,7 +10,7 @@
 // other than the input's own value.
 
 import { escapeHtml, escapeAttr } from '/js/utils.js';
-import { TB, kindLabel, keyModes, MQTT_VERSIONS, TLS_MIN_VERSIONS, COMPRESSIONS, PARTITIONERS, KAFKA_START, loginHasPassword, timeZoneName, MAX_HOSTS, extraHostProblems, SECURITY_MODES, CONFIRM_OUT, CONFIRM_IN, RETAIN_MODES, RETAINED_MODES, HEADER_MODES, REJECT_MODES, QUEUE_TYPES, connectionProblems, routeProblems, routeFieldNames, routeErrorKey, draftLoop, keyFileProblem, certFileProblem, ADVANCED_ENDPOINT, DEFAULT_COMPRESSION, HOPS_DEFAULT, LIMIT_KEYS, loginModes, advancedEndpoint, portAfterSecurity, topicEnvironmentClash, envWord, stateLabel, TC } from '/js/modules/tentabus/bridge-model.js';
+import { TB, listens, hasOwnCertificate, securityText, limitKeys, kindLabel, keyModes, MQTT_VERSIONS, TLS_MIN_VERSIONS, COMPRESSIONS, PARTITIONERS, KAFKA_START, loginHasPassword, timeZoneName, MAX_HOSTS, extraHostProblems, SECURITY_MODES, CONFIRM_OUT, CONFIRM_IN, RETAIN_MODES, RETAINED_MODES, HEADER_MODES, REJECT_MODES, QUEUE_TYPES, connectionProblems, routeProblems, routeFieldNames, routeErrorKey, draftLoop, keyFileProblem, certFileProblem, ADVANCED_ENDPOINT, DEFAULT_COMPRESSION, HOPS_DEFAULT, LIMIT_KEYS, loginModes, advancedEndpoint, portAfterSecurity, topicEnvironmentClash, envWord, stateLabel, TC } from '/js/modules/tentabus/bridge-model.js';
 import '/js/components/tf-input.js';
 import '/js/components/tf-textarea.js';
 import '/js/components/tf-select.js';
@@ -23,6 +23,8 @@ import '/js/components/tf-alert.js';
 
 const sprite = (id) => `<svg class="icon" aria-hidden="true"><use href="#i-${id}"/></svg>`;
 const RANGE_FIELDS = new Set([...Object.values(ADVANCED_ENDPOINT).flat().map((a) => a[1]), ...LIMIT_KEYS.map((a) => a[1])]);
+// The hint of a limit; one of a hospital system has its own range.
+const advancedHint = (draft, field) => TB(draft.kind === 'mllp' && field === 'maxMsgBytes' ? 'mllp.max_msg_hint' : `form.adv.${field}_hint`);
 const q = (root, role) => root.querySelector(`[data-role="${role}"]`);
 
 const readFile = (file) => new Promise((resolve, reject) => {
@@ -34,7 +36,7 @@ const readFile = (file) => new Promise((resolve, reject) => {
 
 /** The kinds with a card: the ones the nodes can run are choosable, the rest are shown as "wkrótce". */
 export function kindCardsHtml(draftKind, availableKinds) {
-  const cards = [['mqtt', 'network'], ['kafka', 'broadcast'], ['amqp', 'share'], ['message_log', 'database']].map(([kind, icon]) => {
+  const cards = [['mqtt', 'network'], ['kafka', 'broadcast'], ['amqp', 'share'], ['mllp', 'building'], ['message_log', 'database']].map(([kind, icon]) => {
     const on = (availableKinds || []).includes(kind);
     return `<tf-choice-card value="${kind}" icon="${icon}" heading="${escapeAttr(kindLabel(kind))}" description="${escapeAttr(TB(`kind.${kind}_blurb`))}" ${on ? '' : `disabled pill="${escapeAttr(TB('kind.soon'))}"`}></tf-choice-card>`;
   }).join('');
@@ -44,6 +46,16 @@ export function kindCardsHtml(draftKind, availableKinds) {
 // ---------------------------------------------------------------------------
 // Connection
 // ---------------------------------------------------------------------------
+
+/** What the address field asks for, by kind: its label, its hint and an example. */
+const HOST_FIELD = {
+  mqtt: ['form.host', 'form.host_hint', 'mqtt.szpital.local'],
+  amqp: ['form.host', 'form.host_hint_amqp', 'rabbitmq.szpital.local'],
+  kafka: ['form.host', 'form.host_hint_kafka', 'kafka.szpital.local'],
+  message_log: ['form.host', 'form.host_hint_journal', 'postgres.szpital.local'],
+  mllp_listen: ['mllp.own_address', 'mllp.own_address_hint', '10.1.2.3'],
+  mllp_connect: ['mllp.their_address', 'mllp.their_address_hint', 'laboratorium.szpital.local'],
+};
 
 /** Whether a route draft holds an advanced value that is not the default: the fold opens by itself, so it is not hidden. */
 const routeAdvancedSet = (draft, hasOut) => Boolean(
@@ -55,7 +67,7 @@ const routeAdvancedSet = (draft, hasOut) => Boolean(
 const firstSentence = (text) => /^.*?\.(?=\s|$)/.exec(String(text || ''))?.[0] || '';
 
 /** Whether a connection draft holds an advanced value that is not the default: the fold opens by itself, so it is not hidden. */
-const advancedSet = (draft) => [...advancedEndpoint(draft.kind).map((a) => a[1]), ...LIMIT_KEYS.map((a) => a[1]), 'serverName', 'pin', 'minVersion', 'clientId']
+const advancedSet = (draft) => [...advancedEndpoint(draft).map((a) => a[1]), ...limitKeys(draft.kind).map((a) => a[1]), 'serverName', 'pin', 'minVersion', 'clientId']
   .some((name) => String(draft[name] ?? '').trim() !== '') || Boolean(draft.compression && draft.compression !== DEFAULT_COMPRESSION);
 
 /**
@@ -68,19 +80,23 @@ export function connectionFieldsHtml(draft, opts = {}) {
   const amqp = draft.kind === 'amqp';
   const kafka = draft.kind === 'kafka';
   const journal = draft.kind === 'message_log';
-  const choice = (role, value, items, labelKey) => `
-    <tf-choice-group data-role="${role}" value="${escapeAttr(value)}" columns="${items.length}" aria-label="${escapeAttr(TB(labelKey))}">
-      ${items.map(([v, icon]) => `<tf-choice-card value="${v}" icon="${icon}" heading="${escapeAttr(TB(`form.${role}_${v}`))}" description="${escapeAttr(TB(`form.${role}_${v}_desc`))}"></tf-choice-card>`).join('')}
+  const mllp = draft.kind === 'mllp';
+  const opensPort = listens(draft);
+  const [hostLabel, hostHint, hostExample] = HOST_FIELD[mllp ? `mllp_${draft.role}` : draft.kind] || HOST_FIELD.mqtt;
+  const securityHint = (v) => TB(mllp && v !== 'off' ? `mllp.${draft.role}_${v}_desc` : `form.security_${v}_desc`);
+  const securityCards = `
+    <tf-choice-group data-role="security" value="${escapeAttr(draft.security)}" columns="3" aria-label="${escapeAttr(TB('form.security'))}">
+      ${[['off', 'unlock'], ['server', 'lock'], ['mutual', 'key']].map(([v, icon]) => `<tf-choice-card value="${v}" icon="${icon}" heading="${escapeAttr(securityText({ ...draft, security: v }))}" description="${escapeAttr(securityHint(v))}"></tf-choice-card>`).join('')}
     </tf-choice-group>`;
   const advanced = `
     <tf-disclosure data-role="advanced" label="${escapeAttr(TB('form.advanced'))}">
       <div class="form-grid-2">
         ${kafka ? `<tf-input data-field="clientId" label="${escapeAttr(TB('form.client_id'))}" hint="${escapeAttr(TB('form.client_id_hint'))}" value="${escapeAttr(draft.clientId)}" autocomplete="off" spellcheck="false"></tf-input>
         <tf-select data-role="compression" label="${escapeAttr(TB('form.compression'))}" hint="${escapeAttr(TB('form.compression_hint'))}"></tf-select>` : ''}
-        ${advancedEndpoint(draft.kind).map(([, field, , , dflt]) => `<tf-input data-field="${field}" label="${escapeAttr(TB(`form.adv.${field}`))}" hint="${escapeAttr(TB(`form.adv.${field}_hint`))}" placeholder="${dflt}" inputmode="numeric" value="${escapeAttr(draft[field])}"></tf-input>`).join('')}
-        ${LIMIT_KEYS.map(([, field, dflt]) => `<tf-input data-field="${field}" label="${escapeAttr(TB(`form.adv.${field}`))}" hint="${escapeAttr(TB(`form.adv.${field}_hint`))}" placeholder="${dflt}" inputmode="numeric" value="${escapeAttr(draft[field])}"></tf-input>`).join('')}
-        <tf-input data-field="serverName" label="${escapeAttr(TB('form.server_name'))}" hint="${escapeAttr(TB('form.server_name_hint'))}" value="${escapeAttr(draft.serverName)}"></tf-input>
-        <tf-input data-field="pin" label="${escapeAttr(TB('form.pin'))}" hint="${escapeAttr(TB('form.pin_hint'))}" value="${escapeAttr(draft.pin)}"></tf-input>
+        ${advancedEndpoint(draft).map(([, field, , , dflt]) => `<tf-input data-field="${field}" label="${escapeAttr(TB(`form.adv.${field}`))}" hint="${escapeAttr(TB(`form.adv.${field}_hint`))}" placeholder="${dflt}" inputmode="numeric" value="${escapeAttr(draft[field])}"></tf-input>`).join('')}
+        ${limitKeys(draft.kind).map(([, field, dflt]) => `<tf-input data-field="${field}" label="${escapeAttr(TB(`form.adv.${field}`))}" hint="${escapeAttr(advancedHint(draft, field))}" placeholder="${dflt}" inputmode="numeric" value="${escapeAttr(draft[field])}"></tf-input>`).join('')}
+        ${opensPort ? '' : `<tf-input data-field="serverName" label="${escapeAttr(TB('form.server_name'))}" hint="${escapeAttr(TB('form.server_name_hint'))}" value="${escapeAttr(draft.serverName)}"></tf-input>
+        <tf-input data-field="pin" label="${escapeAttr(TB('form.pin'))}" hint="${escapeAttr(TB('form.pin_hint'))}" value="${escapeAttr(draft.pin)}"></tf-input>`}
         <tf-select data-role="minVersion" label="${escapeAttr(TB('form.min_version'))}" hint="${escapeAttr(TB('form.min_version_hint'))}"></tf-select>
       </div>
     </tf-disclosure>`;
@@ -91,13 +107,13 @@ export function connectionFieldsHtml(draft, opts = {}) {
     </div>`;
   return `
     <div class="form-grid-2">
-      <tf-input data-field="host" label="${escapeAttr(TB('form.host'))}" placeholder="${journal ? 'postgres.szpital.local' : amqp ? 'rabbitmq.szpital.local' : kafka ? 'kafka.szpital.local' : 'mqtt.szpital.local'}" hint="${escapeAttr(TB(journal ? 'form.host_hint_journal' : amqp ? 'form.host_hint_amqp' : kafka ? 'form.host_hint_kafka' : 'form.host_hint'))}" value="${escapeAttr(draft.host)}" autocomplete="off" spellcheck="false"></tf-input>
+      <tf-input data-field="host" label="${escapeAttr(TB(hostLabel))}" placeholder="${hostExample}" hint="${escapeAttr(TB(hostHint))}" value="${escapeAttr(draft.host)}" autocomplete="off" spellcheck="false"></tf-input>
       <tf-input data-field="port" label="${escapeAttr(TB('form.port'))}" inputmode="numeric" value="${escapeAttr(draft.port)}"></tf-input>
     </div>
-    <div class="stack" data-role="extra-hosts" style="margin-top:12px">
+    ${opensPort ? `<tf-textarea data-field="allow" style="margin-top:12px" rows="2" label="${escapeAttr(TB('mllp.allow'))}" value="${escapeAttr(draft.allow)}" spellcheck="false"></tf-textarea>` : `<div class="stack" data-role="extra-hosts" style="margin-top:12px">
       <div class="stack" data-role="host-rows"></div>
       <div class="tb-host-add"><tf-button variant="ghost" size="sm" icon="plus" data-role="host-add">${escapeHtml(TB('form.hosts_add'))}</tf-button><span class="muted" data-role="hosts-note">${escapeHtml(TB('form.hosts_lead', { max: MAX_HOSTS }))}</span></div>
-    </div>
+    </div>`}
     ${journal
     ? `<div class="form-grid-2" style="margin-top:12px">
       <tf-input data-field="database" label="${escapeAttr(TB('form.database'))}" value="${escapeAttr(draft.database)}" autocomplete="off" spellcheck="false"></tf-input>
@@ -105,28 +121,28 @@ export function connectionFieldsHtml(draft, opts = {}) {
     </div>`
     : amqp
     ? `<tf-input data-field="vhost" style="margin-top:12px" label="${escapeAttr(TB('form.vhost'))}" placeholder="/" hint="${escapeAttr(TB('form.vhost_hint'))}" value="${escapeAttr(draft.vhost)}" autocomplete="off" spellcheck="false"></tf-input>`
-    : kafka ? '' : `<tf-select data-role="version" style="margin-top:12px" label="${escapeAttr(TB('form.version'))}" hint="${escapeAttr(TB('form.version_hint'))}"></tf-select>`}
+    : kafka || mllp ? '' : `<tf-select data-role="version" style="margin-top:12px" label="${escapeAttr(TB('form.version'))}" hint="${escapeAttr(TB('form.version_hint'))}"></tf-select>`}
     <div class="wizard-section-sub">${escapeHtml(TB('form.security'))}</div>
-    ${choice('security', draft.security, [['off', 'unlock'], ['server', 'lock'], ['mutual', 'key']], 'form.security')}
+    ${securityCards}
     ${journal ? `<tf-checkbox data-role="allow-plain" label="${escapeAttr(TC('encryption.allow'))}" description="${escapeAttr(TC('encryption.allow_desc'))}"></tf-checkbox>` : ''}
-    <div data-role="plain-warning"><tf-alert tone="warning" title="${escapeAttr(journal ? TC('encryption.warn_title') : TB('form.plain_title'))}" message="${escapeAttr(journal ? TC('encryption.warn') : TB('form.plain_text'))}"></tf-alert>
+    <div data-role="plain-warning"><tf-alert tone="warning" title="${escapeAttr(journal ? TC('encryption.warn_title') : TB('form.plain_title'))}" message="${escapeAttr(journal ? TC('encryption.warn') : TB(mllp ? 'mllp.plain_text' : 'form.plain_text'))}"></tf-alert>
       ${journal ? '' : `<tf-checkbox data-role="plain-ok" label="${escapeAttr(TB('form.plain_confirm'))}"></tf-checkbox>`}</div>
     <div data-role="tls-files" class="stack">
-      ${files ? fileRow('ca', 'form.ca', 'form.ca_hint', '.pem,.crt,.cer') : ''}
+      ${files ? fileRow('ca', opensPort ? 'mllp.their_ca' : 'form.ca', opensPort ? 'mllp.their_ca_hint' : 'form.ca_hint', '.pem,.crt,.cer') : ''}
       <div data-role="mutual-files" class="stack">
-        ${files ? fileRow('cert', 'form.cert', 'form.cert_hint', '.pem,.crt,.cer') : ''}
-        ${files && secrets ? fileRow('key', 'form.key', 'form.key_hint', '.pem,.key') : ''}
+        ${files ? fileRow('cert', mllp ? 'mllp.own_cert' : 'form.cert', mllp ? 'mllp.own_cert_hint' : 'form.cert_hint', '.pem,.crt,.cer') : ''}
+        ${files && secrets ? fileRow('key', mllp ? 'mllp.own_key' : 'form.key', 'form.key_hint', '.pem,.key') : ''}
         <div class="muted" data-role="key-format">${escapeHtml(TB('form.key_format'))}</div>
       </div>
     </div>
     ${advanced}
-    <div class="wizard-section-sub">${escapeHtml(TB('form.login'))}</div>
+    ${mllp ? '' : `<div class="wizard-section-sub">${escapeHtml(TB('form.login'))}</div>
     <tf-select data-role="login" aria-label="${escapeAttr(TB('form.login'))}"></tf-select>
     <div data-role="plain-login" class="form-grid-2">
       <tf-input data-field="username" label="${escapeAttr(TB('form.username'))}" autocomplete="off" value="${escapeAttr(draft.username)}"></tf-input>
       ${secrets ? `<tf-input data-field="password" type="password" label="${escapeAttr(TB('form.password'))}" hint="${escapeAttr(TB('form.password_hint'))}" autocomplete="new-password"></tf-input>` : ''}
     </div>
-    <div class="muted" data-role="external-note">${escapeHtml(TB('form.external_note'))}</div>`;
+    <div class="muted" data-role="external-note">${escapeHtml(TB('form.external_note'))}</div>`}`;
 }
 
 /**
@@ -154,22 +170,24 @@ export function wireConnectionFields(root, draft, ctx = {}) {
     compression.setOptions(COMPRESSIONS.map((v) => ({ value: v, label: TB(`form.compression_opt.${v}`) })), draft.compression);
     compression.addEventListener('change', (e) => { draft.compression = e.detail.value; onChange(); });
   }
-  const advancedFields = [...advancedEndpoint(draft.kind).map((a) => a[1]), ...LIMIT_KEYS.map((a) => a[1])];
+  const advancedFields = [...advancedEndpoint(draft).map((a) => a[1]), ...limitKeys(draft.kind).map((a) => a[1])];
+  const typedFields = ['host', 'port', 'allow', 'vhost', 'database', 'schema', 'username', 'password', 'pin', 'clientId', ...advancedFields];
+  // A hospital system has no login: its certificate or its address says who it is.
   const login = q(root, 'login');
-  login.setOptions(loginModes(draft.kind).map((v) => ({ value: v, label: TB(`form.login_${v}`) })), draft.login);
-  login.addEventListener('change', (e) => { draft.login = e.detail.value; show(); onChange(); });
+  login?.setOptions(loginModes(draft.kind).map((v) => ({ value: v, label: TB(`form.login_${v}`) })), draft.login);
+  login?.addEventListener('change', (e) => { draft.login = e.detail.value; show(); onChange(); });
 
   const held = () => (typeof secretsSet === 'function' ? secretsSet() : secretsSet);
   const problemsNow = () => connectionProblems(draft, { secretsSet: held() });
   const mark = () => {
     const p = problemsNow();
-    for (const name of ['host', 'port', 'vhost', 'database', 'schema', 'username', 'password', 'pin', 'clientId', ...advancedFields]) {
+    for (const name of typedFields) {
       const el = field(name);
       if (!el) continue;
       const code = p[name];
-      const key = RANGE_FIELDS.has(name) ? 'range' : name === 'clientId' ? `client_id_${code}` : name === 'host' && draft.kind !== 'mqtt' && code === 'invalid' ? `host_invalid_${draft.kind}` : `${name}_${code}`;
+      const key = RANGE_FIELDS.has(name) ? 'range' : name === 'clientId' ? `client_id_${code}` : name === 'host' && listens(draft) ? `own_host_${code}` : name === 'host' && draft.kind !== 'mqtt' && code === 'invalid' ? `host_invalid_${draft.kind}` : `${name}_${code}`;
       // A refusal does not take the range away: the hint's first sentence ("Od 1000 do 120000.") stays under the field.
-      const range = key === 'range' ? firstSentence(TB(`form.adv.${name}_hint`)) : '';
+      const range = key === 'range' ? firstSentence(advancedHint(draft, name)) : '';
       if (code && touched.has(name)) el.setAttribute('error', [TB(`form.err.${key}`), range].filter(Boolean).join(' '));
       else el.removeAttribute('error');
     }
@@ -193,6 +211,7 @@ export function wireConnectionFields(root, draft, ctx = {}) {
   const hostAdd = q(root, 'host-add');
   const touchedHosts = new Set();
   const markHosts = () => {
+    if (!hostRows) return;
     const problems = extraHostProblems(draft);
     hostRows.querySelectorAll('[data-extra-host]').forEach((el) => {
       const i = Number(el.dataset.extraHost);
@@ -225,7 +244,7 @@ export function wireConnectionFields(root, draft, ctx = {}) {
     markHosts();
   };
   draft.extraHosts = draft.extraHosts || [];
-  hostAdd.addEventListener('click', () => {
+  hostAdd?.addEventListener('click', () => {
     if (hostAdd.hasAttribute('disabled') || 1 + draft.extraHosts.length >= MAX_HOSTS) return;
     draft.extraHosts.push('');
     drawHosts();
@@ -233,9 +252,9 @@ export function wireConnectionFields(root, draft, ctx = {}) {
     hostRows.querySelector(`[data-extra-host="${draft.extraHosts.length - 1}"]`)?.focus?.();
     onChange();
   });
-  drawHosts();
+  if (hostRows) drawHosts();
 
-  for (const name of ['host', 'port', 'vhost', 'database', 'schema', 'username', 'password', 'serverName', 'pin', 'clientId', ...advancedFields]) {
+  for (const name of ['serverName', ...typedFields]) {
     const el = field(name);
     if (!el) continue;
     const read = () => {
@@ -322,9 +341,16 @@ export function wireConnectionFields(root, draft, ctx = {}) {
       offCard.setAttribute('description', TC(draft.allowPlain ? 'encryption.off_allowed' : 'encryption.off_disabled'));
     }
     q(root, 'tls-files').hidden = draft.security === 'off';
-    q(root, 'mutual-files').hidden = draft.security !== 'mutual';
+    q(root, 'mutual-files').hidden = !hasOwnCertificate(draft);
+    if (listens(draft)) {
+      const mutual = draft.security === 'mutual';
+      // What checks the certificates of the others is asked for only when they have to show one.
+      const ca = q(root, 'ca-row');
+      if (ca) ca.hidden = !mutual;
+      field('allow').setAttribute('hint', TB(mutual ? 'mllp.allow_hint_mutual' : 'mllp.allow_hint'));
+    }
     // A journal logs in as a database role, so a certificate login names it too.
-    q(root, 'plain-login').hidden = !loginHasPassword(draft.login) && draft.kind !== 'message_log';
+    if (login) q(root, 'plain-login').hidden = !loginHasPassword(draft.login) && draft.kind !== 'message_log';
     const password = field('password');
     if (password) password.hidden = !loginHasPassword(draft.login);
     // What a Kafka login is, said under the choice (a plain login without encryption sends the password as it is).
@@ -332,7 +358,7 @@ export function wireConnectionFields(root, draft, ctx = {}) {
       const desc = TB(draft.login === 'plain' ? 'form.login_plain_kafka_desc' : `form.login_${draft.login}_desc`);
       if (login.getAttribute('hint') !== desc) login.setAttribute('hint', desc);
     }
-    q(root, 'external-note').hidden = draft.login !== 'external' || draft.kind === 'message_log';
+    if (login) q(root, 'external-note').hidden = draft.login !== 'external' || draft.kind === 'message_log';
     // Without TLS there is nothing to pin: the field goes and its value is not sent.
     const pin = field('pin');
     if (pin) pin.hidden = draft.security === 'off';
@@ -342,11 +368,11 @@ export function wireConnectionFields(root, draft, ctx = {}) {
     // A password the server already holds stays when the field is left empty (until the address changes and clears it).
     const pw = field('password');
     if (pw) pw.setAttribute('hint', TB(held().includes('password') ? 'form.password_kept' : 'form.password_hint'));
-    const ext = login.querySelector?.('[data-v="external"]');
+    const ext = login?.querySelector?.('[data-v="external"]');
     if (ext) ext.hidden = draft.security !== 'mutual';
   }
   show();
-  return { problems: problemsNow, show, touch: () => { for (const n of ['host', 'port', 'vhost', 'database', 'schema', 'username', 'password', 'pin', 'clientId', ...advancedFields]) touched.add(n); (draft.extraHosts || []).forEach((_, i) => touchedHosts.add(i)); mark(); markHosts(); } };
+  return { problems: problemsNow, show, touch: () => { for (const n of typedFields) touched.add(n); (draft.extraHosts || []).forEach((_, i) => touchedHosts.add(i)); mark(); markHosts(); } };
 }
 
 
@@ -547,17 +573,18 @@ export function wireRouteFields(root, draft, ctx = {}) {
     const outAdvanced = q(root, 'out-advanced');
     if (outAdvanced) outAdvanced.hidden = draft.direction === 'in';
     q(root, 'loop-alert').hidden = !draftLoop(draft, version());
-    paintTopicEnvironment();
-  }
-  function paintTopicEnvironment() {
-    const el = q(root, 'topic-env');
-    const clash = topicEnvironmentClash(draft.topic, topicEnvironment, environment());
-    const html = clash ? `<tf-alert tone="warning" title="${escapeAttr(TB('route.env_clash_title'))}" message="${escapeAttr(TB('route.env_clash_text', { name: draft.topic, topic: envWord(clash.topic), bridge: envWord(clash.bridge), state: stateLabel('environment_mismatch') }))}"></tf-alert>` : '';
-    if (el.__html !== html) { el.__html = html; el.innerHTML = html; }
-    el.hidden = !clash;
+    paintTopicEnvironmentAlert(q(root, 'topic-env'), draft.topic, topicEnvironment, environment());
   }
   show();
   return { problems: problemsNow, show, touch: () => { for (const n of ['topic', ...firstFields]) touched.add(n); mark(); } };
+}
+
+/** Says under the choice of a topic that it belongs to another environment than the bridge runs in, so its route would not start. */
+export function paintTopicEnvironmentAlert(el, topic, topicEnvironment, environment) {
+  const clash = topicEnvironmentClash(topic, topicEnvironment, environment);
+  const html = clash ? `<tf-alert tone="warning" title="${escapeAttr(TB('route.env_clash_title'))}" message="${escapeAttr(TB('route.env_clash_text', { name: topic, topic: envWord(clash.topic), bridge: envWord(clash.bridge), state: stateLabel('environment_mismatch') }))}"></tf-alert>` : '';
+  if (el.__html !== html) { el.__html = html; el.innerHTML = html; }
+  el.hidden = !clash;
 }
 
 /**

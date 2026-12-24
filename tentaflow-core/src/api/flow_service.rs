@@ -5,8 +5,12 @@
 // the one the flow is published under and the run is that of
 // `/v1/chat/completions` with this name, so a key needs the same right and the
 // same limits and records apply. The declaration in the flow
-// (`FlowRestService`) adds the address and the check of the data.
+// (`FlowRestService`) adds the address and the check of the data. What takes too
+// long to wait for is sent as a job, to `/v1/flows/{name}/jobs` (`flow_jobs.rs`).
 
+use std::sync::Arc;
+
+use anyhow::Context;
 use hyper::body::Bytes;
 use hyper::header::{HeaderValue, CONTENT_DISPOSITION, CONTENT_TYPE};
 use hyper::{Request, Response, StatusCode};
@@ -14,6 +18,7 @@ use serde_json::{json, Value};
 
 use super::bus_rest::{error_response, json_response};
 use super::bus_schema_rest::{read_body_capped, BodyError};
+use super::flow_jobs::{self, Ask, Jobs, Order, Work};
 use super::openai::server::{
     core_error_to_response, v1_actor, v1_authorize_public, OpenAIBody, MAX_JSON_BODY_BYTES,
 };
@@ -21,34 +26,43 @@ use crate::auth::acl::{Principal, UserContext};
 use crate::bus::schema_registry::{CompiledSchema, SchemaError, SchemaType};
 use crate::db::models::DbFlow;
 use crate::db::repository;
-use crate::flow_engine::blob_store::BlobRef;
 use crate::flow_engine::envelope::FlowValue;
 use crate::flow_engine::types::{FlowDefinition, FlowRestService};
 use crate::routing::Router;
 use crate::services::catalog::CatalogEntryKind;
 
-const PATH: &str = "/v1/flows/";
-const DESCRIPTION: &str = "/openapi.json";
+pub(super) const PATH: &str = "/v1/flows/";
+
+/// A request under `/v1/flows/`: the service, and what is asked of it.
+#[derive(Debug, PartialEq, Eq)]
+pub struct FlowRoute {
+    name: String,
+    what: What,
+}
 
 #[derive(Debug, PartialEq, Eq)]
-pub enum FlowRoute {
-    Run(String),
-    Describe(String),
+enum What {
+    Run,
+    Describe,
+    Send,
+    /// The number of a job.
+    Job(String, Ask),
 }
 
 /// What a request under `/v1/flows/` asks for, `None` for any other request.
 pub fn flow_route(method: &str, path: &str) -> Option<FlowRoute> {
-    let rest = path.strip_prefix(PATH)?;
-    let (route, name): (fn(String) -> FlowRoute, _) = match (method, rest.strip_suffix(DESCRIPTION))
-    {
-        ("GET", Some(name)) => (FlowRoute::Describe, name),
-        ("POST", None) => (FlowRoute::Run, rest),
+    let parts: Vec<&str> = path.strip_prefix(PATH)?.split('/').collect();
+    let what = match (method, &parts[1..]) {
+        ("POST", []) => What::Run,
+        ("GET", ["openapi.json"]) => What::Describe,
+        ("POST", ["jobs"]) => What::Send,
+        ("GET", ["jobs", id]) => What::Job(id.to_string(), Ask::State),
+        ("GET", ["jobs", id, "result"]) => What::Job(id.to_string(), Ask::Result),
+        ("DELETE", ["jobs", id]) => What::Job(id.to_string(), Ask::Stop),
         _ => return None,
     };
-    if name.is_empty() || name.contains('/') {
-        return None;
-    }
-    Some(route(urlencoding::decode(name).ok()?.into_owned()))
+    let name = urlencoding::decode(parts[0]).ok()?.into_owned();
+    (!name.is_empty()).then_some(FlowRoute { name, what })
 }
 
 /// Why a declaration cannot be saved.
@@ -63,14 +77,30 @@ fn compile(service: &FlowRestService) -> Result<Option<CompiledSchema>, SchemaEr
         .transpose()
 }
 
-pub async fn handle<B>(req: Request<B>, router: &Router, route: FlowRoute) -> Response<OpenAIBody>
+pub async fn handle<B>(
+    req: Request<B>,
+    router: &Arc<Router>,
+    route: FlowRoute,
+) -> Response<OpenAIBody>
 where
     B: hyper::body::Body<Data = Bytes>,
     B::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
 {
-    let (FlowRoute::Run(name) | FlowRoute::Describe(name)) = &route;
+    handle_with(flow_jobs::jobs(), req, router, route).await
+}
+
+async fn handle_with<B>(
+    jobs: Option<&Arc<Jobs>>,
+    req: Request<B>,
+    router: &Arc<Router>,
+    FlowRoute { name, what }: FlowRoute,
+) -> Response<OpenAIBody>
+where
+    B: hyper::body::Body<Data = Bytes>,
+    B::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
+{
     let principal = req.extensions().get::<Principal>().cloned();
-    let Some((flow, service)) = offered(router, principal.as_ref(), name) else {
+    let Some((flow, service)) = offered(router, principal.as_ref(), &name) else {
         // The same for a flow that does not exist, one that is no service and
         // one the key may not use: which of them it is, is not theirs to know.
         return error_response(
@@ -79,18 +109,53 @@ where
             "there is no such service, or this API key has no right to it",
         );
     };
-    if matches!(route, FlowRoute::Describe(_)) {
-        let description = describe(name, &flow, service);
-        return json_response(StatusCode::OK, description.to_string().into_bytes());
-    }
+    // A job belongs to whoever sent it.
+    let of_jobs = || {
+        jobs.zip(principal.as_ref().map(flow_jobs::owner_of))
+            .ok_or_else(|| {
+                error_response(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "no_jobs",
+                    "this server takes no jobs now",
+                )
+            })
+    };
+    let is_sent = match what {
+        What::Describe => {
+            let description = describe(&name, &flow, service);
+            return json_response(StatusCode::OK, description.to_string().into_bytes());
+        }
+        What::Job(id, ask) => {
+            return match of_jobs() {
+                Ok((jobs, owner)) => flow_jobs::asked(jobs, &name, &owner, &id, &ask).await,
+                Err(refusal) => refusal,
+            }
+        }
+        What::Send => true,
+        What::Run => false,
+    };
     let user = req.extensions().get::<UserContext>().cloned();
     let actor = v1_actor(&req);
     let input = match read_input(req, &service).await {
         Ok(input) => input,
         Err(refusal) => return refusal,
     };
-    match router.route_flow_service(name, input, user, actor).await {
-        Ok(result) => answer(router, result).await,
+    if is_sent {
+        return match of_jobs() {
+            Ok((jobs, owner)) => {
+                let work = Work::Service { name, user, actor };
+                let order = Order { work, owner, input };
+                flow_jobs::send(jobs, router, order)
+            }
+            Err(refusal) => refusal,
+        };
+    }
+    let result = match router.route_flow_service(&name, input, user, actor).await {
+        Ok(result) => made(router, result).await,
+        Err(error) => Err(error),
+    };
+    match result {
+        Ok(made) => made.respond(),
         Err(error) => core_error_to_response(&error),
     }
 }
@@ -171,63 +236,83 @@ where
     }
 }
 
-/// The result of the flow: a document as it is, a text under `text`, a file as
-/// its bytes.
-async fn answer(router: &Router, result: FlowValue) -> Response<OpenAIBody> {
-    let document = match result {
-        FlowValue::Empty => {
+/// The result of a flow the way a caller gets it: a document as it is, a text
+/// under `text`, a file as its bytes.
+#[derive(Debug, Default)]
+pub struct Made {
+    /// `None`: the flow ended without a result.
+    pub mime: Option<String>,
+    /// Set for a file, empty for one without a name.
+    pub name: Option<String>,
+    pub bytes: Vec<u8>,
+}
+
+impl Made {
+    pub fn nothing() -> Self {
+        Self::default()
+    }
+
+    fn document(document: &Value) -> Self {
+        Self {
+            mime: Some("application/json".into()),
+            name: None,
+            bytes: document.to_string().into_bytes(),
+        }
+    }
+
+    pub fn respond(self) -> Response<OpenAIBody> {
+        let Some(mime) = self.mime else {
             let mut response = json_response(StatusCode::NO_CONTENT, Vec::new());
             response.headers_mut().remove(CONTENT_TYPE);
             return response;
+        };
+        let mut response = json_response(StatusCode::OK, self.bytes);
+        let headers = response.headers_mut();
+        headers.insert(
+            CONTENT_TYPE,
+            HeaderValue::from_str(&mime)
+                .unwrap_or(HeaderValue::from_static("application/octet-stream")),
+        );
+        // Never shown in place: the file would run as a page of this server.
+        let disposition = self.name.map(|name| match name.as_str() {
+            "" => "attachment".to_string(),
+            name => format!("attachment; filename*=UTF-8''{}", urlencoding::encode(name)),
+        });
+        if let Some(Ok(value)) = disposition.as_deref().map(HeaderValue::from_str) {
+            headers.insert(CONTENT_DISPOSITION, value);
         }
-        FlowValue::Json(document) => document,
-        FlowValue::Text(text) => json!({ "text": text }),
-        FlowValue::Embedding(vector) => json!(vector),
+        response
+    }
+}
+
+pub async fn made(router: &Router, result: FlowValue) -> anyhow::Result<Made> {
+    let (blob, mime, name) = match result {
+        FlowValue::Empty => return Ok(Made::nothing()),
+        FlowValue::Json(document) => return Ok(Made::document(&document)),
+        FlowValue::Text(text) => return Ok(Made::document(&json!({ "text": text }))),
+        FlowValue::Embedding(vector) => return Ok(Made::document(&json!(vector))),
         FlowValue::Audio { blob_ref, mime, .. }
         | FlowValue::Image { blob_ref, mime, .. }
-        | FlowValue::Video { blob_ref, mime, .. } => {
-            return file(router, &blob_ref, &mime, None).await
-        }
+        | FlowValue::Video { blob_ref, mime, .. } => (blob_ref, mime, None),
         FlowValue::Other {
             blob_ref,
             mime,
             filename,
-        } => return file(router, &blob_ref, &mime, filename).await,
+        } => (blob_ref, mime, filename),
     };
-    json_response(StatusCode::OK, document.to_string().into_bytes())
-}
-
-async fn file(
-    router: &Router,
-    blob: &BlobRef,
-    mime: &str,
-    name: Option<String>,
-) -> Response<OpenAIBody> {
-    let bytes = match router.flow_dispatcher() {
-        Some(flows) => flows.blobs().get(blob).await,
-        None => Err(anyhow::anyhow!("no flow engine")),
-    };
-    let bytes = match bytes {
-        Ok(bytes) => bytes,
-        Err(error) => {
-            tracing::error!("the file a flow service made could not be read: {error:#}");
-            return core_error_to_response(&error);
-        }
-    };
-    let mut response = json_response(StatusCode::OK, bytes);
-    let name = name.map_or(String::new(), |name| {
-        format!("; filename*=UTF-8''{}", urlencoding::encode(&name))
-    });
-    let headers = response.headers_mut();
-    headers.insert(
-        CONTENT_TYPE,
-        HeaderValue::from_str(mime).unwrap_or(HeaderValue::from_static("application/octet-stream")),
-    );
-    // Never shown in place: the file would run as a page of this server.
-    if let Ok(value) = HeaderValue::from_str(&format!("attachment{name}")) {
-        headers.insert(CONTENT_DISPOSITION, value);
-    }
-    response
+    let flows = router
+        .flow_dispatcher()
+        .ok_or_else(|| anyhow::anyhow!("no flow engine"))?;
+    let bytes = flows
+        .blobs()
+        .get(&blob)
+        .await
+        .context("the file a flow service made could not be read")?;
+    Ok(Made {
+        mime: Some(mime),
+        name: Some(name.unwrap_or_default()),
+        bytes,
+    })
 }
 
 /// The OpenAPI document of one service.
@@ -240,6 +325,31 @@ fn describe(name: &str, flow: &DbFlow, service: FlowRestService) -> Value {
             "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
         })
     };
+    let input_body = json!({
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Input"}}}
+    });
+    let job = |text: &str| {
+        json!({
+            "description": text,
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Job"}}}
+        })
+    };
+    let result = json!({
+        "description": "The result of the flow: a JSON document as the flow made it, \
+            a text as {\"text\": \"...\"}, a file as its bytes.",
+        "content": {"application/json": {"schema": {}}}
+    });
+    let nothing = json!({"description": "The flow ended without a result."});
+    let no_data = failure(
+        "The body is not JSON or does not match the description of the data. The flow did not run.",
+    );
+    let no_key = failure("The API key is missing or not valid.");
+    let no_service = failure("There is no such service, or the API key has no right to it.");
+    let no_job = failure("There is no such job, or it was sent with another API key.");
+    let too_large = failure("The body is too large.");
+    let id = json!([{
+        "name": "id", "in": "path", "required": true, "schema": {"type": "string"}
+    }]);
     let path = format!("{PATH}{}", urlencoding::encode(name));
     json!({
         "openapi": "3.1.0",
@@ -250,33 +360,95 @@ fn describe(name: &str, flow: &DbFlow, service: FlowRestService) -> Value {
         },
         "servers": [{"url": "/"}],
         "security": [{"apiKey": []}],
-        "paths": {path: {"post": {
-            "operationId": "run",
-            "summary": flow.name,
-            "requestBody": {
-                "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Input"}}}
-            },
-            "responses": {
-                "200": {
-                    "description": "The result of the flow: a JSON document as the flow made it, \
-                        a text as {\"text\": \"...\"}, a file as its bytes.",
-                    "content": {"application/json": {"schema": {}}}
+        "paths": {
+            path.as_str(): {"post": {
+                "operationId": "run",
+                "summary": flow.name,
+                "requestBody": input_body,
+                "responses": {
+                    "200": result,
+                    "204": nothing,
+                    "400": no_data,
+                    "401": no_key,
+                    "404": no_service,
+                    "413": too_large,
+                    "429": failure("Too many requests; repeat after the time in Retry-After."),
+                    "500": failure("The flow did not complete."),
+                    "503": failure("The server is busy; repeat after the time in Retry-After."),
+                    "504": failure("The flow took too long.")
+                }
+            }},
+            format!("{path}/jobs"): {"post": {
+                "operationId": "send",
+                "summary": "Send the same data as a job and collect the result later",
+                "requestBody": input_body,
+                "responses": {
+                    "202": job("The job was taken. Its address is in Location."),
+                    "400": no_data,
+                    "401": no_key,
+                    "404": no_service,
+                    "413": too_large,
+                    "503": failure("Too many jobs wait; repeat after the time in Retry-After.")
+                }
+            }},
+            format!("{path}/jobs/{{id}}"): {
+                "parameters": id,
+                "get": {
+                    "operationId": "state",
+                    "summary": "The state of a job",
+                    "responses": {"200": job("The job."), "401": no_key, "404": no_job}
                 },
-                "204": {"description": "The flow ended without a result."},
-                "400": failure("The body is not JSON or does not match the description of the data. The flow did not run."),
-                "401": failure("The API key is missing or not valid."),
-                "404": failure("There is no such service, or the API key has no right to it."),
-                "413": failure("The body is too large."),
-                "429": failure("Too many requests; repeat after the time in Retry-After."),
-                "500": failure("The flow did not complete."),
-                "503": failure("The server is busy; repeat after the time in Retry-After."),
-                "504": failure("The flow took too long.")
+                "delete": {
+                    "operationId": "stop",
+                    "summary": "Stop a job, or delete one that has ended",
+                    "responses": {
+                        "204": {"description": "The job was stopped or deleted."},
+                        "401": no_key,
+                        "404": no_job
+                    }
+                }
+            },
+            format!("{path}/jobs/{{id}}/result"): {
+                "parameters": id,
+                "get": {
+                    "operationId": "result",
+                    "summary": "The result of a job, kept for 7 days",
+                    "responses": {
+                        "200": result,
+                        "204": nothing,
+                        "401": no_key,
+                        "404": no_job,
+                        "409": failure("The job has not ended yet (not_ready), did not succeed, or was stopped.")
+                    }
+                }
             }
-        }}},
+        },
         "components": {
             "securitySchemes": {"apiKey": {"type": "http", "scheme": "bearer"}},
             "schemas": {
                 "Input": input,
+                "Job": {
+                    "type": "object",
+                    "properties": {
+                        "id": {"type": "string"},
+                        "state": {
+                            "type": "string",
+                            "enum": ["waiting", "running", "done", "failed", "cancelled"]
+                        },
+                        "created_at": {"type": "string", "format": "date-time"},
+                        "started_at": {"type": ["string", "null"], "format": "date-time"},
+                        "ended_at": {"type": ["string", "null"], "format": "date-time"},
+                        "error": {
+                            "type": ["object", "null"],
+                            "properties": {
+                                "code": {"type": "string"},
+                                "message": {"type": "string"}
+                            }
+                        },
+                        "status_url": {"type": "string"},
+                        "result_url": {"type": "string"}
+                    }
+                },
                 "Error": {
                     "type": "object",
                     "properties": {"error": {
@@ -476,7 +648,7 @@ mod tests {
             mime: "text/html".into(),
             filename: Some("wynik ą.html".into()),
         };
-        let response = answer(&fixture.router, result).await;
+        let response = made(&fixture.router, result).await.unwrap().respond();
         assert_eq!(response.headers()[CONTENT_TYPE], "text/html");
         assert_eq!(
             response.headers()[CONTENT_DISPOSITION],
@@ -484,24 +656,152 @@ mod tests {
         );
     }
 
-    #[test]
-    fn only_the_two_addresses_of_a_service_are_taken() {
-        let run = |name: &str| Some(FlowRoute::Run(name.into()));
-        assert_eq!(flow_route("POST", "/v1/flows/a"), run("a"));
-        assert_eq!(flow_route("POST", "/v1/flows/a%2Fb"), run("a/b"));
+    /// Sends a request as `key` to the jobs of `jobs`.
+    async fn ask_jobs(
+        (fixture, jobs): (&Fixture, &Arc<Jobs>),
+        key: &str,
+        method: &str,
+        path: &str,
+        body: &str,
+    ) -> (StatusCode, Value) {
+        let mut request = Request::builder()
+            .method(method)
+            .uri(path)
+            .body(Full::new(Bytes::from(body.to_string())))
+            .unwrap();
+        request
+            .extensions_mut()
+            .insert(Principal::ApiKey { uid: key.into() });
+        let route = flow_route(method, path).expect("an address of a flow service");
+        let response = handle_with(Some(jobs), request, &fixture.router, route).await;
+        let status = response.status();
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        (status, serde_json::from_slice(&body).unwrap_or(Value::Null))
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_job_is_sent_followed_and_collected_by_whoever_sent_it() {
+        let fixture = Fixture::new();
+        let dir = tempfile::tempdir().unwrap();
+        let jobs = flow_jobs::tests::jobs_in(dir.path(), 1);
+        let here = (&fixture, &jobs);
+        let schema = json!({ "type": "object", "required": ["nr"] });
+        publish(&fixture, "opis", Some(json!({ "input_schema": schema })));
+        let sent = "/v1/flows/opis/jobs";
+        let (status, _) = ask_jobs(here, KEY, "POST", sent, r#"{"nr":7}"#).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        grant(&fixture, "opis");
+        let (status, _) = ask_jobs(here, KEY, "POST", sent, "{}").await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(runs(&fixture), 0);
+
+        let (status, job) = ask_jobs(here, KEY, "POST", sent, r#"{"nr":7}"#).await;
         assert_eq!(
-            flow_route("GET", "/v1/flows/a/openapi.json"),
-            Some(FlowRoute::Describe("a".into()))
+            (status, &job["state"]),
+            (StatusCode::ACCEPTED, &json!("waiting"))
         );
-        for (method, path) in [
-            ("GET", "/v1/flows/a"),
-            ("POST", "/v1/flows/a/openapi.json"),
-            ("POST", "/v1/flows/"),
-            ("POST", "/v1/flows/a/b"),
-            ("GET", "/v1/flows//openapi.json"),
-            ("POST", "/v1/flow/a"),
+        let at = job["status_url"].as_str().unwrap();
+        let mut job = job.clone();
+        for _ in 0..200 {
+            job = ask_jobs(here, KEY, "GET", at, "").await.1;
+            if job["state"] == "done" {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        assert_eq!(job["state"], "done", "{job}");
+        assert!(
+            job["ended_at"].is_string() && job["error"].is_null(),
+            "{job}"
+        );
+        let result = job["result_url"].as_str().unwrap();
+        assert_eq!(
+            ask_jobs(here, KEY, "GET", result, "").await,
+            (StatusCode::OK, json!({ "nr": 7 }))
+        );
+
+        repository::resource_permissions::set(
+            &fixture.db,
+            "flow",
+            "opis",
+            "api_key",
+            "another-key",
+            "allow",
+        )
+        .unwrap();
+        let (status, answer) = ask_jobs(here, "another-key", "GET", result, "").await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert_eq!(answer["error"]["type"], "job_not_found");
+
+        assert_eq!(
+            ask_jobs(here, KEY, "DELETE", at, "").await.0,
+            StatusCode::NO_CONTENT
+        );
+        assert_eq!(
+            ask_jobs(here, KEY, "GET", at, "").await.0,
+            StatusCode::NOT_FOUND
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_job_that_waits_can_be_stopped() {
+        let fixture = Fixture::new();
+        let dir = tempfile::tempdir().unwrap();
+        // Nothing is ever worked on.
+        let jobs = flow_jobs::tests::jobs_in(dir.path(), 0);
+        let here = (&fixture, &jobs);
+        publish(&fixture, "echo", Some(json!({})));
+        grant(&fixture, "echo");
+        let (_, job) = ask_jobs(here, KEY, "POST", "/v1/flows/echo/jobs", "1").await;
+        let at = job["status_url"].as_str().unwrap();
+        let result = job["result_url"].as_str().unwrap();
+        let code = |answer: (StatusCode, Value)| (answer.0, answer.1["error"]["type"].clone());
+        assert_eq!(
+            code(ask_jobs(here, KEY, "GET", result, "").await),
+            (StatusCode::CONFLICT, json!("not_ready"))
+        );
+        ask_jobs(here, KEY, "DELETE", at, "").await;
+        assert_eq!(
+            ask_jobs(here, KEY, "GET", at, "").await.1["state"],
+            "cancelled"
+        );
+        assert_eq!(
+            code(ask_jobs(here, KEY, "GET", result, "").await),
+            (StatusCode::CONFLICT, json!("cancelled"))
+        );
+        assert_eq!(runs(&fixture), 0);
+    }
+
+    #[test]
+    fn only_the_addresses_of_a_service_are_taken() {
+        let route = |name: &str, what| {
+            Some(FlowRoute {
+                name: name.into(),
+                what,
+            })
+        };
+        let job = |ask| route("a", What::Job("7".into(), ask));
+        for (method, path, taken) in [
+            ("POST", "/v1/flows/a", route("a", What::Run)),
+            ("POST", "/v1/flows/a%2Fb", route("a/b", What::Run)),
+            (
+                "GET",
+                "/v1/flows/a/openapi.json",
+                route("a", What::Describe),
+            ),
+            ("POST", "/v1/flows/a/jobs", route("a", What::Send)),
+            ("GET", "/v1/flows/a/jobs/7", job(Ask::State)),
+            ("GET", "/v1/flows/a/jobs/7/result", job(Ask::Result)),
+            ("DELETE", "/v1/flows/a/jobs/7", job(Ask::Stop)),
+            ("GET", "/v1/flows/a", None),
+            ("POST", "/v1/flows/a/openapi.json", None),
+            ("POST", "/v1/flows/", None),
+            ("POST", "/v1/flows/a/b", None),
+            ("GET", "/v1/flows//openapi.json", None),
+            ("GET", "/v1/flows/a/jobs", None),
+            ("POST", "/v1/flow/a", None),
         ] {
-            assert_eq!(flow_route(method, path), None, "{method} {path}");
+            assert_eq!(flow_route(method, path), taken, "{method} {path}");
         }
     }
 }

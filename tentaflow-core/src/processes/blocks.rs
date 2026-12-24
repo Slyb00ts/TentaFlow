@@ -5,7 +5,7 @@ use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 
 use crate::flow_engine::envelope::FlowValue;
-use crate::flow_engine::node_adapters::external_service;
+use crate::flow_engine::node_adapters::{external_service, send_email};
 use crate::flow_engine::types::{FlowDataType, FlowDefinition, FlowEdge, FlowNode};
 
 /// Largest serialized block configuration; it is part of the model and of the pin.
@@ -92,7 +92,7 @@ const fn optional(name: &'static str, value: ConfigValue) -> ConfigKey {
 
 /// The server-side allow-list. A block is here only when its whole contract
 /// fits a process: it takes the activity input and gives back JSON the activity
-/// result can carry. Only `external_service` takes more than text.
+/// result can carry. `external_service` and `send_email` take any JSON, the others text.
 ///
 /// Left out on purpose: `stt` and `tts` (audio comes from, and goes to, the
 /// blob store, which a process cannot read), `reranker` (JSON ports that the
@@ -218,6 +218,29 @@ const ALLOWED: &[AllowedBlock] = &[
             optional("error_as_result", ConfigValue::Flag),
         ],
     },
+    AllowedBlock {
+        node_type: send_email::NODE_TYPE,
+        entry_port: "text",
+        exit_node: "flow_result",
+        exit_port: "in",
+        keys: &[
+            ConfigKey {
+                name: "to",
+                value: ConfigValue::Text { max_len: 4096 },
+                required: true,
+            },
+            ConfigKey {
+                name: "subject",
+                value: ConfigValue::Text { max_len: 1024 },
+                required: true,
+            },
+            ConfigKey {
+                name: "text",
+                value: ConfigValue::Text { max_len: 32 * 1024 },
+                required: true,
+            },
+        ],
+    },
 ];
 
 /// The allow-listed block types in catalogue order, for the designer palette.
@@ -289,6 +312,10 @@ pub fn validate_block(node_type: &str, config: &Value) -> Result<&'static Allowe
     }
     if node_type == external_service::NODE_TYPE {
         external_service::Settings::parse(config)
+            .with_context(|| format!("block {node_type} has a setting that cannot work"))?;
+    }
+    if node_type == send_email::NODE_TYPE {
+        send_email::check_settings(config, None)
             .with_context(|| format!("block {node_type} has a setting that cannot work"))?;
     }
     Ok(block)
@@ -365,6 +392,7 @@ fn block_graph(node_type: &str, config: Value, block: &AllowedBlock) -> FlowDefi
         variables: Vec::new(),
         agent_tool: None,
         rest_service: None,
+        app: None,
     }
 }
 
@@ -546,7 +574,9 @@ impl PinnedBlock {
 pub fn block_payload(node_type: &str, input: &Value) -> Result<FlowValue> {
     match input.get("payload") {
         Some(Value::String(text)) => Ok(FlowValue::Text(text.clone())),
-        Some(value) if node_type == external_service::NODE_TYPE => {
+        Some(value)
+            if [external_service::NODE_TYPE, send_email::NODE_TYPE].contains(&node_type) =>
+        {
             Ok(FlowValue::Json(value.clone()))
         }
         _ => bail!("a block service task needs its payload mapping to produce a string"),
@@ -630,12 +660,19 @@ mod tests {
                 "{refused}"
             );
         }
+
+        let letter = json!({"to": "{payload.email}", "subject": "Przyjęte", "text": "Dzień dobry"});
+        assert!(validate_block("send_email", &letter).is_ok());
+        let to_nobody = json!({"to": " ", "subject": "Przyjęte", "text": "Dzień dobry"});
+        assert!(validate_block("send_email", &to_nobody).is_err());
+        let input = json!({"payload": {"email": "anna@szpital.pl"}});
+        assert!(block_payload("send_email", &input).is_ok());
     }
 
     /// The literal bytes of what publication has pinned for each allowed block.
     /// They must stay readable (and the builder must keep producing them for the
     /// same settings) whatever the graph builder or a node type looks like later.
-    const GOLDEN: [(&str, &str, &str, &str); 4] = [
+    const GOLDEN: [(&str, &str, &str, &str); 5] = [
         (
             "llm",
             r#"{"model":"m"}"#,
@@ -659,6 +696,12 @@ mod tests {
             r#"{"service_id":"s"}"#,
             r#"{"edges":[{"condition":null,"from_node":"t1","from_port":"text","id":null,"label":null,"to_node":"b1"},{"condition":null,"from_node":"b1","id":null,"label":null,"to_node":"o1"}],"nodes":[{"config":null,"id":"t1","label":null,"position":null,"type":"trigger"},{"config":{"service_id":"s"},"id":"b1","label":null,"position":null,"type":"external_service"},{"config":null,"id":"o1","label":null,"position":null,"type":"flow_result"}]}"#,
             "3726e79247783d9cd6ad9ce4e9dcc4271574ac5fb15f4c0aacd1e999d9e933dc",
+        ),
+        (
+            "send_email",
+            r#"{"subject":"Przyjęte","text":"Zgłoszenie {payload.numer} jest przyjęte.","to":"{payload.email}"}"#,
+            r#"{"edges":[{"condition":null,"from_node":"t1","from_port":"text","id":null,"label":null,"to_node":"b1"},{"condition":null,"from_node":"b1","id":null,"label":null,"to_node":"o1"}],"nodes":[{"config":null,"id":"t1","label":null,"position":null,"type":"trigger"},{"config":{"subject":"Przyjęte","text":"Zgłoszenie {payload.numer} jest przyjęte.","to":"{payload.email}"},"id":"b1","label":null,"position":null,"type":"send_email"},{"config":null,"id":"o1","label":null,"position":null,"type":"flow_result"}]}"#,
+            "6032ce5141ea2a190a0e408ad2a9c6603f6765beee1a4f0333e1b12d8aba0c09",
         ),
     ];
 

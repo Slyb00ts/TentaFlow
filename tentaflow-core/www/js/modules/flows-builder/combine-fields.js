@@ -22,8 +22,8 @@ export const givesDocument = (node) => node.type === NODE_TYPE && node.config?.r
 export const combineUnread = (config) => ['fields', ...(config.result === 'fields' ? ['separator'] : [])];
 
 /** A name an expression can read without quotes: "Wyniki żelaza" becomes `wyniki_zelaza`. */
-function nameFrom(title, taken) {
-  const plain = title.toLowerCase().replaceAll('ł', 'l').normalize('NFD').replace(/\p{M}/gu, '').replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+export function fieldName(title, taken) {
+  const plain = title.toLowerCase().replaceAll('ł', 'l').replaceAll('ß', 'ss').normalize('NFD').replace(/\p{M}/gu, '').replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
   const base = /^[a-z]/.test(plain) ? plain : `field_${plain}`.replace(/_$/, '');
   let name = base;
   for (let n = 2; taken.has(name); n += 1) name = `${base}_${n}`;
@@ -41,7 +41,7 @@ export function nameFields({ nodes, edges }, titleOf) {
     const fields = lines.map((edge) => {
       const known = saved(node, edge);
       if (known) return known;
-      const name = nameFrom(titleOf(nodes.find(({ id }) => id === edge.from_node)), taken);
+      const name = fieldName(titleOf(nodes.find(({ id }) => id === edge.from_node)), taken);
       taken.add(name);
       return { from: edge.from_node, port: edge.from_port, name };
     });
