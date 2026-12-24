@@ -1,0 +1,12 @@
+[package]
+name = "tentaflow-view"
+version = "0.1.0"
+edition = "2021"
+authors = ["TentaFlow"]
+description = "TentaFlow controls: data contract, state and layout of every control as a tree of nodes. Knows nothing about a browser; a surface draws the tree (HTML+CSS today, wgpu later)"
+publish = false
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]

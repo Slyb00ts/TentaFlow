@@ -1,0 +1,463 @@
+// =============================================================================
+// File: tentaflow-view/src/locale.rs
+// Purpose: The language of the person: words of the controls, numbers, sizes,
+//          times, and the order of the alphabet.
+// =============================================================================
+
+use std::collections::HashMap;
+use std::rc::Rc;
+
+use crate::data::{Field, FieldKind, Value};
+use crate::node::Str;
+
+const WORDS: [(&str, &str); 5] = [
+    ("pl", include_str!("../words/pl.txt")),
+    ("en", include_str!("../words/en.txt")),
+    ("de", include_str!("../words/de.txt")),
+    ("fr", include_str!("../words/fr.txt")),
+    ("es", include_str!("../words/es.txt")),
+];
+
+/// Minutes to add to UTC at a moment, given by the place the control lives in.
+type Clock = Rc<dyn Fn(i64) -> i32>;
+/// The present moment, given the same way.
+type Now = Rc<dyn Fn() -> i64>;
+
+#[derive(Clone)]
+pub struct Locale {
+    pub language: &'static str,
+    words: Rc<HashMap<&'static str, &'static str>>,
+    clock: Clock,
+    now: Option<Now>,
+}
+
+impl Default for Locale {
+    fn default() -> Self {
+        Locale::new("pl")
+    }
+}
+
+impl Locale {
+    /// A language without words falls back to English.
+    pub fn new(language: &str) -> Locale {
+        let (language, words) = WORDS.iter().find(|(name, _)| *name == language).unwrap_or(&WORDS[1]);
+        let words = words.lines().filter_map(|line| line.split_once(" = ")).collect();
+        Locale { language, words: Rc::new(words), clock: Rc::new(|_| 0), now: None }
+    }
+
+    pub fn clock(mut self, minutes: impl Fn(i64) -> i32 + 'static) -> Locale {
+        self.clock = Rc::new(minutes);
+        self
+    }
+
+    pub fn now(mut self, now: impl Fn() -> i64 + 'static) -> Locale {
+        self.now = Some(Rc::new(now));
+        self
+    }
+
+    pub fn t(&self, key: &'static str) -> &'static str {
+        self.words.get(key).copied().unwrap_or(key)
+    }
+
+    /// Puts the values in the place of `{}`, one after another.
+    pub fn with(&self, key: &'static str, values: &[&str]) -> String {
+        let mut says = String::new();
+        let mut values = values.iter();
+        for (at, part) in self.t(key).split("{}").enumerate() {
+            if at > 0 {
+                says.push_str(values.next().unwrap_or(&""));
+            }
+            says.push_str(part);
+        }
+        says
+    }
+
+    /// A number with its noun. The forms stand in one line: `wiersz|wiersze|wierszy`.
+    pub fn count(&self, key: &'static str, n: usize) -> String {
+        self.count_of(self.t(key), n)
+    }
+
+    /// The same with the forms given by the owner of the data.
+    pub fn count_of(&self, forms: &str, n: usize) -> String {
+        let forms: Vec<&str> = forms.split('|').collect();
+        let form = match self.language {
+            "pl" => match (n, n % 10, n % 100) {
+                (1, ..) => 0,
+                (_, 2..=4, tens) if !(12..=14).contains(&tens) => 1,
+                _ => 2,
+            },
+            "fr" => usize::from(n > 1),
+            _ => usize::from(n != 1),
+        };
+        format!("{}\u{a0}{}", self.number(n as f64, 0), forms.get(form).or(forms.last()).copied().unwrap_or(""))
+    }
+
+    pub fn number(&self, number: f64, decimals: usize) -> String {
+        let (group, point) = match self.language {
+            "en" => (",", "."),
+            "de" | "es" => (".", ","),
+            _ => ("\u{a0}", ","),
+        };
+        let text = format!("{:.*}", decimals, number.abs());
+        let (whole, rest) = text.split_once('.').unwrap_or((&text, ""));
+        let mut says = String::new();
+        if number < 0.0 && text.bytes().any(|digit| digit != b'0' && digit != b'.') {
+            says.push('\u{2212}');
+        }
+        // Four digits alone are not split in Polish and Spanish.
+        let split = whole.len() > 4 || !matches!(self.language, "pl" | "es");
+        for (at, digit) in whole.chars().enumerate() {
+            if at > 0 && split && (whole.len() - at) % 3 == 0 {
+                says.push_str(group);
+            }
+            says.push(digit);
+        }
+        if !rest.is_empty() {
+            says.push_str(point);
+            says.push_str(rest);
+        }
+        says
+    }
+
+    /// `12 418`, `1,2 mln`: for places where the exact number does not fit.
+    pub fn about(&self, number: f64) -> String {
+        for (size, key) in [(1e9, "short.billion"), (1e6, "short.million")] {
+            if number.abs() >= size {
+                let part = number / size;
+                return format!("{}\u{a0}{}", self.number(part, if part < 10.0 { 2 } else { 1 }), self.t(key));
+            }
+        }
+        self.number(number, if number.fract() == 0.0 { 0 } else { 1 })
+    }
+
+    pub fn bytes(&self, bytes: f64) -> String {
+        let (mut left, mut unit) = (bytes, 0);
+        while left >= 1000.0 && unit < 5 {
+            left /= 1000.0;
+            unit += 1;
+        }
+        let decimals = usize::from(unit > 0 && left < 100.0);
+        format!("{}\u{a0}{}", self.number(left, decimals), ["B", "kB", "MB", "GB", "TB", "PB"][unit])
+    }
+
+    pub fn length(&self, ms: f64) -> String {
+        if ms < 1000.0 {
+            return format!("{}\u{a0}ms", self.number(ms, 0));
+        }
+        let seconds = ms / 1000.0;
+        if seconds < 60.0 {
+            return format!("{}\u{a0}s", self.number(seconds, usize::from(seconds < 10.0)));
+        }
+        let minutes = (seconds / 60.0).floor();
+        if minutes < 60.0 {
+            return format!("{minutes}\u{a0}min {}\u{a0}s", (seconds - minutes * 60.0).round().min(59.0));
+        }
+        let hours = (minutes / 60.0).floor();
+        format!("{hours}\u{a0}h {}\u{a0}min", minutes - hours * 60.0)
+    }
+
+    /// `2026-12-24` and `13:58`.
+    pub fn day_and_clock(&self, ms: i64) -> (String, String) {
+        let local = ms + i64::from((self.clock)(ms)) * 60_000;
+        let (days, rest) = (local.div_euclid(86_400_000), local.rem_euclid(86_400_000) / 60_000);
+        let (year, month, day) = civil(days);
+        (format!("{year:04}-{month:02}-{day:02}"), format!("{:02}:{:02}", rest / 60, rest % 60))
+    }
+
+    pub fn time(&self, ms: i64, clock: bool) -> String {
+        let (day, hour) = self.day_and_clock(ms);
+        if clock {
+            format!("{day} {hour}")
+        } else {
+            day
+        }
+    }
+
+    /// The short way for a place without room: `dziś 13:58`, `24 gru 13:58`,
+    /// `13 mar 2025`.
+    pub fn when(&self, ms: i64, clock: bool) -> String {
+        let Some(now) = &self.now else { return self.time(ms, clock) };
+        let day_of = |ms: i64| (ms + i64::from((self.clock)(ms)) * 60_000).div_euclid(86_400_000);
+        let (day, today) = (day_of(ms), day_of(now()));
+        let hour = if clock { format!(" {}", self.day_and_clock(ms).1) } else { String::new() };
+        match today - day {
+            0 => return format!("{}{hour}", self.t("today")),
+            1 => return format!("{}{hour}", self.t("yesterday")),
+            _ => {}
+        }
+        let (year, month, date) = civil(day);
+        let name = self.t("months.short").split('|').nth(month as usize - 1).unwrap_or("");
+        let short = self.t("short.day").replace("{d}", &date.to_string()).replace("{m}", name);
+        if year == civil(today).0 { format!("{short}{hour}") } else { format!("{short} {year}") }
+    }
+
+    /// Months since the year 0 at this moment, and their name back.
+    pub fn month(&self, ms: i64) -> i64 {
+        let local = ms + i64::from((self.clock)(ms)) * 60_000;
+        let (year, month, _) = civil(local.div_euclid(86_400_000));
+        year * 12 + month - 1
+    }
+
+    pub fn month_name(&self, month: i64) -> Str {
+        let names: Vec<&str> = self.t("months").split('|').collect();
+        format!("{} {}", names.get(month.rem_euclid(12) as usize).copied().unwrap_or(""), month.div_euclid(12)).into()
+    }
+
+    /// `2026-12-24` or `2026-12-24 13:58` as a person types it.
+    pub fn read_time(&self, text: &str) -> Option<i64> {
+        let mut parts = text.trim().splitn(2, [' ', 'T']);
+        let mut day = parts.next()?.splitn(3, ['-', '.', '/']).map(|part| part.parse::<i64>().ok());
+        let (a, month, c) = (day.next()??, day.next()??, day.next()??);
+        let (year, day) = if a > 31 { (a, c) } else { (c, a) };
+        if !(1..=12).contains(&month) || !(1..=31).contains(&day) || !(1000..=9999).contains(&year) {
+            return None;
+        }
+        let minutes = match parts.next() {
+            Some(clock) => {
+                let (hours, minutes) = clock.trim().split_once(':')?;
+                let (hours, minutes): (i64, i64) = (hours.parse().ok()?, minutes.get(..2)?.parse().ok()?);
+                if hours > 23 || minutes > 59 {
+                    return None;
+                }
+                hours * 60 + minutes
+            }
+            None => 0,
+        };
+        let days = days_of(year, month, day);
+        if civil(days) != (year, month, day) {
+            return None;
+        }
+        let local = days * 86_400_000 + minutes * 60_000;
+        Some(local - i64::from((self.clock)(local)) * 60_000)
+    }
+
+    /// A number as a person types it, in any of the usual ways.
+    pub fn read_number(&self, text: &str) -> Option<f64> {
+        let text: String = text.chars().filter(|c| !c.is_whitespace() && *c != '\u{a0}').collect();
+        let text = text.replace('\u{2212}', "-");
+        let text = match (text.rfind(','), text.rfind('.')) {
+            (Some(comma), Some(point)) if comma > point => text.replace('.', "").replace(',', "."),
+            (Some(_), Some(_)) => text.replace(',', ""),
+            (Some(_), None) => text.replace(',', "."),
+            _ => text,
+        };
+        text.parse::<f64>().ok().filter(|number| number.is_finite())
+    }
+
+    /// The value as it stands in a row.
+    pub fn show(&self, field: &Field, value: &Value) -> Str {
+        match (value, &field.kind) {
+            (Value::Missing, _) => "".into(),
+            (Value::Bool(yes), _) => self.t(if *yes { "yes" } else { "no" }).into(),
+            (Value::Number(n), FieldKind::Length) => self.length(*n).into(),
+            (Value::Number(n), FieldKind::Bytes) => self.bytes(*n).into(),
+            (Value::Number(n), FieldKind::Number { unit, .. }) if unit.contains('|') => self.count_of(unit, n.max(0.0) as usize).into(),
+            (Value::Number(n), FieldKind::Number { decimals, unit }) if !unit.is_empty() => {
+                format!("{}\u{a0}{unit}", self.number(*n, usize::from(*decimals))).into()
+            }
+            (Value::Number(n), FieldKind::Number { decimals, .. }) => self.number(*n, usize::from(*decimals)).into(),
+            (Value::Number(n), _) => self.number(*n, 0).into(),
+            (Value::Time(ms), kind) => self.time(*ms, !matches!(kind, FieldKind::Time { clock: false })).into(),
+            (Value::Text(text), _) => field.choice(text).map_or_else(|| text.clone(), |choice| choice.label.clone()),
+            (Value::Many(tags), _) => tags.join(", ").into(),
+        }
+    }
+
+    /// A number in a sentence: `12 mGy`, not `12,0 mGy`.
+    pub fn said(&self, field: &Field, number: f64, unit: bool) -> String {
+        match &field.kind {
+            FieldKind::Number { decimals, unit: own } => {
+                let needed = (0..usize::from(*decimals)).find(|digits| (number * 10f64.powi(*digits as i32)).fract().abs() < 1e-9);
+                let says = self.number(number, needed.unwrap_or(usize::from(*decimals)));
+                if unit && !own.is_empty() && !own.contains('|') { format!("{says}\u{a0}{own}") } else { says }
+            }
+            _ => self.show(field, &Value::Number(number)).to_string(),
+        }
+    }
+
+    /// The value in a column whose head has the unit.
+    pub fn bare(&self, field: &Field, value: &Value) -> Str {
+        match (value, &field.kind) {
+            (Value::Number(n), FieldKind::Number { decimals, .. }) => self.number(*n, usize::from(*decimals)).into(),
+            _ => self.show(field, value),
+        }
+    }
+
+    /// The value for a cell of a spreadsheet: a number it can count with, and
+    /// nothing that would begin another cell.
+    pub fn cell(&self, field: &Field, value: &Value) -> String {
+        match (value, &field.kind) {
+            (Value::Missing, _) => String::new(),
+            (Value::Number(_), FieldKind::Number { .. }) => self.typed(field, value),
+            _ => self.show(field, value).chars().map(|c| if c.is_whitespace() { ' ' } else { c }).collect(),
+        }
+    }
+
+    /// The value in a list, where times are said the short way.
+    pub fn brief(&self, field: &Field, value: &Value) -> Str {
+        match (value, &field.kind) {
+            (Value::Time(ms), kind) => self.when(*ms, !matches!(kind, FieldKind::Time { clock: false })).into(),
+            _ => self.show(field, value),
+        }
+    }
+
+    /// The value as it stands in a field a person types into.
+    pub fn typed(&self, field: &Field, value: &Value) -> String {
+        match (value, &field.kind) {
+            (Value::Number(n), FieldKind::Number { decimals, .. }) => {
+                format!("{:.*}", usize::from(*decimals), n).replace('.', if self.language == "en" { "." } else { "," })
+            }
+            (Value::Number(n), _) => n.to_string(),
+            (Value::Text(text), _) => text.to_string(),
+            _ => self.show(field, value).to_string(),
+        }
+    }
+
+    /// The other way round. `Err` is the key of the sentence that says what is wrong.
+    pub fn read(&self, field: &Field, text: &str) -> Result<Value, &'static str> {
+        let text = text.trim();
+        if text.is_empty() {
+            return if field.required { Err("refused.required") } else { Ok(Value::Missing) };
+        }
+        match &field.kind {
+            FieldKind::Number { .. } | FieldKind::Length | FieldKind::Bytes => {
+                self.read_number(text).map(Value::Number).ok_or("refused.number")
+            }
+            FieldKind::Time { .. } => self.read_time(text).map(Value::Time).ok_or("refused.time"),
+            FieldKind::Bool => Ok(Value::Bool(matches!(text, "1" | "true") || text == self.t("yes"))),
+            FieldKind::Tags => Ok(Value::Many(text.split(',').map(|tag| Str::from(tag.trim())).filter(|tag| !tag.is_empty()).collect())),
+            _ => Ok(Value::Text(text.into())),
+        }
+    }
+}
+
+/// Days since 1970 to a date and back (Howard Hinnant's algorithms).
+fn civil(days: i64) -> (i64, i64, i64) {
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    (yoe + era * 400 + i64::from(month <= 2), month, doy - (153 * mp + 2) / 5 + 1)
+}
+
+fn days_of(year: i64, month: i64, day: i64) -> i64 {
+    let y = if month <= 2 { year - 1 } else { year };
+    let era = y.div_euclid(400);
+    let yoe = y.rem_euclid(400);
+    let doy = (153 * (if month > 2 { month - 3 } else { month + 9 }) + 2) / 5 + day - 1;
+    era * 146_097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719_468
+}
+
+/// The letter without its accent, and how far after the plain letter it stands.
+fn letter(c: char) -> (char, u8) {
+    match c {
+        'à' | 'á' | 'â' | 'ã' | 'å' => ('a', 1),
+        'ä' => ('a', 2),
+        'ą' => ('a', 3),
+        'ç' | 'č' => ('c', 1),
+        'ć' => ('c', 2),
+        'è' | 'é' | 'ê' | 'ë' => ('e', 1),
+        'ę' => ('e', 2),
+        'ì' | 'í' | 'î' | 'ï' => ('i', 1),
+        'ł' => ('l', 1),
+        'ñ' | 'ń' => ('n', 1),
+        'ò' | 'ô' | 'õ' | 'ö' => ('o', 1),
+        'ó' => ('o', 2),
+        'ś' | 'š' => ('s', 1),
+        'ù' | 'ú' | 'û' | 'ü' => ('u', 1),
+        'ý' | 'ÿ' => ('y', 1),
+        'ź' | 'ž' => ('z', 1),
+        'ż' => ('z', 2),
+        other => (other, 0),
+    }
+}
+
+/// Lower case without accents: `Łódź` is found by `lodz`.
+pub fn plain(text: &str) -> String {
+    text.chars().flat_map(char::to_lowercase).map(|c| letter(c).0).collect()
+}
+
+/// Bytes whose order is the order of the alphabet: ł after l, and numbers by
+/// their size, so `badanie 9` comes before `badanie 10`.
+pub fn sort_key(text: &str) -> Vec<u8> {
+    let mut key = Vec::with_capacity(text.len() * 2);
+    let mut chars = text.chars().flat_map(char::to_lowercase).peekable();
+    while let Some(c) = chars.next() {
+        if c.is_ascii_digit() {
+            let mut digits = String::from(c);
+            while let Some(digit) = chars.next_if(char::is_ascii_digit) {
+                digits.push(digit);
+            }
+            let digits = digits.trim_start_matches('0');
+            key.extend([b'0', digits.len().min(255) as u8]);
+            key.extend(digits.bytes());
+        } else {
+            let (base, after) = letter(c);
+            let mut buffer = [0; 4];
+            key.extend(base.encode_utf8(&mut buffer).bytes());
+            key.push(after);
+        }
+    }
+    key
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn numbers_and_nouns_follow_the_language() {
+        let pl = Locale::new("pl");
+        assert_eq!(pl.number(12418.5, 1), "12\u{a0}418,5");
+        assert_eq!(pl.number(1284.0, 0), "1284");
+        assert_eq!(pl.number(-0.04, 1), "0,0");
+        assert_eq!(Locale::new("en").number(1284.0, 0), "1,284");
+        assert_eq!(pl.count("rows", 1), "1\u{a0}wiersz");
+        assert_eq!(pl.count("rows", 3), "3\u{a0}wiersze");
+        assert_eq!(pl.count("rows", 12), "12\u{a0}wierszy");
+        assert_eq!(pl.count("rows", 22), "22\u{a0}wiersze");
+        assert_eq!(pl.about(2_130_000.0), "2,13\u{a0}mln");
+        assert_eq!(pl.length(62_400.0), "1\u{a0}min 2\u{a0}s");
+    }
+
+    #[test]
+    fn a_time_survives_being_typed() {
+        let pl = Locale::new("pl").clock(|_| 60);
+        let ms = pl.read_time("2026-12-24 13:58").expect("a time");
+        assert_eq!(pl.time(ms, true), "2026-12-24 13:58");
+        assert_eq!(pl.read_time("24.12.2026"), pl.read_time("2026-12-24"));
+        assert_eq!(pl.read_time("2026-02-30"), None);
+        assert_eq!(pl.read_time("2026-12-24 25:00"), None);
+    }
+
+    #[test]
+    fn a_number_is_read_the_way_it_is_written() {
+        let pl = Locale::new("pl");
+        for (text, number) in [("12,5", 12.5), ("1 284", 1284.0), ("1.284,5", 1284.5), ("1,284.5", 1284.5), ("\u{2212}3", -3.0)] {
+            assert_eq!(pl.read_number(text), Some(number), "{text}");
+        }
+        assert_eq!(pl.read_number("dużo"), None);
+    }
+
+    #[test]
+    fn the_alphabet_is_polish_and_numbers_go_by_size() {
+        let mut words = ["łódź", "lampa", "Ląd", "badanie 10", "badanie 9", "żaba", "zamek", "Lis"];
+        words.sort_by_key(|word| sort_key(word));
+        assert_eq!(words, ["badanie 9", "badanie 10", "lampa", "Ląd", "Lis", "łódź", "zamek", "żaba"]);
+    }
+
+    #[test]
+    fn every_language_has_the_same_words() {
+        let keys = |words: &'static str| {
+            let mut keys: Vec<&str> = words.lines().filter_map(|line| line.split_once(" = ")).map(|(key, _)| key).collect();
+            keys.sort_unstable();
+            keys
+        };
+        for (language, words) in WORDS {
+            assert_eq!(keys(words), keys(WORDS[0].1), "{language}");
+        }
+    }
+}

@@ -1,0 +1,21 @@
+[package]
+name = "tentaflow-view-web"
+version = "0.1.0"
+edition = "2021"
+authors = ["TentaFlow"]
+description = "Draws the controls of tentaflow-view in a browser: HTML, CSS and events"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+tentaflow-view = { path = "../tentaflow-view" }
+# Same pinned trio as tentaflow-protocol-wasm: build.rs runs one wasm-bindgen CLI.
+wasm-bindgen = { workspace = true }
+js-sys = { workspace = true }
+web-sys = { workspace = true, features = [
+    "AddEventListenerOptions", "Clipboard", "CssStyleDeclaration", "Document", "DomRect", "Element", "Event", "EventTarget",
+    "HtmlElement", "HtmlInputElement", "HtmlTextAreaElement", "InputEvent", "KeyboardEvent", "MediaQueryList", "MouseEvent",
+    "Navigator", "Node", "NodeList", "PointerEvent", "ResizeObserver", "ResizeObserverEntry", "ShadowRoot", "Text", "Window",
+] }

@@ -1,0 +1,153 @@
+// =============================================================================
+// File: tentaflow-view/src/grid/cards.rs
+// Purpose: The same rows as a list, as tiles standing beside each other, and as
+//          a tree of names.
+// =============================================================================
+
+use crate::data::{Line, Record};
+use crate::node::{boxed, text, Node, On, Place};
+use crate::parts;
+
+use super::cells::share_of;
+use super::window::Holder;
+use super::{Column, Grid, Msg, OpenPopup, Role, Select, View, TILE_GAP};
+
+impl Grid {
+    pub(super) fn card(&self, line: &Line, full: f64) -> Node<Msg> {
+        let at = line.at;
+        let holder = line.record.as_ref().map_or(Holder::Blank(at), |record| Holder::Row(record.id.clone()));
+        let row_height = self.row_height();
+        let mut card = boxed("tv-card").key(self.slots.of(&holder)).attr("role", "option").attr("aria-rowindex", (at + 1).to_string()).place(Place::Y(self.row_place(at, full)));
+        card = match self.view {
+            View::Tiles => {
+                let many = self.tiles_in_row();
+                let room = self.body_width();
+                let wide = (room - TILE_GAP * (many - 1) as f64) / many as f64;
+                card.place(Place::X(((at % many) as f64 * (wide + TILE_GAP)).round())).place(Place::W(wide.floor())).place(Place::H(self.tile_height()))
+            }
+            _ => card.place(Place::H(row_height)),
+        };
+        let Some(record) = &line.record else {
+            return card.attr("aria-busy", "true").child(boxed("tv-wait").place(share_of("--share", 0.5)));
+        };
+        let picked = self.options.select != Select::None && self.picked.has(&record.id);
+        let mut class = String::from("tv-card");
+        for (on, name) in [
+            (picked, " is-picked"),
+            (self.active.is_some_and(|(line, _)| line == at), " is-here"),
+            (record.only_path, " is-path"),
+            (self.fresh.as_ref() == Some(&record.id), " is-new"),
+        ] {
+            if on {
+                class.push_str(name);
+            }
+        }
+        card.class = class.into();
+        card = card
+            .attr("id", format!("tv-r{at}"))
+            .attr_if(self.options.select != Select::None, "aria-selected", if picked { "true" } else { "false" })
+            .on(On::Press, move |event| Some(Msg::Press { line: at, column: None, shift: event.shift, command: event.command }))
+            .on(On::Double, move |_| Some(Msg::Double { line: at, column: None }));
+        if self.has_row_menu() {
+            card = card.on(On::Menu, move |event| Some(Msg::Open(OpenPopup::Row { line: at, x: event.x, y: event.y, at_pointer: true })));
+        }
+        match self.view {
+            View::Tiles => self.tile(card, line, record),
+            View::Tree => self.leaf(card, line, record),
+            _ => self.listed(card, line, record),
+        }
+    }
+
+    pub(super) fn body_width(&self) -> f64 {
+        self.width - 2.0 * super::MARGIN
+    }
+
+    fn pick_box(&self, line: &Line, record: &Record) -> Option<Node<Msg>> {
+        let at = line.at;
+        (self.options.select == Select::Many)
+            .then(|| boxed("tv-pick").child(parts::check(self.picked.has(&record.id), false, self.title(record))).on(On::Press, move |event| Some(Msg::Check { line: at, shift: event.shift })))
+    }
+
+    fn value_of(&self, line: &Line, record: &Record, column: &Column) -> Option<Node<Msg>> {
+        let field = self.feed.field(&column.field)?;
+        let value = self.value(record, &column.field);
+        (!value.is_missing()).then(|| self.drawn(line, record, column, field, &value))
+    }
+
+    fn name(&self, record: &Record) -> Node<Msg> {
+        self.found_in(self.title(record), "tv-name")
+    }
+
+    /// The line under the title: the note, and on a phone the first facts with it.
+    fn note(&self, record: &Record, facts: usize) -> Option<Node<Msg>> {
+        let says: Vec<_> = self
+            .by_role(Role::Note)
+            .chain(self.by_role(Role::Fact).take(facts))
+            .filter_map(|column| {
+                let field = self.feed.field(&column.field)?;
+                let says = self.locale.brief(field, &self.value(record, &column.field));
+                (!says.is_empty()).then_some(says)
+            })
+            .collect();
+        (!says.is_empty()).then(|| self.found_in(says.join(" · ").into(), "tv-note"))
+    }
+
+    fn states(&self, line: &Line, record: &Record) -> impl Iterator<Item = Node<Msg>> + '_ {
+        let nodes: Vec<_> = self.by_role(Role::State).filter_map(|column| self.value_of(line, record, column)).collect();
+        nodes.into_iter()
+    }
+
+    fn picture_of(&self, record: &Record) -> Option<Node<Msg>> {
+        self.options.icon.as_ref().and_then(|name| self.row_icon(record, name, ""))
+    }
+
+    fn listed(&self, card: Node<Msg>, line: &Line, record: &Record) -> Node<Msg> {
+        let narrow = self.narrow();
+        let facts = boxed("tv-facts").all(self.by_role(Role::Fact).take(if narrow { 0 } else { 4 }).map(|column| {
+            let label = self.feed.field(&column.field).map_or_else(|| "".into(), |field| field.label.clone());
+            boxed("tv-fact").attr("title", label).place(Place::W(column.width.clamp(88.0, 170.0))).maybe(self.value_of(line, record, column))
+        }));
+        card.maybe(self.pick_box(line, record).filter(|_| !narrow || self.picked.count(1) > 0))
+            .all(if self.draws_branches() { self.branch(line, record) } else { Vec::new() })
+            .maybe(self.picture_of(record))
+            .child(boxed("tv-words").child(self.name(record)).maybe(self.note(record, if narrow { 2 } else { 0 })))
+            .maybe((!narrow).then_some(facts))
+            .child(boxed("tv-states").all(self.states(line, record)))
+            .maybe(self.has_row_menu().then(|| self.row_menu_button(line.at)))
+    }
+
+    fn tile(&self, card: Node<Msg>, line: &Line, record: &Record) -> Node<Msg> {
+        let facts = self.by_role(Role::Fact).take(4).filter_map(|column| {
+            let field = self.feed.field(&column.field)?;
+            let value = self.value(record, &column.field);
+            Some(boxed("tv-pair").child(text("tv-pair__name", field.label.clone())).child(boxed("tv-pair__value").child(self.drawn(line, record, column, field, &value))))
+        });
+        card.child(
+            boxed("tv-tile-top")
+                .maybe(self.picture_of(record))
+                .maybe(self.pick_box(line, record))
+                .child(boxed("tv-words").child(self.name(record)).all(self.states(line, record)))
+                .maybe(self.has_row_menu().then(|| self.row_menu_button(line.at))),
+        )
+        .maybe(self.note(record, 0))
+        .child(boxed("tv-pairs").all(facts))
+    }
+
+    fn leaf(&self, card: Node<Msg>, line: &Line, record: &Record) -> Node<Msg> {
+        let first = self.by_role(Role::Fact).next();
+        card.attr("aria-level", (line.depth + 1).to_string())
+            .attr_if(record.has_children, "aria-expanded", if line.open { "true" } else { "false" })
+            .all(self.branch(line, record))
+            .maybe(self.options.icon.as_ref().and_then(|name| self.row_icon(record, name, "is-small")))
+            .child(self.name(record))
+            .child(boxed("tv-space"))
+            .all(self.states(line, record))
+            .maybe(first.and_then(|column| {
+                let field = self.feed.field(&column.field)?;
+                let says = self.locale.brief(field, &self.value(record, &column.field));
+                (!says.is_empty()).then(|| text("tv-quiet", says))
+            }))
+            .maybe(self.has_row_menu().then(|| self.row_menu_button(line.at)))
+    }
+}
+

@@ -1,0 +1,148 @@
+/* =============================================================================
+   File: tentaflow-view/style/tokens.css
+   Purpose: The values every control is drawn with. The same values are in the
+            catalogue (mockups_unified/kit/css/controls.css); a screen that still
+            has the old look around it is not touched, they live in the shadow
+            root of the control.
+   ============================================================================= */
+
+:host {
+  --tf-bg: #050818;
+  --tf-bg-input: #080b1f;
+  --tf-bg-window: #0f1333;
+  --tf-surface: linear-gradient(180deg, rgba(20, 24, 58, 0.78), rgba(11, 14, 38, 0.78));
+  --tf-surface-edge: inset 0 1px 0 rgba(255, 255, 255, 0.045);
+  --tf-border: #1c2245;
+  --tf-border-control: #2f3668;
+  --tf-border-hover: #434b86;
+  --tf-text: #e8ebf5;
+  --tf-text-2: #a9b0cf;
+  --tf-text-3: #7d85ab;
+  --tf-fill: rgba(255, 255, 255, 0.035);
+  --tf-fill-hover: rgba(255, 255, 255, 0.075);
+  --tf-bg-raised-control: #1d2350;
+
+  --tf-accent-1: #6366f1;
+  --tf-accent-2: #a78bfa;
+  --tf-accent-tint: color-mix(in srgb, var(--tf-accent-1) 14%, transparent);
+  --tf-accent-tint-strong: color-mix(in srgb, var(--tf-accent-1) 24%, transparent);
+  --tf-success: #22c55e;
+  --tf-warning: #f59e0b;
+  --tf-danger: #ef4444;
+  --tf-info: #60a5fa;
+  --tf-danger-text: #ff8d8d;
+  --tf-data-1: #7c7ff5;
+  --tf-data-2: #14a89a;
+  --tf-data-3: #d9820f;
+  --tf-data-4: #e0559a;
+  --tf-data-5: #3f8fe0;
+  --tf-gradient-accent: linear-gradient(135deg, #6366f1 0%, #9180f7 100%);
+  --tf-gradient-accent-hover: linear-gradient(135deg, #7073f4 0%, #9d8df9 100%);
+
+  /* Rows are drawn with whole colours: a pinned column covers what slides under it. */
+  --tv-row: #0b0e27;
+  --tv-head: #0f1330;
+  --tv-line: #171c3b;
+
+  --tf-shadow: 0 12px 34px rgba(0, 0, 0, 0.5);
+  --tf-shadow-lg: 0 18px 50px rgba(0, 0, 0, 0.6);
+  --tf-shadow-xl: 0 30px 80px rgba(0, 0, 0, 0.7);
+  --tf-glow-accent: 0 0 0 3px rgba(99, 102, 241, 0.2);
+  --tf-glow-danger: 0 0 0 3px rgba(239, 68, 68, 0.18);
+
+  --tf-radius-sm: 6px;
+  --tf-radius: 9px;
+  --tf-radius-lg: 14px;
+  --tf-radius-window: 16px;
+
+  --tf-control: 32px;
+  --tf-control-sm: 28px;
+  --tf-control-x: 12px;
+  --tf-mark: 16px;
+  --tf-field-font: 13px;
+
+  --tf-font-title: 700 18px/24px Manrope, system-ui, sans-serif;
+  --tf-font-head: 650 14px/20px Manrope, system-ui, sans-serif;
+  --tf-font-body: 500 13px/20px Manrope, system-ui, sans-serif;
+  --tf-font-small: 500 12px/17px Manrope, system-ui, sans-serif;
+  --tf-font-tiny: 600 11px/16px Manrope, system-ui, sans-serif;
+  --tf-font-mono: 500 12.5px/20px 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --tf-quick: 140ms;
+  --tf-calm: 240ms;
+  --tf-slow: 420ms;
+  --tf-spring-snappy: cubic-bezier(0.34, 1.3, 0.64, 1);
+  --tf-spring-smooth: cubic-bezier(0.32, 0.72, 0, 1);
+  --tf-ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+
+  display: block;
+  min-width: 0;
+  min-height: 0;
+  color: var(--tf-text);
+  color-scheme: dark;
+  font: var(--tf-font-body);
+}
+
+/* A finger is not a pointer: the same values grow, no control has its own rule. */
+@media (pointer: coarse), (max-width: 640px) {
+  :host {
+    --tf-control: 40px;
+    --tf-control-sm: 36px;
+    --tf-control-x: 13px;
+    --tf-mark: 20px;
+    --tf-field-font: 16px;
+  }
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+.tv-root { height: 100%; min-height: 0; min-width: 0; -webkit-font-smoothing: antialiased; }
+
+button, input, textarea {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-align: inherit;
+}
+button { cursor: pointer; -webkit-tap-highlight-color: transparent; user-select: none; touch-action: manipulation; }
+button:disabled { cursor: default; opacity: 0.45; }
+button:focus, input:focus, [tabindex]:focus { outline: none; }
+button:focus-visible { box-shadow: var(--tf-glow-accent), inset 0 0 0 1px var(--tf-accent-1); }
+
+.tv-icon {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* What a colour stands for. A control only reads --tone. */
+[data-tone="plain"] { --tone: var(--tf-text-3); }
+[data-tone="accent"] { --tone: var(--tf-accent-1); }
+[data-tone="good"] { --tone: var(--tf-success); }
+[data-tone="info"] { --tone: var(--tf-info); }
+[data-tone="warn"] { --tone: var(--tf-warning); }
+[data-tone="bad"] { --tone: var(--tf-danger); }
+[data-tone="data-1"] { --tone: var(--tf-data-1); }
+[data-tone="data-2"] { --tone: var(--tf-data-2); }
+[data-tone="data-3"] { --tone: var(--tf-data-3); }
+[data-tone="data-4"] { --tone: var(--tf-data-4); }
+[data-tone="data-5"] { --tone: var(--tf-data-5); }
+
+@keyframes tv-spin { to { transform: rotate(1turn); } }
+@keyframes tv-wait { 50% { opacity: 0.35; } }
+@keyframes tv-rise { from { opacity: 0; transform: translateY(10px); } }
+@keyframes tv-open { from { opacity: 0; transform: translateY(var(--from-y, -4px)) scale(0.985); } }
+@keyframes tv-sheet { from { transform: translateY(100%); } }
+@keyframes tv-fade { from { opacity: 0; } }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 1ms !important; animation-iteration-count: 1 !important; transition-duration: 1ms !important; }
+}

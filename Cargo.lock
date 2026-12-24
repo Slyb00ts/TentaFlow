@@ -16629,6 +16629,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "tentaflow-view"
+version = "0.1.0"
+
+[[package]]
+name = "tentaflow-view-web"
+version = "0.1.0"
+dependencies = [
+ "js-sys",
+ "tentaflow-view",
+ "wasm-bindgen",
+ "web-sys",
+]
+
+[[package]]
 name = "tentaflow-voice"
 version = "0.1.0"
 dependencies = [

@@ -77,6 +77,8 @@ members = [
     "tentaflow-transport",
     "tentaflow-ui",
     "tentaflow-ui-validate-wasm",
+    "tentaflow-view",
+    "tentaflow-view-web",
     "tentaflow-voice",
     "tentaflow-voxel-wasm",
     "tentaflow-wrappers",

@@ -1,0 +1,295 @@
+// =============================================================================
+// File: tentaflow-view-web/src/screen.rs
+// Purpose: `Surface` made of HTML elements. Looks come from the stylesheet, so
+//          there is no style here but places worked out by a control.
+// =============================================================================
+
+use js_sys::{Array, Function, Reflect};
+use tentaflow_view::{icons, Kind, On, Place, Surface};
+use wasm_bindgen::prelude::*;
+use wasm_bindgen::JsCast;
+use web_sys::{Document, Element, HtmlElement, HtmlInputElement, HtmlTextAreaElement, ResizeObserver};
+
+const SVG: &str = "http://www.w3.org/2000/svg";
+/// Property of an element with the number of its node.
+const NUMBER: &str = "__tv";
+const EDGE: f64 = 8.0;
+/// The same width at which the stylesheet turns an overlay into a sheet.
+pub const PHONE: f64 = 640.0;
+
+struct Spot {
+    element: Element,
+    kind: Kind,
+    x: f64,
+    y: f64,
+    /// Which node an overlay stands next to, as written in its attributes.
+    anchor: Option<String>,
+    at: Option<(f64, f64)>,
+    side_end: bool,
+}
+
+pub struct Screen {
+    document: Document,
+    root: Element,
+    spots: Vec<Option<Spot>>,
+    sizes: ResizeObserver,
+    /// Overlays that just appeared, and what had the keyboard before.
+    pub opened: Vec<u32>,
+    pub back: Vec<(u32, Option<HtmlElement>)>,
+    /// Places for the owner: called with the element when a host node appears or
+    /// gets another row.
+    pub filler: Option<Function>,
+    pub hosts: Vec<u32>,
+}
+
+pub fn number_of(element: &Element) -> Option<u32> {
+    let mut at = Some(element.clone());
+    while let Some(element) = at {
+        if let Some(number) = Reflect::get(&element, &NUMBER.into()).ok().and_then(|number| number.as_f64()) {
+            return Some(number as u32);
+        }
+        at = element.parent_element();
+    }
+    None
+}
+
+impl Screen {
+    pub fn new(document: Document, root: Element, sizes: ResizeObserver) -> Screen {
+        Screen { document, root, spots: Vec::new(), sizes, opened: Vec::new(), back: Vec::new(), filler: None, hosts: Vec::new() }
+    }
+
+    pub fn element(&self, id: u32) -> Option<&Element> {
+        self.spots.get(id as usize)?.as_ref().map(|spot| &spot.element)
+    }
+
+    fn spot(&mut self, id: u32) -> &mut Spot {
+        self.spots[id as usize].as_mut().expect("a drawn node")
+    }
+
+    fn style(&self, id: u32, name: &str, value: &str) {
+        if let Some(element) = self.element(id).and_then(|element| element.dyn_ref::<HtmlElement>()) {
+            let _ = element.style().set_property(name, value);
+        }
+    }
+
+    pub fn overlays(&self) -> Vec<u32> {
+        (0..self.spots.len() as u32).filter(|id| self.spots[*id as usize].as_ref().is_some_and(|spot| spot.kind == Kind::Overlay)).collect()
+    }
+
+    pub fn anchor(&self, id: u32) -> Option<&str> {
+        self.spots.get(id as usize)?.as_ref()?.anchor.as_deref()
+    }
+
+    /// Puts an overlay next to its anchor and inside the window. On a phone the
+    /// stylesheet makes a sheet of it.
+    pub fn stand(&self, id: u32, anchor: Option<&Element>) {
+        let Some(window) = web_sys::window() else { return };
+        let size = |value: Result<JsValue, JsValue>| value.ok().and_then(|value| value.as_f64()).unwrap_or(0.0);
+        let (wide, high) = (size(window.inner_width()), size(window.inner_height()));
+        let Some(spot) = self.spots.get(id as usize).and_then(Option::as_ref) else { return };
+        if wide <= PHONE || (spot.anchor.is_none() && spot.at.is_none()) {
+            return;
+        }
+        let own = spot.element.get_bounding_client_rect();
+        let (left, top, bottom) = match (spot.at, anchor.map(Element::get_bounding_client_rect)) {
+            (Some((x, y)), _) => (x, y, y),
+            (None, Some(rect)) => (if spot.side_end { rect.right() - own.width() } else { rect.left() }, rect.top() - 6.0, rect.bottom() + 6.0),
+            _ => return,
+        };
+        let below = bottom + own.height() + EDGE <= high || top < high - bottom;
+        let y = if below { bottom } else { top - own.height() };
+        self.style(id, "left", &format!("{}px", left.min(wide - own.width() - EDGE).max(EDGE).round()));
+        self.style(id, "top", &format!("{}px", y.min(high - own.height() - EDGE).max(EDGE).round()));
+        let room = if below { high - bottom - EDGE } else { top - EDGE };
+        self.style(id, "max-height", &format!("{}px", room.max(160.0).round()));
+        let _ = spot.element.set_attribute("data-stands", if below { "below" } else { "above" });
+    }
+}
+
+fn call(element: &Element, name: &str) {
+    if let Some(function) = Reflect::get(element, &name.into()).ok().and_then(|own| own.dyn_into::<Function>().ok()) {
+        let _ = function.apply(element, &Array::new());
+    }
+}
+
+impl Surface for Screen {
+    fn create(&mut self, id: u32, kind: Kind) {
+        let tag = match kind {
+            Kind::Box | Kind::Overlay | Kind::Host => "div",
+            Kind::Text => "span",
+            Kind::Button => "button",
+            Kind::Field => "input",
+            Kind::Area => "textarea",
+            Kind::Icon(_) => "svg",
+        };
+        let made = if tag == "svg" { self.document.create_element_ns(Some(SVG), tag) } else { self.document.create_element(tag) };
+        let element = made.expect("a known tag");
+        match kind {
+            Kind::Icon(name) => {
+                let _ = element.set_attribute("viewBox", "0 0 24 24");
+                let _ = element.set_attribute("aria-hidden", "true");
+                element.set_inner_html(icons::drawing(name).unwrap_or(""));
+            }
+            Kind::Button => {
+                let _ = element.set_attribute("type", "button");
+            }
+            Kind::Field => {
+                for (name, value) in [("type", "text"), ("autocomplete", "off"), ("spellcheck", "false")] {
+                    let _ = element.set_attribute(name, value);
+                }
+            }
+            Kind::Overlay => {
+                let _ = element.set_attribute("popover", "manual");
+                let _ = element.set_attribute("tabindex", "-1");
+                self.opened.push(id);
+            }
+            Kind::Host => self.hosts.push(id),
+            _ => {}
+        }
+        let _ = Reflect::set(&element, &NUMBER.into(), &JsValue::from_f64(f64::from(id)));
+        if self.spots.len() <= id as usize {
+            self.spots.resize_with(id as usize + 1, || None);
+        }
+        self.spots[id as usize] = Some(Spot { element, kind, x: 0.0, y: 0.0, anchor: None, at: None, side_end: false });
+    }
+
+    fn text(&mut self, id: u32, text: &str) {
+        self.spot(id).element.set_text_content(Some(text));
+    }
+
+    fn class(&mut self, id: u32, class: &str) {
+        let _ = self.spot(id).element.set_attribute("class", class);
+    }
+
+    fn attr(&mut self, id: u32, name: &'static str, value: Option<&str>) {
+        let spot = self.spot(id);
+        match name {
+            // What stands in a field is a property; writing the same text again
+            // would throw the cursor to its end.
+            "value" => {
+                let value = value.unwrap_or("");
+                if let Some(field) = spot.element.dyn_ref::<HtmlInputElement>() {
+                    if field.value() != value {
+                        field.set_value(value);
+                    }
+                } else if let Some(field) = spot.element.dyn_ref::<HtmlTextAreaElement>() {
+                    if field.value() != value {
+                        field.set_value(value);
+                    }
+                }
+            }
+            "anchor" => spot.anchor = value.filter(|value| !value.is_empty()).map(str::to_owned),
+            "at" => spot.at = value.and_then(|value| value.split_once(',')).and_then(|(x, y)| Some((x.parse().ok()?, y.parse().ok()?))),
+            "side" => spot.side_end = value == Some("end"),
+            _ => {
+                let name = if name == "slot" { "data-slot" } else { name };
+                let _ = match value {
+                    Some(value) => spot.element.set_attribute(name, value),
+                    None => spot.element.remove_attribute(name),
+                };
+                if spot.kind == Kind::Host && name == "data-row" && !self.hosts.contains(&id) {
+                    self.hosts.push(id);
+                }
+            }
+        }
+    }
+
+    fn place(&mut self, id: u32, place: &Place) {
+        match place {
+            Place::X(x) => {
+                self.spot(id).x = *x;
+                self.shift(id);
+            }
+            Place::Y(y) => {
+                self.spot(id).y = *y;
+                self.shift(id);
+            }
+            Place::W(wide) => self.style(id, "width", &format!("{wide}px")),
+            Place::H(high) => self.style(id, "height", &format!("{high}px")),
+            Place::Var(name, value) => self.style(id, name, value),
+        }
+    }
+
+    fn unplace(&mut self, id: u32, slot: &'static str) {
+        match slot {
+            "x" | "y" => {
+                let spot = self.spot(id);
+                if slot == "x" {
+                    spot.x = 0.0;
+                } else {
+                    spot.y = 0.0;
+                }
+                self.shift(id);
+            }
+            "w" => self.style(id, "width", ""),
+            "h" => self.style(id, "height", ""),
+            name => self.style(id, name, ""),
+        }
+    }
+
+    fn listen(&mut self, id: u32, on: On) {
+        // Every other event is caught once, on the root.
+        if on == On::Resize {
+            let element = self.spot(id).element.clone();
+            self.sizes.observe(&element);
+        }
+    }
+
+    fn insert(&mut self, parent: Option<u32>, id: u32, before: Option<u32>) {
+        let parent = match parent {
+            Some(parent) => self.spot(parent).element.clone(),
+            None => self.root.clone(),
+        };
+        let before = before.and_then(|before| self.element(before).cloned());
+        let _ = parent.insert_before(&self.spot(id).element.clone(), before.as_ref().map(AsRef::as_ref));
+    }
+
+    fn remove(&mut self, id: u32, leave_ms: u16) {
+        let element = self.spot(id).element.clone();
+        self.sizes.unobserve(&element);
+        if leave_ms == 0 {
+            element.remove();
+            return;
+        }
+        let _ = element.class_list_add("is-leaving");
+        let _ = Reflect::delete_property(&element, &NUMBER.into());
+        let gone = Closure::once_into_js(move || element.remove());
+        if let Some(window) = web_sys::window() {
+            let _ = window.set_timeout_with_callback_and_timeout_and_arguments_0(gone.unchecked_ref(), i32::from(leave_ms));
+        }
+    }
+
+    fn free(&mut self, id: u32) {
+        if let Some(spot) = self.spots[id as usize].take() {
+            let _ = Reflect::delete_property(&spot.element, &NUMBER.into());
+        }
+        self.opened.retain(|own| *own != id);
+        self.hosts.retain(|own| *own != id);
+    }
+}
+
+impl Screen {
+    fn shift(&self, id: u32) {
+        if let Some(spot) = self.spots.get(id as usize).and_then(Option::as_ref) {
+            self.style(id, "transform", &format!("translate({}px, {}px)", spot.x, spot.y));
+        }
+    }
+
+    pub fn open(&self, id: u32) {
+        if let Some(element) = self.element(id) {
+            call(element, "showPopover");
+        }
+    }
+}
+
+/// `class_list` without the feature it would need.
+trait AddClass {
+    fn class_list_add(&self, name: &str) -> Result<(), JsValue>;
+}
+
+impl AddClass for Element {
+    fn class_list_add(&self, name: &str) -> Result<(), JsValue> {
+        let had = self.get_attribute("class").unwrap_or_default();
+        self.set_attribute("class", &format!("{had} {name}"))
+    }
+}

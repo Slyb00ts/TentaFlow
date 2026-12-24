@@ -1,0 +1,272 @@
+// =============================================================================
+// File: tentaflow-view/src/node.rs
+// Purpose: The tree a control returns from `view`: what the thing is (`Kind`),
+//          how it looks (a class of the one stylesheet), where it stands
+//          (`Place`) and which messages it answers with (`On`).
+// =============================================================================
+
+use std::borrow::Cow;
+use std::rc::Rc;
+
+/// Text shared by the data, the control and the tree without being copied.
+pub type Str = Rc<str>;
+
+/// What keeps a node the same node between two views of its parent.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Key {
+    Name(Str),
+    At(u64),
+}
+
+impl From<&str> for Key {
+    fn from(name: &str) -> Self {
+        Key::Name(name.into())
+    }
+}
+impl From<Str> for Key {
+    fn from(name: Str) -> Self {
+        Key::Name(name)
+    }
+}
+impl From<u64> for Key {
+    fn from(at: u64) -> Self {
+        Key::At(at)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    /// A container; everything that is not one of the others.
+    Box,
+    /// A run of text inside a line.
+    Text,
+    Button,
+    /// A field of one line.
+    Field,
+    /// A field of many lines.
+    Area,
+    /// A picture of the icon set, by name.
+    Icon(&'static str),
+    /// Lies above everything, next to the node its `anchor` attribute names.
+    /// On a phone it is a sheet that comes from the bottom.
+    Overlay,
+    /// Filled by the owner of the control (attribute `slot` says with what).
+    Host,
+}
+
+/// Geometry worked out by the control; the look stays in the stylesheet.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Place {
+    X(f64),
+    Y(f64),
+    W(f64),
+    H(f64),
+    /// A named value the stylesheet reads, e.g. the template of the columns.
+    Var(&'static str, String),
+}
+
+impl Place {
+    /// Two places of one slot replace each other.
+    pub fn slot(&self) -> &'static str {
+        match self {
+            Place::X(_) => "x",
+            Place::Y(_) => "y",
+            Place::W(_) => "w",
+            Place::H(_) => "h",
+            Place::Var(name, _) => name,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum On {
+    Press,
+    Double,
+    /// The other button, or a long touch.
+    Menu,
+    Key,
+    Input,
+    Focus,
+    Blur,
+    /// Press, move, let go; the surface keeps the pointer for the node.
+    Drag,
+    Scroll,
+    /// The node got a size, at first and after every change of it.
+    Resize,
+    /// A press outside an overlay, or Escape in it.
+    Dismiss,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Phase {
+    #[default]
+    Start,
+    Move,
+    End,
+    /// The pointer was taken away; what was dragged goes back.
+    Cancel,
+}
+
+/// One event, whatever it came from. A field that means nothing for the event is
+/// zero or empty.
+#[derive(Clone, Debug, Default)]
+pub struct Event {
+    /// The text of a field, or the name of a pressed key.
+    pub text: String,
+    pub shift: bool,
+    /// Ctrl, or Command on a Mac.
+    pub command: bool,
+    pub alt: bool,
+    pub touch: bool,
+    /// It happened to the node that listens, not to something inside it.
+    pub own: bool,
+    pub phase: Phase,
+    /// Pointer on the screen; for `Scroll` how far the node is scrolled.
+    pub x: f64,
+    pub y: f64,
+    /// Pointer from the left edge of the node.
+    pub in_x: f64,
+    /// Way of the pointer since the press.
+    pub dx: f64,
+    pub dy: f64,
+    /// Size of the node.
+    pub width: f64,
+    pub height: f64,
+}
+
+pub type Handler<M> = Rc<dyn Fn(&Event) -> Option<M>>;
+
+pub struct Node<M> {
+    pub kind: Kind,
+    pub key: Option<Key>,
+    pub class: Cow<'static, str>,
+    pub text: Option<Str>,
+    pub attrs: Vec<(&'static str, Str)>,
+    pub places: Vec<Place>,
+    pub on: Vec<(On, Handler<M>)>,
+    pub children: Vec<Node<M>>,
+    /// How long the node stays to fade away after it left the tree.
+    pub leave_ms: u16,
+}
+
+impl<M: 'static> Node<M> {
+    pub fn new(kind: Kind, class: impl Into<Cow<'static, str>>) -> Self {
+        Node {
+            kind,
+            key: None,
+            class: class.into(),
+            text: None,
+            attrs: Vec::new(),
+            places: Vec::new(),
+            on: Vec::new(),
+            children: Vec::new(),
+            leave_ms: 0,
+        }
+    }
+
+    pub fn key(mut self, key: impl Into<Key>) -> Self {
+        self.key = Some(key.into());
+        self
+    }
+
+    pub fn says(mut self, text: impl Into<Str>) -> Self {
+        self.text = Some(text.into());
+        self
+    }
+
+    pub fn attr(mut self, name: &'static str, value: impl Into<Str>) -> Self {
+        self.attrs.push((name, value.into()));
+        self
+    }
+
+    /// An attribute that is there only when `when` holds.
+    pub fn attr_if(self, when: bool, name: &'static str, value: impl Into<Str>) -> Self {
+        if when {
+            self.attr(name, value)
+        } else {
+            self
+        }
+    }
+
+    pub fn place(mut self, place: Place) -> Self {
+        self.places.push(place);
+        self
+    }
+
+    /// `None` from the handler lets the event go on to the parent.
+    pub fn on(mut self, on: On, handler: impl Fn(&Event) -> Option<M> + 'static) -> Self {
+        self.on.push((on, Rc::new(handler)));
+        self
+    }
+
+    /// The common case: always the same message.
+    pub fn sends(self, on: On, message: M) -> Self
+    where
+        M: Clone,
+    {
+        self.on(on, move |_| Some(message.clone()))
+    }
+
+    pub fn child(mut self, child: Node<M>) -> Self {
+        self.children.push(child);
+        self
+    }
+
+    pub fn maybe(mut self, child: Option<Node<M>>) -> Self {
+        self.children.extend(child);
+        self
+    }
+
+    pub fn all(mut self, children: impl IntoIterator<Item = Node<M>>) -> Self {
+        self.children.extend(children);
+        self
+    }
+
+    pub fn leaves(mut self, ms: u16) -> Self {
+        self.leave_ms = ms;
+        self
+    }
+
+    /// Puts a control into another one: its messages are wrapped on the way out.
+    pub fn map<T: 'static>(self, wrap: impl Fn(M) -> T + 'static) -> Node<T> {
+        self.map_with(Rc::new(wrap))
+    }
+
+    fn map_with<T: 'static>(self, wrap: Rc<dyn Fn(M) -> T>) -> Node<T> {
+        Node {
+            kind: self.kind,
+            key: self.key,
+            class: self.class,
+            text: self.text,
+            attrs: self.attrs,
+            places: self.places,
+            on: self
+                .on
+                .into_iter()
+                .map(|(on, handler)| {
+                    let wrap = wrap.clone();
+                    let wrapped: Handler<T> = Rc::new(move |event| handler(event).map(|m| wrap(m)));
+                    (on, wrapped)
+                })
+                .collect(),
+            children: self
+                .children
+                .into_iter()
+                .map(|child| child.map_with(wrap.clone()))
+                .collect(),
+            leave_ms: self.leave_ms,
+        }
+    }
+}
+
+pub fn boxed<M: 'static>(class: impl Into<Cow<'static, str>>) -> Node<M> {
+    Node::new(Kind::Box, class)
+}
+
+pub fn text<M: 'static>(class: impl Into<Cow<'static, str>>, says: impl Into<Str>) -> Node<M> {
+    Node::new(Kind::Text, class).says(says)
+}
+
+pub fn icon<M: 'static>(name: &'static str) -> Node<M> {
+    Node::new(Kind::Icon(name), "tv-icon")
+}

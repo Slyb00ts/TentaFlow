@@ -1,0 +1,1710 @@
+// =============================================================================
+// File: tentaflow-view/src/grid/mod.rs
+// Purpose: The grid. One source of rows shown as a table, a list, tiles or a
+//          tree, with only the functions its owner turned on. This file keeps
+//          its state and answers its messages; view.rs, cells.rs, cards.rs and
+//          menus.rs describe how it looks.
+// =============================================================================
+
+mod cards;
+mod cells;
+mod menus;
+#[cfg(test)]
+mod tests;
+mod view;
+mod window;
+
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
+
+use crate::data::{Answer, Change, Done, Facets, Feed, Field, FieldKind, Filter, Id, Record, Sort, Source, Test, Ticket, Tone, Value};
+use crate::locale::Locale;
+use crate::node::{Event, Key, Node, Phase, Str};
+use crate::run::{Control, Cx, Effect};
+use window::{around, Holder, Slots, Window};
+
+/// Under this width the grid is on a phone, or in a panel as narrow as one.
+const NARROW: f64 = 640.0;
+const TILE_GAP: f64 = 10.0;
+/// Room around the tiles for the line that shows the keyboard.
+const MARGIN: f64 = 2.0;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum View {
+    Table,
+    List,
+    Tiles,
+    /// Names alone, with the branches; the facts of the row stay quiet beside it.
+    Tree,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Select {
+    #[default]
+    None,
+    One,
+    Many,
+}
+
+/// How the values of a column are drawn.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum Look {
+    /// From the kind of the field.
+    #[default]
+    Auto,
+    Mono,
+    /// Length of a bar next to the number, compared with the biggest value.
+    Bar,
+    /// When it began and how long it took, inside the time of its top row.
+    /// `from` names the field with the beginning.
+    Span { from: Str },
+    /// The owner draws the cell.
+    Own,
+}
+
+/// What a column is for a view that does not have columns.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Role {
+    Title,
+    /// The line under the title.
+    Note,
+    State,
+    #[default]
+    Fact,
+    /// Only in the table.
+    Extra,
+}
+
+#[derive(Clone, Debug)]
+pub struct Column {
+    pub field: Str,
+    pub width: f64,
+    pub least: f64,
+    /// Share in the width that is left over. 0 keeps `width`.
+    pub grow: f64,
+    pub pinned: bool,
+    pub shown: bool,
+    pub look: Look,
+    pub role: Role,
+}
+
+impl Column {
+    pub fn new(field: &str, width: f64) -> Column {
+        Column { field: field.into(), width, least: 64.0, grow: 0.0, pinned: false, shown: true, look: Look::Auto, role: Role::Fact }
+    }
+
+    pub fn grow(mut self, share: f64) -> Column {
+        self.grow = share;
+        self
+    }
+
+    pub fn pinned(mut self) -> Column {
+        self.pinned = true;
+        self
+    }
+
+    pub fn hidden(mut self) -> Column {
+        self.shown = false;
+        self
+    }
+
+    pub fn look(mut self, look: Look) -> Column {
+        self.look = look;
+        self
+    }
+
+    pub fn role(mut self, role: Role) -> Column {
+        self.role = role;
+        self
+    }
+}
+
+/// Something a person can do with a row, beside what the grid does itself.
+#[derive(Clone, Debug)]
+pub struct Action {
+    pub id: Str,
+    pub label: Str,
+    pub icon: &'static str,
+    pub danger: bool,
+}
+
+/// Every function is on only when the owner asks for it.
+#[derive(Clone, Debug)]
+pub struct Options {
+    /// Name read out by a screen reader.
+    pub label: Str,
+    /// The first is shown at the start; a switch appears when there are more.
+    pub views: Vec<View>,
+    /// The view a phone starts with.
+    pub on_phone: Option<View>,
+    pub search: bool,
+    pub sort: bool,
+    pub filter: bool,
+    pub resize: bool,
+    pub reorder: bool,
+    /// A person chooses which columns are shown.
+    pub choose: bool,
+    pub select: Select,
+    pub add: bool,
+    pub edit: bool,
+    pub remove: bool,
+    /// Small pictures of the values in the heads of the columns.
+    pub pictures: bool,
+    /// A row opens to a place filled by the owner (host slot `detail`).
+    pub detail: bool,
+    pub dense: bool,
+    /// Lines between the columns and every second row a shade lighter.
+    pub ruled: bool,
+    pub actions: Vec<Action>,
+    /// Field whose choice gives the icon next to the title.
+    pub icon: Option<Str>,
+    /// What the button that adds a row says, `Nowy bucket`; the window has it as its title.
+    pub add_says: Option<Str>,
+    /// Name of one row in the words of its owner, as forms: `badanie|badania|badań`.
+    pub noun: Option<Str>,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Options {
+            label: "".into(),
+            views: vec![View::Table],
+            on_phone: None,
+            search: false,
+            sort: false,
+            filter: false,
+            resize: false,
+            reorder: false,
+            choose: false,
+            select: Select::None,
+            add: false,
+            edit: false,
+            remove: false,
+            pictures: false,
+            detail: false,
+            dense: false,
+            ruled: false,
+            actions: Vec::new(),
+            icon: None,
+            add_says: None,
+            noun: None,
+        }
+    }
+}
+
+/// Chosen rows. With `all` the list holds the rows left out.
+#[derive(Clone, Debug, Default)]
+pub struct Picked {
+    all: bool,
+    ids: HashSet<Id>,
+}
+
+impl Picked {
+    pub fn has(&self, id: &Id) -> bool {
+        self.all != self.ids.contains(id)
+    }
+
+    pub fn count(&self, total: usize) -> usize {
+        if self.all { total.saturating_sub(self.ids.len()) } else { self.ids.len() }
+    }
+
+    fn set(&mut self, id: &Id, on: bool) {
+        if on == self.all {
+            self.ids.remove(id);
+        } else {
+            self.ids.insert(id.clone());
+        }
+    }
+
+    pub fn ids(&self) -> Option<Vec<Id>> {
+        (!self.all).then(|| {
+            let mut ids: Vec<Id> = self.ids.iter().cloned().collect();
+            ids.sort();
+            ids
+        })
+    }
+}
+
+/// The sentence a filter says about a value.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Op {
+    Between,
+    Same,
+    Not,
+    Above,
+    AtLeast,
+    Below,
+    AtMost,
+    Contains,
+    Lacks,
+    Starts,
+    Ends,
+    Missing,
+    Present,
+}
+
+impl Op {
+    fn all(kind: &FieldKind) -> &'static [Op] {
+        use Op::*;
+        match kind {
+            FieldKind::Number { .. } | FieldKind::Length | FieldKind::Bytes => &[Between, Same, Not, Above, AtLeast, Below, AtMost, Missing, Present],
+            FieldKind::Time { .. } => &[Between, Same, Below, Above, Missing, Present],
+            _ => &[Contains, Lacks, Starts, Ends, Same, Not, Missing, Present],
+        }
+    }
+
+    /// How many values it needs.
+    fn values(self) -> u8 {
+        match self {
+            Op::Between => 2,
+            Op::Missing | Op::Present => 0,
+            _ => 1,
+        }
+    }
+}
+
+/// How the filter of a field is being set: by a sentence or from the list.
+#[derive(Clone, Debug)]
+struct Asking {
+    list: bool,
+    op: Op,
+    /// The choice of the sentence is unfolded.
+    choosing: bool,
+    /// Years and months opened to what is in them.
+    parts: HashSet<Part>,
+}
+
+/// A part of the calendar in the list of days. Months are counted from the year 0.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Part {
+    Year(i64),
+    Month(i64),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum Popup {
+    /// Order and filter of one field; `back` returns to the list of fields.
+    Field { field: Str, back: bool },
+    Fields,
+    Columns,
+    Row { line: usize, x: f64, y: f64, at_pointer: bool },
+    Views,
+}
+
+#[derive(Clone, Debug)]
+struct Edit {
+    id: Id,
+    field: Str,
+    text: String,
+    wrong: Option<Str>,
+}
+
+/// The form of a new row, or of one that is there.
+#[derive(Clone, Debug)]
+struct Form {
+    id: Option<Id>,
+    parent: Option<Id>,
+    texts: HashMap<Str, String>,
+    wrong: HashMap<Str, Str>,
+    refused: Option<Str>,
+    saving: bool,
+}
+
+#[derive(Clone, Debug)]
+struct Refused {
+    id: Id,
+    field: Str,
+    says: Str,
+}
+
+#[derive(Clone, Debug)]
+struct Undo {
+    ids: Vec<Id>,
+    serial: u32,
+}
+
+/// How many of the chosen rows are in the clipboard.
+#[derive(Clone, Debug)]
+struct Copied {
+    rows: usize,
+    of: usize,
+    serial: u32,
+}
+
+#[derive(Clone, Debug)]
+struct Detail {
+    id: Id,
+    height: f64,
+}
+
+#[derive(Clone, Debug)]
+enum Drag {
+    Width { field: Str, width: f64 },
+    Head { field: Str, dx: f64, before: Option<Str> },
+}
+
+#[derive(Clone, Debug)]
+pub enum Msg {
+    Sized { width: f64, height: f64 },
+    Scrolled { x: f64, y: f64 },
+    Data(Ticket, Answer),
+    View(View),
+    Search(Str),
+    SearchNow(u32),
+    Sort { field: Str, more: bool },
+    SetSort { field: Str, down: Option<bool> },
+    Open(OpenPopup),
+    Close,
+    Narrow { field: Str, filter: Option<Filter> },
+    /// Sentence or list.
+    AskList(bool),
+    AskOp(Op),
+    AskOpen,
+    AskPart(Part),
+    /// Text of a filter, used a moment after the last letter.
+    Typed { field: Str, slot: u8, text: String },
+    TypedNow(u32),
+    Widen,
+    Resize { field: Str, event: Rc<Event> },
+    Fit(Str),
+    Move { field: Str, event: Rc<Event> },
+    Show { field: Str, on: bool },
+    Pin(Str),
+    Press { line: usize, column: Option<usize>, shift: bool, command: bool },
+    Check { line: usize, shift: bool },
+    CheckAll,
+    Unpick,
+    Double { line: usize, column: Option<usize> },
+    Turn(usize),
+    CloseAll,
+    Key(Rc<Event>),
+    EditText(String),
+    EditEnd { save: bool, step: Option<(i32, i32)> },
+    Put { line: usize, field: Str, value: Value },
+    NewRow { under: Option<Id> },
+    EditRow(usize),
+    FormText { field: Str, text: String },
+    FormSave,
+    FormClose,
+    Remove(Vec<Id>),
+    RemovePicked,
+    Copy,
+    CopiedGone(u32),
+    Undo,
+    UndoGone(u32),
+    Settled(u32),
+    Act { action: Str, line: usize },
+    DetailSized { id: Id, height: f64 },
+    ForgetRefused,
+}
+
+#[derive(Clone, Debug)]
+pub enum OpenPopup {
+    Field { field: Str, back: bool },
+    Fields,
+    Columns,
+    Row { line: usize, x: f64, y: f64, at_pointer: bool },
+    Views,
+}
+
+pub struct Grid {
+    pub locale: Locale,
+    pub options: Options,
+    pub columns: Vec<Column>,
+    feed: Feed,
+    view: View,
+    /// The person chose the view, so the width of the screen no longer does.
+    view_chosen: bool,
+    width: f64,
+    height: f64,
+    left: f64,
+    window: Window,
+    lines: Vec<crate::data::Line>,
+    slots: Slots,
+    /// The rows move to new places; for a moment they glide.
+    moving: Option<u32>,
+    /// Cell the keyboard stands on. The column is one of the shown ones.
+    active: Option<(usize, usize)>,
+    by_keys: bool,
+    picked: Picked,
+    anchor: Option<usize>,
+    popup: Option<Popup>,
+    typed: HashMap<(Str, u8), String>,
+    asking: HashMap<Str, Asking>,
+    edit: Option<Edit>,
+    form: Option<Form>,
+    pending: HashSet<(Id, Str)>,
+    refused: Option<Refused>,
+    fresh: Option<Id>,
+    undo: Option<Undo>,
+    /// What was put in the clipboard a moment ago, for the bar to say so.
+    copied: Option<Copied>,
+    details: Vec<Detail>,
+    drag: Option<Drag>,
+    serial: u32,
+}
+
+impl Grid {
+    pub fn new(source: Rc<dyn Source>, columns: Vec<Column>, options: Options, locale: Locale) -> Grid {
+        let view = options.views.first().copied().unwrap_or(View::Table);
+        Grid {
+            feed: Feed::new(source),
+            locale,
+            columns,
+            view,
+            options,
+            view_chosen: false,
+            width: 0.0,
+            height: 0.0,
+            left: 0.0,
+            window: Window::default(),
+            lines: Vec::new(),
+            slots: Slots::default(),
+            moving: None,
+            active: None,
+            by_keys: false,
+            picked: Picked::default(),
+            anchor: None,
+            popup: None,
+            typed: HashMap::new(),
+            asking: HashMap::new(),
+            edit: None,
+            form: None,
+            pending: HashSet::new(),
+            refused: None,
+            fresh: None,
+            undo: None,
+            copied: None,
+            details: Vec::new(),
+            drag: None,
+            serial: 0,
+        }
+    }
+
+    pub fn feed(&mut self) -> &mut Feed {
+        &mut self.feed
+    }
+
+    /// The view a person finds, whatever the width.
+    pub fn start_with(&mut self, view: View) {
+        self.view = view;
+        self.view_chosen = true;
+    }
+
+    pub fn picked(&self) -> &Picked {
+        &self.picked
+    }
+
+    // ---- geometry -------------------------------------------------------------
+
+    fn narrow(&self) -> bool {
+        self.width > 0.0 && self.width < NARROW
+    }
+
+    fn row_height(&self) -> f64 {
+        match (self.view, self.narrow(), self.options.dense) {
+            (View::Table, true, _) => 44.0,
+            (View::Table, false, true) => 30.0,
+            (View::Table, false, false) => 36.0,
+            (View::List, narrow, _) => if narrow { 62.0 } else { 54.0 },
+            (View::Tree, narrow, _) => if narrow { 42.0 } else { 30.0 },
+            (View::Tiles, ..) => self.tile_height() + TILE_GAP,
+        }
+    }
+
+    fn tile_height(&self) -> f64 {
+        let facts = self.by_role(Role::Fact).count().min(4).div_ceil(2) as f64;
+        let note = self.by_role(Role::Note).next().is_some();
+        62.0 + if note { 24.0 } else { 0.0 } + if facts > 0.0 { 8.0 + facts * 38.0 } else { 0.0 }
+    }
+
+    fn tiles_in_row(&self) -> usize {
+        if self.view != View::Tiles {
+            return 1;
+        }
+        (((self.body_width() + TILE_GAP) / (260.0 + TILE_GAP)) as usize).max(1)
+    }
+
+    fn head_height(&self) -> f64 {
+        match (self.view, self.options.pictures && !self.narrow()) {
+            (View::Table, true) => 66.0,
+            (View::Table, false) => 34.0,
+            _ => 0.0,
+        }
+    }
+
+    /// Height taken by open details above `line`.
+    fn opened_above(&self, line: usize) -> f64 {
+        self.details
+            .iter()
+            .filter(|detail| self.feed.line_of(&detail.id).is_some_and(|at| at < line))
+            .map(|detail| detail.height)
+            .sum()
+    }
+
+    fn y_of(&self, line: usize) -> f64 {
+        (line / self.tiles_in_row()) as f64 * self.row_height() + self.opened_above(line)
+    }
+
+    fn full_height(&self) -> f64 {
+        let lines = self.feed.len();
+        lines.div_ceil(self.tiles_in_row()) as f64 * self.row_height() + self.opened_above(lines) + if self.view == View::Tiles { MARGIN } else { 0.0 }
+    }
+
+    fn seen(&self) -> f64 {
+        (self.height - self.head_height()).max(1.0)
+    }
+
+    fn line_at(&self, y: f64) -> usize {
+        let (row, mut open): (f64, Vec<(usize, f64)>) = (
+            self.row_height(),
+            self.details.iter().filter_map(|detail| Some((self.feed.line_of(&detail.id)?, detail.height))).collect(),
+        );
+        open.sort_by_key(|(line, _)| *line);
+        let mut above = 0.0;
+        for (line, height) in open {
+            let end = (line + 1) as f64 * row + above;
+            if y < end {
+                break;
+            }
+            if y < end + height {
+                return line;
+            }
+            above += height;
+        }
+        ((y - above) / row).max(0.0) as usize * self.tiles_in_row()
+    }
+
+    pub(crate) fn shown(&self) -> Vec<usize> {
+        let mut shown: Vec<usize> = (0..self.columns.len()).filter(|at| self.columns[*at].shown).collect();
+        // Pinned columns stand first; on a phone only the title stays in place.
+        if !self.narrow() {
+            shown.sort_by_key(|at| !self.columns[*at].pinned);
+        }
+        shown
+    }
+
+    /// Widths on the screen: what is left over goes to the columns that grow.
+    fn widths(&self) -> Vec<f64> {
+        let shown = self.shown();
+        // The arrow that opens the row stands in the first column.
+        let own = |place: usize| self.columns[shown[place]].width + if place == 0 && self.options.detail { 24.0 } else { 0.0 };
+        let grows = |place: usize| self.columns[shown[place]].grow;
+        let places = 0..shown.len();
+        let share: f64 = places.clone().map(grows).sum();
+        let left = self.width - self.lead_width() - self.tail_width() - places.clone().map(own).sum::<f64>();
+        // A column that grows also gives way, when that is enough for all to fit.
+        let gives: f64 = places.clone().filter(|place| grows(*place) > 0.0).map(|place| own(place) * 0.4).sum();
+        places
+            .map(|place| {
+                let wide = own(place);
+                let more = match grows(place) {
+                    grow if grow > 0.0 && left >= 0.0 => left * grow / share,
+                    grow if grow > 0.0 && -left <= gives => left * wide * 0.4 / gives,
+                    _ => 0.0,
+                };
+                // The column that stays in place leaves room for the others.
+                let most = if place == 0 && self.narrow() && shown.len() > 1 { self.width * 0.5 } else { f64::INFINITY };
+                (wide + more).max(self.columns[shown[place]].least).min(most).round()
+            })
+            .collect()
+    }
+
+    /// Room for the boxes that choose rows.
+    fn lead_width(&self) -> f64 {
+        if self.options.select == Select::Many { if self.narrow() { 44.0 } else { 38.0 } } else { 0.0 }
+    }
+
+    fn tail_width(&self) -> f64 {
+        if self.has_row_menu() { if self.narrow() { 44.0 } else { 40.0 } } else { 0.0 }
+    }
+
+    fn has_row_menu(&self) -> bool {
+        !self.options.actions.is_empty() || self.may_remove() || self.may_edit()
+    }
+
+    fn may_add(&self) -> bool {
+        self.options.add && self.feed.can().add
+    }
+
+    fn may_edit(&self) -> bool {
+        self.options.edit && self.feed.can().set
+    }
+
+    fn may_remove(&self) -> bool {
+        self.options.remove && self.feed.can().remove
+    }
+
+    fn by_role(&self, role: Role) -> impl Iterator<Item = &Column> {
+        self.columns.iter().filter(move |column| column.role == role)
+    }
+
+    // ---- rows -----------------------------------------------------------------
+
+    /// Reads and settles what is on the screen; called after every change.
+    fn arrange(&mut self, fresh: bool) {
+        self.details.retain(|detail| self.feed.line_of(&detail.id).is_some());
+        let mut range = 0..0;
+        for _ in 0..3 {
+            let step = self.tiles_in_row();
+            let first = self.line_at(self.window.top);
+            let last = self.line_at(self.window.top + self.seen()) + step - 1;
+            range = around(first, last, 6 * step, self.feed.len().max(1));
+            range.start -= range.start % step;
+            self.feed.want(range.start, range.end);
+            // The first answer tells how many rows there are.
+            if range.end <= self.feed.len() && range.end.saturating_sub(range.start) >= (last - first).min(self.feed.len()) {
+                break;
+            }
+        }
+        self.lines = self.feed.lines(range.start, range.end);
+        let holders: Vec<Holder> = self
+            .lines
+            .iter()
+            .map(|line| line.record.as_ref().map_or(Holder::Blank(line.at), |record| Holder::Row(record.id.clone())))
+            .collect();
+        self.slots.settle(&holders, fresh);
+        if self.options.pictures && self.view == View::Table && !self.narrow() {
+            for at in self.shown() {
+                let field = self.columns[at].field.clone();
+                self.feed.facets(&field);
+            }
+        }
+        // A bar is as long as its share in the greatest value.
+        for at in 0..self.columns.len() {
+            if self.columns[at].look == Look::Bar {
+                let field = self.columns[at].field.clone();
+                self.feed.facets(&field);
+            }
+        }
+        if let Some(Popup::Field { field, .. }) = &self.popup {
+            let field = field.clone();
+            self.feed.facets(&field);
+        }
+    }
+
+    /// Rows that stay on the screen glide to their new places.
+    fn glide(&mut self, cx: &mut Cx<Msg>) {
+        self.serial += 1;
+        self.moving = Some(self.serial);
+        cx.after(280, Msg::Settled(self.serial));
+        self.arrange(true);
+    }
+
+    fn line(&self, at: usize) -> Option<&crate::data::Line> {
+        self.lines.iter().find(|line| line.at == at)
+    }
+
+    fn record(&self, at: usize) -> Option<Rc<Record>> {
+        self.line(at)
+            .and_then(|line| line.record.clone())
+            .or_else(|| self.feed.line(at).and_then(|line| line.record))
+    }
+
+    fn value(&self, record: &Record, field: &str) -> Value {
+        self.feed.column(field).and_then(|at| record.values.get(at).cloned()).unwrap_or_default()
+    }
+
+    /// What a person calls the row: the text of its title.
+    fn title(&self, record: &Record) -> Str {
+        let column = self.by_role(Role::Title).next().or(self.columns.first());
+        match column.and_then(|column| self.feed.field(&column.field).map(|field| (column, field))) {
+            Some((column, field)) => self.locale.show(field, &self.value(record, &column.field)),
+            None => "".into(),
+        }
+    }
+
+    fn top_of_rows(&mut self, cx: &mut Cx<Msg>) {
+        self.window = Window::default();
+        cx.effects.push(Effect::Scroll { key: "rows".into(), x: None, y: Some(0.0) });
+        self.active = None;
+        self.anchor = None;
+    }
+
+    /// Scrolls just far enough to show the line, and the column in a table.
+    fn reveal(&mut self, line: usize, column: Option<usize>, cx: &mut Cx<Msg>) {
+        let (y, row, seen, full) = (self.y_of(line), self.row_height(), self.seen(), self.full_height());
+        let top = if y < self.window.top {
+            Some(y)
+        } else if y + row > self.window.top + seen {
+            Some(y + row - seen)
+        } else {
+            None
+        };
+        let y = top.map(|top| self.window.go(top, full, seen));
+        let mut x = None;
+        if let (View::Table, Some(column)) = (self.view, column) {
+            let (widths, shown) = (self.widths(), self.shown());
+            let pinned = |at: usize| self.is_pinned(shown[at], at);
+            if column < shown.len() && !pinned(column) {
+                let start: f64 = self.lead_width() + widths[..column].iter().sum::<f64>();
+                let kept: f64 = self.lead_width() + (0..column).filter(|at| pinned(*at)).map(|at| widths[at]).sum::<f64>();
+                let end = start + widths[column] + self.tail_width();
+                if start < self.left + kept {
+                    x = Some(start - kept);
+                } else if end > self.left + self.width {
+                    x = Some(end - self.width);
+                }
+            }
+        }
+        if let Some(x) = x {
+            self.left = x.max(0.0);
+        }
+        if x.is_some() || y.is_some() {
+            cx.effects.push(Effect::Scroll { key: "rows".into(), x, y });
+        }
+    }
+
+    /// Stays in place while the rest is scrolled sideways.
+    fn is_pinned(&self, column: usize, place: usize) -> bool {
+        if self.narrow() { place == 0 } else { self.columns[column].pinned }
+    }
+
+    // ---- changes --------------------------------------------------------------
+
+    fn change(&mut self, change: Change, cx: &mut Cx<Msg>) {
+        if let Change::Set { id, field, .. } = &change {
+            self.pending.insert((id.clone(), field.clone()));
+        }
+        if let Some(done) = self.feed.apply(change) {
+            self.done(done, cx);
+        }
+    }
+
+    fn done(&mut self, done: Done, cx: &mut Cx<Msg>) {
+        match done {
+            Done::Saved(change, records) => {
+                match &change {
+                    Change::Add { .. } => {
+                        self.form = None;
+                        self.fresh = records.first().map(|record| record.id.clone());
+                        self.glide(cx);
+                        if let Some(line) = self.fresh.as_ref().and_then(|id| self.feed.line_of(id)) {
+                            self.reveal(line, None, cx);
+                            self.active = Some((line, 0));
+                        }
+                    }
+                    Change::Set { id, field, .. } => {
+                        self.pending.remove(&(id.clone(), field.clone()));
+                        self.refused = None;
+                        if self.pending.is_empty() {
+                            self.form = None;
+                        }
+                    }
+                    Change::Remove { ids } => {
+                        self.serial += 1;
+                        self.undo = Some(Undo { ids: ids.clone(), serial: self.serial });
+                        cx.after(8000, Msg::UndoGone(self.serial));
+                        self.picked = Picked::default();
+                        self.glide(cx);
+                    }
+                    Change::Restore { ids } => {
+                        self.undo = None;
+                        self.fresh = ids.first().cloned();
+                        self.glide(cx);
+                    }
+                }
+                cx.emit("changed", vec![("kind".into(), Value::Text(change_name(&change).into()))]);
+            }
+            Done::Refused(change, says) => {
+                let says: Str = match &*says {
+                    "required" => self.locale.t("refused.required").into(),
+                    "gone" => self.locale.t("refused.gone").into(),
+                    _ => says,
+                };
+                match change {
+                    Change::Set { id, field, .. } => {
+                        self.pending.remove(&(id.clone(), field.clone()));
+                        if let Some(form) = &mut self.form {
+                            form.saving = false;
+                            form.wrong.insert(field, says);
+                        } else {
+                            self.refused = Some(Refused { id, field, says });
+                        }
+                    }
+                    Change::Add { .. } => {
+                        if let Some(form) = &mut self.form {
+                            form.saving = false;
+                            form.refused = Some(says);
+                        }
+                    }
+                    _ => cx.emit("refused", vec![("says".into(), Value::Text(says))]),
+                }
+            }
+        }
+    }
+
+    fn tell_picked(&self, cx: &mut Cx<Msg>) {
+        let ids = self.picked.ids().unwrap_or_default().iter().map(|id| Str::from(id.to_string())).collect();
+        cx.emit("pick", vec![
+            ("count".into(), Value::Number(self.picked.count(self.feed.total().unwrap_or(0)) as f64)),
+            ("all".into(), Value::Bool(self.picked.all)),
+            ("ids".into(), Value::Many(ids)),
+        ]);
+    }
+
+    fn check(&mut self, line: usize, shift: bool) {
+        let Some(record) = self.record(line) else { return };
+        let on = !self.picked.has(&record.id);
+        let from = self.anchor.filter(|_| shift).unwrap_or(line);
+        for at in from.min(line)..=from.max(line) {
+            if let Some(record) = self.record(at) {
+                self.picked.set(&record.id, on || shift);
+            }
+        }
+        self.anchor = Some(line);
+    }
+
+    // ---- editing --------------------------------------------------------------
+
+    fn start_edit(&mut self, line: usize, column: usize, first: Option<String>, cx: &mut Cx<Msg>) -> bool {
+        let shown = self.shown();
+        let Some(at) = shown.get(column).copied() else { return false };
+        let name = self.columns[at].field.clone();
+        let (Some(field), Some(record)) = (self.feed.field(&name).cloned(), self.record(line)) else { return false };
+        if !self.may_edit() || !field.editable || self.view != View::Table {
+            return false;
+        }
+        let value = self.value(&record, &name);
+        self.active = Some((line, column));
+        self.refused = None;
+        if field.kind == FieldKind::Bool {
+            self.change(Change::Set { id: record.id.clone(), field: name, value: Value::Bool(value != Value::Bool(true)) }, cx);
+            return true;
+        }
+        let select = first.is_none();
+        self.edit = Some(Edit { id: record.id.clone(), field: name, text: first.unwrap_or_else(|| self.locale.typed(&field, &value)), wrong: None });
+        self.reveal(line, Some(column), cx);
+        cx.effects.push(Effect::Focus { key: "edit".into(), select });
+        true
+    }
+
+    fn end_edit(&mut self, save: bool, step: Option<(i32, i32)>, cx: &mut Cx<Msg>) {
+        let Some(edit) = self.edit.take() else { return };
+        if save {
+            let Some(field) = self.feed.field(&edit.field).cloned() else { return };
+            match self.locale.read(&field, &edit.text) {
+                Err(key) => {
+                    let wrong = Some(Str::from(self.locale.t(key)));
+                    self.edit = Some(Edit { wrong, ..edit });
+                    return;
+                }
+                Ok(value) => {
+                    let line = self.feed.line_of(&edit.id);
+                    let old = line.and_then(|line| self.record(line)).map(|record| self.value(&record, &edit.field));
+                    if old.as_ref() != Some(&value) {
+                        self.change(Change::Set { id: edit.id, field: edit.field, value }, cx);
+                    }
+                }
+            }
+        }
+        if let (Some((down, right)), Some((line, column))) = (step, self.active) {
+            self.go(line as i64 + i64::from(down), column as i64 + i64::from(right), cx);
+        }
+        cx.focus("rows");
+    }
+
+    fn go(&mut self, line: i64, column: i64, cx: &mut Cx<Msg>) {
+        let (lines, columns) = (self.feed.len() as i64, self.shown().len() as i64);
+        if lines == 0 {
+            return;
+        }
+        let line = line.clamp(0, lines - 1) as usize;
+        let column = column.clamp(0, (columns - 1).max(0)) as usize;
+        self.active = Some((line, column));
+        self.reveal(line, Some(column), cx);
+        self.arrange(false);
+    }
+
+    fn open_form(&mut self, id: Option<Id>, parent: Option<Id>, cx: &mut Cx<Msg>) {
+        let record = id.as_ref().and_then(|id| self.feed.line_of(id)).and_then(|line| self.record(line));
+        let texts = self
+            .feed
+            .fields
+            .iter()
+            .filter(|field| field.editable)
+            .map(|field| {
+                let text = record.as_ref().map(|record| self.locale.typed(field, &self.value(record, &field.id))).unwrap_or_default();
+                (field.id.clone(), text)
+            })
+            .collect();
+        self.popup = None;
+        self.form = Some(Form { id, parent, texts, wrong: HashMap::new(), refused: None, saving: false });
+        cx.effects.push(Effect::Focus { key: "form-first".into(), select: false });
+    }
+
+    fn save_form(&mut self, cx: &mut Cx<Msg>) {
+        let Some(form) = &self.form else { return };
+        let mut values = Vec::new();
+        let mut wrong = HashMap::new();
+        for field in self.feed.fields.iter().filter(|field| field.editable) {
+            match self.locale.read(field, form.texts.get(&field.id).map_or("", String::as_str)) {
+                Ok(value) => values.push((field.id.clone(), value)),
+                Err(key) => {
+                    wrong.insert(field.id.clone(), Str::from(self.locale.t(key)));
+                }
+            }
+        }
+        let (id, parent) = (form.id.clone(), form.parent.clone());
+        let Some(form) = &mut self.form else { return };
+        form.refused = None;
+        form.saving = wrong.is_empty();
+        form.wrong = wrong;
+        if !form.saving {
+            return;
+        }
+        match id {
+            None => {
+                if let Some(parent) = &parent {
+                    self.feed.open_at_first([parent.clone()]);
+                }
+                self.change(Change::Add { parent, values }, cx);
+            }
+            Some(id) => {
+                let record = self.feed.line_of(&id).and_then(|line| self.record(line));
+                let changed: Vec<(Str, Value)> =
+                    values.into_iter().filter(|(field, value)| record.as_ref().is_none_or(|record| self.value(record, field) != *value)).collect();
+                if changed.is_empty() {
+                    self.form = None;
+                }
+                for (field, value) in changed {
+                    self.change(Change::Set { id: id.clone(), field, value }, cx);
+                }
+            }
+        }
+    }
+
+    // ---- filters --------------------------------------------------------------
+
+    fn asked(&self, field: &Field) -> Asking {
+        self.asking.get(&field.id).cloned().unwrap_or_else(|| {
+            // A text whose values repeat is chosen from a list, as in a spreadsheet.
+            let repeats = matches!(self.feed.known_facets(&field.id), Some(Facets::Choices { counts, .. }) if counts.first().is_some_and(|(_, count)| *count > 1));
+            Asking { list: repeats, op: Op::all(&field.kind)[0], choosing: false, parts: HashSet::new() }
+        })
+    }
+
+    fn ask(&mut self, change: impl FnOnce(&mut Asking)) {
+        let Some(Popup::Field { field, .. }) = &self.popup else { return };
+        let Some(own) = self.feed.field(field).cloned() else { return };
+        let mut asking = self.asked(&own);
+        change(&mut asking);
+        self.asking.insert(own.id, asking);
+    }
+
+    /// The filter the sentence and the typed values make together.
+    fn typed_filter(&self, name: &str) -> Option<Filter> {
+        let field = self.feed.field(name)?;
+        let typed = |slot| self.typed.get(&(name.into(), slot)).map_or("", |text| text.trim());
+        let op = self.asked(field).op;
+        let word = || (!typed(0).is_empty()).then(|| Str::from(typed(0)));
+        let test = match (op, &field.kind) {
+            (Op::Missing, _) => Test::Missing,
+            (Op::Present, _) => Test::Present,
+            (_, FieldKind::Time { .. }) => {
+                const DAY: f64 = 86_400_000.0 - 1.0;
+                let start = |text: &str| self.locale.read_time(text).map(|ms| ms as f64);
+                // A day without an hour is the whole day.
+                let end = |text: &str| start(text).map(|ms| ms + if text.contains(':') { 59_999.0 } else { DAY });
+                match op {
+                    Op::Same => Test::Between { from: Some(start(typed(0))?), to: end(typed(0)) },
+                    Op::Below => Test::Below(start(typed(0))?),
+                    Op::Above => Test::Above(end(typed(0))?),
+                    _ => {
+                        let (from, to) = (start(typed(0)), end(typed(1)));
+                        (from.is_some() || to.is_some()).then_some(Test::Between { from, to })?
+                    }
+                }
+            }
+            (_, kind) if kind.is_number() => {
+                let read = |slot| self.locale.read_number(typed(slot));
+                match op {
+                    Op::Same => Test::Same(Value::Number(read(0)?)),
+                    Op::Not => Test::Not(Value::Number(read(0)?)),
+                    Op::Above => Test::Above(read(0)?),
+                    Op::Below => Test::Below(read(0)?),
+                    Op::AtLeast => Test::Between { from: Some(read(0)?), to: None },
+                    Op::AtMost => Test::Between { from: None, to: Some(read(0)?) },
+                    _ => (read(0).is_some() || read(1).is_some()).then(|| Test::Between { from: read(0), to: read(1) })?,
+                }
+            }
+            _ => match op {
+                Op::Lacks => Test::Lacks(word()?),
+                Op::Starts => Test::Starts(word()?),
+                Op::Ends => Test::Ends(word()?),
+                Op::Same => Test::Same(Value::Text(word()?)),
+                Op::Not => Test::Not(Value::Text(word()?)),
+                _ => Test::Contains(word()?),
+            },
+        };
+        Some(Filter { field: name.into(), test })
+    }
+
+    /// The fields and the sentence show the filter that is set.
+    fn fill_typed(&mut self, name: &Str) {
+        let Some(field) = self.feed.field(name).cloned() else { return };
+        let day = matches!(field.kind, FieldKind::Time { .. });
+        let number = |n: f64| if day { self.locale.time(n as i64, false) } else { self.locale.typed(&field, &Value::Number(n)) };
+        let shown = |n: &Option<f64>| n.map(number).unwrap_or_default();
+        let whole = |value: &Value| value.text().map_or_else(|| shown(&value.number()), str::to_owned);
+        let (list, op, first, second) = match self.feed.filter(name).map(|filter| &filter.test) {
+            None => (None, None, String::new(), String::new()),
+            Some(test) => match test {
+                Test::Contains(text) => (Some(false), Some(Op::Contains), text.to_string(), String::new()),
+                Test::Lacks(text) => (Some(false), Some(Op::Lacks), text.to_string(), String::new()),
+                Test::Starts(text) => (Some(false), Some(Op::Starts), text.to_string(), String::new()),
+                Test::Ends(text) => (Some(false), Some(Op::Ends), text.to_string(), String::new()),
+                Test::Same(value) => (Some(false), Some(Op::Same), whole(value), String::new()),
+                Test::Not(value) => (Some(false), Some(Op::Not), whole(value), String::new()),
+                Test::Above(n) => (Some(false), Some(Op::Above), number(*n), String::new()),
+                Test::Below(n) => (Some(false), Some(Op::Below), number(*n), String::new()),
+                Test::Between { from, to } => {
+                    let known = self.asking.get(name).map(|asking| asking.op);
+                    match known {
+                        Some(Op::Same) if day => (Some(false), known, shown(from), String::new()),
+                        Some(Op::AtLeast) if to.is_none() => (Some(false), known, shown(from), String::new()),
+                        Some(Op::AtMost) if from.is_none() => (Some(false), known, shown(to), String::new()),
+                        _ => (Some(false), Some(Op::Between), shown(from), shown(to)),
+                    }
+                }
+                Test::Missing => (Some(false), Some(Op::Missing), String::new(), String::new()),
+                Test::Present => (Some(false), Some(Op::Present), String::new(), String::new()),
+                Test::OneOf(_) | Test::NoneOf(_) | Test::Within { .. } | Test::Without { .. } => (Some(true), None, String::new(), String::new()),
+                Test::Is(_) => (None, None, String::new(), String::new()),
+            },
+        };
+        self.typed.insert((name.clone(), 0), first);
+        self.typed.insert((name.clone(), 1), second);
+        if list.is_some() || op.is_some() {
+            let mut asking = self.asked(&field);
+            asking.list = list.unwrap_or(asking.list);
+            asking.op = op.unwrap_or(asking.op);
+            self.asking.insert(name.clone(), asking);
+        }
+    }
+
+    fn question_changed(&mut self, cx: &mut Cx<Msg>) {
+        self.edit = None;
+        self.top_of_rows(cx);
+        self.glide(cx);
+        cx.emit("asked", vec![("filters".into(), Value::Number(self.feed.filters().len() as f64))]);
+    }
+
+    // ---- keyboard -------------------------------------------------------------
+
+    fn key(&mut self, event: &Event, cx: &mut Cx<Msg>) {
+        let (line, column) = self.active.map_or((-1, 0), |(line, column)| (line as i64, column as i64));
+        let step = self.tiles_in_row() as i64;
+        let page = ((self.seen() / self.row_height()) as i64 - 1).max(1) * step;
+        let table = self.view == View::Table;
+        self.by_keys = true;
+        let before = self.active;
+        match event.text.as_str() {
+            "ArrowDown" => self.go(line + step, column, cx),
+            "ArrowUp" => self.go((line - step).max(0), column, cx),
+            "ArrowRight" | "ArrowLeft" => {
+                let right = event.text == "ArrowRight";
+                let branch = self.feed.can().tree && (!table || column == 0) && self.view != View::Tiles;
+                let at = self.active.and_then(|(line, _)| self.line(line).cloned());
+                match at {
+                    Some(at) if branch && right && at.record.as_ref().is_some_and(|r| r.has_children) && !at.open => self.turn(at.at, Some(true), cx),
+                    Some(at) if branch && !right && at.open => self.turn(at.at, Some(false), cx),
+                    Some(at) if branch && !right && at.depth > 0 => {
+                        if let Some(up) = at.path.last().and_then(|record| self.feed.line_of(&record.id)) {
+                            self.go(up as i64, 0, cx);
+                        }
+                    }
+                    _ if table => self.go(line.max(0), column + if right { 1 } else { -1 }, cx),
+                    _ if self.view == View::Tiles => self.go(line + if right { 1 } else { -1 }, column, cx),
+                    _ => {}
+                }
+            }
+            "Home" if table && !event.command => self.go(line.max(0), 0, cx),
+            "End" if table && !event.command => self.go(line.max(0), i64::MAX / 2, cx),
+            "Home" => self.go(0, column, cx),
+            "End" => self.go(i64::MAX / 2, column, cx),
+            "PageDown" => self.go(line.max(0) + page, column, cx),
+            "PageUp" => self.go(line - page, column, cx),
+            " " if self.options.select != Select::None && line >= 0 => {
+                self.pick(line as usize, event.shift, true);
+                self.tell_picked(cx);
+            }
+            "a" if event.command && self.options.select == Select::Many => {
+                self.picked = Picked { all: true, ids: HashSet::new() };
+                self.tell_picked(cx);
+            }
+            "c" if event.command && (line >= 0 || self.picked.count(self.feed.len()) > 0) => self.copy(cx),
+            "Escape" => {
+                if self.picked.count(self.feed.len()) > 0 {
+                    self.picked = Picked::default();
+                    self.tell_picked(cx);
+                } else {
+                    self.active = None;
+                }
+            }
+            "Enter" | "F2" if line >= 0 => {
+                if !self.start_edit(line as usize, column as usize, None, cx) {
+                    self.open_row(line as usize, cx);
+                }
+            }
+            "Delete" | "Backspace" if self.may_remove() => {
+                if self.picked.count(self.feed.len()) > 0 {
+                    self.remove_picked(cx);
+                }
+            }
+            text if text.chars().count() == 1 && !event.command && !event.alt && line >= 0 => {
+                self.start_edit(line as usize, column as usize, Some(text.to_owned()), cx);
+            }
+            _ => {}
+        }
+        // Shift and an arrow choose the way from the first row to this one.
+        if event.shift && event.text.starts_with("Arrow") && self.options.select == Select::Many && before != self.active {
+            if let (Some((from, _)), Some((to, _))) = (before, self.active) {
+                let anchor = *self.anchor.get_or_insert(from);
+                self.picked = Picked::default();
+                for at in anchor.min(to)..=anchor.max(to) {
+                    if let Some(record) = self.record(at) {
+                        self.picked.set(&record.id, true);
+                    }
+                }
+                self.tell_picked(cx);
+            }
+        }
+    }
+
+    /// The chosen rows as a spreadsheet takes them, or the one value the
+    /// keyboard stands on.
+    fn copy(&mut self, cx: &mut Cx<Msg>) {
+        let shown = self.shown();
+        let count = self.picked.count(self.feed.len());
+        if count == 0 {
+            let Some((line, column)) = self.active else { return };
+            let Some(record) = self.record(line) else { return };
+            let Some(field) = shown.get(column).and_then(|at| self.feed.field(&self.columns[*at].field)) else { return };
+            cx.effects.push(Effect::Copy(self.locale.cell(field, &self.value(&record, &field.id))));
+            return;
+        }
+        let rows: Vec<Rc<Record>> = match self.feed.every() {
+            Some(rows) => rows.into_iter().filter(|record| self.picked.has(&record.id)).collect(),
+            None => self.feed.lines(0, self.feed.len()).into_iter().filter_map(|line| line.record).filter(|record| self.picked.has(&record.id)).collect(),
+        };
+        let fields: Vec<&Field> = shown.iter().filter_map(|at| self.feed.field(&self.columns[*at].field)).collect();
+        let mut text = String::new();
+        for record in &rows {
+            if !text.is_empty() {
+                text.push('\n');
+            }
+            for (at, field) in fields.iter().enumerate() {
+                if at > 0 {
+                    text.push('\t');
+                }
+                text.push_str(&self.locale.cell(field, &self.value(record, &field.id)));
+            }
+        }
+        cx.effects.push(Effect::Copy(text));
+        self.serial += 1;
+        self.copied = Some(Copied { rows: rows.len(), of: count, serial: self.serial });
+        cx.after(2400, Msg::CopiedGone(self.serial));
+    }
+
+    fn pick(&mut self, line: usize, shift: bool, turn: bool) {
+        match self.options.select {
+            Select::None => {}
+            Select::One => {
+                if let Some(record) = self.record(line) {
+                    let had = self.picked.has(&record.id);
+                    self.picked = Picked::default();
+                    self.picked.set(&record.id, !(had && turn));
+                }
+            }
+            Select::Many => self.check(line, shift),
+        }
+    }
+
+    fn remove_picked(&mut self, cx: &mut Cx<Msg>) {
+        match self.picked.ids() {
+            Some(ids) => self.change(Change::Remove { ids }, cx),
+            // Every row of a long list: the owner decides, the grid does not have them.
+            None => cx.emit("remove-all", Vec::new()),
+        }
+    }
+
+    fn open_row(&mut self, line: usize, cx: &mut Cx<Msg>) {
+        if let Some(record) = self.record(line) {
+            if self.options.detail {
+                self.turn_detail(&record.id, cx);
+            } else {
+                cx.emit("open", vec![("id".into(), Value::Text(record.id.to_string().into())), ("title".into(), Value::Text(self.title(&record)))]);
+            }
+        }
+    }
+
+    fn turn_detail(&mut self, id: &Id, cx: &mut Cx<Msg>) {
+        match self.details.iter().position(|detail| detail.id == *id) {
+            Some(at) => {
+                self.details.remove(at);
+            }
+            None => self.details.push(Detail { id: id.clone(), height: 96.0 }),
+        }
+        self.glide(cx);
+    }
+
+    fn turn(&mut self, line: usize, open: Option<bool>, cx: &mut Cx<Msg>) {
+        if self.feed.turn(line, open) {
+            self.glide(cx);
+        }
+    }
+
+    // ---- columns --------------------------------------------------------------
+
+    fn column_mut(&mut self, field: &str) -> Option<&mut Column> {
+        self.columns.iter_mut().find(|column| &*column.field == field)
+    }
+
+    /// The width the longest value on the screen needs.
+    fn fit(&mut self, field: &Str) {
+        let Some(own) = self.feed.field(field).cloned() else { return };
+        let mono = matches!(own.kind, FieldKind::Time { .. });
+        let wide = |text: &str| text.chars().count() as f64 * if mono { 7.9 } else { 7.1 };
+        let longest = self
+            .lines
+            .iter()
+            .filter_map(|line| line.record.as_ref())
+            .map(|record| wide(&self.locale.show(&own, &self.value(record, field))))
+            .fold(wide(&own.label) + 34.0, f64::max);
+        let extra = if matches!(own.kind, FieldKind::Person) { 58.0 } else if matches!(own.kind, FieldKind::Choice(_)) { 44.0 } else { 28.0 };
+        if let Some(column) = self.column_mut(field) {
+            column.width = (longest + extra).clamp(column.least, 640.0).round();
+            column.grow = 0.0;
+        }
+    }
+
+    fn drag_width(&mut self, field: Str, event: &Event) {
+        match event.phase {
+            Phase::Start => {
+                let shown = self.shown();
+                let at = shown.iter().position(|at| self.columns[*at].field == field);
+                if let Some(width) = at.map(|at| self.widths()[at]) {
+                    self.drag = Some(Drag::Width { field, width });
+                }
+            }
+            phase => {
+                if let Some(Drag::Width { field, width }) = self.drag.clone() {
+                    if phase != Phase::Cancel {
+                        // The others keep the width they have, only this one follows the hand.
+                        let (shown, widths) = (self.shown(), self.widths());
+                        for (at, wide) in shown.into_iter().zip(widths) {
+                            self.columns[at].width = wide;
+                            self.columns[at].grow = 0.0;
+                        }
+                    }
+                    if let Some(column) = self.column_mut(&field) {
+                        column.width = if phase == Phase::Cancel { width } else { (width + event.dx).clamp(column.least, 1200.0).round() };
+                    }
+                }
+                if phase != Phase::Move {
+                    self.drag = None;
+                }
+            }
+        }
+    }
+
+    fn drag_head(&mut self, field: Str, event: &Event) {
+        match event.phase {
+            Phase::Start => {}
+            Phase::Move if self.drag.is_some() || event.dx.abs() > 6.0 => {
+                let (shown, widths) = (self.shown(), self.widths());
+                let Some(from) = shown.iter().position(|at| self.columns[*at].field == field) else { return };
+                let mut start = widths[..from].iter().sum::<f64>();
+                let middle = start + widths[from] / 2.0 + event.dx;
+                // The first column whose middle is behind the dragged one.
+                start = 0.0;
+                let mut before = None;
+                for (place, wide) in widths.iter().enumerate() {
+                    if place != from && middle < start + wide / 2.0 {
+                        before = Some(self.columns[shown[place]].field.clone());
+                        break;
+                    }
+                    start += wide;
+                }
+                self.drag = Some(Drag::Head { field, dx: event.dx, before });
+            }
+            Phase::Move => {}
+            phase => {
+                if let (Phase::End, Some(Drag::Head { field, before, .. })) = (phase, self.drag.clone()) {
+                    if let Some(from) = self.columns.iter().position(|column| column.field == field) {
+                        let mut moved = self.columns.remove(from);
+                        let to = before.and_then(|before| self.columns.iter().position(|column| column.field == before)).unwrap_or(self.columns.len());
+                        // Dropped among pinned columns it is pinned, behind them it is not.
+                        moved.pinned = self.columns.get(to).is_some_and(|next| next.pinned) || (moved.pinned && to > 0 && self.columns[to - 1].pinned);
+                        self.columns.insert(to, moved);
+                    }
+                }
+                self.drag = None;
+            }
+        }
+    }
+}
+
+fn change_name(change: &Change) -> &'static str {
+    match change {
+        Change::Add { .. } => "add",
+        Change::Set { .. } => "set",
+        Change::Remove { .. } => "remove",
+        Change::Restore { .. } => "restore",
+    }
+}
+
+impl Control for Grid {
+    type Msg = Msg;
+
+    fn view(&self) -> Node<Msg> {
+        self.draw()
+    }
+
+    fn update(&mut self, message: Msg, cx: &mut Cx<Msg>) {
+        match message {
+            Msg::Sized { width, height } => {
+                if (width - self.width).abs() < 0.5 && (height - self.height).abs() < 0.5 {
+                    cx.draw = false;
+                    return;
+                }
+                let was_narrow = self.narrow();
+                let first = self.line_at(self.window.top);
+                (self.width, self.height) = (width, height);
+                if !self.view_chosen && (was_narrow != self.narrow() || self.lines.is_empty()) {
+                    let wide = self.options.views.first().copied().unwrap_or(View::Table);
+                    self.view = if self.narrow() { self.options.on_phone.unwrap_or(wide) } else { wide };
+                }
+                self.arrange(false);
+                if first > 0 {
+                    // The same rows stay on the screen when a tile row gets another length.
+                    let (full, seen) = (self.full_height(), self.seen());
+                    let y = self.window.go(self.y_of(first), full, seen);
+                    cx.effects.push(Effect::Scroll { key: "rows".into(), x: None, y: Some(y) });
+                    self.arrange(false);
+                }
+            }
+            Msg::Scrolled { x, y } => {
+                self.left = x;
+                let (full, seen) = (self.full_height(), self.seen());
+                self.window.moved(y, full, seen);
+                self.arrange(false);
+            }
+            Msg::Data(ticket, answer) => {
+                if let Some(done) = self.feed.answer(ticket, answer) {
+                    self.done(done, cx);
+                }
+                self.arrange(false);
+            }
+            Msg::View(view) => {
+                let first = self.line_at(self.window.top);
+                self.popup = None;
+                self.edit = None;
+                self.view = view;
+                self.view_chosen = true;
+                self.arrange(true);
+                let (full, seen) = (self.full_height(), self.seen());
+                let y = self.window.go(self.y_of(first), full, seen);
+                cx.effects.push(Effect::Scroll { key: "rows".into(), x: Some(0.0), y: Some(y) });
+                self.arrange(true);
+                cx.emit("view", vec![("view".into(), Value::Text(view_name(view).into()))]);
+            }
+            Msg::Search(text) => {
+                self.typed.insert(("".into(), 0), text.to_string());
+                self.serial += 1;
+                cx.after(180, Msg::SearchNow(self.serial));
+            }
+            Msg::SearchNow(serial) => {
+                if serial != self.serial {
+                    cx.draw = false;
+                    return;
+                }
+                let words: Str = self.typed.get(&("".into(), 0)).map_or("", String::as_str).into();
+                if *self.feed.search() != words {
+                    self.feed.look_for(words);
+                    self.question_changed(cx);
+                }
+            }
+            Msg::Sort { field, more } => {
+                let old = self.feed.sort().iter().find(|sort| sort.field == field).map(|sort| sort.down);
+                let next = match old {
+                    None => Some(false),
+                    Some(false) => Some(true),
+                    Some(true) => None,
+                };
+                let mut sort: Vec<Sort> = if more { self.feed.sort().iter().filter(|sort| sort.field != field).cloned().collect() } else { Vec::new() };
+                sort.extend(next.map(|down| Sort { field, down }));
+                self.feed.order(sort);
+                self.question_changed(cx);
+            }
+            Msg::SetSort { field, down } => {
+                self.feed.order(down.map(|down| Sort { field, down }).into_iter().collect());
+                self.question_changed(cx);
+            }
+            Msg::Open(popup) => {
+                let popup = match popup {
+                    OpenPopup::Field { field, back } => {
+                        self.feed.facets(&field);
+                        self.typed.remove(&(field.clone(), 2));
+                        self.fill_typed(&field);
+                        Popup::Field { field, back }
+                    }
+                    OpenPopup::Fields => Popup::Fields,
+                    OpenPopup::Columns => Popup::Columns,
+                    OpenPopup::Row { line, x, y, at_pointer } => {
+                        self.active = Some((line, self.active.map_or(0, |(_, column)| column)));
+                        Popup::Row { line, x, y, at_pointer }
+                    }
+                    OpenPopup::Views => Popup::Views,
+                };
+                self.popup = if self.popup.as_ref() == Some(&popup) { None } else { Some(popup) };
+                self.arrange(false);
+            }
+            Msg::Close => self.popup = None,
+            Msg::Narrow { field, filter } => {
+                self.feed.narrow(&field, filter);
+                self.fill_typed(&field);
+                self.question_changed(cx);
+            }
+            Msg::AskList(list) => {
+                self.ask(|asking| {
+                    asking.list = list;
+                    asking.choosing = false;
+                });
+                if let Some(Popup::Field { field, .. }) = &self.popup {
+                    // The words that looked for a value in the list are not a filter.
+                    let field = field.clone();
+                    self.typed.remove(&(field.clone(), 2));
+                }
+            }
+            Msg::AskOpen => self.ask(|asking| asking.choosing = !asking.choosing),
+            Msg::AskOp(op) => {
+                self.ask(|asking| {
+                    asking.op = op;
+                    asking.choosing = false;
+                });
+                let Some(Popup::Field { field, .. }) = self.popup.clone() else { return };
+                let filter = self.typed_filter(&field);
+                if self.feed.filter(&field) != filter.as_ref() {
+                    self.feed.narrow(&field, filter);
+                    self.question_changed(cx);
+                }
+            }
+            Msg::AskPart(part) => self.ask(|asking| {
+                if !asking.parts.remove(&part) {
+                    asking.parts.insert(part);
+                }
+            }),
+            // Slot 2 only looks for a value in the list.
+            Msg::Typed { field, slot: 2, text } => {
+                self.typed.insert((field, 2), text);
+            }
+            Msg::Typed { field, slot, text } => {
+                self.typed.insert((field, slot), text);
+                self.serial += 1;
+                cx.after(260, Msg::TypedNow(self.serial));
+            }
+            Msg::TypedNow(serial) => {
+                let Some(Popup::Field { field, .. }) = self.popup.clone().filter(|_| serial == self.serial) else {
+                    cx.draw = false;
+                    return;
+                };
+                let filter = self.typed_filter(&field);
+                if self.feed.filter(&field) != filter.as_ref() {
+                    self.feed.narrow(&field, filter);
+                    self.question_changed(cx);
+                }
+            }
+            Msg::Widen => {
+                self.feed.widen();
+                self.typed.clear();
+                self.question_changed(cx);
+            }
+            Msg::Resize { field, event } => self.drag_width(field, &event),
+            Msg::Fit(field) => {
+                self.fit(&field);
+                self.popup = None;
+            }
+            Msg::Move { field, event } => self.drag_head(field, &event),
+            Msg::Show { field, on } => {
+                // The last column stays, or there would be nothing left to click.
+                if on || self.columns.iter().filter(|column| column.shown).count() > 1 {
+                    if let Some(column) = self.column_mut(&field) {
+                        column.shown = on;
+                    }
+                }
+                if !on && matches!(self.popup, Some(Popup::Field { .. })) {
+                    self.popup = None;
+                }
+                self.arrange(false);
+            }
+            Msg::Pin(field) => {
+                if let Some(column) = self.column_mut(&field) {
+                    column.pinned = !column.pinned;
+                }
+                self.popup = None;
+            }
+            Msg::Press { line, column, shift, command } => {
+                self.by_keys = false;
+                self.refused = None;
+                self.active = Some((line, column.unwrap_or(0)));
+                if self.options.select == Select::Many && (shift || command) || self.options.select == Select::One {
+                    self.pick(line, shift, command);
+                    self.tell_picked(cx);
+                }
+                let leads = self.options.select == Select::None || self.view != View::Table;
+                if leads && !shift && !command && !self.may_edit() {
+                    self.open_row(line, cx);
+                }
+                cx.focus("rows");
+            }
+            Msg::Check { line, shift } => {
+                self.popup = None;
+                self.check(line, shift);
+                self.tell_picked(cx);
+            }
+            Msg::CheckAll => {
+                let some = self.picked.count(self.feed.total().unwrap_or(0)) > 0;
+                self.picked = Picked { all: !some, ids: HashSet::new() };
+                self.tell_picked(cx);
+            }
+            Msg::Unpick => {
+                self.picked = Picked::default();
+                self.tell_picked(cx);
+            }
+            Msg::Double { line, column } => {
+                if !column.is_some_and(|column| self.start_edit(line, column, None, cx)) {
+                    self.open_row(line, cx);
+                }
+            }
+            Msg::Turn(line) => {
+                if self.options.detail && !self.feed.can().tree {
+                    if let Some(record) = self.record(line) {
+                        self.turn_detail(&record.id, cx);
+                    }
+                } else {
+                    self.turn(line, None, cx);
+                }
+            }
+            Msg::CloseAll => {
+                self.feed.close_all();
+                self.glide(cx);
+            }
+            Msg::Key(event) => self.key(&event, cx),
+            Msg::EditText(text) => {
+                if let Some(edit) = &mut self.edit {
+                    edit.text = text;
+                    edit.wrong = None;
+                }
+            }
+            Msg::EditEnd { save, step } => self.end_edit(save, step, cx),
+            Msg::Put { line, field, value } => {
+                self.edit = None;
+                if let Some(record) = self.record(line) {
+                    if self.value(&record, &field) != value {
+                        self.change(Change::Set { id: record.id.clone(), field, value }, cx);
+                        self.arrange(false);
+                    }
+                }
+                cx.focus("rows");
+            }
+            Msg::NewRow { under } => self.open_form(None, under, cx),
+            Msg::EditRow(line) => {
+                if let Some(record) = self.record(line) {
+                    self.open_form(Some(record.id.clone()), None, cx);
+                }
+            }
+            Msg::FormText { field, text } => {
+                if let Some(form) = &mut self.form {
+                    form.wrong.remove(&field);
+                    form.texts.insert(field, text);
+                }
+            }
+            Msg::FormSave => {
+                self.save_form(cx);
+                self.arrange(false);
+            }
+            Msg::FormClose => self.form = None,
+            Msg::Remove(ids) => {
+                self.popup = None;
+                self.change(Change::Remove { ids }, cx);
+            }
+            Msg::RemovePicked => self.remove_picked(cx),
+            Msg::Copy => self.copy(cx),
+            Msg::CopiedGone(serial) => {
+                if self.copied.as_ref().is_some_and(|copied| copied.serial == serial) {
+                    self.copied = None;
+                } else {
+                    cx.draw = false;
+                }
+            }
+            Msg::Undo => {
+                if let Some(undo) = self.undo.clone() {
+                    self.change(Change::Restore { ids: undo.ids }, cx);
+                }
+            }
+            Msg::UndoGone(serial) => {
+                if self.undo.as_ref().is_some_and(|undo| undo.serial == serial) {
+                    self.undo = None;
+                } else {
+                    cx.draw = false;
+                }
+            }
+            Msg::Settled(serial) => {
+                if self.moving == Some(serial) {
+                    self.moving = None;
+                    self.fresh = None;
+                } else {
+                    cx.draw = false;
+                }
+            }
+            Msg::Act { action, line } => {
+                self.popup = None;
+                if let Some(record) = self.record(line) {
+                    cx.emit("act", vec![("action".into(), Value::Text(action)), ("id".into(), Value::Text(record.id.to_string().into()))]);
+                }
+            }
+            Msg::DetailSized { id, height } => {
+                match self.details.iter_mut().find(|detail| detail.id == id) {
+                    Some(detail) if (detail.height - height).abs() > 0.5 => detail.height = height,
+                    _ => {
+                        cx.draw = false;
+                        return;
+                    }
+                }
+                self.arrange(false);
+            }
+            Msg::ForgetRefused => self.refused = None,
+        }
+    }
+}
+
+pub fn view_name(view: View) -> &'static str {
+    match view {
+        View::Table => "table",
+        View::List => "list",
+        View::Tiles => "tiles",
+        View::Tree => "tree",
+    }
+}
+
+/// Share of a bucket in the highest one, for the small pictures.
+fn heights(facets: &Facets) -> Vec<f64> {
+    match facets {
+        Facets::Spread { buckets, .. } => {
+            let most = buckets.iter().copied().max().unwrap_or(0).max(1) as f64;
+            buckets.iter().map(|count| if *count == 0 { 0.0 } else { (*count as f64 / most).max(0.06) }).collect()
+        }
+        Facets::Choices { .. } => Vec::new(),
+    }
+}
+
+/// Kinds without a good or a bad one get the colours of the series in turn.
+fn tone_of(field: &crate::data::Field, value: &str) -> Tone {
+    field.choice(value).map_or(Tone::Plain, |choice| choice.tone)
+}
+
+fn key_of(prefix: &str, name: &str) -> Key {
+    Key::Name(format!("{prefix}:{name}").into())
+}

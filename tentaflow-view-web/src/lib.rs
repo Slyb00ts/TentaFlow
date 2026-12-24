@@ -1,0 +1,13 @@
+// =============================================================================
+// File: tentaflow-view-web/src/lib.rs
+// Purpose: The browser side of tentaflow-view: puts a control into an element of
+//          the page, draws its tree as HTML and brings the events back.
+// =============================================================================
+
+mod demo;
+mod host;
+mod screen;
+mod stage;
+
+pub use host::{mount, Mounted};
+pub use stage::stage;
