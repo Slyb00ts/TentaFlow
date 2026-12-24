@@ -26,9 +26,11 @@
 // write to even where the install prefix is read-only for it (the systemd unit
 // allows only the home and the config directory).
 
+pub mod apply;
 pub mod backup;
 pub mod inventory;
 pub mod journal;
+pub mod server;
 
 use std::path::{Path, PathBuf};
 
