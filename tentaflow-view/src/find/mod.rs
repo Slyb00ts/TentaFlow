@@ -1,12 +1,15 @@
 // =============================================================================
-// File: tentaflow-view/src/editor/find.rs
-// Purpose: The bar that looks for something: what is asked, where it was found,
-//          and what comes in its place.
+// File: tentaflow-view/src/find/mod.rs
+// Purpose: The bar that looks for something in many lines: what is asked, where it
+//          was found, and what comes in its place.
 // =============================================================================
 
-use super::pattern::{self, Fit, Pattern};
-use super::text::Sheet;
-use crate::node::Caret;
+mod bar;
+mod pattern;
+
+use crate::node::{Caret, Key};
+use crate::run::{Cx, Effect};
+use pattern::{Fit, Pattern};
 
 /// More are not counted.
 pub const MOST: usize = 10_000;
@@ -17,6 +20,26 @@ pub struct Hit {
     pub from: usize,
     pub to: usize,
     groups: Fit,
+}
+
+/// How something is looked for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum How {
+    Exact,
+    Whole,
+    Pattern,
+}
+
+#[derive(Clone, Debug)]
+pub enum FindMsg {
+    Open { replaces: bool },
+    Says(String),
+    With(String),
+    How(How),
+    Next { back: bool },
+    /// Puts the other words in the place of this hit, or of all of them.
+    Put { all: bool },
+    Shut,
 }
 
 #[derive(Default)]
@@ -37,22 +60,25 @@ pub struct Find {
 }
 
 impl Find {
-    pub fn look(&mut self, sheet: &Sheet) {
-        self.hits.clear();
+    /// Looks through so many lines, of which those before `from` did not change.
+    pub fn look<'a>(&mut self, from: usize, many: usize, line: impl Fn(usize) -> &'a str) {
+        self.hits.truncate(self.hits.partition_point(|hit| hit.line < from));
         self.bad = false;
         if !self.open || self.says.is_empty() {
+            self.hits.clear();
             return;
         }
         let asked = if self.pattern { self.says.clone() } else { quoted(&self.says) };
         let asked = if self.whole { format!("\\b(?:{asked})\\b") } else { asked };
         let Some(asked) = Pattern::new(&asked, !self.exact) else {
             self.bad = true;
+            self.hits.clear();
             return;
         };
         // Most lines can be passed over without a walk.
         let small = self.says.to_lowercase();
-        for nth in 0..sheet.len() {
-            let line = sheet.line(nth);
+        for nth in from..many {
+            let line = line(nth);
             if !self.pattern && !(if self.exact { line.contains(&self.says) } else { line.to_lowercase().contains(&small) }) {
                 continue;
             }
@@ -88,11 +114,31 @@ impl Find {
         }
     }
 
-    pub fn put(&self, hit: &Hit, sheet: &Sheet) -> String {
+    /// It opens with what is marked, unless that is what was found already.
+    pub fn opens<M>(&mut self, marked: String, (from, to): (Caret, Caret), replaces: bool, cx: &mut Cx<M>) {
+        let marked = if self.at(from, to).is_some() { String::new() } else { marked };
+        (self.open, self.replaces) = (true, replaces);
+        if !marked.is_empty() && !marked.contains('\n') {
+            self.says = marked;
+        }
+        cx.effects.push(Effect::Focus { key: Key::from("asked"), select: true });
+    }
+
+    pub fn turn(&mut self, how: How) {
+        let own = match how {
+            How::Exact => &mut self.exact,
+            How::Whole => &mut self.whole,
+            How::Pattern => &mut self.pattern,
+        };
+        *own = !*own;
+    }
+
+    /// What comes in the place of the hit; `line` is the one it is in.
+    pub fn put(&self, hit: &Hit, line: &str) -> String {
         if !self.pattern {
             return self.with.clone();
         }
-        let line: Vec<char> = sheet.line(hit.line).chars().collect();
+        let line: Vec<char> = line.chars().collect();
         pattern::fill(&self.with, &hit.groups, &line)
     }
 }

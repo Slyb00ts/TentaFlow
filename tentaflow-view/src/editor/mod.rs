@@ -7,8 +7,6 @@
 //          asks `text()`, and answers with `EditorMsg::Saved`.
 // =============================================================================
 
-mod find;
-mod pattern;
 mod text;
 mod view;
 
@@ -16,12 +14,12 @@ use std::collections::BTreeSet;
 
 use crate::code::{self, Tongue};
 use crate::data::{Tone, Value};
+use crate::find::{Find, FindMsg};
 use crate::locale::Locale;
 use crate::node::{Caret, Does, Phase, Str, Written};
 use crate::parts::Kept;
 use crate::run::{Control, Cx};
 
-use find::Find;
 use text::{end_of, Sheet};
 
 /// The owner is told that something changed when nothing was written for so long.
@@ -43,14 +41,6 @@ pub struct Problem {
     pub says: Str,
 }
 
-/// How something is looked for.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum How {
-    Exact,
-    Whole,
-    Pattern,
-}
-
 #[derive(Clone, Debug)]
 pub enum EditorMsg {
     Write { own: Written, phase: Phase, touch: bool },
@@ -61,14 +51,7 @@ pub enum EditorMsg {
     Letter(f64, f64),
     Fold(usize),
     FoldAll(bool),
-    Find { replaces: bool },
-    FindSays(String),
-    FindWith(String),
-    FindHow(How),
-    FindNext { back: bool },
-    /// Puts the other words in the place of this hit, or of all of them.
-    FindPut { all: bool },
-    FindShut,
+    Find(FindMsg),
     Wrap,
     More,
     Shut,
@@ -514,7 +497,7 @@ impl Editor {
         }
         self.turn = self.turn.wrapping_add(1);
         self.kept = if self.is_changed() { Kept::Changed } else { Kept::Quiet };
-        self.find.look(&self.sheet);
+        self.look();
         self.wish = None;
         if !self.waits {
             self.waits = true;
@@ -898,6 +881,49 @@ impl Editor {
 
     // ---- finding --------------------------------------------------------------------------------
 
+    fn look(&mut self) {
+        self.find.look(0, self.sheet.len(), |nth| self.sheet.line(nth));
+    }
+
+    fn finds(&mut self, message: FindMsg, cx: &mut Cx<EditorMsg>) {
+        match message {
+            FindMsg::Open { replaces } => {
+                self.open = None;
+                let marked = self.marked();
+                self.find.opens(marked, self.ends(), replaces && !self.reads, cx);
+                self.look();
+            }
+            FindMsg::Says(says) => {
+                self.find.says = says;
+                self.asked();
+            }
+            FindMsg::With(says) => self.find.with = says,
+            FindMsg::How(how) => {
+                self.find.turn(how);
+                self.asked();
+            }
+            FindMsg::Next { back } => {
+                if !self.find.open && !self.find.says.is_empty() {
+                    self.find.open = true;
+                    self.look();
+                }
+                self.find_next(back);
+            }
+            FindMsg::Put { all } => {
+                let many = self.find.hits.len();
+                self.find_put(all, cx);
+                if all && many > 0 {
+                    cx.say(crate::Say::good(self.locale.with("code.replaced", &[&self.locale.number(many as f64, 0)])));
+                }
+            }
+            FindMsg::Shut => {
+                self.find.open = false;
+                self.look();
+                cx.focus("lines");
+            }
+        }
+    }
+
     fn find_next(&mut self, back: bool) {
         let (from, to) = self.ends();
         if let Some(hit) = self.find.next(from, to, back) {
@@ -908,7 +934,7 @@ impl Editor {
 
     /// The nearest one is marked while the question is written.
     fn asked(&mut self) {
-        self.find.look(&self.sheet);
+        self.look();
         let at = self.ends().0;
         if let Some(hit) = self.find.next(at, at, false) {
             let (line, from, to) = (hit.line, hit.from, hit.to);
@@ -926,7 +952,7 @@ impl Editor {
         let hits: Vec<(Caret, Caret, String)> = if all { 0..self.find.hits.len() } else { self.find.at(from, to).map_or(0..0, |nth| nth..nth + 1) }
             .map(|nth| {
                 let hit = &self.find.hits[nth];
-                (Caret { line: hit.line, at: hit.from }, Caret { line: hit.line, at: hit.to }, self.find.put(hit, &self.sheet))
+                (Caret { line: hit.line, at: hit.from }, Caret { line: hit.line, at: hit.to }, self.find.put(hit, self.sheet.line(hit.line)))
             })
             .collect();
         if hits.is_empty() {
@@ -1017,52 +1043,7 @@ impl Control for Editor {
                 cx.focus("lines");
             }
             EditorMsg::Settled => self.settles = false,
-            EditorMsg::Find { replaces } => {
-                // What is found already is not a new question.
-                let (from, to) = self.ends();
-                let marked = if self.find.at(from, to).is_some() { String::new() } else { self.marked() };
-                self.open = None;
-                self.find.open = true;
-                self.find.replaces = replaces && !self.reads;
-                if !marked.is_empty() && !marked.contains('\n') {
-                    self.find.says = marked;
-                }
-                self.find.look(&self.sheet);
-                cx.effects.push(crate::Effect::Focus { key: "asked".into(), select: true });
-            }
-            EditorMsg::FindSays(says) => {
-                self.find.says = says;
-                self.asked();
-            }
-            EditorMsg::FindWith(says) => self.find.with = says,
-            EditorMsg::FindHow(how) => {
-                let own = match how {
-                    How::Exact => &mut self.find.exact,
-                    How::Whole => &mut self.find.whole,
-                    How::Pattern => &mut self.find.pattern,
-                };
-                *own = !*own;
-                self.asked();
-            }
-            EditorMsg::FindNext { back } => {
-                if !self.find.open && !self.find.says.is_empty() {
-                    self.find.open = true;
-                    self.find.look(&self.sheet);
-                }
-                self.find_next(back);
-            }
-            EditorMsg::FindPut { all } => {
-                let many = self.find.hits.len();
-                self.find_put(all, cx);
-                if all && many > 0 {
-                    cx.say(crate::Say::good(self.locale.with("code.replaced", &[&self.locale.number(many as f64, 0)])));
-                }
-            }
-            EditorMsg::FindShut => {
-                self.find.open = false;
-                self.find.look(&self.sheet);
-                cx.focus("lines");
-            }
+            EditorMsg::Find(message) => self.finds(message, cx),
             EditorMsg::Wrap => {
                 self.wraps = !self.wraps;
                 self.lay();
@@ -1119,7 +1100,7 @@ impl Control for Editor {
                 self.problems.clear();
                 self.lay();
                 (self.from, self.to) = (self.sheet.inside(self.from), self.sheet.inside(self.to));
-                self.find.look(&self.sheet);
+                self.look();
             }
             EditorMsg::Language(language) => {
                 self.tongue = code::tongue(&language);

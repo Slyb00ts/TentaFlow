@@ -64,8 +64,7 @@ button.tv-delta__title > .tv-icon:first-child { width: 14px; height: 14px; trans
 .tv-delta__fold, .tv-delta__opened { display: grid; grid-template-rows: 1fr; transition: grid-template-rows var(--tf-calm) var(--tf-ease-out), opacity var(--tf-calm); }
 .tv-delta__fold.is-shut { grid-template-rows: 0fr; opacity: 0; }
 .tv-delta__clip { min-height: 0; overflow: hidden; }
-.tv-delta__opened { animation: tv-open var(--tf-calm) var(--tf-ease-out); }
-@keyframes tv-open { from { grid-template-rows: 0fr; opacity: 0; } }
+.tv-delta__opened { animation: tv-unfold var(--tf-calm) var(--tf-ease-out); }
 
 .tv-delta__part { position: relative; scroll-margin: 48px 0; }
 .tv-delta__part::before { content: ''; position: absolute; z-index: 1; top: 0; bottom: 0; left: 0; width: 0; background: var(--tf-accent-1); transition: width var(--tf-quick); }

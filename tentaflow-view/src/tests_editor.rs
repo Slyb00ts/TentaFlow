@@ -6,7 +6,8 @@
 // =============================================================================
 
 use crate::data::Tone;
-use crate::editor::{Editor, EditorMsg, How, Problem};
+use crate::editor::{Editor, EditorMsg, Problem};
+use crate::find::{FindMsg, How};
 use crate::node::{Caret, Does, Event, On, Phase, Written};
 use crate::paper::Desk;
 use crate::Locale;
@@ -350,25 +351,25 @@ fn finding() {
     let mut page = Page::new("text", "Ala ma kota\nkot ma Alę\nala");
     page.go(at(0, 0), at(0, 0));
     page.command("f");
-    page.tells(EditorMsg::FindSays("al".into()));
-    assert_eq!(page.all("tv-editor__count"), ["1 z 3"]);
+    page.tells(EditorMsg::Find(FindMsg::Says("al".into())));
+    assert_eq!(page.all("tv-find__count"), ["1 z 3"]);
     assert_eq!(page.marked(), (at(0, 0), at(0, 2)));
-    page.tells(EditorMsg::FindNext { back: false });
-    page.tells(EditorMsg::FindNext { back: false });
-    assert_eq!((page.marked(), page.all("tv-editor__count")), ((at(2, 0), at(2, 2)), vec!["3 z 3".into()]));
-    page.tells(EditorMsg::FindNext { back: false });
+    page.tells(EditorMsg::Find(FindMsg::Next { back: false }));
+    page.tells(EditorMsg::Find(FindMsg::Next { back: false }));
+    assert_eq!((page.marked(), page.all("tv-find__count")), ((at(2, 0), at(2, 2)), vec!["3 z 3".into()]));
+    page.tells(EditorMsg::Find(FindMsg::Next { back: false }));
     assert_eq!(page.marked().0, at(0, 0), "around the end");
-    page.tells(EditorMsg::FindNext { back: true });
+    page.tells(EditorMsg::Find(FindMsg::Next { back: true }));
     assert_eq!(page.marked().0, at(2, 0));
-    page.tells(EditorMsg::FindHow(How::Exact));
-    assert_eq!(page.all("tv-editor__count"), ["0 z 1"].map(|_| "1 z 1".to_owned()));
-    page.tells(EditorMsg::FindHow(How::Exact));
-    page.tells(EditorMsg::FindSays("kot".into()));
-    page.tells(EditorMsg::FindHow(How::Whole));
+    page.tells(EditorMsg::Find(FindMsg::How(How::Exact)));
+    assert_eq!(page.all("tv-find__count"), ["0 z 1"].map(|_| "1 z 1".to_owned()));
+    page.tells(EditorMsg::Find(FindMsg::How(How::Exact)));
+    page.tells(EditorMsg::Find(FindMsg::Says("kot".into())));
+    page.tells(EditorMsg::Find(FindMsg::How(How::Whole)));
     assert_eq!((page.marked(), page.all("is-hit").len()), ((at(1, 0), at(1, 3)), 1));
-    page.tells(EditorMsg::FindShut);
+    page.tells(EditorMsg::Find(FindMsg::Shut));
     assert!(page.all("is-hit").is_empty());
-    page.tells(EditorMsg::FindNext { back: false });
+    page.tells(EditorMsg::Find(FindMsg::Next { back: false }));
     assert_eq!(page.all("is-hit").len(), 1, "Ctrl+G brings the last question back");
 }
 
@@ -376,12 +377,12 @@ fn finding() {
 fn replacing() {
     let mut page = Page::new("text", "a.b a.b\na.b");
     page.command("h");
-    page.tells(EditorMsg::FindSays("a.b".into()));
-    page.tells(EditorMsg::FindWith("$1".into()));
-    page.tells(EditorMsg::FindPut { all: false });
+    page.tells(EditorMsg::Find(FindMsg::Says("a.b".into())));
+    page.tells(EditorMsg::Find(FindMsg::With("$1".into())));
+    page.tells(EditorMsg::Find(FindMsg::Put { all: false }));
     assert_eq!(page.says(), "$1 a.b\na.b", "without a pattern a dollar is a dollar");
     assert_eq!(page.marked(), (at(0, 3), at(0, 6)), "and the next one waits");
-    page.tells(EditorMsg::FindPut { all: true });
+    page.tells(EditorMsg::Find(FindMsg::Put { all: true }));
     assert_eq!(page.says(), "$1 $1\n$1");
     assert_eq!(&*page.desk.news[0], "Zamieniono: 2");
     page.tells(EditorMsg::Undo);
@@ -389,19 +390,19 @@ fn replacing() {
     // Parts of a pattern.
     let mut page = Page::new("text", "2026-12-24, 2026-12-31");
     page.command("h");
-    page.tells(EditorMsg::FindHow(How::Pattern));
-    page.tells(EditorMsg::FindSays("(\\d+)-(\\d+)-(\\d+)".into()));
-    page.tells(EditorMsg::FindWith("$3.$2.$1".into()));
-    page.tells(EditorMsg::FindPut { all: true });
+    page.tells(EditorMsg::Find(FindMsg::How(How::Pattern)));
+    page.tells(EditorMsg::Find(FindMsg::Says("(\\d+)-(\\d+)-(\\d+)".into())));
+    page.tells(EditorMsg::Find(FindMsg::With("$3.$2.$1".into())));
+    page.tells(EditorMsg::Find(FindMsg::Put { all: true }));
     assert_eq!(page.says(), "24.12.2026, 31.12.2026");
-    page.tells(EditorMsg::FindSays("(".into()));
-    assert_eq!(page.all("tv-editor__count"), ["Błędny wzorzec"]);
+    page.tells(EditorMsg::Find(FindMsg::Says("(".into())));
+    assert_eq!(page.all("tv-find__count"), ["Błędny wzorzec"]);
     // A long word in the place of a short one, many times in a line.
     let mut page = Page::new("text", "aXaXa");
     page.command("h");
-    page.tells(EditorMsg::FindSays("a".into()));
-    page.tells(EditorMsg::FindWith("aaa".into()));
-    page.tells(EditorMsg::FindPut { all: true });
+    page.tells(EditorMsg::Find(FindMsg::Says("a".into())));
+    page.tells(EditorMsg::Find(FindMsg::With("aaa".into())));
+    page.tells(EditorMsg::Find(FindMsg::Put { all: true }));
     assert_eq!(page.says(), "aaaXaaaXaaa");
 }
 
@@ -491,8 +492,8 @@ fn only_to_read() {
     page.backspace();
     page.command("/");
     page.alt("ArrowDown");
-    page.tells(EditorMsg::FindSays("a".into()));
-    page.tells(EditorMsg::FindPut { all: true });
+    page.tells(EditorMsg::Find(FindMsg::Says("a".into())));
+    page.tells(EditorMsg::Find(FindMsg::Put { all: true }));
     assert_eq!(page.says(), "{\n  \"a\": 1\n}");
     assert!(!page.key("Tab"), "the keyboard goes on to the next field");
     page.command("a");
@@ -588,12 +589,12 @@ fn whatever_the_hand_does_the_text_is_right() {
                 3 => page.tells(EditorMsg::Wrap),
                 4 => {
                     let asked = ["a", "\\w+$", "^ +", "zz|d"][next(4)];
-                    page.tells(EditorMsg::Find { replaces: true });
-                    if !page.desk.paper.having("tv-editor__how")[2..].iter().all(|own| page.desk.paper.has(*own, "is-on")) {
-                        page.tells(EditorMsg::FindHow(How::Pattern));
+                    page.tells(EditorMsg::Find(FindMsg::Open { replaces: true }));
+                    if !page.desk.paper.having("tv-find__how")[2..].iter().all(|own| page.desk.paper.has(*own, "is-on")) {
+                        page.tells(EditorMsg::Find(FindMsg::How(How::Pattern)));
                     }
-                    page.tells(EditorMsg::FindSays(asked.into()));
-                    page.tells(EditorMsg::FindShut);
+                    page.tells(EditorMsg::Find(FindMsg::Says(asked.into())));
+                    page.tells(EditorMsg::Find(FindMsg::Shut));
                     continue;
                 }
                 _ => {

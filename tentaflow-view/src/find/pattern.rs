@@ -1,5 +1,5 @@
 // =============================================================================
-// File: tentaflow-view/src/editor/pattern.rs
+// File: tentaflow-view/src/find/pattern.rs
 // Purpose: Finds a pattern (a regular expression) in one line: letters, sets,
 //          groups, `|`, repeats. Counts its steps, so no pattern can hang.
 // =============================================================================

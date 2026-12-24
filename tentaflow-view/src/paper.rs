@@ -6,6 +6,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
+use crate::data::Value;
 use crate::live::{Live, Surface};
 use crate::node::{Event, Key, Kind, Node, On, Place, Str};
 use crate::run::{Control, Cx, Effect};
@@ -169,6 +170,8 @@ pub struct Desk<C: Control> {
     /// What waits for its time.
     pub later: Vec<C::Msg>,
     pub told: Vec<&'static str>,
+    /// The words and numbers that were told with it.
+    pub given: Vec<(&'static str, String)>,
     pub copied: Vec<String>,
     /// News nobody around gathered.
     pub news: Vec<Str>,
@@ -179,7 +182,7 @@ pub struct Desk<C: Control> {
 
 impl<C: Control> Desk<C> {
     pub fn new(control: C) -> Desk<C> {
-        let mut desk = Desk { control, live: Live::default(), paper: Paper::default(), later: Vec::new(), told: Vec::new(), copied: Vec::new(), news: Vec::new(), forgotten: Vec::new(), keyboard: None };
+        let mut desk = Desk { control, live: Live::default(), paper: Paper::default(), later: Vec::new(), told: Vec::new(), given: Vec::new(), copied: Vec::new(), news: Vec::new(), forgotten: Vec::new(), keyboard: None };
         desk.draw();
         desk
     }
@@ -205,7 +208,15 @@ impl<C: Control> Desk<C> {
         for effect in cx.effects {
             match effect {
                 Effect::After { message, .. } => self.later.push(message),
-                Effect::Emit { name, .. } => self.told.push(name),
+                Effect::Emit { name, data } => {
+                    let said = |value: &Value| match value {
+                        Value::Text(own) => own.to_string(),
+                        Value::Number(own) => own.to_string(),
+                        _ => String::new(),
+                    };
+                    self.told.push(name);
+                    self.given.push((name, data.iter().map(|(_, value)| said(value)).collect::<Vec<_>>().join("x")));
+                }
                 Effect::Copy(text) => self.copied.push(text),
                 Effect::Clip { text, marks, .. } => self.copied.push(if marks.is_empty() { text } else { marks }),
                 Effect::Focus { key, .. } => self.keyboard = Some(key),

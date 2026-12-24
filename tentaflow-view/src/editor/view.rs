@@ -5,6 +5,7 @@
 // =============================================================================
 
 use super::*;
+use crate::find::FindMsg;
 use crate::node::{boxed, icon, text, Kind, Node, On, Place};
 use crate::parts::{self, Button, Field, Weight};
 
@@ -132,16 +133,16 @@ impl Editor {
                     return match (name.as_str(), event.shift) {
                         ("z", false) => Some(EditorMsg::Undo),
                         ("z", true) | ("y", _) => Some(EditorMsg::Redo),
-                        ("f", false) => Some(EditorMsg::Find { replaces: event.alt }),
-                        ("h", false) => Some(EditorMsg::Find { replaces: true }),
-                        ("g", back) => Some(EditorMsg::FindNext { back }),
+                        ("f", false) => Some(EditorMsg::Find(FindMsg::Open { replaces: event.alt })),
+                        ("h", false) => Some(EditorMsg::Find(FindMsg::Open { replaces: true })),
+                        ("g", back) => Some(EditorMsg::Find(FindMsg::Next { back })),
                         ("s", false) => Some(EditorMsg::Save),
                         ("k", true) | ("a" | "/" | "[" | "]", _) | ("arrowup" | "arrowdown" | "home" | "end" | "enter", _) => Some(own),
                         _ => None,
                     };
                 }
                 match name.as_str() {
-                    "f3" => Some(EditorMsg::FindNext { back: event.shift }),
+                    "f3" => Some(EditorMsg::Find(FindMsg::Next { back: event.shift })),
                     "tab" if slides || reads => None,
                     "tab" if event.alt => None,
                     "escape" if slides => None,
@@ -168,57 +169,6 @@ impl Editor {
             .child(text("tv-editor__probe", "0".repeat(PROBE)).attr("aria-hidden", "true").on(On::Resize, |event| Some(EditorMsg::Letter(event.width / PROBE as f64, event.height))))
     }
 
-    // ---- the bar that finds -----------------------------------------------------------
-
-    fn finder(&self) -> Node<EditorMsg> {
-        let find = &self.find;
-        let (from, to) = self.ends();
-        let many = find.hits.len();
-        let count = match find.at(from, to) {
-            _ if find.says.is_empty() => String::new(),
-            _ if find.bad => self.t("code.find.bad").into(),
-            _ if many == 0 => self.t("code.find.none").into(),
-            Some(nth) => self.locale.with("code.find.of", &[&(nth + 1).to_string(), &if many == find::MOST { format!("{many}+") } else { many.to_string() }]),
-            None => self.locale.with("code.find.of", &["0", &many.to_string()]),
-        };
-        let how = |own: How, says: &'static str, key: &'static str, on: bool| {
-            Node::new(Kind::Button, if on { "tv-editor__how is-on" } else { "tv-editor__how" })
-                .attr("aria-pressed", if on { "true" } else { "false" })
-                .attr("aria-label", self.t(key))
-                .attr("title", self.t(key))
-                .says(says)
-                .sends(On::Press, EditorMsg::FindHow(own))
-        };
-        let mut asked = Field::new(self.t("code.find"), find.says.as_str()).hint(self.t("code.find")).icon("search").wrong(find.bad).node(Some("asked"), |says| EditorMsg::FindSays(says.to_owned()), None);
-        asked = asked.child(text("tv-editor__count", count).attr("role", "status")).child(how(How::Exact, "Aa", "code.find.exact", find.exact)).child(how(How::Whole, "ab", "code.find.whole", find.whole)).child(how(How::Pattern, ".*", "code.find.pattern", find.pattern));
-        let quiet = |glyph: &'static str, key: &'static str, off: bool, message: EditorMsg| Button::new(self.t(key)).icon(glyph).bare().small().weight(Weight::Quiet).off(off).sends(message);
-        let first = boxed("tv-editor__row")
-            .on(On::Key, |event| (event.text == "Enter").then_some(EditorMsg::FindNext { back: event.shift }))
-            .child(asked)
-            .child(quiet("arrow-up", "code.find.back", many == 0, EditorMsg::FindNext { back: true }))
-            .child(quiet("arrow-down", "code.find.next", many == 0, EditorMsg::FindNext { back: false }))
-            .maybe((!self.reads).then(|| {
-                let on = find.replaces;
-                Button::new(self.t("code.replace")).icon("replace").bare().small().weight(Weight::Quiet).on(on).sends(EditorMsg::Find { replaces: !on }).attr("aria-pressed", if on { "true" } else { "false" })
-            }))
-            .child(quiet("x", "code.find.shut", false, EditorMsg::FindShut));
-        let second = boxed(if find.replaces { "tv-editor__more" } else { "tv-editor__more is-shut" }).attr_if(!find.replaces, "inert", "").child(
-            boxed("tv-editor__clip").child(
-                boxed("tv-editor__row")
-                    .on(On::Key, |event| (event.text == "Enter").then_some(EditorMsg::FindPut { all: event.command }))
-                    .child(Field::new(self.t("code.with"), find.with.as_str()).hint(self.t("code.with")).icon("replace").node(Some("with"), |says| EditorMsg::FindWith(says.to_owned()), None))
-                    .child(Button::new(self.t("code.replace")).small().off(many == 0).sends(EditorMsg::FindPut { all: false }))
-                    .child(Button::new(self.t("code.replace.all")).small().off(many == 0).sends(EditorMsg::FindPut { all: true })),
-            ),
-        );
-        boxed(if find.open { "tv-editor__find" } else { "tv-editor__find is-shut" })
-            .key("find")
-            .attr("role", "search")
-            .attr_if(!find.open, "inert", "")
-            .on(On::Key, |event| (event.text == "Escape").then_some(EditorMsg::FindShut))
-            .child(boxed("tv-editor__clip").child(first).child(second))
-    }
-
     // ---- around ----------------------------------------------------------------------------
 
     fn head(&self, name: &Str) -> Node<EditorMsg> {
@@ -229,7 +179,7 @@ impl Editor {
             .maybe(self.is_changed().then(|| boxed("tv-editor__changed").attr("role", "img").attr("aria-label", self.t("note.changed")).attr("title", self.t("note.changed"))))
             .maybe(self.reads.then(|| text("tv-editor__reads", self.t("code.reads"))))
             .child(boxed("tv-space"))
-            .child(quiet("search", "code.find", self.find.open, if self.find.open { EditorMsg::FindShut } else { EditorMsg::Find { replaces: false } }))
+            .child(quiet("search", "code.find", self.find.open, EditorMsg::Find(if self.find.open { FindMsg::Shut } else { FindMsg::Open { replaces: false } })))
             .child(quiet("wrap", "code.wrap", self.wraps, EditorMsg::Wrap))
             .child(quiet("more", "code.more", self.open == Some(Open::More), EditorMsg::More).key("more").attr("aria-haspopup", "menu"))
             .maybe((!self.reads).then(|| Button::new(self.t("save")).small().busy(self.kept == Kept::Saving).off(!self.is_changed()).sends(EditorMsg::Save)))
@@ -283,7 +233,7 @@ impl Editor {
                     pop("more", "tv-pop tv-pop--menu")
                         .attr("role", "menu")
                         .attr("side", "end")
-                        .maybe((!self.reads).then(|| does("replace", "code.replace", "Ctrl+H", EditorMsg::Find { replaces: true })))
+                        .maybe((!self.reads).then(|| does("replace", "code.replace", "Ctrl+H", EditorMsg::Find(FindMsg::Open { replaces: true }))))
                         .child(does("target", "code.line.go", "", EditorMsg::AskLine))
                         .child(does("collapse", "code.fold.all", "", EditorMsg::FoldAll(true)))
                         .child(does("maximize", "code.unfold.all", "", EditorMsg::FoldAll(false)))
@@ -300,7 +250,7 @@ impl Editor {
                         .on(On::Key, |event| (event.text == "Enter").then_some(EditorMsg::LineDone))
                         .child(boxed("tv-pop__head").child(text("tv-pop__title", self.t("code.line.go"))))
                         .child(
-                            boxed("tv-editor__row")
+                            boxed("tv-find__row")
                                 .child(Field::new(self.t("code.line"), says.as_str()).hint(hint).numeric(true).wrong(wrong).node(Some("asked-line"), |says| EditorMsg::LineSays(says.to_owned()), None))
                                 .child(Button::new(self.t("code.line.go")).icon("arrow-right").bare().small().weight(Weight::Main).off(says.is_empty() || wrong).sends(EditorMsg::LineDone)),
                         ),
@@ -316,7 +266,7 @@ impl Editor {
             Some((least, most)) => node.place(Place::Var("--rows", self.many_rows().clamp(least, most).to_string())),
             None => node,
         };
-        node.maybe(self.name.as_ref().map(|name| self.head(name))).child(self.finder()).child(self.body()).child(self.keys()).maybe(self.grows.is_none().then(|| self.foot())).maybe(self.opened())
+        node.maybe(self.name.as_ref().map(|name| self.head(name))).child(self.find.bar(&self.locale, self.ends(), !self.reads).map(EditorMsg::Find)).child(self.body()).child(self.keys()).maybe(self.grows.is_none().then(|| self.foot())).maybe(self.opened())
     }
 }
 

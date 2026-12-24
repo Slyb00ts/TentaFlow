@@ -227,6 +227,8 @@ pub struct Event {
     pub shift: bool,
     /// Ctrl, or Command on a Mac.
     pub command: bool,
+    /// Ctrl itself, on a Mac too.
+    pub control: bool,
     pub alt: bool,
     pub touch: bool,
     /// It happened to the node that listens, not to something inside it.

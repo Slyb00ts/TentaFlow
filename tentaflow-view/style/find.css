@@ -1,0 +1,30 @@
+/* =============================================================================
+   File: tentaflow-view/style/find.css
+   Purpose: Looks of the bar that finds something in many lines.
+   ============================================================================= */
+
+.tv-find { container: find / inline-size; }
+.tv-find, .tv-find__more { display: grid; flex: none; grid-template-rows: 1fr; transition: grid-template-rows var(--tf-calm) var(--tf-ease-out), opacity var(--tf-quick); }
+.tv-find.is-shut, .tv-find__more.is-shut { grid-template-rows: 0fr; opacity: 0; }
+.tv-find:not(.is-shut) { box-shadow: 0 1px 0 var(--tf-border); }
+.tv-find__clip { min-height: 0; overflow: hidden; }
+.tv-find__row { display: flex; align-items: center; gap: 4px; padding: 6px 8px; }
+.tv-find__more .tv-find__row { padding-top: 0; }
+.tv-find__row > .tv-field { flex: 1 1 0; min-width: 0; --tf-control: 28px; padding-right: 3px; }
+.tv-find__row > .tv-btn { flex: none; }
+.tv-find__count { flex: none; padding: 0 4px; color: var(--tf-text-3); font: var(--tf-font-tiny); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.is-wrong > .tv-find__count { color: var(--tf-danger); }
+.tv-find__how { flex: none; min-width: 24px; height: 22px; padding: 0 4px; border: 0; border-radius: 5px; background: none; color: var(--tf-text-3); font: 600 11px/22px 'JetBrains Mono', ui-monospace, monospace; cursor: pointer; transition: background var(--tf-quick), color var(--tf-quick); }
+.tv-find__how:hover { background: var(--tf-fill-hover); color: var(--tf-text-1); }
+.tv-find__how.is-on { background: color-mix(in srgb, var(--tf-accent-1) 34%, transparent); color: var(--tf-text-1); }
+
+@container find (max-width: 559px) {
+  .tv-find__row { flex-wrap: wrap; }
+  .tv-find__row > .tv-field { flex: 1 1 100%; }
+  .tv-find__row > .tv-btn:nth-child(2) { margin-left: auto; }
+  .tv-find__more .tv-find__row > .tv-btn:nth-child(2) { margin-left: 0; }
+  .tv-find__more .tv-find__row > .tv-btn { flex: 1 1 0; }
+}
+@media (pointer: coarse) {
+  .tv-find__how { min-width: 32px; height: 30px; line-height: 30px; }
+}

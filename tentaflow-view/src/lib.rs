@@ -21,14 +21,17 @@ pub mod data;
 pub mod days;
 pub mod editor;
 pub mod files;
+pub mod find;
 pub mod form;
 pub mod frame;
 pub mod grid;
 pub mod head;
 pub mod icons;
+pub mod ink;
 pub mod live;
 pub mod locale;
 pub mod node;
+pub mod output;
 #[cfg(test)]
 mod paper;
 pub mod parts;
@@ -48,6 +51,8 @@ mod tests_changes;
 #[cfg(test)]
 mod tests_chart;
 #[cfg(test)]
+mod tests_console;
+#[cfg(test)]
 mod tests_editor;
 #[cfg(test)]
 mod tests_talk;
@@ -56,6 +61,7 @@ mod tests_work;
 #[cfg(test)]
 mod tests_writer;
 pub mod talk;
+pub mod terminal;
 pub mod toasts;
 pub mod voice;
 pub mod windows;
@@ -70,4 +76,4 @@ pub use run::{Control, Cx, Effect, Nested, Told};
 pub use toasts::Say;
 
 /// Looks of everything in this crate, for a surface that understands CSS.
-pub const STYLE: &str = concat!(include_str!("../style/tokens.css"), include_str!("../style/parts.css"), include_str!("../style/grid.css"), include_str!("../style/frame.css"), include_str!("../style/work.css"), include_str!("../style/talk.css"), include_str!("../style/chart.css"), include_str!("../style/cards.css"), include_str!("../style/board.css"), include_str!("../style/calendar.css"), include_str!("../style/writer.css"), include_str!("../style/editor.css"), include_str!("../style/changes.css"));
+pub const STYLE: &str = concat!(include_str!("../style/tokens.css"), include_str!("../style/parts.css"), include_str!("../style/grid.css"), include_str!("../style/frame.css"), include_str!("../style/work.css"), include_str!("../style/talk.css"), include_str!("../style/chart.css"), include_str!("../style/cards.css"), include_str!("../style/board.css"), include_str!("../style/calendar.css"), include_str!("../style/writer.css"), include_str!("../style/find.css"), include_str!("../style/editor.css"), include_str!("../style/changes.css"), include_str!("../style/console.css"));
