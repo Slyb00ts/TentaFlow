@@ -9,6 +9,7 @@ use std::borrow::Cow;
 use std::rc::Rc;
 
 use crate::data::Taken;
+use crate::scene::Shown;
 use crate::writer::Block;
 
 /// Text shared by the data, the control and the tree without being copied.
@@ -68,6 +69,8 @@ pub enum Kind {
     Drawing,
     /// One shape of a drawing (`Place::Shape`).
     Path,
+    /// A place where something moves all the time (`Place::Scene`).
+    Scene,
     /// Lies above everything, next to the node its `anchor` attribute names.
     /// On a phone it is a sheet that comes from the bottom.
     Overlay,
@@ -108,6 +111,8 @@ pub enum Place {
     /// The outline of a `Path`, written as in SVG. When it changes and is to be
     /// `seen`, the old one goes to the new one, if both have the same points.
     Shape { path: String, seen: bool },
+    /// What is painted in a `Scene`, anew for every frame.
+    Scene(Shown),
 }
 
 impl Place {
@@ -124,6 +129,7 @@ impl Place {
             Place::Grow { .. } => "grow",
             Place::Over(_) => "over",
             Place::Shape { .. } => "shape",
+            Place::Scene(_) => "scene",
         }
     }
 }

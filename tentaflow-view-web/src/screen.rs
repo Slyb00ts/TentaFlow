@@ -13,6 +13,7 @@ use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 use web_sys::{AddEventListenerOptions, Document, Element, HtmlElement, HtmlInputElement, HtmlTextAreaElement, ResizeObserver, SvgElement};
 
+use crate::paint::Scenes;
 use crate::settle::{self, Settles};
 use crate::{shape, tip, writing};
 
@@ -101,6 +102,7 @@ pub struct Screen {
     stills: Closure<dyn FnMut(web_sys::Event)>,
     /// The person asked the computer for less movement.
     calm: bool,
+    scenes: Scenes,
 }
 
 fn asks_for_calm() -> Option<bool> {
@@ -150,7 +152,8 @@ impl Screen {
                 event.prevent_default();
             }
         });
-        Screen { document, root, spots: Vec::new(), sizes, opened: Vec::new(), back: Vec::new(), filler: None, hosts: Vec::new(), floats: Vec::new(), over: Vec::new(), follows: Vec::new(), writings: Vec::new(), marked: false, settles: Settles::default(), lifted, stills, calm: asks_for_calm().unwrap_or(false) }
+        let calm = asks_for_calm().unwrap_or(false);
+        Screen { document, root, spots: Vec::new(), sizes, opened: Vec::new(), back: Vec::new(), filler: None, hosts: Vec::new(), floats: Vec::new(), over: Vec::new(), follows: Vec::new(), writings: Vec::new(), marked: false, settles: Settles::default(), lifted, stills, calm, scenes: Scenes::new(calm) }
     }
 
     pub fn element(&self, id: u32) -> Option<&Element> {
@@ -249,7 +252,7 @@ pub fn call(element: &Element, name: &str) {
 impl Surface for Screen {
     fn create(&mut self, id: u32, kind: Kind) {
         let tag = match kind {
-            Kind::Box | Kind::Overlay | Kind::Float | Kind::Host | Kind::Writing => "div",
+            Kind::Box | Kind::Overlay | Kind::Float | Kind::Host | Kind::Writing | Kind::Scene => "div",
             Kind::Break => "br",
             Kind::Text => "span",
             Kind::Button => "button",
@@ -433,6 +436,11 @@ impl Surface for Screen {
                     shape::change(element, path, *seen && !self.calm);
                 }
             }
+            Place::Scene(own) => {
+                if let Some(element) = self.element(id).cloned() {
+                    self.scenes.show(id, &element, own);
+                }
+            }
         }
     }
 
@@ -451,6 +459,7 @@ impl Surface for Screen {
             "h" => self.style(id, "height", ""),
             // What has begun comes to its end by itself.
             "slide" | "grow" | "shape" => {}
+            "scene" => self.scenes.free(id),
             "over" => self.over.retain(|(own, _)| *own != id),
             name => self.style(id, name, ""),
         }
@@ -524,6 +533,7 @@ impl Surface for Screen {
         self.floats.retain(|own| *own != id);
         self.follows.retain(|own| own.id != id);
         self.settles.free(id);
+        self.scenes.free(id);
     }
 }
 

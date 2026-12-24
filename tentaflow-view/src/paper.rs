@@ -132,6 +132,7 @@ impl Surface for Paper {
             Place::Grow { from, to, .. } => format!("{from} {to}"),
             Place::Over(key) => format!("{key:?}"),
             Place::Shape { path, .. } => path.clone(),
+            Place::Scene(own) => format!("{own:?}"),
         };
         self.at(id).places.insert(place.slot(), value);
     }

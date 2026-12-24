@@ -239,6 +239,7 @@ pub const ICONS: &[(&str, &str)] = &[
     ("vehicle", r#"<path d="M3 13l2-6a2 2 0 012-1.5h10a2 2 0 012 1.5l2 6v5a1 1 0 01-1 1h-2a1 1 0 01-1-1v-1H7v1a1 1 0 01-1 1H4a1 1 0 01-1-1z"/><circle cx="7.5" cy="15" r="1.2"/><circle cx="16.5" cy="15" r="1.2"/>"#),
     ("video", r#"<rect x="3" y="6" width="13" height="12" rx="2"/><path d="M16 10l5-3v10l-5-3z"/>"#),
     ("volume", r#"<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/>"#),
+    ("volume-off", r#"<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="22" y1="9" x2="16" y2="15"/><line x1="16" y1="9" x2="22" y2="15"/>"#),
     ("wallet", r#"<path d="M19 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2"/><path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4"/>"#),
     ("warning", r#"<path d="M12 3l10 18H2z"/><path d="M12 10v5M12 18h.01"/>"#),
     ("wikilink", r#"<path d="M7 4H4v16h3"/><path d="M11 4H8.5v16H11"/><path d="M17 4h3v16h-3"/><path d="M13 4h2.5v16H13"/>"#),
