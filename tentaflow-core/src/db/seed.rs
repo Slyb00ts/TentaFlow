@@ -361,6 +361,7 @@ pub fn seed_defaults(conn: &Connection) -> Result<()> {
     drop_models_of_training_services(&tx)?;
     seed_harness_flows(&tx)?;
     seed_code_harness_flows(&tx)?;
+    translate_factory_flow_descriptions(&tx)?;
     retire_legacy_system_flows(&tx)?;
     upgrade_agent_context_prompt_fields(&tx)?;
     seed_system_agents(&tx)?;
@@ -1376,6 +1377,63 @@ const PROMPT_TRANSCRIPTION_SUMMARIZATION_DE: &str = "Schreibe ein sachliches Pro
 const PROMPT_TRANSCRIPTION_SUMMARIZATION_ES: &str = "Redacta el acta en español. Distingue propuestas de compromisos.";
 const PROMPT_TRANSCRIPTION_SUMMARIZATION_FR: &str = "Rédige un compte rendu en français. Distingue propositions et engagements.";
 
+const DEFAULT_CHAT_DESCRIPTION: &str = "Czat, który odpowiada na bieżąco: trigger(text|audio) -> stt -> combine -> agent(general) -> TTS(forward_text) -> output(stream).";
+const MEETING_BOT_DESCRIPTION: &str = "Asystent na spotkaniu: trigger(text|audio) -> stt -> combine -> LLM(prompt z <NO_RESPONSE>) -> TTS(forward_text) -> output(stream).";
+const CAMERA_ANALYSIS_DESCRIPTION: &str =
+    "Rozpoznawanie obrazu z kamer: trigger -> condition -> vision_ocr / vision_classify.";
+const AGENT_RUN_DESCRIPTION: &str = "Agent w jednym grafie, z pętlą `agent_turn` w środku: trigger -> conversation_history -> agent_context -> [pętla: compact_context -> llm(tools) -> tool_exec -> znowu compact_context] -> persist_turn -> output. Pętla kończy się, gdy model odpowie bez wywołania narzędzia. Domyślny przepływ agentów (agents.flow_id NULL).";
+const CLI_AGENT_RUN_DESCRIPTION: &str = "Przepływ agenta, który działa jako program CLI: trigger -> delegate_cli -> output. Nie ma tu nic do wyboru: silnik, model i konto pochodzą z ustawień samego agenta, a z programem dostawcy łączy się tylko adapter z biletem. Domyślny przepływ agentów z `kind = \"cli\"` (agents.flow_id NULL).";
+
+/// Factory flows earlier releases described in English: the Polish description
+/// and every English one an installation may still hold. The console shows the
+/// description under the name of the flow.
+const FACTORY_FLOW_DESCRIPTIONS: &[(&str, &str, &[&str])] = &[
+    (
+        DEFAULT_CHAT_FLOW_ID,
+        DEFAULT_CHAT_DESCRIPTION,
+        &[
+            "Streaming chat pipeline: trigger(text|audio) -> stt -> combine -> agent(general) -> TTS(forward_text) -> output(stream).",
+            "Streaming chat pipeline: trigger -> LLM -> output(stream).",
+        ],
+    ),
+    (
+        MEETING_BOT_FLOW_ID,
+        MEETING_BOT_DESCRIPTION,
+        &["Meeting assistant pipeline: trigger(text|audio) -> stt -> combine -> LLM(<NO_RESPONSE> prompt) -> TTS(forward_text) -> output(stream)."],
+    ),
+    (
+        CAMERA_ANALYSIS_FLOW_ID,
+        CAMERA_ANALYSIS_DESCRIPTION,
+        &["Camera detection pipeline: trigger -> condition -> vision_ocr / vision_classify."],
+    ),
+    (
+        AGENT_RUN_FLOW_ID,
+        AGENT_RUN_DESCRIPTION,
+        &["Single agent graph with an inline `agent_turn` loop region: trigger -> conversation_history -> agent_context -> [region: compact_context -> llm(tools) -> tool_exec -loop_back-> compact_context] -> persist_turn -> output. Structural stop (last assistant without tool_calls). Default agent flow (agents.flow_id NULL)."],
+    ),
+    (
+        CLI_AGENT_RUN_FLOW_ID,
+        CLI_AGENT_RUN_DESCRIPTION,
+        &["Harness of an agent whose runtime is a CLI application: trigger -> delegate_cli -> output. There is nothing to choose here - the engine, the model and the account come from the agent's own runtime, and the ticketed adapter is the only way to the vendor process. Default agent flow for `kind = \"cli\"` agents (agents.flow_id NULL)."],
+    ),
+];
+
+/// The seeds only insert a missing flow, so an installation keeps the English
+/// description it got first. Only a row that still holds a factory text word
+/// for word is rewritten: a description somebody wrote stays as it is.
+fn translate_factory_flow_descriptions(conn: &Connection) -> Result<()> {
+    let mut stmt =
+        conn.prepare("UPDATE flows SET description = ?2 WHERE id = ?1 AND description = ?3")?;
+    for (id, polish, english) in FACTORY_FLOW_DESCRIPTIONS {
+        for old in english.iter() {
+            if stmt.execute(rusqlite::params![id, polish, old])? > 0 {
+                info!("seed: factory flow {id} described in Polish");
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Seeds the factory flows (Default Chat, Meeting Bot). Both are user-editable,
 /// so the seed only INSERTs a missing row and never refreshes an existing
 /// graph - except where a row still holds a previous factory JSON
@@ -1383,8 +1441,6 @@ const PROMPT_TRANSCRIPTION_SUMMARIZATION_FR: &str = "Rédige un compte rendu en 
 /// The Default Chat row additionally keeps its resolver contract
 /// (`is_default=1`, `service_type='chat'`, active) on every start.
 fn seed_default_flows(conn: &Connection) -> Result<()> {
-    const DEFAULT_CHAT_DESCRIPTION: &str =
-        "Streaming chat pipeline: trigger(text|audio) -> stt -> combine -> agent(general) -> TTS(forward_text) -> output(stream).";
     let flows: &[(&str, &str, &str, Option<&str>, &str, i64)] = &[
         (
             DEFAULT_CHAT_FLOW_ID,
@@ -1397,7 +1453,7 @@ fn seed_default_flows(conn: &Connection) -> Result<()> {
         (
             MEETING_BOT_FLOW_ID,
             "Meeting Bot",
-            "Meeting assistant pipeline: trigger(text|audio) -> stt -> combine -> LLM(<NO_RESPONSE> prompt) -> TTS(forward_text) -> output(stream).",
+            MEETING_BOT_DESCRIPTION,
             None,
             MEETING_BOT_FLOW_JSON,
             0,
@@ -1478,8 +1534,6 @@ fn seed_default_flows(conn: &Connection) -> Result<()> {
 /// Idempotentne (guard po nazwie ORAZ stalym id, jak Default Chat).
 fn seed_camera_analysis_flow(conn: &Connection) -> Result<()> {
     const NAME: &str = "Camera Analysis";
-    const DESCRIPTION: &str =
-        "Camera detection pipeline: trigger -> condition -> vision_ocr / vision_classify.";
     let inserted = conn.execute(
         "INSERT INTO flows (id, name, description, service_type, flow_json, status, is_default) \
          SELECT ?1, ?2, ?3, 'camera_analysis', ?4, 'active', 1 \
@@ -1487,7 +1541,7 @@ fn seed_camera_analysis_flow(conn: &Connection) -> Result<()> {
         rusqlite::params![
             CAMERA_ANALYSIS_FLOW_ID,
             NAME,
-            DESCRIPTION,
+            CAMERA_ANALYSIS_DESCRIPTION,
             CAMERA_ANALYSIS_FLOW_JSON
         ],
     )?;
@@ -2691,13 +2745,13 @@ fn seed_harness_flows(conn: &Connection) -> Result<()> {
         (
             AGENT_RUN_FLOW_ID,
             "Agent Run",
-            "Single agent graph with an inline `agent_turn` loop region: trigger -> conversation_history -> agent_context -> [region: compact_context -> llm(tools) -> tool_exec -loop_back-> compact_context] -> persist_turn -> output. Structural stop (last assistant without tool_calls). Default agent flow (agents.flow_id NULL).",
+            AGENT_RUN_DESCRIPTION,
             agent_run_json.as_str(),
         ),
         (
             CLI_AGENT_RUN_FLOW_ID,
             "CLI Agent Run",
-            "Harness of an agent whose runtime is a CLI application: trigger -> delegate_cli -> output. There is nothing to choose here - the engine, the model and the account come from the agent's own runtime, and the ticketed adapter is the only way to the vendor process. Default agent flow for `kind = \"cli\"` agents (agents.flow_id NULL).",
+            CLI_AGENT_RUN_DESCRIPTION,
             cli_agent_run_json.as_str(),
         ),
     ];
@@ -4952,6 +5006,44 @@ fn generate_jwt_secret() -> String {
 #[cfg(test)]
 mod tests {
     use std::path::Path;
+
+    /// A factory flow an older release described in English is described in
+    /// Polish after the next start; a description somebody wrote stays.
+    #[test]
+    fn factory_flows_are_described_in_polish() {
+        let pool = crate::db::init(Path::new(":memory:")).expect("init db");
+        let conn = pool.write().unwrap();
+        let description = |id: &str| -> String {
+            conn.query_row(
+                "SELECT description FROM flows WHERE id = ?1",
+                rusqlite::params![id],
+                |r| r.get(0),
+            )
+            .unwrap()
+        };
+        for (id, polish, english) in super::FACTORY_FLOW_DESCRIPTIONS {
+            assert_eq!(description(id), *polish, "a new installation");
+            for old in english.iter() {
+                conn.execute(
+                    "UPDATE flows SET description = ?2 WHERE id = ?1",
+                    rusqlite::params![id, old],
+                )
+                .unwrap();
+                super::translate_factory_flow_descriptions(&conn).unwrap();
+                assert_eq!(description(id), *polish, "an installation that holds {old}");
+            }
+        }
+        conn.execute(
+            "UPDATE flows SET description = 'Czat działu badań' WHERE id = ?1",
+            rusqlite::params![super::DEFAULT_CHAT_FLOW_ID],
+        )
+        .unwrap();
+        super::translate_factory_flow_descriptions(&conn).unwrap();
+        assert_eq!(
+            description(super::DEFAULT_CHAT_FLOW_ID),
+            "Czat działu badań"
+        );
+    }
 
     /// The project chat runs the shared shell, so the shell's answer prompt IS
     /// the project chat's persona. The retired ps-chat prompt told the model to
