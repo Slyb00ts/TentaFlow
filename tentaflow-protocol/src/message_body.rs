@@ -9683,6 +9683,10 @@ pub enum MessageBody {
     FlowTrialBody(FlowTrialPayload),
     /// The requests sent to the HTTP addresses of the server.
     RequestLogBody(crate::request_log::RequestLogPayload),
+    // ----- "Tabele i zapytania" -----
+    // Appended at the END of the enum (ciborium tags by variant NAME). ONE
+    // variant for the family (request+response) in `TablesPayload`.
+    TablesBody(crate::tables::TablesPayload),
 }
 
 /// Most bytes one `MessageBody::AddonClientModuleChunk` carries.

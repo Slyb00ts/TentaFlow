@@ -28048,6 +28048,8 @@ pub mod external_services;
 pub mod previous_access;
 pub mod ready_roles;
 pub mod s3;
+pub mod tables;
+pub mod tables_collections;
 
 const BUS_FIELD_POLICY_COLUMNS: &str = "instance_id, org_id, topic, subject_type, subject_id, \
      direction, fields_json, required_fields_json, created_at_ms, updated_at_ms, \

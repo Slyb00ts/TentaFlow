@@ -5485,6 +5485,7 @@
       "tentabus_data_dir": "Répertoire de données de l'instance : log/ (sujets, partitions et segments) ainsi que tentabus.db (groupes de consommateurs : {groups} {groups|groupe de consommateurs|groupes de consommateurs}, état de pause). Les lignes essentielles sont suivies séparément dans la base de données de la plateforme : {topics} {topics|sujet|sujets}, {assignments} {assignments|affectation de partition|affectations de partition}, {field_policies} {field_policies|politique de champ|politiques de champ}, {schema_subjects} {schema_subjects|sujet de schéma|sujets de schéma}, {schema_versions} {schema_versions|version de schéma|versions de schéma}, {acl_rows} {acl_rows|ligne ACL de sujet|lignes ACL de sujet}, {org_quotas} {org_quotas|quota d'organisation|quotas d'organisation}.",
       "s3_volume": "Volume S3 contenant les objets de cette instance. Il est conservé avec toutes ses données ; les objets chiffrés ne se lisent qu’avec les clés de l’instance. Supprimez-le à la main lorsque les données ne sont plus nécessaires.",
       "s3_instance_keys": "Clés de chiffrement de l’instance. Elles restent sur chaque nœud comme clés d’une instance supprimée jusqu’à ce qu’un administrateur les exporte et les purge ; sans elles, les objets chiffrés du volume sont illisibles.",
+      "tables_bucket": "Bucket contenant les fichiers des tables et les copies de leur liste. Il reste dans le stockage de données. Après une nouvelle installation, les tables peuvent en être restaurées.",
       "tentanas_elastic_arrays": "{n} Elastic {n|Array|Arrays} sous la supervision de TentaNas - dissolvez-les ou déplacez-les d’abord",
       "tentanas_smb_config_plain": "Sections de partages SMB propres à l’app dans la configuration Samba (ligne include dans smb.conf)",
       "tentanas_nfs_exports_plain": "Exports NFS propres à l’app (les données partagées restent intactes)",
@@ -19942,7 +19943,9 @@
       "s3_programs_cut_off": "Les programmes et les personnes ne pourront plus se connecter au stockage de ce nœud.",
       "s3_buckets_stop": "{n|Ce bucket ne sera plus disponible|Ces buckets ne seront plus disponibles} : {names}.",
       "s3_buckets_stop_other": "{n} {n|bucket d’une autre organisation ne sera plus disponible|buckets d’autres organisations ne seront plus disponibles} non plus.",
-      "s3_no_files_here": "Ce nœud ne garde aucun fichier du stockage."
+      "s3_no_files_here": "Ce nœud ne garde aucun fichier du stockage.",
+      "tables_queries_stop": "Les requêtes ne fonctionneront pas tant que personne n’aura réactivé l’application.",
+      "tables_files_kept": "Les tables et leurs fichiers restent dans le stockage de données."
     },
     "col_effects": "Effets",
     "node_unpaired": "détaché de la flotte - la désactivation ne l'atteindra pas",
@@ -26535,7 +26538,8 @@
       "no_grant": "personne n’a donné d’accès",
       "person_only": "seule une personne peut le faire, pas un programme",
       "not_administrator": "n’administre pas le bucket",
-      "compliance_never": "personne ne peut lever cette protection"
+      "compliance_never": "personne ne peut lever cette protection",
+      "tables_bucket": "ce sont des fichiers de tables, seule l’application « Tables et requêtes » les ouvre"
     },
     "policy": {
       "title": "Règles d’accès (JSON)",
@@ -26913,7 +26917,8 @@
       "copy_name_too_long": "Le nom du fichier est trop long pour l’archive.",
       "file_came_back": "Ce fichier vient de cette archive, il n’y retourne donc pas.",
       "copy_refused": "L’archive n’a pas accepté ce fichier. Vérifiez quels noms et sommes de contrôle elle exige.",
-      "keeping_failed": "Une erreur s’est produite sur le serveur de ce bucket, les fichiers restent donc ici. Le serveur réessaiera à l’heure pleine. Si cela se répète, signalez-le à l’administrateur du stockage."
+      "keeping_failed": "Une erreur s’est produite sur le serveur de ce bucket, les fichiers restent donc ici. Le serveur réessaiera à l’heure pleine. Si cela se répète, signalez-le à l’administrateur du stockage.",
+      "tables_bucket": "Cela appartient à l’application « Tables et requêtes » et ne change qu’avec elle."
     },
     "field": {
       "name": "nom",

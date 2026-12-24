@@ -7879,6 +7879,7 @@
       "tentabus_data_dir": "Katalog danych instancji: log/ (topiki, partycje i segmenty) oraz tentabus.db (grupy konsumentów: {groups} {groups|grupa konsumentów|grupy konsumentów|grup konsumentów}, stan pauzy). Wiersze podstawowe są śledzone osobno w bazie platformy: {topics} {topics|topik|topiki|topików}, {assignments} {assignments|przypisanie partycji|przypisania partycji|przypisań partycji}, {field_policies} {field_policies|polityka pól|polityki pól|polityk pól}, {schema_subjects} {schema_subjects|temat schematu|tematy schematu|tematów schematu}, {schema_versions} {schema_versions|wersja schematu|wersje schematu|wersji schematu}, {acl_rows} {acl_rows|wpis ACL|wpisy ACL|wpisów ACL}, {org_quotas} {org_quotas|limit organizacji|limity organizacji|limitów organizacji}.",
       "s3_volume": "Wolumen S3 z obiektami tej instancji. Zostaje na miejscu razem ze wszystkimi danymi; zaszyfrowane obiekty da się odczytać tylko z kluczami instancji. Usuń go ręcznie, gdy dane nie są już potrzebne.",
       "s3_instance_keys": "Klucze szyfrowania instancji. Zostają na każdym węźle jako klucze usuniętej instancji, dopóki administrator ich nie wyeksportuje i nie usunie; bez nich zaszyfrowanych obiektów z wolumenu nie da się odczytać.",
+      "tables_bucket": "Bucket z plikami tabel i kopiami ich spisu. Zostaje w magazynie danych. Po ponownej instalacji można z niego przywrócić tabele.",
       "tentanas_elastic_arrays": "{n} {n|macierz Elastic|macierze Elastic|macierzy Elastic} pod nadzorem TentaNas - najpierw je rozwiąż lub przenieś",
       "tentanas_smb_config_plain": "Sekcje share'ów SMB w konfiguracji Samby (wpis include w smb.conf)",
       "tentanas_nfs_exports_plain": "Eksporty NFS należące do aplikacji (udostępniane dane nietknięte)",
@@ -19942,7 +19943,9 @@
       "s3_programs_cut_off": "Programy i ludzie nie połączą się z magazynem na tym węźle.",
       "s3_buckets_stop": "{n|Przestanie być dostępny bucket|Przestaną być dostępne buckety|Przestaną być dostępne buckety}: {names}.",
       "s3_buckets_stop_other": "{n|Przestanie być dostępny|Przestaną być dostępne|Przestanie być dostępnych} też {n} {n|bucket innej organizacji|buckety innych organizacji|bucketów innych organizacji}.",
-      "s3_no_files_here": "Ten węzeł nie trzyma plików magazynu."
+      "s3_no_files_here": "Ten węzeł nie trzyma plików magazynu.",
+      "tables_queries_stop": "Zapytania nie będą działać, dopóki ktoś nie włączy aplikacji z powrotem.",
+      "tables_files_kept": "Tabele i ich pliki zostają w magazynie danych."
     },
     "col_effects": "Skutki",
     "node_unpaired": "odłączony od floty - wyłączenie do niego nie dotrze",
@@ -26535,7 +26538,8 @@
       "no_grant": "nikt nie dał dostępu",
       "person_only": "może to tylko osoba, nie program",
       "not_administrator": "nie administruje bucketem",
-      "compliance_never": "tej ochrony nie zdejmie nikt"
+      "compliance_never": "tej ochrony nie zdejmie nikt",
+      "tables_bucket": "to pliki tabel, otwiera je tylko aplikacja „Tabele i zapytania”"
     },
     "policy": {
       "title": "Reguły dostępu (JSON)",
@@ -26913,7 +26917,8 @@
       "copy_name_too_long": "Nazwa pliku jest za długa dla archiwum.",
       "file_came_back": "Ten plik przyszedł z tego archiwum, więc tam nie wraca.",
       "copy_refused": "Archiwum nie przyjęło tego pliku. Sprawdź, jakich nazw i sum kontrolnych wymaga.",
-      "keeping_failed": "Na serwerze z tym bucketem wystąpił błąd, więc pliki zostają tutaj. Serwer spróbuje znowu o pełnej godzinie. Jeśli to się powtarza, zgłoś to administratorowi magazynu."
+      "keeping_failed": "Na serwerze z tym bucketem wystąpił błąd, więc pliki zostają tutaj. Serwer spróbuje znowu o pełnej godzinie. Jeśli to się powtarza, zgłoś to administratorowi magazynu.",
+      "tables_bucket": "To należy do aplikacji „Tabele i zapytania” i zmienia się tylko razem z nią."
     },
     "field": {
       "name": "nazwa",

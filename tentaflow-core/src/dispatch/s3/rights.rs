@@ -173,6 +173,7 @@ impl<'a> Asked<'a> {
             Ground::Scope | Ground::MayNotCreate => reason("key_scope", []),
             Ground::Address => reason("key_address", []),
             Ground::Role(a) => reason("role", [("permission", format!("s3.{a}"))]),
+            Ground::Tables => reason("tables_bucket", []),
             Ground::Session | Ground::NotAPerson => reason("person_only", []),
             Ground::NotAdministrator => reason("not_administrator", []),
             Ground::NoGrant | Ground::NoBucket => reason("no_grant", []),

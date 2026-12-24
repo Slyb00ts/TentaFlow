@@ -1587,6 +1587,11 @@ fn get_migrations() -> Vec<(i64, &'static str, MigrationStep)> {
             "bridge_secret_place",
             MigrationStep::Rust(crate::bus::bridge::store::keep_secret_places),
         ),
+        (
+            267,
+            "tables_collections",
+            MigrationStep::Sql(super::repository::tables_collections::CREATE),
+        ),
     ]
 }
 
@@ -10787,6 +10792,18 @@ fn intentionally_text_non_identity() -> Vec<IntentionalTextNonIdentity> {
     };
     vec![
         t(
+            "tables_collections",
+            "created_by",
+            "created by v267, long after the v56 identity flip: TEXT user_accounts(id) of whoever \
+             made the collection, never an integer id",
+        ),
+        t(
+            "tables_saved_queries",
+            "user_id",
+            "created by v267, long after the v56 identity flip: TEXT user_accounts(id) FK from \
+             the start, never an integer id",
+        ),
+        t(
             "login_sessions",
             "user_id",
             "created by v262, long after the v56 identity flip: TEXT user_accounts(id) FK from \
@@ -17534,6 +17551,7 @@ mod tests {
                 (263, "prompt_library".into()),
                 (264, "model_history".into()),
                 (265, "bridge_secret_place".into()),
+                (267, "tables_collections".into()),
             ]
         );
         conn.execute(
@@ -17700,7 +17718,7 @@ mod tests {
             assert_eq!(*version, index as i64 + 1, "the ladder must stay contiguous");
         }
         let head = ladder.last().unwrap().0;
-        assert_eq!(head, 265);
+        assert_eq!(head, 267);
 
         let fresh = Connection::open_in_memory().unwrap();
         run(&fresh).unwrap();

@@ -73,6 +73,8 @@ pub mod role_catalog;
 pub mod run_events;
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
 pub mod s3;
+#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
+pub mod tables;
 pub mod sla;
 pub mod state;
 pub mod storage_admin;
@@ -537,6 +539,20 @@ fn is_sensitive_variant(body: &MessageBody) -> bool {
                 | tentaflow_protocol::s3::S3Payload::KeyBundleImportResponse { .. }
                 | tentaflow_protocol::s3::S3Payload::RemovedInstanceKeysExportRequest { .. }
                 | tentaflow_protocol::s3::S3Payload::RemovedInstanceKeysExportResponse { .. }
+        )
+    ) {
+        return true;
+    }
+    // What a person asks tables about may have somebody's number in it, and the
+    // answer has their data.
+    if matches!(
+        body,
+        MessageBody::TablesBody(
+            tentaflow_protocol::tables::TablesPayload::QueryRequest { .. }
+                | tentaflow_protocol::tables::TablesPayload::QueryResponse { .. }
+                | tentaflow_protocol::tables::TablesPayload::QueryPartResponse { .. }
+                | tentaflow_protocol::tables::TablesPayload::SavedPutRequest { .. }
+                | tentaflow_protocol::tables::TablesPayload::SavedListResponse { .. }
         )
     ) {
         return true;
@@ -3571,6 +3587,50 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
                 R::StoreRequest { .. } => "RequestLogStoreRequest",
                 R::StoreSetRequest { .. } => "RequestLogStoreSetRequest",
                 R::StoreResponse { .. } => "RequestLogStoreResponse",
+            }
+        }
+        MessageBody::TablesBody(p) => {
+            use tentaflow_protocol::tables::TablesPayload as T;
+            match p {
+                T::StatusRequest {} => "TablesStatusRequest",
+                T::StatusResponse { .. } => "TablesStatusResponse",
+                T::EnableRequest { .. } => "TablesEnableRequest",
+                T::DisableRequest {} => "TablesDisableRequest",
+                T::CopyRequest {} => "TablesCopyRequest",
+                T::CopyListRequest {} => "TablesCopyListRequest",
+                T::CopyListResponse { .. } => "TablesCopyListResponse",
+                T::RestoreRequest { .. } => "TablesRestoreRequest",
+                T::TakeNewerRequest { .. } => "TablesTakeNewerRequest",
+                T::LeaveNewerRequest {} => "TablesLeaveNewerRequest",
+                T::DoneResponse {} => "TablesDoneResponse",
+                T::CollectionListRequest {} => "TablesCollectionListRequest",
+                T::CollectionListResponse { .. } => "TablesCollectionListResponse",
+                T::CollectionAddRequest { .. } => "TablesCollectionAddRequest",
+                T::CollectionAddResponse { .. } => "TablesCollectionAddResponse",
+                T::CollectionChangeRequest { .. } => "TablesCollectionChangeRequest",
+                T::CollectionRemoveRequest { .. } => "TablesCollectionRemoveRequest",
+                T::AccessListRequest { .. } => "TablesAccessListRequest",
+                T::AccessListResponse { .. } => "TablesAccessListResponse",
+                T::AccessSetRequest { .. } => "TablesAccessSetRequest",
+                T::TableListRequest { .. } => "TablesTableListRequest",
+                T::TableListResponse { .. } => "TablesTableListResponse",
+                T::TableRequest { .. } => "TablesTableRequest",
+                T::TableResponse { .. } => "TablesTableResponse",
+                T::QueryRequest { .. } => "TablesQueryRequest",
+                T::QueryResponse { .. } => "TablesQueryResponse",
+                T::QueryPartRequest { .. } => "TablesQueryPartRequest",
+                T::QueryPartResponse { .. } => "TablesQueryPartResponse",
+                T::QueryStopRequest { .. } => "TablesQueryStopRequest",
+                T::SavedListRequest {} => "TablesSavedListRequest",
+                T::SavedListResponse { .. } => "TablesSavedListResponse",
+                T::SavedPutRequest { .. } => "TablesSavedPutRequest",
+                T::SavedPutResponse { .. } => "TablesSavedPutResponse",
+                T::SavedRemoveRequest { .. } => "TablesSavedRemoveRequest",
+                T::JournalRequest { .. } => "TablesJournalRequest",
+                T::JournalResponse { .. } => "TablesJournalResponse",
+                T::LimitsRequest {} => "TablesLimitsRequest",
+                T::LimitsResponse { .. } => "TablesLimitsResponse",
+                T::LimitsSetRequest { .. } => "TablesLimitsSetRequest",
             }
         }
         MessageBody::S3Body(p) => {

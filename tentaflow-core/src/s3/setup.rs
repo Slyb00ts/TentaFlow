@@ -46,7 +46,7 @@ impl std::fmt::Display for Refusal {
 
 impl std::error::Error for Refusal {}
 
-pub(super) fn refusal<const N: usize>(
+pub(crate) fn refusal<const N: usize>(
     code: &str,
     params: [(&str, String); N],
     text: impl Into<String>,

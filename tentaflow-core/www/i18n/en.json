@@ -7817,6 +7817,7 @@
       "tentabus_data_dir": "Instance data directory: log/ (topics, partitions and segments) plus tentabus.db (consumer groups: {groups} {groups|consumer group|consumer groups}, pause state). Core rows are tracked separately in the platform database: {topics} {topics|topic|topics}, {assignments} {assignments|partition assignment|partition assignments}, {field_policies} {field_policies|field policy|field policies}, {schema_subjects} {schema_subjects|schema subject|schema subjects}, {schema_versions} {schema_versions|schema version|schema versions}, {acl_rows} {acl_rows|topic ACL row|topic ACL rows}, {org_quotas} {org_quotas|org quota|org quotas}.",
       "s3_volume": "S3 volume with the objects of this instance. It stays in place with all its data; encrypted objects can be read only with the instance keys. Remove it by hand when the data is no longer needed.",
       "s3_instance_keys": "Encryption keys of the instance. They stay on every node as keys of a removed instance until an administrator exports and purges them; without them the encrypted objects on the volume cannot be read.",
+      "tables_bucket": "Bucket with the files of the tables and the copies of their list. It stays in the data storage. After a new installation the tables can be restored from it.",
       "tentanas_elastic_arrays": "{n} Elastic {n|Array|Arrays} under TentaNas supervision - dissolve or move {n|it|them} first",
       "tentanas_smb_config_plain": "App-owned SMB share sections in the Samba configuration (include line in smb.conf)",
       "tentanas_nfs_exports_plain": "App-owned NFS exports (the shared data itself is untouched)",
@@ -19942,7 +19943,9 @@
       "s3_programs_cut_off": "Programs and people can no longer connect to the storage on this node.",
       "s3_buckets_stop": "{n|This bucket stops|These buckets stop} being available: {names}.",
       "s3_buckets_stop_other": "{n} {n|bucket of another organization stops|buckets of other organizations stop} being available too.",
-      "s3_no_files_here": "This node keeps no files of the storage."
+      "s3_no_files_here": "This node keeps no files of the storage.",
+      "tables_queries_stop": "Queries will not work until somebody turns the app on again.",
+      "tables_files_kept": "The tables and their files stay in the data storage."
     },
     "col_effects": "Effects",
     "node_unpaired": "detached from the fleet - the disable will not reach it",
@@ -26535,7 +26538,8 @@
       "no_grant": "nobody has given access",
       "person_only": "only a person can do it, not a program",
       "not_administrator": "does not administer the bucket",
-      "compliance_never": "nobody can take this protection off"
+      "compliance_never": "nobody can take this protection off",
+      "tables_bucket": "these are files of tables, only the “Tables and queries” app opens them"
     },
     "policy": {
       "title": "Access rules (JSON)",
@@ -26913,7 +26917,8 @@
       "copy_name_too_long": "The name of the file is too long for the archive.",
       "file_came_back": "This file came from that archive, so it does not go back there.",
       "copy_refused": "The archive did not take this file. Check which names and checksums it requires.",
-      "keeping_failed": "Something went wrong on the server with this bucket, so the files stay here. The server tries again at the full hour. If it keeps happening, tell the administrator of the store."
+      "keeping_failed": "Something went wrong on the server with this bucket, so the files stay here. The server tries again at the full hour. If it keeps happening, tell the administrator of the store.",
+      "tables_bucket": "This belongs to the “Tables and queries” app and changes only with it."
     },
     "field": {
       "name": "name",
