@@ -153,6 +153,26 @@ fn every_kind_of_mistake_is_found_at_its_place() {
             "Patient.managingOrganization",
             Rule::ReferenceTarget,
         ),
+        (
+            json!({ "identifier": [{ "system": "urn:ietf:rfc:3986", "value": "2.16.840.1" }] }),
+            "Patient.identifier[0].value",
+            Rule::Format,
+        ),
+        (
+            json!({ "identifier": [{ "system": "urn:oid:2.16.0840" }] }),
+            "Patient.identifier[0].system",
+            Rule::Format,
+        ),
+        (
+            json!({ "implicitRules": "urn:uuid:68D043B5-9ECF-4559-A57A-396E0D452311" }),
+            "Patient.implicitRules",
+            Rule::Format,
+        ),
+        (
+            json!({ "meta": { "profile": ["StructureDefinition/pacjent"] } }),
+            "Patient.meta.profile[0]",
+            Rule::Format,
+        ),
     ] {
         let found = errors(&with(patient(), changes));
         assert!(
@@ -432,6 +452,17 @@ fn whole_documents_fit_into_a_bundle() {
         .collect();
     assert_eq!(kinds, ["Patient", "Observation"]);
     assert_eq!(made.problems, []);
+
+    // Entries are named by their address; only a server asked to keep them names them.
+    let unnamed = |kind: &str| {
+        let mut bundle: Value = serde_json::from_str(&made.root.to_json()).unwrap();
+        bundle["type"] = json!(kind);
+        let place = ("Bundle.entry[0].fullUrl".to_owned(), Rule::Missing);
+        errors(&bundle).contains(&place)
+    };
+    assert!(unnamed("collection"));
+    assert!(!unnamed("transaction"));
+    assert!(!unnamed("batch-response"));
 }
 
 #[test]

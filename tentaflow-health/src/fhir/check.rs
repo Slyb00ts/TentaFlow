@@ -17,6 +17,9 @@ use super::node::Node;
 use super::problem::{Problem, Rule, Trail};
 use super::references::{self, Reach, Target};
 
+/// The system of an identifier that is an address of its own, RFC 3986.
+const IETF_URI: &str = "urn:ietf:rfc:3986";
+
 /// Everything wrong with a resource, and everything nobody could check. `loaded` are the
 /// dictionaries somebody read from files.
 pub(super) fn check(root: &Node, loaded: &Codes) -> Vec<Problem> {
@@ -108,9 +111,18 @@ impl<'a> Check<'a> {
             if system.is_some_and(|system| !references::is_absolute(system)) {
                 self.wrong(&place.to("system"), Rule::RelativeSystem, "");
             }
+            // This system says that the value is itself an address.
+            let is_an_address = node.kind() == "Identifier" && system == Some(IETF_URI);
+            if is_an_address
+                && node
+                    .text("value")
+                    .is_some_and(|v| !references::is_absolute(v))
+            {
+                self.wrong(&place.to("value"), Rule::Format, IETF_URI);
+            }
         }
         match node.kind() {
-            "Coding" => self.coding(node, place),
+            "Coding" | "Quantity" => self.coding(node, place),
             "Reference" => self.reference(node, place, around),
             "Extension" => self.extension(node, place, around),
             _ => {}
@@ -295,11 +307,23 @@ impl<'a> Check<'a> {
         }
     }
 
-    /// The address of an entry and the id of the resource in it say the same.
+    /// The address of an entry and the id of the resource in it say the same. Only what a
+    /// server is asked to do, and its answer, may come without an address: the server
+    /// gives the resource one.
     fn addresses(&mut self, bundle: &Node, place: &Trail) {
+        let is_a_request = matches!(
+            bundle.text("type"),
+            Some("transaction" | "batch" | "transaction-response" | "batch-response")
+        );
         for (at, entry) in bundle.all("entry").enumerate() {
-            let (Some(address), Some(resource)) = (entry.text("fullUrl"), entry.child("resource"))
-            else {
+            let place = place.to("entry").nth(Some(at));
+            let (address, Some(resource)) = (entry.text("fullUrl"), entry.child("resource")) else {
+                continue;
+            };
+            let Some(address) = address else {
+                if !is_a_request {
+                    self.wrong(&place.to("fullUrl"), Rule::Missing, "");
+                }
                 continue;
             };
             let Some(target) = Target::of(address).filter(|_| !address.starts_with("urn:")) else {
@@ -308,7 +332,6 @@ impl<'a> Check<'a> {
             let is_same = target.kind == resource.kind()
                 && resource.text("id").is_none_or(|id| id == target.id);
             if !is_same {
-                let place = place.to("entry").nth(Some(at));
                 self.wrong(&place.to("fullUrl"), Rule::Address, "");
             }
         }
