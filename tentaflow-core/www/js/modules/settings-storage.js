@@ -169,7 +169,10 @@ export function bindStorageTab(reload) {
 // =============================================================================
 
 async function openChangeFlow(cat, reload) {
-  const newPath = await openDirectoryPicker(cat);
+  const newPath = await pickDirectory({
+    title: I18n.t('settings.storage.picker_title', { label: categoryLabel(cat.key) }),
+    start: parentOf(cat.path) || '/',
+  });
   if (!newPath) return;
   if (newPath === cat.path) {
     toast(I18n.t('settings.storage.toast_same_location'), 'warning');
@@ -182,12 +185,12 @@ async function openChangeFlow(cat, reload) {
 // Directory picker (tree + create folder)
 // ---------------------------------------------------------------------------
 
-function openDirectoryPicker(cat) {
+/** A folder on a disk of the server, from the tree under `start`; null when the person gave up. */
+export function pickDirectory({ title, start }) {
   return new Promise((resolve) => {
     ensureStyles();
-    const label = categoryLabel(cat.key);
     const win = document.createElement('tf-window');
-    win.setAttribute('title', I18n.t('settings.storage.picker_title', { label }));
+    win.setAttribute('title', title);
     win.setAttribute('draggable', '');
     win.setAttribute('min-width', '520');
     win.setAttribute('width', '560');
@@ -299,12 +302,9 @@ function openDirectoryPicker(cat) {
       return node;
     }
 
-    // Root: browse parent of the current category path (so the user starts near
-    // the current location), fallback to "/".
-    const startPath = parentOf(cat.path) || '/';
     (async () => {
       treeEl.innerHTML = '';
-      await loadChildren(startPath, treeEl, 0);
+      await loadChildren(start, treeEl, 0);
     })();
 
     footer.querySelector('#tf-pick-cancel').addEventListener('click', () => finish(null));
@@ -323,7 +323,7 @@ function openDirectoryPicker(cat) {
         toast(I18n.t('settings.storage.toast_dir_created', { name }), 'success');
         // Rebuild tree from start to surface the new dir, then select it.
         treeEl.innerHTML = '';
-        await loadChildren(startPath, treeEl, 0);
+        await loadChildren(start, treeEl, 0);
         selectPath(resp.path, undefined);
       } catch (err) {
         toast(err.message, 'error');

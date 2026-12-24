@@ -6,10 +6,12 @@
 //       audit log, return real data.
 // =============================================================================
 
+use std::collections::HashSet;
+
 use tentaflow_macros::{handler, observed, policy};
 use tentaflow_protocol::{
     ApiKeyCreateResponse, ApiKeySummary, AuditEvent, AuthLoginResponse, AuthMeResponse,
-    DashboardSnapshot, FlowDetail, FlowExecutionSummary, FlowSummary, HubEngineSummary,
+    DashboardSnapshot, FlowDetail, FlowExecutionSummary, FlowSummary, HubEngineSummary, IamPayload,
     MeshPairInitResponse, MeshPeerSummary, MessageBody, ModelDetail, ModelSummary, ProtocolError,
     ProtocolErrorCode, RegistrySummary, SessionAuth, SettingEntry,
 };
@@ -19,6 +21,7 @@ use crate::api::dashboard::auth;
 use crate::audit::object_names::ObjectMarks;
 use crate::auth::acl;
 use crate::auth::ready_roles::right;
+use crate::auth::second_factor::{self, SignIn};
 use crate::auth::sessions;
 use crate::db::{self, repository};
 use crate::model_history::{places, By};
@@ -304,7 +307,11 @@ fn rule_refusal(
     error: &crate::flow_engine::dispatcher::FlowSaveValidationError,
 ) -> Option<ProtocolError> {
     use crate::flow_engine::dispatcher::FlowSaveValidationError as Refusal;
+    use crate::flow_engine::node_adapters::combine::FieldsError;
     use crate::flow_engine::node_adapters::condition::RuleError;
+    use crate::flow_engine::validation::FlowValidationError;
+    let find = |id: &str| flow.nodes.iter().find(|node| node.id == id);
+    let label_of = |id: &str| find(id).map(node_label).unwrap_or_default();
     let (node_id, kind, mut params) = match error {
         Refusal::ConditionRule { node_id, error } => match error {
             RuleError::UnknownOperator(operator) => (
@@ -342,14 +349,40 @@ fn rule_refusal(
                 serde_json::json!({"expression": expression}),
             ),
         },
+        Refusal::CombineFields { node_id, error } => match error {
+            FieldsError::UnknownResult(_) => (node_id, "invalid_config", serde_json::json!({})),
+            FieldsError::NoName { input } => (
+                node_id,
+                "combine_no_name",
+                serde_json::json!({"input": label_of(input)}),
+            ),
+            FieldsError::SameName { name } => {
+                (node_id, "combine_same_name", serde_json::json!({"name": name}))
+            }
+            FieldsError::StartsLoop => (node_id, "combine_starts_loop", serde_json::json!({})),
+        },
+        Refusal::Validation(FlowValidationError::EdgePortTypesMismatch {
+            from_node,
+            from_type,
+            to_node,
+            to_type,
+            ..
+        }) => (
+            from_node,
+            "port_types",
+            serde_json::json!({
+                "from_type": from_type.as_wire_str(),
+                "to": label_of(to_node),
+                "to_type": to_type.as_wire_str(),
+            }),
+        ),
         Refusal::PromptGone { node_id, version } => {
             let kind = if *version { "prompt_version_gone" } else { "prompt_gone" };
             (node_id, kind, serde_json::json!({}))
         }
         _ => return None,
     };
-    let node = flow.nodes.iter().find(|n| &n.id == node_id)?;
-    params["node"] = node_label(node).into();
+    params["node"] = node_label(find(node_id)?).into();
     Some(sa_error(
         ProtocolErrorCode::BadRequest,
         kind,
@@ -1212,6 +1245,42 @@ pub fn auth_login(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBody
         ));
     }
 
+    let still_needs = second_factor::at_sign_in(
+        db,
+        &ctx.state.settings_cipher,
+        user,
+        payload.code.as_deref(),
+    )
+    .map_err(|e| ProtocolError::internal(format!("sign-in failed: {e:#}")))?;
+    let mut recovery_codes = Vec::new();
+    match still_needs {
+        SignIn::Open => {}
+        SignIn::OpenByRecovery(left) => {
+            push_shared_secrets(ctx);
+            let left = serde_json::json!({ "left": left }).to_string();
+            super::second_factor::log(ctx, &user.id, "user.recovery_code_used", Some(&left))?;
+        }
+        SignIn::OpenAndSetUp(codes) => {
+            push_shared_secrets(ctx);
+            super::second_factor::log(ctx, &user.id, "user.second_factor_on", None)?;
+            recovery_codes = codes;
+        }
+        SignIn::CodeNeeded => {
+            return Ok(MessageBody::IamBody(IamPayload::ResSecondFactorNeeded {
+                setup: None,
+            }));
+        }
+        SignIn::SetupNeeded(setup) => {
+            return Ok(MessageBody::IamBody(IamPayload::ResSecondFactorNeeded {
+                setup: Some(super::second_factor::setup_wire(setup)),
+            }));
+        }
+        SignIn::Refused(why) => {
+            refused(why.reason());
+            return Err(super::second_factor::refusal(why));
+        }
+    }
+
     let jwt_secret =
         repository::get_setting_secure(&ctx.state.db, "jwt_secret", &ctx.state.settings_cipher)
             .map_err(db_err)?
@@ -1251,6 +1320,7 @@ pub fn auth_login(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBody
         user_id: user_id_bytes,
         role: role.to_string(),
         must_change_password: user.must_change_password,
+        recovery_codes,
     }))
 }
 
@@ -1363,6 +1433,40 @@ pub(crate) fn describe_session(
     })
 }
 
+/// The account of the session, once its password was typed again.
+pub(super) fn prove_password(
+    ctx: &HandlerContext,
+    password: &str,
+) -> Result<crate::db::models::UserAccount, ProtocolError> {
+    let user_id = user_id_to_uuid(&require_user_id(ctx)?);
+    if !crate::auth::rate_limit::LOGIN_RATE_LIMITER
+        .check_and_record(&format!("password:{user_id}"), 10)
+    {
+        return Err(ProtocolError::new(
+            ProtocolErrorCode::RateLimited,
+            "too many password attempts",
+        ));
+    }
+    let user = repository::get_user_account_by_id(&ctx.state.db, &user_id)
+        .map_err(db_err)?
+        .ok_or_else(|| {
+            ProtocolError::new(ProtocolErrorCode::AuthRequired, "account unavailable")
+        })?;
+    if !user.is_active || !auth::verify_password(password, &user.password_hash) {
+        crate::audit::access::login_failed(
+            &ctx.state.db,
+            "",
+            Some(&user),
+            "wrong_current_password",
+        );
+        return Err(ProtocolError::new(
+            ProtocolErrorCode::AuthRequired,
+            "current password is incorrect",
+        ));
+    }
+    Ok(user)
+}
+
 #[handler(variant = "AuthPasswordChangeRequest", since = (1, 0))]
 #[policy(UserSession)]
 #[observed]
@@ -1379,32 +1483,7 @@ pub fn auth_password_change(
             "expected password change request",
         ));
     };
-    let user_id = user_id_to_uuid(&require_user_id(ctx)?);
-    if !crate::auth::rate_limit::LOGIN_RATE_LIMITER
-        .check_and_record(&format!("password:{user_id}"), 10)
-    {
-        return Err(ProtocolError::new(
-            ProtocolErrorCode::RateLimited,
-            "too many password attempts",
-        ));
-    }
-    let user = repository::get_user_account_by_id(&ctx.state.db, &user_id)
-        .map_err(db_err)?
-        .ok_or_else(|| {
-            ProtocolError::new(ProtocolErrorCode::AuthRequired, "account unavailable")
-        })?;
-    if !user.is_active || !auth::verify_password(current_password, &user.password_hash) {
-        crate::audit::access::login_failed(
-            &ctx.state.db,
-            "",
-            Some(&user),
-            "wrong_current_password",
-        );
-        return Err(ProtocolError::new(
-            ProtocolErrorCode::AuthRequired,
-            "current password is incorrect",
-        ));
-    }
+    let user_id = prove_password(ctx, current_password)?.id;
     if new_password.chars().count() < 8
         || new_password.len() > 1024
         || new_password == current_password
@@ -1981,7 +2060,7 @@ pub fn api_key_create(
     let pepper =
         repository::get_or_create_api_key_pepper(db, &ctx.state.settings_cipher).map_err(db_err)?;
     if pepper_is_new {
-        push_new_pepper(ctx);
+        push_shared_secrets(ctx);
     }
     let raw_key = auth::issue_api_key_token(&token_hex, &pepper);
     let key_verifier = auth::api_key_verifier(&raw_key, &pepper);
@@ -2404,7 +2483,7 @@ pub fn api_key_rotate(
     let pepper =
         repository::get_or_create_api_key_pepper(db, &ctx.state.settings_cipher).map_err(db_err)?;
     if pepper_is_new {
-        push_new_pepper(ctx);
+        push_shared_secrets(ctx);
     }
     let raw_key = auth::issue_api_key_token(&token_hex, &pepper);
     let key_verifier = auth::api_key_verifier(&raw_key, &pepper);
@@ -4197,6 +4276,8 @@ pub fn settings_list(
     let entries: Vec<SettingEntry> = settings
         .into_iter()
         .filter(|s| platform_admin || s.key != crate::tentanas::forward::ALLOWLIST_SETTING)
+        // Of the accounts, not of the server: `auth::second_factor`.
+        .filter(|s| repository::second_factor_account(&s.key).is_none())
         .map(|s| {
             let is_secret = crate::crypto::SettingsCipher::should_encrypt(&s.key);
             let value = if is_secret && !s.value.is_empty() {
@@ -4217,11 +4298,11 @@ pub fn settings_list(
     Ok(MessageBody::SettingsListResponse { entries })
 }
 
-/// A pepper minted by issuing the first API key of a fleet is pushed to the
-/// trusted peers at once. Left to the next reconnect, a peer checking the key
-/// before then mints a pepper of its own (and one of the two wins by node id,
-/// breaking the keys of the other).
-fn push_new_pepper(ctx: &HandlerContext) {
+/// A secret of the whole fleet that changed here goes to the trusted peers at
+/// once. Left to the next reconnect, a peer that checks a new API key before then
+/// mints a pepper of its own (and one of the two wins by node id, breaking the
+/// keys of the other), and lets a person in without the code from their phone.
+pub(super) fn push_shared_secrets(ctx: &HandlerContext) {
     if let Some(mesh) = ctx.state.quic_mesh.clone() {
         tokio::spawn(async move { mesh.push_shared_secrets_to_trusted(None).await });
     }
@@ -4307,12 +4388,16 @@ pub fn settings_update(
             sessions::check_idle_minutes(&entry.value)
                 .map_err(|e| ProtocolError::bad_request(e.to_string()))?;
         }
+        if entry.key == second_factor::REQUIRED_KEY {
+            second_factor::check_required(&entry.value)
+                .map_err(|e| ProtocolError::bad_request(e.to_string()))?;
+        }
     }
 
-    // The list of sites and how the requests to the API are kept have requests
+    // The lists of sites and addresses and how the requests to the API are kept have requests
     // of their own, which check them and write what changed to the log.
     if let Some(entry) = payload.entries.iter().find(|entry| {
-        entry.key == crate::api::sites::KEY
+        [crate::api::sites::KEY, crate::api::addresses::KEY].contains(&entry.key.as_str())
             || crate::api::request_log::settings::KEYS.contains(&entry.key.as_str())
     }) {
         return Err(ProtocolError::bad_request(format!(
@@ -4379,9 +4464,7 @@ pub fn settings_update(
     }
 
     if shared_secret_changed {
-        if let Some(mesh) = ctx.state.quic_mesh.clone() {
-            tokio::spawn(async move { mesh.push_shared_secrets_to_trusted(None).await });
-        }
+        push_shared_secrets(ctx);
     }
 
     // Zastosuj nowe lokalizacje na zywo: odczytaj zapisane wartosci z bazy,
@@ -11214,9 +11297,11 @@ pub fn audit_log_cleanup(
 fn user_to_info(
     u: crate::db::models::UserAccount,
     group_ids: Vec<String>,
+    asked_for_a_code: &HashSet<String>,
 ) -> tentaflow_protocol::UserInfo {
     let ready_role = crate::auth::ready_roles::of(&u.role, u.is_admin, &group_ids);
     tentaflow_protocol::UserInfo {
+        second_factor: asked_for_a_code.contains(&u.id),
         id: u.id,
         username: u.username,
         display_name: u.display_name,
@@ -11314,9 +11399,13 @@ pub fn iam_dispatch(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBo
             .filter(|_| changes_identity),
     );
 
+    let asked_for_a_code =
+        || second_factor::accounts(db, &ctx.state.settings_cipher).map_err(db_err);
+
     let res = match payload {
         // ---- Users ----
         P::ReqListUsers => {
+            let asked_for_a_code = asked_for_a_code()?;
             let rows = repository::list_user_accounts(db).map_err(db_err)?;
             let users: Vec<_> = rows
                 .into_iter()
@@ -11327,12 +11416,13 @@ pub fn iam_dispatch(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBo
                         .into_iter()
                         .map(|g| g.id)
                         .collect();
-                    user_to_info(u, gs)
+                    user_to_info(u, gs, &asked_for_a_code)
                 })
                 .collect();
             P::ResListUsers { users }
         }
         P::ReqGetUser { user_id } => {
+            let asked_for_a_code = asked_for_a_code()?;
             let u = repository::get_user_account_by_id(db, user_id)
                 .map_err(db_err)?
                 .ok_or_else(|| ProtocolError::not_found("user"))?;
@@ -11342,7 +11432,7 @@ pub fn iam_dispatch(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBo
                 .map(|g| g.id)
                 .collect();
             P::ResGetUser {
-                user: user_to_info(u, gs),
+                user: user_to_info(u, gs, &asked_for_a_code),
             }
         }
         P::ReqCreateUser {
@@ -11352,6 +11442,7 @@ pub fn iam_dispatch(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBo
             email,
             role,
             group_ids,
+            must_change_password,
         } => {
             let hash = crate::crypto::hash_password(password)
                 .map_err(|e| iam_err(anyhow::anyhow!("hash: {}", e)))?;
@@ -11364,7 +11455,8 @@ pub fn iam_dispatch(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBo
             };
             let role = named_role(role)?;
             let user_id =
-                changes::create_user(db, by, &account, role, group_ids).map_err(change_err)?;
+                changes::create_user(db, by, &account, role, group_ids, *must_change_password)
+                    .map_err(change_err)?;
             P::ResCreateUser { user_id }
         }
         P::ReqUpdateUser {
@@ -11399,10 +11491,12 @@ pub fn iam_dispatch(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBo
         P::ReqResetUserPassword {
             user_id,
             new_password,
+            must_change_password,
         } => {
             let hash = crate::crypto::hash_password(new_password)
                 .map_err(|e| iam_err(anyhow::anyhow!("hash: {}", e)))?;
-            changes::reset_password(db, by, user_id, &hash).map_err(change_err)?;
+            changes::reset_password(db, by, user_id, &hash, *must_change_password)
+                .map_err(change_err)?;
             P::ResOk
         }
 
@@ -11444,6 +11538,7 @@ pub fn iam_dispatch(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBo
             P::ResOk
         }
         P::ReqGroupMembers { group_id } => {
+            let asked_for_a_code = asked_for_a_code()?;
             let rows = repository::list_group_members(db, group_id).map_err(db_err)?;
             let members: Vec<_> = rows
                 .into_iter()
@@ -11454,7 +11549,7 @@ pub fn iam_dispatch(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBo
                         .into_iter()
                         .map(|g| g.id)
                         .collect();
-                    user_to_info(u, gs)
+                    user_to_info(u, gs, &asked_for_a_code)
                 })
                 .collect();
             P::ResGroupMembers { members }
@@ -11616,6 +11711,19 @@ pub fn iam_dispatch(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBo
         P::ReqApiSites | P::ReqApiSiteAdd { .. } | P::ReqApiSiteRemove { .. } => {
             return Err(ProtocolError::bad_request("request about sites misrouted"));
         }
+        // `dispatch::api_addresses`.
+        P::ReqApiAddresses | P::ReqApiAddressSet { .. } | P::ReqApiAddressRemove { .. } => {
+            return Err(ProtocolError::bad_request("request about addresses misrouted"));
+        }
+        // `dispatch::second_factor`.
+        P::ReqSecondFactor
+        | P::ReqSecondFactorStart { .. }
+        | P::ReqSecondFactorConfirm { .. }
+        | P::ReqSecondFactorCodes { .. }
+        | P::ReqSecondFactorOff { .. }
+        | P::ReqSecondFactorClear { .. } => {
+            return Err(ProtocolError::bad_request("request about codes from a phone misrouted"));
+        }
 
         // Response-only variants nie powinny byc requestowane przez klienta.
         P::ResOrganizationsOverview { .. }
@@ -11635,6 +11743,11 @@ pub fn iam_dispatch(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBo
         | P::ResListOrganizations { .. }
         | P::ResSessionActivity { .. }
         | P::ResApiSites { .. }
+        | P::ResApiAddresses { .. }
+        | P::ResSecondFactorNeeded { .. }
+        | P::ResSecondFactor { .. }
+        | P::ResSecondFactorSetup { .. }
+        | P::ResSecondFactorCodes { .. }
         | P::ResOk => {
             return Err(ProtocolError::bad_request("response variant in request"));
         }
@@ -14709,6 +14822,7 @@ mod iam_permission_refresh_tests {
             email: format!("{username}@example.test"),
             role: role.to_string(),
             group_ids: groups.to_vec(),
+            must_change_password: false,
         });
         match iam_dispatch(&req, ctx).expect("create user") {
             MessageBody::IamBody(IamPayload::ResCreateUser { user_id }) => user_id,
@@ -14801,6 +14915,7 @@ mod iam_permission_refresh_tests {
                 email: String::new(),
                 role: role.to_string(),
                 group_ids: groups,
+                must_change_password: false,
             });
             assert!(iam_dispatch(&req, &ctx).is_err(), "{name}");
             let account = repository::get_user_account_by_username(db, name).expect("read");

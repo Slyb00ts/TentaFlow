@@ -71,6 +71,7 @@ members = [
     "tentaflow-sdk-gen",
     "tentaflow-sdk-spec",
     "tentaflow-slam",
+    "tentaflow-soap",
     "tentaflow-tables",
     "tentaflow-transport",
     "tentaflow-ui",
@@ -190,6 +191,7 @@ hyper-util = "0.1.20"
 image = {version = "0.25", default-features = false}
 indexmap = "2.14.0"
 inventory = "0.3.24"
+ipnet = { version = "2.12", features = ["serde"] }
 iroh = {version = "1.1.0", default-features = false}
 iroh-mainline-address-lookup = "0.5.0"
 iroh-mdns-address-lookup = "0.5.0"

@@ -487,6 +487,14 @@ fn a_service_with_a_trained_model_continues_the_history_of_that_model() {
 #[tokio::test]
 async fn a_model_being_taught_is_in_the_register_until_it_is_ready() {
     let studio = Studio::open();
+    // An outside trainer starts only with the version somebody has approved for it.
+    let service = format!("mlstudio/{}/recognition", studio.ctx.state.local_node_id);
+    let approve = "INSERT INTO compliance_model_versions \
+         (org_id, service_id, model_id, model_version, source, actor_id, updated_at) \
+         VALUES (?1, ?2, 'nano', '1.4.0', 'provider', ?3, '2026-12-23T10:00:00Z')";
+    let approved = [DEFAULT_ORG_ID, &service, studio.user()];
+    let changed = studio.db().write().unwrap().execute(approve, approved);
+    assert_eq!(changed.unwrap(), 1);
     let config = r#"{"kind": "recognition", "variant": "nano", "hyperparams": {"epochs": 3}}"#;
     let start = || async {
         let (project, dataset) = (&studio.project_id, &studio.dataset_id);

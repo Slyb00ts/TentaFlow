@@ -215,6 +215,21 @@ test('revoked message read clears the previously authorized payload and actions 
   assert.match(win.querySelector('[data-error]').getAttribute('message'), /revoked/);
 });
 
+test('a case says the server is away only until it answers again', async () => {
+  let away = false;
+  const current = instance('instance-away');
+  const win = await monitor(current, { processInstanceModelGetRequest: { model: emptyProcessModel() }, processInstanceGetRequest: () => {
+    if (away) throw new Error('connection lost');
+    return { instance: { ...current, revision: 12, status: 'Completed', activeNodeIds: [] } };
+  } });
+  away = true;
+  await poll(); await flush();
+  assert.equal(win.querySelector('[data-error]').hidden, false);
+  away = false;
+  await poll(); await flush();
+  assert.equal(win.querySelector('[data-error]').hidden, true);
+});
+
 function timedModel(kind = 'TimerStart', type = 'Duration', spec = { seconds: 60 }) {
   const model = emptyProcessModel();
   model.timerTimezone = 'Europe/Warsaw';

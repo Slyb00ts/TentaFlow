@@ -12,6 +12,7 @@ import { CRITIC_CRITERIA_MAX_BYTES, DRAWING_SCALE, processCriteriaBytes, process
 import { CanvasView, GRID } from './canvas-view.js';
 import { isGateway, isProcessCard, missingSettings } from './cards.js';
 import { protectionProblem } from './data-protection.js';
+import { NODE_TYPE as COMBINE, moveField, nameFields } from './combine-fields.js';
 import { addLane, growLanes, growPool, laneAt, laneRows, moveLane, poolRows, removeLane, renameLane, resizeLane, syncLaneSteps } from './lanes.js';
 import { diagramSvg } from './canvas-image.js';
 import { outcomeConditions } from './outcomes.js';
@@ -462,6 +463,7 @@ export class FlowCanvas extends CanvasView {
   /** Ends every change: one step of the history, a fresh drawing, a word to the screen. */
   _changed(edit = null) {
     this._edited = true;
+    if (this.mode !== 'bpmn') nameFields(this, (node) => this.nameOf(node));
     this._pushHistory(edit);
     this.render();
     this._announce();
@@ -786,6 +788,7 @@ export class FlowCanvas extends CanvasView {
     if (!this._ports(node, 'out').length) return;
     const [out] = this._fitPorts(node, to, null, toPort);
     this.edges.push(this._edge(next, node.id, to.id, out, toPort));
+    moveField(to, { from: from.id, port: edge.from_port }, { from: node.id, port: out });
     if (edge.kind === 'loop_back') delete edge.kind;
   }
 
@@ -925,6 +928,7 @@ export class FlowCanvas extends CanvasView {
     } else {
       node.config = { ...node.config, ...config };
     }
+    if (node.type === COMBINE && Object.hasOwn(patch, 'result')) this._refitLines(node);
     if (processBoundaryKind(node.type) && Object.hasOwn(patch, 'attachedToId')) {
       const parent = this.node(node.config.attachedToId);
       if (parent) this._placeNewBoundary(node, parent);
@@ -976,6 +980,7 @@ export class FlowCanvas extends CanvasView {
       edge.to_node = next;
       edge.to_port = into;
       delete edge.waypoints;
+      moveField(to, { from: id, port: outgoing[0].from_port }, { from: from.id, port: edge.from_port });
     }
   }
 
@@ -1066,6 +1071,22 @@ export class FlowCanvas extends CanvasView {
     const type = outputs.find((port) => port.name === out)?.type;
     const into = toPort ?? (inputs.find((port) => port.type === type) ?? inputs.find((port) => arePortTypesCompatible(type, port.type)) ?? inputs[0])?.name ?? 'in';
     return [out, into];
+  }
+
+  // A block that now gives another kind of data keeps its lines: each goes to the input that takes it, where there is one.
+  _refitLines(from) {
+    for (const edge of this.edges.filter((line) => line.from_node === from.id)) {
+      const to = this.node(edge.to_node);
+      if (!this._typeRefusal(from, to, edge.from_port, edge.to_port)) continue;
+      const [, into] = this._fitPorts(from, to, edge.from_port);
+      if (!this._typeRefusal(from, to, edge.from_port, into)) edge.to_port = into;
+    }
+  }
+
+  /** The blocks a line of `node` leads to although they do not take what it gives. */
+  refusedBy(node) {
+    return this.edges.filter((edge) => edge.from_node === node.id).map((edge) => [this.node(edge.to_node), edge])
+      .filter(([to, edge]) => this._typeRefusal(node, to, edge.from_port, edge.to_port)).map(([to]) => to);
   }
 
   _typeRefusal(from, to, fromPort, toPort) {

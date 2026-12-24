@@ -8,6 +8,7 @@ globalThis.Document ??= window.Document;
 globalThis.location ??= { origin: 'https://szpital.example:8090' };
 await import('/js/components/index.js');
 const { openPublicationWindow } = await import('/js/modules/flows-builder/publication.js');
+const { BuilderOverview } = await import('/js/modules/flows-builder/overview.js');
 
 const STORED = '{"nodes":[{"id":"t"}],"edges":[]}';
 const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
@@ -92,4 +93,18 @@ test('a data description the server refuses is explained at its field', async ()
   await save();
   assert.match(schema.getAttribute('error'), /Serwer nie przyjął tego opisu: unsupported keyword `if`/);
   assert.ok(win.isConnected, 'the window stays open');
+});
+
+test('the panel of a flow says whether it is a service and where', () => {
+  const card = (state) => {
+    const root = document.createElement('div');
+    const panel = new BuilderOverview({ mode: 'flow', name: 'Próbka', flowVariables: [], ...state });
+    panel.tab = 'share';
+    panel.draw(root);
+    return [...root.querySelectorAll('.fb-share')].find((el) => /usługę REST/.test(el.textContent)).textContent;
+  };
+  const flowRow = { publishedModelName: 'próbka nowa' };
+  assert.match(card({ flowRow, flowRestService: {} }), /włączone.*POST https:\/\/szpital\.example:8090\/v1\/flows\/pr%C3%B3bka%20nowa$/);
+  assert.match(card({ flowRow, flowRestService: null }), /wyłączone/);
+  assert.match(card({ flowRow: {}, flowRestService: {} }), /wyłączone/, 'without a name there is no address');
 });

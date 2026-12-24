@@ -813,7 +813,14 @@ async function loadProjects() {
     const choices = new Map(BUILTIN_FUNCTIONS.map((definition) => [definition.functionId, definition]));
     for (const catalogue of state.catalogues.values()) for (const definition of catalogue) choices.set(definition?.functionId, definition);
     byId('ps-function-filter')?.setOptions([{ value: 'all', label: t('project_function_filter') }, ...[...choices].map(([value, definition]) => ({ value, label: functionLabel(definition) }))], state.functionFilter);
-  } catch (error) { toast(`${t('load_failed')}: ${error.message}`, 'error'); return; }
+  } catch (error) {
+    const why = isOutOfReach(error) ? t('no_access') : `${t('load_failed')}: ${error.message}`;
+    const host = byId('ps-grid-host');
+    // With nothing on the screen yet, the reason takes the place of the list.
+    if (state.projects.length || !host) toast(why, 'error');
+    else host.innerHTML = `<div class="ps-form-error">${escapeHtml(why)}</div>`;
+    return;
+  }
   byId('ps-new').hidden = !state.canCreate;
   byId('ps-import').hidden = !state.canCreate;
   byId('ps-create-hint').hidden = !state.canCreate;

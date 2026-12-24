@@ -1238,7 +1238,7 @@ async fn files_stay_as_long_as_the_bucket_says_and_go_to_the_archive() {
     l.state.db.write().unwrap().execute(off, [&owner]).unwrap();
     let report = pass_at(month()).await.unwrap().unwrap();
     assert_eq!((report.gone, report.waiting), (1, 1));
-    let admin = l.user("root", &["s3.admin"]);
+    let admin = l.user("root", &["s3.admin", "s3.read", "s3.write"]);
     let (_, progress) = get(&admin).unwrap();
     assert_eq!(progress.unwrap().problem.unwrap().code, "archive_nobody");
     for action in ["read", "write", "admin"] {

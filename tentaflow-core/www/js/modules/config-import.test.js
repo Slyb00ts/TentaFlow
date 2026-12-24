@@ -146,6 +146,10 @@ test('an expired preview says to load the file again', async () => {
 test('codes of the server read as sentences', () => {
   assert.equal(needText(need('agents', '', '', 'agent_router')).includes('agent_router'), false);
   assert.equal(needText(need('secret', 'sasl')), 'Wpisz zapisany tam sekret (sasl)');
+  const typed = (name) => needText(need('typed', name, 'Wyślij wynik', 'external_service'));
+  assert.equal(typed('X-Oddzial'), 'Wpisz wartość pola „X-Oddzial”, nie ma jej w paczce (blok „Wyślij wynik”)');
+  assert.equal(typed('argv'), 'Wpisz argumenty polecenia, nie ma ich w paczce (blok „Wyślij wynik”)');
+  assert.equal(typed(''), 'Wpisz hasło lub klucz, którego nie ma w paczce (blok „Wyślij wynik”)');
   assert.equal(reasonText('bus.bridge_unencrypted_unconfirmed'), 'Połączenie bez szyfrowania wymaga potwierdzenia.');
   assert.match(reasonText('scheduler.flow_gone'), /Zaznacz do importu także ten przepływ\.$/);
   assert.equal(reasonText('scheduler.flow_off'), 'Przepływ jest wyłączony. Włącz go na liście przepływów.');
@@ -155,6 +159,7 @@ test('codes of the server read as sentences', () => {
   assert.deepEqual(setting('bus_topic', 'retention_ms', '3600000', '7200000'),
     { what: 'jak długo trzymać wiadomości', now: '1 h', after: '2 h' });
   assert.deepEqual(setting('schedule', 'schedule_expr', '0 7 * * *', '15m'), { what: 'kiedy', now: 'Codziennie o 07:00', after: 'Co 15 minut' });
+  assert.deepEqual(setting('flows', 'headers.Authorization', 'vars.token', '[redacted]').after, '***');
   assert.deepEqual(setting('bus_bridge', 'endpoint.hosts', '["a"]', null), { what: 'adres', now: '["a"]', after: 'puste' });
 });
 

@@ -11,7 +11,7 @@ export const number = (value, options) => new Intl.NumberFormat(uiLocale(), opti
 
 // Measures by how much they tell about a model. `says` names the sentence of one that can stand for
 // all the rest. `share` is a part of one, shown in percent; with `lower` the smaller value is the
-// better one.
+// better one. A `count` is never rounded.
 const MEASURES = [
   { name: 'accuracy', label: 'accuracy', says: 'accuracy', share: true },
   { name: 'val_acc', label: 'accuracy', says: 'accuracy', share: true },
@@ -25,12 +25,20 @@ const MEASURES = [
   { name: 'base_eval_loss', label: 'loss_before', lower: true },
   { name: 'f1_macro', label: 'even', share: true },
   { name: 'val_macro_f1', label: 'even', share: true },
-  { name: 'holdout_rows', label: 'checked_on' },
+  { name: 'holdout_rows', label: 'checked_on', count: true },
 ];
 
-export const shown = ({ share, value }) => (share
+export const shown = ({ share, count, value }) => (share
   ? number(value, { style: 'percent', maximumFractionDigits: 1 })
-  : number(value, { maximumSignificantDigits: 3 }));
+  : number(value, count ? {} : { maximumSignificantDigits: 3 }));
+
+/** One measured value with the name it goes by here, or with its own when it is not known. */
+export function measurement(name, value) {
+  const measure = MEASURES.find((one) => one.name === name);
+  return measure
+    ? { key: T(`measure_${measure.label}`), value: shown({ ...measure, value }) }
+    : { key: name, value: number(value, { maximumSignificantDigits: 4 }) };
+}
 
 /** Whether `one` is a better value of the same measure than `other`. */
 export const better = (one, other) => (one.lower ? one.value < other.value : one.value > other.value);

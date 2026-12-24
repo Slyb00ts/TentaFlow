@@ -712,7 +712,7 @@ fn evaluate_cel(cel: &str, vars: &BTreeMap<String, V>) -> Result<Value, String> 
         meta: &meta,
         extras: &[],
     };
-    expr::evaluate(cel, &scope, None).map_err(|e| e.cause)
+    expr::evaluate_lenient(cel, &scope, None).map_err(|e| e.cause)
 }
 
 /// Sources span the coercion-free subset and every known JUEL/CEL divergence

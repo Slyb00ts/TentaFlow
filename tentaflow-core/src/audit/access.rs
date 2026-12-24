@@ -78,12 +78,15 @@ impl Kind {
                  OR a.action GLOB '*.consumer.*' OR a.action GLOB '*.visibility.set' \
                  OR a.action GLOB 'addon.access.*' OR a.action GLOB '*studio.*member*' \
                  OR a.action GLOB '*studio.*grant*' OR a.action GLOB 'flow.service_account.*' \
-                 OR a.action IN ('user.password_change', 'sso.user_created', 'apikey.create', \
+                 OR a.action GLOB 'user.second_factor_*' \
+                 OR a.action IN ('user.password_change', 'user.recovery_code_used', \
+                 'sso.user_created', 'apikey.create', \
                  'apikey.delete', 'apikey.rotate', 'org.created', 'org.deleted', \
                  'project_studio.ownership_transferred', 'addon_permission_set', \
                  'addon_permission_default_set', 'addon_visibility_set', \
                  'addon_admin_only_set', 'tentaquant.share', 'tentavm.host.grant', \
-                 'camera.share', 'api.site.add', 'api.site.remove', 'api.requests.keep'))"
+                 'camera.share', 'api.site.add', 'api.site.remove', 'api.address.allow', \
+                 'api.address.forbid', 'api.address.remove', 'api.requests.keep'))"
             }
         };
         one_of.to_string()

@@ -531,6 +531,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
 - „Wybierz z OpenAPI” w bloku „Wywołaj usługę” pokazuje listę wywołań z opisu
   usługi (OpenAPI 3.x albo Swagger 2.0, z adresu albo z pliku) i wypełnia blok:
   metodę, ścieżkę, pola z objaśnieniami i pola odpowiedzi dla kolejnych bloków.
+- Blok „Połącz” może oddać jeden dokument JSON z polem na każde wejście, zamiast
+  tekstów jeden pod drugim. Nazwy pól wpisuje się w bloku, program podpowiada je
+  z nazw bloków. Gałąź, która się nie wykonała, nie ma w dokumencie pola. Istniejące
+  przepływy działają bez zmian.
 - Opublikowany przepływ może mieć własny adres REST, `/v1/flows/<nazwa>`: włącza
   się go w „Ustawieniach” przepływu. System zewnętrzny wysyła dane w JSON i dostaje
   wynik przepływu, a dane niezgodne z opisem są odrzucane przed uruchomieniem.
@@ -660,6 +664,26 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
 - Strona internetowa może użyć API prosto z przeglądarki, jeśli administrator
   wpisał ją na listę: „Dostęp i klucze API”, karta „Strony internetowe”. Lista jest
   na początku pusta. Programów i serwerów nie dotyczy.
+- Logowanie może pytać po haśle o kod z telefonu (drugi składnik). Każdy włącza
+  go w swoim profilu: skanuje obrazek aplikacją z kodami i dostaje 8 kodów
+  zapasowych na wypadek zgubienia telefonu. Administrator może wymagać kodu od
+  administratorów albo od wszystkich („Użytkownicy”, „Logowanie”), a zgubiony
+  telefon zdejmuje z konta na stronie tej osoby. Kod obowiązuje na wszystkich
+  węzłach. Nie dotyczy kont, które logują się przez dostawcę (tam pilnuje go
+  dostawca), ani kluczy API. Zegar serwera musi iść dobrze: telefon i serwer mogą
+  się różnić najwyżej o 30 sekund.
+- Podgląd serwera w Zabbixie włącza się teraz w panelu: „Ustawienia”, „Dostępy
+  zewnętrzne”, karta „Podgląd w Zabbix”. Jest tam klucz, adres i gotowy szablon.
+  Szablon ma dwa nowe alarmy: serwer nie daje danych od 5 minut i dysk z danymi
+  jest zajęty w ponad 90% (oba progi to makra szablonu). Pomiary magazynu są
+  osobno dla każdego magazynu na serwerze, więc serwer bez magazynu nie ma już
+  w Zabbixie błędnych pozycji. Kto wczytał szablon wcześniej, musi wczytać go
+  jeszcze raz.
+- Administrator może wskazać adresy IP i sieci, z których wolno albo nie wolno używać
+  API, dla wszystkich kluczy albo dla jednego: „Dostęp i klucze API”, karta „Adresy
+  IP”. Lista jest na początku pusta i wtedy API działa z każdego adresu. Liczy się
+  adres połączenia, nagłówki pośredników nie są brane pod uwagę. Konsoli lista nie
+  dotyczy, a klucze S3 mają adresy we własnych ustawieniach.
 - Pomiar łączy między węzłami klastra i PIN trwającego parowania są tylko dla
   administratora. Wcześniej miał do nich dostęp każdy zalogowany.
 - Synteza mowy ukrywa dane osobowe, zanim usunie z tekstu znaki, których lektor

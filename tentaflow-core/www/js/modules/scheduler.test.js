@@ -45,6 +45,7 @@ async function show(params, { jobs = [job], runs = [], refuse = null } = {}) {
       schedulerActionsListRequest: () => ({ actionsJson: JSON.stringify(choices) }),
       schedulerRunsListRequest: () => ({ runsJson: JSON.stringify(runs) }),
       schedulerPreviewRequest: () => ({ starts: ['2027-01-31T06:00:00+00:00'] }),
+      schedulerJobRunNowRequest: () => ({}),
       schedulerJobUpsertRequest: () => ({ jobJson: JSON.stringify({ id: 'j-1' }) }),
     }[kind]();
   };
@@ -138,6 +139,18 @@ test('the history says why a run was late, cut off or refused', async () => {
   assert.deepEqual([...document.querySelectorAll('.scheduler-runs a')].map((a) => a.getAttribute('href')),
     ['#/events?correlation=r-1', '#/events?correlation=r-2']);
   assert.ok(page.at('[data-act="run"]'));
+});
+
+test('a run that starts while the page is open shows without a reload', async (t) => {
+  const runs = [];
+  const page = await show({ job: 'j-1' }, { runs });
+  assert.match(page.text(), /Jeszcze się nie uruchomił/);
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  page.at('[data-act="run"]').click();
+  await t.waitFor(() => assert.equal(sent.filter(([kind]) => kind === 'schedulerRunsListRequest').length, 2));
+  runs.push(run({}));
+  t.mock.timers.tick(10_000);
+  await t.waitFor(() => assert.match(norm(page.at('[data-role="runs"]').textContent), /Udane/));
 });
 
 test('a failed run names the block by its own name and says why in plain words', async () => {

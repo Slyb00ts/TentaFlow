@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- No namespace of its own: it takes the one of the file that includes it. -->
+<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
+  <xs:complexType name="recepta"><xs:sequence>
+    <xs:choice>
+      <xs:element name="pesel" type="xs:string"/>
+      <xs:sequence>
+        <xs:element name="dokument" type="xs:string"/>
+        <xs:element name="kraj" type="kraj"/>
+      </xs:sequence>
+    </xs:choice>
+    <xs:element maxOccurs="unbounded" name="lek" type="lek"/>
+    <xs:element minOccurs="0" name="uwagi" type="xs:anyType"/>
+    <xs:any minOccurs="0" maxOccurs="unbounded" namespace="##other" processContents="lax"/>
+  </xs:sequence></xs:complexType>
+  <xs:complexType name="lek"><xs:simpleContent><xs:extension base="xs:string">
+    <xs:attribute name="kod" type="xs:string" use="required"/>
+    <xs:attribute name="ilosc" type="xs:positiveInteger"/>
+  </xs:extension></xs:simpleContent></xs:complexType>
+  <xs:simpleType name="kraj"><xs:restriction base="xs:string"><xs:minLength value="2"/><xs:maxLength value="3"/></xs:restriction></xs:simpleType>
+</xs:schema>

@@ -178,7 +178,7 @@ pub(super) fn evaluate(
             .iter()
             .map(|(name, value)| (name.as_str(), value.clone())),
     );
-    Ok(expr::evaluate(
+    Ok(expr::evaluate_lenient(
         expression,
         &ExprScope {
             vars: &vars,

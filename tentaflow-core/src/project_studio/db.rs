@@ -62,6 +62,15 @@ pub fn init(db_path: &Path) -> Result<DbPool> {
         std::fs::create_dir_all(parent)?;
     }
 
+    let pool = open_pool_at(db_path)?;
+    let _ = PROJECT_STUDIO_POOL.set(pool.clone());
+    info!("Baza Project Studio zainicjalizowana pomyslnie");
+    Ok(pool)
+}
+
+/// Opens the registry at `db_path` without publishing it as the pool of the
+/// process.
+pub(crate) fn open_pool_at(db_path: &Path) -> Result<DbPool> {
     let conn = Connection::open(db_path)?;
     conn.execute_batch(
         "PRAGMA journal_mode=WAL;\
@@ -76,10 +85,7 @@ pub fn init(db_path: &Path) -> Result<DbPool> {
 
     run_migrations(&conn)?;
 
-    let pool = Arc::new(crate::db::Db::from_connection(conn));
-    let _ = PROJECT_STUDIO_POOL.set(pool.clone());
-    info!("Baza Project Studio zainicjalizowana pomyslnie");
-    Ok(pool)
+    Ok(Arc::new(crate::db::Db::from_connection(conn)))
 }
 
 /// Versioned migration runner for the central Project Studio database. Tracks

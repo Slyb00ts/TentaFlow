@@ -1548,10 +1548,10 @@ export const encode = {
     );
   },
 
-  /** MessageBody::AuthLoginRequest { username, password } */
-  authLoginRequest(correlationId, { username, password }, sequence = 1) {
+  /** MessageBody::AuthLoginRequest { username, password, code } */
+  authLoginRequest(correlationId, { username, password, code }, sequence = 1) {
     assertReady();
-    const body = requests.encodeAuthLoginRequest(username, password);
+    const body = requests.encodeAuthLoginRequest(username, password, code);
     return _wasm.encodeEnvelopeDirect(
       BigInt(correlationId),
       BigInt(sequence),
@@ -7565,7 +7565,7 @@ export const encode = {
     const csv = Array.isArray(p.groupIds) ? p.groupIds.join(',') : String(p.groupIds ?? '');
     const body = requests.encodeIamCreateUserRequest(
       String(p.username ?? ''), String(p.password ?? ''), String(p.displayName ?? ''),
-      String(p.email ?? ''), String(p.role ?? ''), csv,
+      String(p.email ?? ''), String(p.role ?? ''), csv, p.mustChangePassword === true,
     );
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
@@ -7590,7 +7590,7 @@ export const encode = {
   },
   iamResetUserPasswordRequest(correlationId, p, sequence = 1) {
     assertReady();
-    const body = requests.encodeIamResetUserPasswordRequest(String(p.userId), String(p.newPassword ?? ''));
+    const body = requests.encodeIamResetUserPasswordRequest(String(p.userId), String(p.newPassword ?? ''), p.mustChangePassword === true);
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
   iamListGroupsRequest(correlationId, _payload, sequence = 1) {
@@ -7725,6 +7725,52 @@ export const encode = {
     const body = requests.encodeIamApiSiteRemoveRequest(String(p.address));
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
+  iamApiAddressesRequest(correlationId, _payload, sequence = 1) {
+    assertReady();
+    const body = requests.encodeIamApiAddressesRequest();
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+  iamApiAddressSetRequest(correlationId, p, sequence = 1) {
+    assertReady();
+    const body = requests.encodeIamApiAddressSetRequest(p);
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+  iamApiAddressRemoveRequest(correlationId, p, sequence = 1) {
+    assertReady();
+    const body = requests.encodeIamApiAddressRemoveRequest(p);
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+  /** The code from a phone after the password: the person's own, and an administrator taking it off an account. */
+  iamSecondFactorRequest(correlationId, _payload, sequence = 1) {
+    assertReady();
+    const body = requests.encodeIamSecondFactorRequest();
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+  iamSecondFactorStartRequest(correlationId, p, sequence = 1) {
+    assertReady();
+    const body = requests.encodeIamSecondFactorStartRequest(p.password);
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+  iamSecondFactorConfirmRequest(correlationId, p, sequence = 1) {
+    assertReady();
+    const body = requests.encodeIamSecondFactorConfirmRequest(p.code);
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+  iamSecondFactorCodesRequest(correlationId, p, sequence = 1) {
+    assertReady();
+    const body = requests.encodeIamSecondFactorCodesRequest(p.password);
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+  iamSecondFactorOffRequest(correlationId, p, sequence = 1) {
+    assertReady();
+    const body = requests.encodeIamSecondFactorOffRequest(p.password);
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+  iamSecondFactorClearRequest(correlationId, p, sequence = 1) {
+    assertReady();
+    const body = requests.encodeIamSecondFactorClearRequest(p.userId);
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
   /** How long nobody has done anything on this page; the answer says after how long the server ends the session. */
   iamSessionActivityRequest(correlationId, p, sequence = 1) {
     assertReady();
@@ -7749,6 +7795,42 @@ export const encode = {
   requestLogStoreSetRequest(correlationId, p, sequence = 1) {
     assertReady();
     const body = requests.encodeRequestLogStoreSetRequest(p);
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+  // The takeout of all data of the server.
+  takeoutStatusRequest(correlationId, _payload, sequence = 1) {
+    assertReady();
+    const body = requests.encodeTakeoutStatusRequest();
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+  takeoutSurveyRequest(correlationId, { again }, sequence = 1) {
+    assertReady();
+    const body = requests.encodeTakeoutSurveyRequest(Boolean(again));
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+  takeoutPlaceRequest(correlationId, { inside }, sequence = 1) {
+    assertReady();
+    const body = requests.encodeTakeoutPlaceRequest(inside ?? null);
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+  takeoutStartRequest(correlationId, { folder, language }, sequence = 1) {
+    assertReady();
+    const body = requests.encodeTakeoutStartRequest(String(folder), String(language));
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+  takeoutPauseRequest(correlationId, _payload, sequence = 1) {
+    assertReady();
+    const body = requests.encodeTakeoutPauseRequest();
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+  takeoutResumeRequest(correlationId, _payload, sequence = 1) {
+    assertReady();
+    const body = requests.encodeTakeoutResumeRequest();
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+  takeoutMissedRequest(correlationId, _payload, sequence = 1) {
+    assertReady();
+    const body = requests.encodeTakeoutMissedRequest();
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
   iamListPermsForSubjectRequest(correlationId, p, sequence = 1) {

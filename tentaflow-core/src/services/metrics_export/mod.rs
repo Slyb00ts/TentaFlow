@@ -84,7 +84,8 @@
 // `tentaflow_bus_topic_count` (one per running instance, `{#BUS_INSTANCE}`
 // from the label) and declares every `tentaflow_bus_*` metric as an item
 // prototype `name[{#BUS_INSTANCE}]` whose `PROMETHEUS_PATTERN` reads only the
-// line of its instance (`name{bus_instance="{#BUS_INSTANCE}"}`).
+// line of its instance (`name{bus_instance="{#BUS_INSTANCE}"}`). The
+// `tentaflow_s3_*` metrics carry `s3_instance` and are discovered the same way.
 
 use crate::metrics::traffic::TrafficKind;
 use hyper::StatusCode;
@@ -1492,8 +1493,10 @@ mod tests {
     /// `<key>` in the shipped template (P3.4) - this is exactly the class of
     /// bug that shipped once already (P1.1): a template whose preprocessing
     /// parameters silently matched nothing. A `tentaflow_bus_*` metric
-    /// (`{bus_instance="..."}`, plan-app-platform §3.7) is an item prototype
-    /// of the instance discovery, never a plain item.
+    /// (`{bus_instance="..."}`, plan-app-platform §3.7; `{s3_instance="..."}`)
+    /// is an item prototype of its instance discovery, never a plain item: a
+    /// node without that instance has no such line and Zabbix would show the
+    /// item as broken, and two instances would be two answers to one item.
     #[test]
     fn template_item_keys_match_format_zabbix_keys() {
         let all_present = ExportedMetrics {
@@ -1511,8 +1514,8 @@ mod tests {
             template
                 .items
                 .iter()
-                .all(|k| !k.starts_with("tentaflow_bus_")),
-            "a bus metric must be a prototype per instance"
+                .all(|k| !k.starts_with("tentaflow_bus_") && !k.starts_with("tentaflow_s3_")),
+            "a metric of an instance must be a prototype per instance"
         );
         // The master (raw scrape) item's own key is not an exported metric.
         let template_keys: std::collections::HashSet<&str> = template
@@ -1520,9 +1523,11 @@ mod tests {
             .iter()
             .map(String::as_str)
             .filter(|k| *k != "tentaflow_metrics_raw")
-            .chain(template.prototypes.iter().map(|(key, _)| {
-                key.strip_suffix("[{#BUS_INSTANCE}]")
-                    .expect("a prototype is keyed by its instance")
+            .chain(template.discoveries.iter().flat_map(|rule| {
+                rule.prototypes.iter().map(move |(key, _)| {
+                    key.strip_suffix(&format!("[{}]", rule.lld_macro))
+                        .expect("a prototype is keyed by its instance")
+                })
             }))
             .collect();
 
@@ -1581,56 +1586,83 @@ mod tests {
         (name, labels, value)
     }
 
-    /// TB-05 S4-fix W9: two bus instances with different figures are two sets
-    /// of items in Zabbix. The discovery finds both instances, and the item of
-    /// each instance reads exactly its own line.
+    /// TB-05 S4-fix W9: two instances with different figures are two sets of
+    /// items in Zabbix. The discovery finds both, and the item of each reads
+    /// exactly its own line.
     #[test]
-    fn every_bus_instance_gets_its_own_items_from_the_template() {
+    fn every_instance_gets_its_own_items_from_the_template() {
         let second = BusInstanceId::parse("tentabus-5e6f7a8b").expect("valid test instance id");
-        let rollup = |p95: u64| BusMetricsRollup {
-            publish_latency_p95_us: p95,
+        let bus = |publish_latency_p95_us| BusMetricsRollup {
+            publish_latency_p95_us,
             ..BusMetricsRollup::default()
         };
-        let metrics = ExportedMetrics {
+        let s3 = |requests_total| S3MetricsRollup {
+            requests_total,
+            ..S3MetricsRollup::default()
+        };
+        let body = format_zabbix(&ExportedMetrics {
             bus_instances: vec![
-                (sample_bus_instance_id(), rollup(1_200)),
-                (second.clone(), rollup(3_400)),
+                (sample_bus_instance_id(), bus(1_200)),
+                (second.clone(), bus(3_400)),
+            ],
+            s3_instances: vec![
+                ("s3-1a2b3c4d".to_string(), s3(12)),
+                ("s3-5e6f7a8b".to_string(), s3(34)),
             ],
             ..zeroed_metrics()
-        };
-        let body = format_zabbix(&metrics);
+        });
         let lines: Vec<_> = body.lines().map(sample).collect();
         let template = template_parts();
+        assert_eq!(template.discoveries.len(), 2);
 
-        assert_eq!(template.discovery_path, "$.labels.bus_instance");
-        let discovered: std::collections::BTreeSet<&str> = lines
-            .iter()
-            .filter(|(name, ..)| *name == template.discovery_pattern)
-            .map(|(_, labels, _)| labels["bus_instance"])
-            .collect();
-        let both = [sample_bus_instance_id().to_string(), second.to_string()];
-        assert_eq!(
-            discovered,
-            both.iter()
-                .map(String::as_str)
-                .collect::<std::collections::BTreeSet<_>>(),
-            "one discovered instance per running one"
-        );
+        let bus_ids = [sample_bus_instance_id().to_string(), second.to_string()];
+        for (label, instances, metric, values) in [
+            (
+                "bus_instance",
+                [bus_ids[0].as_str(), bus_ids[1].as_str()],
+                "tentaflow_bus_publish_latency_p95_us",
+                ["1200", "3400"],
+            ),
+            (
+                "s3_instance",
+                ["s3-1a2b3c4d", "s3-5e6f7a8b"],
+                "tentaflow_s3_requests_total",
+                ["12", "34"],
+            ),
+        ] {
+            let rule = template
+                .discoveries
+                .iter()
+                .find(|rule| rule.path == format!("$.labels.{label}"))
+                .expect("a discovery of these instances");
+            let mut discovered: Vec<&str> = lines
+                .iter()
+                .filter(|(name, ..)| *name == rule.pattern)
+                .map(|(_, labels, _)| labels[label])
+                .collect();
+            discovered.sort_unstable();
+            let mut running = instances;
+            running.sort_unstable();
+            assert_eq!(
+                discovered, running,
+                "one discovered instance per running one"
+            );
 
-        for (instance, p95) in both.iter().zip(["1200", "3400"]) {
-            for (key, pattern) in &template.prototypes {
-                let line = format!("{} 0", pattern.replace("{#BUS_INSTANCE}", instance));
-                let (name, wanted, _) = sample(&line);
-                let found: Vec<&str> = lines
-                    .iter()
-                    .filter(|(n, labels, _)| {
-                        *n == name && wanted.iter().all(|(k, v)| labels.get(k) == Some(v))
-                    })
-                    .map(|(.., value)| *value)
-                    .collect();
-                assert_eq!(found.len(), 1, "{key} of {instance}: {found:?}");
-                if name == "tentaflow_bus_publish_latency_p95_us" {
-                    assert_eq!(found[0], p95, "{instance}");
+            for (instance, value) in instances.iter().zip(values) {
+                for (key, pattern) in &rule.prototypes {
+                    let line = format!("{} 0", pattern.replace(&rule.lld_macro, instance));
+                    let (name, wanted, _) = sample(&line);
+                    let found: Vec<&str> = lines
+                        .iter()
+                        .filter(|(n, labels, _)| {
+                            *n == name && wanted.iter().all(|(k, v)| labels.get(k) == Some(v))
+                        })
+                        .map(|(.., value)| *value)
+                        .collect();
+                    assert_eq!(found.len(), 1, "{key} of {instance}: {found:?}");
+                    if name == metric {
+                        assert_eq!(found[0], value, "{instance}");
+                    }
                 }
             }
         }
@@ -1700,12 +1732,19 @@ mod tests {
     struct TemplateParts {
         /// `<key>` of every plain item (the master item included).
         items: std::collections::HashSet<String>,
+        discoveries: Vec<Discovery>,
+    }
+
+    /// A discovery rule: how the instances are found and what each one gets.
+    #[derive(Default)]
+    struct Discovery {
+        /// The `PROMETHEUS_TO_JSON` pattern.
+        pattern: String,
+        /// `{#..._INSTANCE}` and the LLD path of its value.
+        lld_macro: String,
+        path: String,
         /// `(key, PROMETHEUS_PATTERN)` of every item prototype.
         prototypes: Vec<(String, String)>,
-        /// The `PROMETHEUS_TO_JSON` pattern of the discovery rule.
-        discovery_pattern: String,
-        /// The LLD path of `{#BUS_INSTANCE}`.
-        discovery_path: String,
     }
 
     fn template_parts() -> TemplateParts {
@@ -1718,12 +1757,16 @@ mod tests {
         let mut path: Vec<String> = Vec::new();
         let mut parts = TemplateParts::default();
         loop {
+            buf.clear();
             match reader.read_event_into(&mut buf) {
                 Ok(Event::Eof) => break,
                 Ok(Event::Start(e)) => {
                     let name = String::from_utf8_lossy(e.name().as_ref()).into_owned();
-                    if name == "item_prototype" {
-                        parts.prototypes.push((String::new(), String::new()));
+                    if name == "discovery_rule" {
+                        parts.discoveries.push(Discovery::default());
+                    } else if name == "item_prototype" {
+                        let rule = parts.discoveries.last_mut().expect("in a discovery");
+                        rule.prototypes.push((String::new(), String::new()));
                     }
                     path.push(name);
                 }
@@ -1733,10 +1776,15 @@ mod tests {
                 Ok(Event::Text(t)) => {
                     let text = t.decode().expect("valid text").into_owned();
                     let at = path.join("/");
-                    let prototype = parts.prototypes.last_mut();
                     if at.ends_with("/item/key") {
                         parts.items.insert(text);
-                    } else if at.ends_with("/item_prototype/key") {
+                        continue;
+                    }
+                    let Some(rule) = parts.discoveries.last_mut() else {
+                        continue;
+                    };
+                    let prototype = rule.prototypes.last_mut();
+                    if at.ends_with("/item_prototype/key") {
                         prototype.expect("in a prototype").0 = text;
                     } else if at
                         .ends_with("/item_prototype/preprocessing/step/parameters/parameter")
@@ -1748,15 +1796,16 @@ mod tests {
                     } else if at
                         .ends_with("/discovery_rule/preprocessing/step/parameters/parameter")
                     {
-                        parts.discovery_pattern = text;
+                        rule.pattern = text;
+                    } else if at.ends_with("/lld_macro_path/lld_macro") {
+                        rule.lld_macro = text;
                     } else if at.ends_with("/lld_macro_path/path") {
-                        parts.discovery_path = text;
+                        rule.path = text;
                     }
                 }
                 Err(e) => panic!("template xml parse error: {e}"),
                 _ => {}
             }
-            buf.clear();
         }
         parts
     }

@@ -627,6 +627,8 @@ export async function openProcessInstance(instanceId, initial = null) {
       snapshot = response.instance;
     }
     instance = snapshot;
+    // The message is about a reading that failed; this one did not.
+    if (!available) win.querySelector('[data-error]').hidden = true;
     available = true;
     if (renderedSnapshot !== JSON.stringify(instance)) render();
     syncWorkWindows();

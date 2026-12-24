@@ -50,6 +50,7 @@ pub mod s3;
 pub mod storage;
 pub mod stream;
 pub mod tables;
+pub mod takeout;
 pub mod tentanas;
 pub mod tentavm;
 pub mod documents;
@@ -309,9 +310,12 @@ pub use message_body::{
     ApiKeyBridgeRef,
     ApiKeySummary,
     ApiKeyTopicRight,
+    ApiAddress,
     ApiSite,
     AppEntryWire,
     BusConsumerStatus,
+    SecondFactor,
+    SecondFactorSetup,
     ServiceAccountFlowUsage,
     ServiceAccountOption,
     AuditEvent,

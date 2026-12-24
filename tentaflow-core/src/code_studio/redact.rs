@@ -55,10 +55,21 @@ pub fn redact_text(input: &str) -> String {
     if input.is_empty() {
         return String::new();
     }
-    let spans = secret_spans(input);
-    if spans.is_empty() {
-        return input.to_string();
-    }
+    splice(input, secret_spans(input))
+}
+
+/// Redacts what is a credential wherever it stands, for text that is no command
+/// and no output: in a prompt or an expression `-p...` is a word and `a = b` a
+/// sentence.
+pub fn redact_credentials(input: &str) -> String {
+    let mut spans = Vec::new();
+    collect_credential_spans(input, &mut spans);
+    // `payload.authorization == 'x'` compares, it gives nothing away.
+    spans.retain(|span| !input[span.clone()].starts_with('='));
+    splice(input, merge(spans))
+}
+
+pub(crate) fn splice(input: &str, spans: Vec<Range<usize>>) -> String {
     let mut out = String::with_capacity(input.len() + spans.len() * REDACTED.len());
     let mut cursor = 0;
     for span in spans {
@@ -77,13 +88,17 @@ pub fn redact_text(input: &str) -> String {
 /// without either growing its own copy.
 pub fn secret_spans(input: &str) -> Vec<Range<usize>> {
     let mut spans = Vec::new();
-    collect_header_spans(input, &mut spans);
-    collect_token_shape_spans(input, &mut spans);
-    collect_url_spans(input, &mut spans);
+    collect_credential_spans(input, &mut spans);
     collect_flag_spans(input, &mut spans);
     collect_assignment_spans(input, &mut spans);
-    collect_private_key_spans(input, &mut spans);
     merge(spans)
+}
+
+fn collect_credential_spans(input: &str, spans: &mut Vec<Range<usize>>) {
+    collect_header_spans(input, spans);
+    collect_token_shape_spans(input, spans);
+    collect_url_spans(input, spans);
+    collect_private_key_spans(input, spans);
 }
 
 /// Redacts a command line ELEMENT BY ELEMENT. Joining argv into one string and
@@ -117,19 +132,7 @@ fn redact_argument(previous: Option<&str>, arg: &str) -> String {
 /// and every query parameter whose NAME says it carries a token, signature or
 /// key - plus any value that looks like a secret whatever it is called.
 pub fn redact_url(raw: &str) -> String {
-    let spans = merge(url_spans(raw, 0));
-    if spans.is_empty() {
-        return raw.to_string();
-    }
-    let mut out = String::with_capacity(raw.len() + spans.len() * REDACTED.len());
-    let mut cursor = 0;
-    for span in spans {
-        out.push_str(&raw[cursor..span.start]);
-        out.push_str(REDACTED);
-        cursor = span.end;
-    }
-    out.push_str(&raw[cursor..]);
-    out
+    splice(raw, merge(url_spans(raw, 0)))
 }
 
 /// Where a PEM block starts and ends. The terminal needs the two markers
@@ -174,7 +177,7 @@ fn collect_header_spans(input: &str, spans: &mut Vec<Range<usize>>) {
     }
 }
 
-fn collect_token_shape_spans(input: &str, spans: &mut Vec<Range<usize>>) {
+pub(crate) fn collect_token_shape_spans(input: &str, spans: &mut Vec<Range<usize>>) {
     for m in token_shape_re().find_iter(input) {
         spans.push(m.range());
     }
@@ -410,7 +413,7 @@ fn is_numeric(value: &str) -> bool {
 /// It is applied ONLY in positions where a secret is plausible - after `=`,
 /// after a flag, in a URL - never to arbitrary prose, which would shred normal
 /// build output.
-fn looks_secret(value: &str) -> bool {
+pub(crate) fn looks_secret(value: &str) -> bool {
     if value.len() < ENTROPY_MIN_LEN {
         return false;
     }
@@ -481,7 +484,7 @@ fn shannon_entropy(value: &str) -> f64 {
         .sum()
 }
 
-fn merge(mut spans: Vec<Range<usize>>) -> Vec<Range<usize>> {
+pub(crate) fn merge(mut spans: Vec<Range<usize>>) -> Vec<Range<usize>> {
     if spans.len() < 2 {
         return spans;
     }

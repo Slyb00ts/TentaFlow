@@ -79,6 +79,7 @@
                                 <parameter>value</parameter>
                                 <parameter/>
                             </parameters>
+                            <error_handler>DISCARD_VALUE</error_handler>
                         </step>
                     </preprocessing>
                     <master_item>
@@ -682,6 +683,15 @@
                     <master_item>
                         <key>tentaflow_metrics_raw</key>
                     </master_item>
+                    <triggers>
+                        <trigger>
+                            <uuid>b208401c129047249c867a39ddaf4fe3</uuid>
+                            <expression>min(/TentaFlow Node/tentaflow_fs_used_percent,5m)&gt;{$TENTAFLOW.DISK.USED.MAX}</expression>
+                            <name>TentaFlow: the disk is more than {$TENTAFLOW.DISK.USED.MAX}% full</name>
+                            <priority>HIGH</priority>
+                            <description>The disk TentaFlow keeps its data on is running out of space. When it is full, the node can no longer save anything.</description>
+                        </trigger>
+                    </triggers>
                 </item>
                 <item>
                     <uuid>0241a4faace04f7ab6b3de7d39f7dbe0</uuid>
@@ -704,6 +714,15 @@
                     <master_item>
                         <key>tentaflow_metrics_raw</key>
                     </master_item>
+                    <triggers>
+                        <trigger>
+                            <uuid>e3c81c7bd8c84914ae926cf01da0a964</uuid>
+                            <expression>nodata(/TentaFlow Node/tentaflow_system_uptime_seconds,{$TENTAFLOW.NODATA_FOR})=1</expression>
+                            <name>TentaFlow: no data from the node for {$TENTAFLOW.NODATA_FOR}</name>
+                            <priority>HIGH</priority>
+                            <description>The node does not answer, is switched off, no longer lets Zabbix in (the switch or the key in Ustawienia, Dostępy zewnętrzne, Podgląd w Zabbix), or Zabbix does not trust its certificate. The item &quot;TentaFlow metrics (raw)&quot; says which.</description>
+                        </trigger>
+                    </triggers>
                 </item>
                 <item>
                     <uuid>10aca75d18cd4d1cb84553ec548474a2</uuid>
@@ -1029,258 +1048,6 @@
                             <type>PROMETHEUS_PATTERN</type>
                             <parameters>
                                 <parameter>tentaflow_collab_control_overflow_total</parameter>
-                                <parameter>value</parameter>
-                                <parameter/>
-                            </parameters>
-                        </step>
-                    </preprocessing>
-                    <master_item>
-                        <key>tentaflow_metrics_raw</key>
-                    </master_item>
-                </item>
-                <item>
-                    <uuid>8395dd58b6d043bdb345763c5c671de0</uuid>
-                    <name>S3 requests</name>
-                    <type>DEPENDENT</type>
-                    <key>tentaflow_s3_requests_total</key>
-                    <history>7d</history>
-                    <value_type>UNSIGNED</value_type>
-                    <preprocessing>
-                        <step>
-                            <type>PROMETHEUS_PATTERN</type>
-                            <parameters>
-                                <parameter>tentaflow_s3_requests_total</parameter>
-                                <parameter>value</parameter>
-                                <parameter/>
-                            </parameters>
-                        </step>
-                    </preprocessing>
-                    <master_item>
-                        <key>tentaflow_metrics_raw</key>
-                    </master_item>
-                </item>
-                <item>
-                    <uuid>1318e080c89f427eb565209d54044323</uuid>
-                    <name>S3 client errors (4xx)</name>
-                    <type>DEPENDENT</type>
-                    <key>tentaflow_s3_errors_4xx_total</key>
-                    <history>7d</history>
-                    <value_type>UNSIGNED</value_type>
-                    <preprocessing>
-                        <step>
-                            <type>PROMETHEUS_PATTERN</type>
-                            <parameters>
-                                <parameter>tentaflow_s3_errors_4xx_total</parameter>
-                                <parameter>value</parameter>
-                                <parameter/>
-                            </parameters>
-                        </step>
-                    </preprocessing>
-                    <master_item>
-                        <key>tentaflow_metrics_raw</key>
-                    </master_item>
-                </item>
-                <item>
-                    <uuid>343384a54fa3414eb19cbc45ce18476a</uuid>
-                    <name>S3 server errors (5xx)</name>
-                    <type>DEPENDENT</type>
-                    <key>tentaflow_s3_errors_5xx_total</key>
-                    <history>7d</history>
-                    <value_type>UNSIGNED</value_type>
-                    <preprocessing>
-                        <step>
-                            <type>PROMETHEUS_PATTERN</type>
-                            <parameters>
-                                <parameter>tentaflow_s3_errors_5xx_total</parameter>
-                                <parameter>value</parameter>
-                                <parameter/>
-                            </parameters>
-                        </step>
-                    </preprocessing>
-                    <master_item>
-                        <key>tentaflow_metrics_raw</key>
-                    </master_item>
-                </item>
-                <item>
-                    <uuid>6ca11054de454b76858a766642988dc2</uuid>
-                    <name>S3 requests denied by authorization</name>
-                    <type>DEPENDENT</type>
-                    <key>tentaflow_s3_denied_total</key>
-                    <history>7d</history>
-                    <value_type>UNSIGNED</value_type>
-                    <preprocessing>
-                        <step>
-                            <type>PROMETHEUS_PATTERN</type>
-                            <parameters>
-                                <parameter>tentaflow_s3_denied_total</parameter>
-                                <parameter>value</parameter>
-                                <parameter/>
-                            </parameters>
-                        </step>
-                    </preprocessing>
-                    <master_item>
-                        <key>tentaflow_metrics_raw</key>
-                    </master_item>
-                </item>
-                <item>
-                    <uuid>d2ac5c8a6e294d369763f3dc60e1a666</uuid>
-                    <name>S3 bytes received</name>
-                    <type>DEPENDENT</type>
-                    <key>tentaflow_s3_bytes_in_total</key>
-                    <history>7d</history>
-                    <value_type>UNSIGNED</value_type>
-                    <preprocessing>
-                        <step>
-                            <type>PROMETHEUS_PATTERN</type>
-                            <parameters>
-                                <parameter>tentaflow_s3_bytes_in_total</parameter>
-                                <parameter>value</parameter>
-                                <parameter/>
-                            </parameters>
-                        </step>
-                    </preprocessing>
-                    <master_item>
-                        <key>tentaflow_metrics_raw</key>
-                    </master_item>
-                </item>
-                <item>
-                    <uuid>270e4619d1494a7da595ccb6040bf55c</uuid>
-                    <name>S3 bytes sent</name>
-                    <type>DEPENDENT</type>
-                    <key>tentaflow_s3_bytes_out_total</key>
-                    <history>7d</history>
-                    <value_type>UNSIGNED</value_type>
-                    <preprocessing>
-                        <step>
-                            <type>PROMETHEUS_PATTERN</type>
-                            <parameters>
-                                <parameter>tentaflow_s3_bytes_out_total</parameter>
-                                <parameter>value</parameter>
-                                <parameter/>
-                            </parameters>
-                        </step>
-                    </preprocessing>
-                    <master_item>
-                        <key>tentaflow_metrics_raw</key>
-                    </master_item>
-                </item>
-                <item>
-                    <uuid>2bd7bb8bd43641d289926fe1e788a469</uuid>
-                    <name>S3 request time (microseconds, sum)</name>
-                    <type>DEPENDENT</type>
-                    <key>tentaflow_s3_request_duration_us_total</key>
-                    <history>7d</history>
-                    <value_type>UNSIGNED</value_type>
-                    <preprocessing>
-                        <step>
-                            <type>PROMETHEUS_PATTERN</type>
-                            <parameters>
-                                <parameter>tentaflow_s3_request_duration_us_total</parameter>
-                                <parameter>value</parameter>
-                                <parameter/>
-                            </parameters>
-                        </step>
-                    </preprocessing>
-                    <master_item>
-                        <key>tentaflow_metrics_raw</key>
-                    </master_item>
-                </item>
-                <item>
-                    <uuid>ca772f24c2394e2994c6e209b3534011</uuid>
-                    <name>S3 access log records waiting for the writer</name>
-                    <type>DEPENDENT</type>
-                    <key>tentaflow_s3_access_log_pending</key>
-                    <history>7d</history>
-                    <value_type>UNSIGNED</value_type>
-                    <preprocessing>
-                        <step>
-                            <type>PROMETHEUS_PATTERN</type>
-                            <parameters>
-                                <parameter>tentaflow_s3_access_log_pending</parameter>
-                                <parameter>value</parameter>
-                                <parameter/>
-                            </parameters>
-                        </step>
-                    </preprocessing>
-                    <master_item>
-                        <key>tentaflow_metrics_raw</key>
-                    </master_item>
-                </item>
-                <item>
-                    <uuid>c07e23cbaac442e4a4b5e8a5661233e8</uuid>
-                    <name>S3 requests refused because the access log was full</name>
-                    <type>DEPENDENT</type>
-                    <key>tentaflow_s3_access_log_refused_total</key>
-                    <history>7d</history>
-                    <value_type>UNSIGNED</value_type>
-                    <preprocessing>
-                        <step>
-                            <type>PROMETHEUS_PATTERN</type>
-                            <parameters>
-                                <parameter>tentaflow_s3_access_log_refused_total</parameter>
-                                <parameter>value</parameter>
-                                <parameter/>
-                            </parameters>
-                        </step>
-                    </preprocessing>
-                    <master_item>
-                        <key>tentaflow_metrics_raw</key>
-                    </master_item>
-                </item>
-                <item>
-                    <uuid>e9cd876bced44304ae99b52e32ee4468</uuid>
-                    <name>S3 access log records written</name>
-                    <type>DEPENDENT</type>
-                    <key>tentaflow_s3_access_log_written_total</key>
-                    <history>7d</history>
-                    <value_type>UNSIGNED</value_type>
-                    <preprocessing>
-                        <step>
-                            <type>PROMETHEUS_PATTERN</type>
-                            <parameters>
-                                <parameter>tentaflow_s3_access_log_written_total</parameter>
-                                <parameter>value</parameter>
-                                <parameter/>
-                            </parameters>
-                        </step>
-                    </preprocessing>
-                    <master_item>
-                        <key>tentaflow_metrics_raw</key>
-                    </master_item>
-                </item>
-                <item>
-                    <uuid>4d6bfb01face485f83246b5aa95575f5</uuid>
-                    <name>S3 access log write errors</name>
-                    <type>DEPENDENT</type>
-                    <key>tentaflow_s3_access_log_write_errors_total</key>
-                    <history>7d</history>
-                    <value_type>UNSIGNED</value_type>
-                    <preprocessing>
-                        <step>
-                            <type>PROMETHEUS_PATTERN</type>
-                            <parameters>
-                                <parameter>tentaflow_s3_access_log_write_errors_total</parameter>
-                                <parameter>value</parameter>
-                                <parameter/>
-                            </parameters>
-                        </step>
-                    </preprocessing>
-                    <master_item>
-                        <key>tentaflow_metrics_raw</key>
-                    </master_item>
-                </item>
-                <item>
-                    <uuid>f570cce0ad3d40c7aae9962a208982e6</uuid>
-                    <name>S3 quota thresholds crossed</name>
-                    <type>DEPENDENT</type>
-                    <key>tentaflow_s3_quota_alerts_total</key>
-                    <history>7d</history>
-                    <value_type>UNSIGNED</value_type>
-                    <preprocessing>
-                        <step>
-                            <type>PROMETHEUS_PATTERN</type>
-                            <parameters>
-                                <parameter>tentaflow_s3_quota_alerts_total</parameter>
                                 <parameter>value</parameter>
                                 <parameter/>
                             </parameters>
@@ -2069,6 +1836,285 @@
                         </step>
                     </preprocessing>
                 </discovery_rule>
+                <discovery_rule>
+                    <uuid>c5ab8ad433144c299fc7fa608f9a19ad</uuid>
+                    <name>S3 instances</name>
+                    <type>DEPENDENT</type>
+                    <key>tentaflow_s3_instance_discovery</key>
+                    <lifetime>7d</lifetime>
+                    <description>One set of S3 items per storage running on this node, found from the lines of tentaflow_s3_requests_total (label s3_instance). A node without a storage has none.</description>
+                    <item_prototypes>
+                        <item_prototype>
+                            <uuid>8ceb04dc9cd745e6a541bc57e0c8fd3f</uuid>
+                            <name>{#S3_INSTANCE}: S3 requests</name>
+                            <type>DEPENDENT</type>
+                            <key>tentaflow_s3_requests_total[{#S3_INSTANCE}]</key>
+                            <history>7d</history>
+                            <value_type>UNSIGNED</value_type>
+                            <preprocessing>
+                                <step>
+                                    <type>PROMETHEUS_PATTERN</type>
+                                    <parameters>
+                                        <parameter>tentaflow_s3_requests_total{s3_instance="{#S3_INSTANCE}"}</parameter>
+                                        <parameter>value</parameter>
+                                        <parameter/>
+                                    </parameters>
+                                </step>
+                            </preprocessing>
+                            <master_item>
+                                <key>tentaflow_metrics_raw</key>
+                            </master_item>
+                        </item_prototype>
+                        <item_prototype>
+                            <uuid>adbde64c33074d978114d2aad70f52f1</uuid>
+                            <name>{#S3_INSTANCE}: S3 client errors (4xx)</name>
+                            <type>DEPENDENT</type>
+                            <key>tentaflow_s3_errors_4xx_total[{#S3_INSTANCE}]</key>
+                            <history>7d</history>
+                            <value_type>UNSIGNED</value_type>
+                            <preprocessing>
+                                <step>
+                                    <type>PROMETHEUS_PATTERN</type>
+                                    <parameters>
+                                        <parameter>tentaflow_s3_errors_4xx_total{s3_instance="{#S3_INSTANCE}"}</parameter>
+                                        <parameter>value</parameter>
+                                        <parameter/>
+                                    </parameters>
+                                </step>
+                            </preprocessing>
+                            <master_item>
+                                <key>tentaflow_metrics_raw</key>
+                            </master_item>
+                        </item_prototype>
+                        <item_prototype>
+                            <uuid>49bb892c40d64b278a366fa4f5a96bce</uuid>
+                            <name>{#S3_INSTANCE}: S3 server errors (5xx)</name>
+                            <type>DEPENDENT</type>
+                            <key>tentaflow_s3_errors_5xx_total[{#S3_INSTANCE}]</key>
+                            <history>7d</history>
+                            <value_type>UNSIGNED</value_type>
+                            <preprocessing>
+                                <step>
+                                    <type>PROMETHEUS_PATTERN</type>
+                                    <parameters>
+                                        <parameter>tentaflow_s3_errors_5xx_total{s3_instance="{#S3_INSTANCE}"}</parameter>
+                                        <parameter>value</parameter>
+                                        <parameter/>
+                                    </parameters>
+                                </step>
+                            </preprocessing>
+                            <master_item>
+                                <key>tentaflow_metrics_raw</key>
+                            </master_item>
+                        </item_prototype>
+                        <item_prototype>
+                            <uuid>8c7a0905f3a54bc3a0c24d82f257a791</uuid>
+                            <name>{#S3_INSTANCE}: S3 requests denied by authorization</name>
+                            <type>DEPENDENT</type>
+                            <key>tentaflow_s3_denied_total[{#S3_INSTANCE}]</key>
+                            <history>7d</history>
+                            <value_type>UNSIGNED</value_type>
+                            <preprocessing>
+                                <step>
+                                    <type>PROMETHEUS_PATTERN</type>
+                                    <parameters>
+                                        <parameter>tentaflow_s3_denied_total{s3_instance="{#S3_INSTANCE}"}</parameter>
+                                        <parameter>value</parameter>
+                                        <parameter/>
+                                    </parameters>
+                                </step>
+                            </preprocessing>
+                            <master_item>
+                                <key>tentaflow_metrics_raw</key>
+                            </master_item>
+                        </item_prototype>
+                        <item_prototype>
+                            <uuid>27f1241ed5be47b1acca0f82e0e03d2d</uuid>
+                            <name>{#S3_INSTANCE}: S3 bytes received</name>
+                            <type>DEPENDENT</type>
+                            <key>tentaflow_s3_bytes_in_total[{#S3_INSTANCE}]</key>
+                            <history>7d</history>
+                            <value_type>UNSIGNED</value_type>
+                            <preprocessing>
+                                <step>
+                                    <type>PROMETHEUS_PATTERN</type>
+                                    <parameters>
+                                        <parameter>tentaflow_s3_bytes_in_total{s3_instance="{#S3_INSTANCE}"}</parameter>
+                                        <parameter>value</parameter>
+                                        <parameter/>
+                                    </parameters>
+                                </step>
+                            </preprocessing>
+                            <master_item>
+                                <key>tentaflow_metrics_raw</key>
+                            </master_item>
+                        </item_prototype>
+                        <item_prototype>
+                            <uuid>86ff2caea93042a18e0b960a1327ca84</uuid>
+                            <name>{#S3_INSTANCE}: S3 bytes sent</name>
+                            <type>DEPENDENT</type>
+                            <key>tentaflow_s3_bytes_out_total[{#S3_INSTANCE}]</key>
+                            <history>7d</history>
+                            <value_type>UNSIGNED</value_type>
+                            <preprocessing>
+                                <step>
+                                    <type>PROMETHEUS_PATTERN</type>
+                                    <parameters>
+                                        <parameter>tentaflow_s3_bytes_out_total{s3_instance="{#S3_INSTANCE}"}</parameter>
+                                        <parameter>value</parameter>
+                                        <parameter/>
+                                    </parameters>
+                                </step>
+                            </preprocessing>
+                            <master_item>
+                                <key>tentaflow_metrics_raw</key>
+                            </master_item>
+                        </item_prototype>
+                        <item_prototype>
+                            <uuid>66145495f44748faafde5f6ba13ca189</uuid>
+                            <name>{#S3_INSTANCE}: S3 request time (microseconds, sum)</name>
+                            <type>DEPENDENT</type>
+                            <key>tentaflow_s3_request_duration_us_total[{#S3_INSTANCE}]</key>
+                            <history>7d</history>
+                            <value_type>UNSIGNED</value_type>
+                            <preprocessing>
+                                <step>
+                                    <type>PROMETHEUS_PATTERN</type>
+                                    <parameters>
+                                        <parameter>tentaflow_s3_request_duration_us_total{s3_instance="{#S3_INSTANCE}"}</parameter>
+                                        <parameter>value</parameter>
+                                        <parameter/>
+                                    </parameters>
+                                </step>
+                            </preprocessing>
+                            <master_item>
+                                <key>tentaflow_metrics_raw</key>
+                            </master_item>
+                        </item_prototype>
+                        <item_prototype>
+                            <uuid>a3303d3ace794d64ba216779be657f95</uuid>
+                            <name>{#S3_INSTANCE}: S3 access log records waiting for the writer</name>
+                            <type>DEPENDENT</type>
+                            <key>tentaflow_s3_access_log_pending[{#S3_INSTANCE}]</key>
+                            <history>7d</history>
+                            <value_type>UNSIGNED</value_type>
+                            <preprocessing>
+                                <step>
+                                    <type>PROMETHEUS_PATTERN</type>
+                                    <parameters>
+                                        <parameter>tentaflow_s3_access_log_pending{s3_instance="{#S3_INSTANCE}"}</parameter>
+                                        <parameter>value</parameter>
+                                        <parameter/>
+                                    </parameters>
+                                </step>
+                            </preprocessing>
+                            <master_item>
+                                <key>tentaflow_metrics_raw</key>
+                            </master_item>
+                        </item_prototype>
+                        <item_prototype>
+                            <uuid>8cf5bb4dc6404263af7df4012eac9d7e</uuid>
+                            <name>{#S3_INSTANCE}: S3 requests refused because the access log was full</name>
+                            <type>DEPENDENT</type>
+                            <key>tentaflow_s3_access_log_refused_total[{#S3_INSTANCE}]</key>
+                            <history>7d</history>
+                            <value_type>UNSIGNED</value_type>
+                            <preprocessing>
+                                <step>
+                                    <type>PROMETHEUS_PATTERN</type>
+                                    <parameters>
+                                        <parameter>tentaflow_s3_access_log_refused_total{s3_instance="{#S3_INSTANCE}"}</parameter>
+                                        <parameter>value</parameter>
+                                        <parameter/>
+                                    </parameters>
+                                </step>
+                            </preprocessing>
+                            <master_item>
+                                <key>tentaflow_metrics_raw</key>
+                            </master_item>
+                        </item_prototype>
+                        <item_prototype>
+                            <uuid>9194987afd2b480fbe2a72d3b3c4ef6d</uuid>
+                            <name>{#S3_INSTANCE}: S3 access log records written</name>
+                            <type>DEPENDENT</type>
+                            <key>tentaflow_s3_access_log_written_total[{#S3_INSTANCE}]</key>
+                            <history>7d</history>
+                            <value_type>UNSIGNED</value_type>
+                            <preprocessing>
+                                <step>
+                                    <type>PROMETHEUS_PATTERN</type>
+                                    <parameters>
+                                        <parameter>tentaflow_s3_access_log_written_total{s3_instance="{#S3_INSTANCE}"}</parameter>
+                                        <parameter>value</parameter>
+                                        <parameter/>
+                                    </parameters>
+                                </step>
+                            </preprocessing>
+                            <master_item>
+                                <key>tentaflow_metrics_raw</key>
+                            </master_item>
+                        </item_prototype>
+                        <item_prototype>
+                            <uuid>0a94604936f74723bf9b17a1f2c391fd</uuid>
+                            <name>{#S3_INSTANCE}: S3 access log write errors</name>
+                            <type>DEPENDENT</type>
+                            <key>tentaflow_s3_access_log_write_errors_total[{#S3_INSTANCE}]</key>
+                            <history>7d</history>
+                            <value_type>UNSIGNED</value_type>
+                            <preprocessing>
+                                <step>
+                                    <type>PROMETHEUS_PATTERN</type>
+                                    <parameters>
+                                        <parameter>tentaflow_s3_access_log_write_errors_total{s3_instance="{#S3_INSTANCE}"}</parameter>
+                                        <parameter>value</parameter>
+                                        <parameter/>
+                                    </parameters>
+                                </step>
+                            </preprocessing>
+                            <master_item>
+                                <key>tentaflow_metrics_raw</key>
+                            </master_item>
+                        </item_prototype>
+                        <item_prototype>
+                            <uuid>504e0b268e4c43cbb84d482aa462c76d</uuid>
+                            <name>{#S3_INSTANCE}: S3 quota thresholds crossed</name>
+                            <type>DEPENDENT</type>
+                            <key>tentaflow_s3_quota_alerts_total[{#S3_INSTANCE}]</key>
+                            <history>7d</history>
+                            <value_type>UNSIGNED</value_type>
+                            <preprocessing>
+                                <step>
+                                    <type>PROMETHEUS_PATTERN</type>
+                                    <parameters>
+                                        <parameter>tentaflow_s3_quota_alerts_total{s3_instance="{#S3_INSTANCE}"}</parameter>
+                                        <parameter>value</parameter>
+                                        <parameter/>
+                                    </parameters>
+                                </step>
+                            </preprocessing>
+                            <master_item>
+                                <key>tentaflow_metrics_raw</key>
+                            </master_item>
+                        </item_prototype>
+                    </item_prototypes>
+                    <master_item>
+                        <key>tentaflow_metrics_raw</key>
+                    </master_item>
+                    <lld_macro_paths>
+                        <lld_macro_path>
+                            <lld_macro>{#S3_INSTANCE}</lld_macro>
+                            <path>$.labels.s3_instance</path>
+                        </lld_macro_path>
+                    </lld_macro_paths>
+                    <preprocessing>
+                        <step>
+                            <type>PROMETHEUS_TO_JSON</type>
+                            <parameters>
+                                <parameter>tentaflow_s3_requests_total</parameter>
+                            </parameters>
+                        </step>
+                    </preprocessing>
+                </discovery_rule>
             </discovery_rules>
             <macros>
                 <macro>
@@ -2082,6 +2128,11 @@
                     <description>How long bus replication of an instance may not run on a node whose mesh is configured before its trigger fires (a Zabbix time suffix). A node that starts normally runs it within seconds.</description>
                 </macro>
                 <macro>
+                    <macro>{$TENTAFLOW.DISK.USED.MAX}</macro>
+                    <value>90</value>
+                    <description>How full, in percent, the disk with the data of TentaFlow may be before its trigger fires.</description>
+                </macro>
+                <macro>
                     <macro>{$TENTAFLOW.METRICS.URL}</macro>
                     <value>https://tentaflow-node:8090/v1/metrics/zabbix</value>
                     <description>Full URL of the node&apos;s GET /v1/metrics/zabbix endpoint. One host per node -- do not point two hosts at the same URL.</description>
@@ -2090,7 +2141,12 @@
                     <macro>{$TENTAFLOW.METRICS.TOKEN}</macro>
                     <type>SECRET_TEXT</type>
                     <value></value>
-                    <description>Value of the node&apos;s monitoring_zabbix_token setting. Not required for GET .../template (public, unauthenticated), only for GET .../zabbix (the metrics body).</description>
+                    <description>The key made in the console of the node: Ustawienia, Dostępy zewnętrzne, Podgląd w Zabbix (kept as the setting monitoring_zabbix_token). Not required for GET .../template (public, unauthenticated), only for GET .../zabbix (the metrics body).</description>
+                </macro>
+                <macro>
+                    <macro>{$TENTAFLOW.NODATA_FOR}</macro>
+                    <value>5m</value>
+                    <description>How long the node may give no data before its trigger fires (a Zabbix time suffix). The items are read once a minute.</description>
                 </macro>
             </macros>
         </template>

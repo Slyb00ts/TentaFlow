@@ -17,6 +17,7 @@
 
 import { byId, escapeHtml, escapeAttr, toast, formatDate, formatRelative, formatBytes } from '/js/utils.js';
 import { I18n } from '/js/i18n.js';
+import { Router } from '/js/router.js';
 import { ApiBinary } from '/js/protocol/api-binary-shim.js';
 import { TfWindow } from '/js/components/tf-window.js';
 import { lockForReaders } from '/js/lib/read-only.js';
@@ -24,6 +25,7 @@ import { groupName, isRoleGroup } from '/js/lib/ready-roles.js';
 import { speechSettings } from '/js/modules/ml-speech.js';
 import { renderMeshTab, bindMeshTab } from '/js/modules/settings-network.js';
 import { renderAlertCollectorsCard, bindAlertCollectorsCard, ALLOWLIST_SETTING } from '/js/modules/settings-alert-collectors.js';
+import { renderZabbixCard, bindZabbixCard, ZABBIX_ENABLED, ZABBIX_KEY } from '/js/modules/settings-zabbix.js';
 import { loadServicesTab, renderServicesTab, bindServicesTab } from '/js/modules/settings-services.js';
 import { loadTlsTab, renderTlsTab, bindTlsTab } from '/js/modules/settings-tls.js';
 import {
@@ -48,6 +50,10 @@ const DEDICATED_KEYS = new Set([
   'oauth_redirect_base_url',
   'ngc_api_key',
   'node_environment',
+  'api.allowed_sites',
+  'api.allowed_addresses',
+  ZABBIX_ENABLED,
+  ZABBIX_KEY,
 ]);
 
 // Klucze martwe - nie pokazywane w zakladce Ogólne (czekaja na usuniecie z DB
@@ -100,6 +106,7 @@ const SettingsScreen = {
         <div>
           <h1>${sprite('settings')} ${escapeHtml(I18n.t('settings.title'))}</h1>
         </div>
+        <div class="actions" data-write><tf-button variant="secondary" icon="arrow-right" id="settings-takeout">${escapeHtml(I18n.t('takeout.screen'))}</tf-button></div>
       </div>
 
       <tf-tabs variant="underline" value="${currentTab}" id="settings-tabs">
@@ -122,6 +129,7 @@ const SettingsScreen = {
 
   async mount() {
     byId('settings-tabs')?.addEventListener('change', handleTabChange);
+    byId('settings-takeout')?.addEventListener('click', () => void Router.navigate('takeout'));
     lockForReaders(byId('settings-tab-body'));
     await loadAll();
     renderTab();
@@ -782,6 +790,7 @@ function renderExternalAccessTab() {
         </table>
       </div>
     </div>
+    ${renderZabbixCard(settings)}
     ${renderAlertCollectorsCard(getSetting(ALLOWLIST_SETTING, ''))}
   `;
 }
@@ -790,6 +799,7 @@ function bindExternalAccessTab() {
   bindAlertCollectorsCard(byId('settings-tab-body') || document, (value) => {
     settings[ALLOWLIST_SETTING] = { value, isSecret: false };
   });
+  bindZabbixCard(byId('settings-tab-body') || document, settings);
   bindConfiguredSecretInput('hf-token', hasConfiguredSetting('hf_token'));
   bindConfiguredSecretInput('ngc-key', hasConfiguredSetting('ngc_api_key'));
 

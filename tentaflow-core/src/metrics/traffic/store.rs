@@ -278,7 +278,7 @@ fn refuse_newer(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
-fn open_file(path: &Path) -> Result<Connection> {
+pub(crate) fn open_file(path: &Path) -> Result<Connection> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).with_context(|| format!("create {}", parent.display()))?;
     }

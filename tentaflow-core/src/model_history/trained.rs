@@ -239,16 +239,24 @@ fn count(stored: Option<i64>) -> Option<u64> {
     stored.and_then(|number| number.try_into().ok())
 }
 
-fn evidence(conn: &Connection, org_id: &str, task_id: &str) -> Result<Option<Evidence>> {
+/// `winner` is the operation that taught the model a comparison has chosen: its version is the
+/// one of the algorithm, while the leading run has only that of the trainer.
+fn evidence(
+    conn: &Connection,
+    org_id: &str,
+    task_id: &str,
+    winner: Option<&str>,
+) -> Result<Option<Evidence>> {
     let task = conn
         .query_row(
             "SELECT j.actor_id, j.node_id, j.finished_at, \
                     (SELECT a.model_version FROM ml_job_attempts a \
                      WHERE a.org_id = j.org_id AND a.task_id = j.task_id \
-                       AND a.model_role IN ('run', 'training') ORDER BY a.started_at LIMIT 1), \
+                       AND a.model_role IN ('run', 'training') \
+                     ORDER BY a.operation_id IS ?3 DESC, a.started_at LIMIT 1), \
                     max(unixepoch(j.finished_at) - unixepoch(j.started_at), 0) \
              FROM ml_jobs j WHERE j.org_id = ?1 AND j.task_id = ?2",
-            params![org_id, task_id],
+            params![org_id, task_id, winner],
             |r| {
                 Ok(Evidence {
                     actor_id: Some(r.get(0)?),
@@ -358,7 +366,7 @@ pub fn running(conn: &Connection, org_id: &str) -> Result<Vec<Event>> {
     };
     let mut events = Vec::new();
     for source in sources {
-        let known = evidence(conn, org_id, &source.id)?;
+        let known = evidence(conn, org_id, &source.id, None)?;
         let Some(known) = known.filter(|known| known.finished_at.is_none()) else {
             continue;
         };
@@ -382,7 +390,10 @@ pub fn running(conn: &Connection, org_id: &str) -> Result<Vec<Event>> {
 /// The events a finished training is made of.
 fn training_events(conn: &Connection, node_id: &str, source: &Source) -> Result<Vec<Event>> {
     let known = match &source.run_id {
-        Some(run) => evidence(conn, &source.org_id, run)?,
+        Some(run) => {
+            let winner = source.metrics["operation_id"].as_str();
+            evidence(conn, &source.org_id, run, winner)?
+        }
         None => None,
     };
     let reconstructed = known.is_none();

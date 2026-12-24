@@ -2791,7 +2791,9 @@ pub(crate) fn delete_replicated_row(
 ) -> rusqlite::Result<usize> {
     match kind {
         CoreSyncResourceKind::UserAccount => {
-            tx.execute("DELETE FROM user_accounts WHERE id = ?1", [id])
+            let gone = tx.execute("DELETE FROM user_accounts WHERE id = ?1", [id])?;
+            crate::db::repository::forget_second_factor_tx(tx, id)?;
+            Ok(gone)
         }
         // Seeded by every node for itself, see `apply_flow`.
         CoreSyncResourceKind::Flow if is_system_flow(tx, id)? => Ok(0),
