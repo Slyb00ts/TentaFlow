@@ -7,8 +7,9 @@ use serde_json::{json, Value};
 use tentaflow_soap::files::File;
 use tentaflow_soap::message::{self, Fault, Options, Question, Reply, Version};
 use tentaflow_soap::read::ReadError;
+use tentaflow_soap::security::{Credentials, LoginError, PasswordForm};
 use tentaflow_soap::service::{
-    Answer, Asked, Failure, Offer, OfferError, Refusal, Refused, Service, Side,
+    self, Answer, Asked, Entry, Failure, Offer, OfferError, Refusal, Refused, Service, Side,
 };
 use tentaflow_soap::value::Field;
 use tentaflow_soap::wsdl::{Description, Endpoint};
@@ -115,12 +116,12 @@ fn read_back(others: &Description, port: &str, answer: &Answer, id: Option<&str>
 
 fn asked(service: &Service, content_type: &str, action: Option<&str>, body: &str) -> Asked {
     service
-        .question(content_type, action, body.as_bytes())
+        .question(content_type, action, body.as_bytes(), Entry::Outside)
         .unwrap_or_else(|refused| panic!("{}", refused.refusal))
 }
 
 fn refused(service: &Service, content_type: &str, action: Option<&str>, body: &str) -> Refused {
-    match service.question(content_type, action, body.as_bytes()) {
+    match service.question(content_type, action, body.as_bytes(), Entry::Outside) {
         Ok(asked) => panic!("taken: {asked:?}"),
         Err(refused) => refused,
     }
@@ -489,7 +490,12 @@ fn headers_this_service_cannot_honour_are_refused_with_their_standard_codes() {
 
     let anonymous = wsa("<wsa:ReplyTo xmlns:wsa=\"http://www.w3.org/2005/08/addressing\"><wsa:Address>http://www.w3.org/2005/08/addressing/anonymous</wsa:Address></wsa:ReplyTo>");
     assert!(service
-        .question(XML_11, None, envelope_11(&anonymous, RUN).as_bytes())
+        .question(
+            XML_11,
+            None,
+            envelope_11(&anonymous, RUN).as_bytes(),
+            Entry::Outside
+        )
         .is_ok());
 
     let action = wsa("<wsa:Action xmlns:wsa=\"http://www.w3.org/2005/08/addressing\">urn:inna:Akcja</wsa:Action>");
@@ -530,18 +536,208 @@ fn headers_this_service_cannot_honour_are_refused_with_their_standard_codes() {
         .contains("<faultcode>soap:MustUnderstand</faultcode>"));
     let optional = "<x:Platnik xmlns:x=\"urn:inny\">NFZ</x:Platnik>";
     assert!(service
-        .question(XML_11, None, envelope_11(optional, RUN).as_bytes())
+        .question(
+            XML_11,
+            None,
+            envelope_11(optional, RUN).as_bytes(),
+            Entry::Outside
+        )
         .is_ok());
 
     let login = "<wsse:Security xmlns:wsse=\"http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-secext-1.0.xsd\">\
                  <wsse:UsernameToken><wsse:Username>izba</wsse:Username><wsse:Password>tajne-haslo</wsse:Password></wsse:UsernameToken></wsse:Security>";
+    // Let in by an API key, the asker may not bring a login as well.
     let refusal = refused(&service, XML_11, None, &envelope_11(login, RUN));
-    assert_eq!(refusal.refusal, Refusal::Login);
+    assert_eq!(refusal.refusal, Refusal::Login(LoginError::Twice));
     let answer = service.refused(&refusal);
     assert!(answer
         .body
-        .contains("<faultcode>wsse:UnsupportedSecurityToken</faultcode>"));
+        .contains("<faultcode>wsse:InvalidSecurity</faultcode>"));
     assert!(!answer.body.contains("tajne-haslo"));
+}
+
+// ----- the login inside the message -----
+
+const PASSWORD: &str = "haslo-izby-2026";
+
+/// A question as the client side of this crate sends it with a login.
+fn signed_question(others: &Description, port: &str, form: PasswordForm) -> message::Request {
+    let endpoint: &Endpoint = others.endpoint(port).unwrap();
+    let operation = endpoint.operation("Run").unwrap();
+    let to = Url::parse(ADDRESS).unwrap();
+    let options = Options {
+        to: &to,
+        credentials: Some(Credentials {
+            username: "izba",
+            password: PASSWORD,
+            form,
+        }),
+        timestamp: true,
+        message_id: Some("urn:uuid:z-izby"),
+        reply_to: None,
+        now: now(),
+    };
+    let value = json!({"pesel": "85010100000", "data_przyjecia": "2026-12-24"});
+    message::request(&others.types, endpoint, operation, &value, &options).unwrap()
+}
+
+#[test]
+fn a_login_written_by_another_client_is_read_and_its_password_checked() {
+    let service = service();
+    let others = as_read_by_others(&service);
+    let request = signed_question(&others, "FlowSoap12", PasswordForm::Digest);
+    let body = request.body.as_bytes();
+    let signed = service::login(&request.content_type, body, now()).unwrap();
+    assert_eq!(signed.login.username, "izba");
+    assert_eq!(signed.version, Version::Soap12);
+    assert_eq!(signed.message_id.as_deref(), Some("urn:uuid:z-izby"));
+    assert!(!format!("{signed:?}").contains(PASSWORD));
+
+    let once = signed.login.check(PASSWORD, true, now()).unwrap().unwrap();
+    assert_eq!(once.until, now() + chrono::Duration::minutes(5));
+    assert_eq!(once.key.len(), 40);
+    assert_eq!(
+        signed.login.check("inne-haslo", true, now()),
+        Err(LoginError::Failed)
+    );
+    assert_eq!(
+        signed.login.check(PASSWORD, false, now()),
+        Err(LoginError::NotEncrypted)
+    );
+    let later = now() + chrono::Duration::minutes(6);
+    assert_eq!(
+        signed.login.check(PASSWORD, true, later),
+        Err(LoginError::Expired)
+    );
+    // The same message again names the same nonce; the next one another.
+    let again = service::login(&request.content_type, body, now()).unwrap();
+    assert_eq!(
+        again.login.check(PASSWORD, true, now()).unwrap(),
+        Some(once.clone())
+    );
+    let next = signed_question(&others, "FlowSoap12", PasswordForm::Digest);
+    let next = service::login(&next.content_type, next.body.as_bytes(), now()).unwrap();
+    assert_ne!(next.login.check(PASSWORD, true, now()).unwrap(), Some(once));
+
+    // Let in by its login, the question is read with the login in it.
+    let asked = service
+        .question(&request.content_type, None, body, Entry::Login)
+        .unwrap();
+    assert_eq!(asked.input["pesel"], json!("85010100000"));
+
+    let plain = signed_question(&others, "FlowSoap11", PasswordForm::Text);
+    let soap_action = plain.soap_action.as_deref();
+    let signed = service::login(&plain.content_type, plain.body.as_bytes(), now()).unwrap();
+    assert_eq!(signed.login.check(PASSWORD, true, now()), Ok(None));
+    assert_eq!(
+        signed.login.check("haslo-izby-2025", true, now()),
+        Err(LoginError::Failed)
+    );
+    assert!(service
+        .question(
+            &plain.content_type,
+            soap_action,
+            plain.body.as_bytes(),
+            Entry::Login
+        )
+        .is_ok());
+}
+
+#[test]
+fn a_digest_made_the_way_zeep_makes_it_is_taken() {
+    // Nonce `0123456789abcdef`; the digest computed apart, with Python's
+    // hashlib, over the nonce, the time as written and the password.
+    let header = "<wsse:Security xmlns:wsse=\"http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-secext-1.0.xsd\"><wsse:UsernameToken>\
+         <wsse:Username>izba</wsse:Username>\
+         <wsse:Password Type=\"http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-username-token-profile-1.0#PasswordDigest\">oyKVhBkM0jpV/56qGcqimJCNX7M=</wsse:Password>\
+         <wsse:Nonce EncodingType=\"http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-soap-message-security-1.0#Base64Binary\">MDEyMzQ1Njc4OWFiY2RlZg==</wsse:Nonce>\
+         <wsu:Created xmlns:wsu=\"http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-utility-1.0.xsd\">2026-12-24T10:00:00+00:00</wsu:Created>\
+         </wsse:UsernameToken></wsse:Security>";
+    let signed = service::login(XML_11, envelope_11(header, RUN).as_bytes(), now()).unwrap();
+    let once = signed.login.check(PASSWORD, true, now()).unwrap().unwrap();
+    assert_eq!(once.key, "aecea82fa9d41ee8a9384c6b1754edce2df6292b");
+    assert_eq!(
+        signed.login.check("haslo-izby-2025", true, now()),
+        Err(LoginError::Failed)
+    );
+}
+
+#[test]
+fn a_login_the_service_cannot_take_is_refused_with_the_fault_of_ws_security() {
+    const WSSE: &str = "xmlns:wsse=\"http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-secext-1.0.xsd\"";
+    const WSU: &str = "xmlns:wsu=\"http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-utility-1.0.xsd\"";
+    let token = |inside: &str| {
+        format!("<wsse:Security {WSSE}><wsse:UsernameToken><wsse:Username>izba</wsse:Username>{inside}</wsse:UsernameToken></wsse:Security>")
+    };
+    let refused_with =
+        |header: &str| match service::login(XML_11, envelope_11(header, RUN).as_bytes(), now()) {
+            Ok(signed) => panic!("taken: {signed:?}"),
+            Err(refused) => refused,
+        };
+    let code = |refused: &Refused| {
+        let answer = service::refused_unnamed(refused);
+        // Nothing says which service was asked.
+        assert!(!answer.body.contains("przyjecie"), "{}", answer.body);
+        let code = answer.body.split_once("<faultcode>").unwrap().1;
+        code.split_once("</faultcode>").unwrap().0.to_string()
+    };
+    let digest = "<wsse:Password Type=\"http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-username-token-profile-1.0#PasswordDigest\">oyKVhBkM0jpV/56qGcqimJCNX7M=</wsse:Password>";
+    let cases = [
+        ("".to_string(), LoginError::Missing, "wsse:InvalidSecurity"),
+        (
+            format!("<wsse:Security {WSSE}><ds:Signature xmlns:ds=\"http://www.w3.org/2000/09/xmldsig#\"/></wsse:Security>"),
+            LoginError::Unsupported,
+            "wsse:UnsupportedSecurityToken",
+        ),
+        (
+            token("<wsse:Password Type=\"urn:inny#Haslo\">x</wsse:Password>"),
+            LoginError::Unsupported,
+            "wsse:UnsupportedSecurityToken",
+        ),
+        (token(digest), LoginError::Malformed, "wsse:InvalidSecurityToken"),
+        (token(""), LoginError::Malformed, "wsse:InvalidSecurityToken"),
+        (
+            format!("<wsse:Security {WSSE}><wsu:Timestamp {WSU}><wsu:Created>2026-12-24T09:00:00Z</wsu:Created><wsu:Expires>2026-12-24T09:05:00Z</wsu:Expires></wsu:Timestamp></wsse:Security>"),
+            LoginError::Expired,
+            "wsse:MessageExpired",
+        ),
+        (
+            format!("{}{}", token("<wsse:Password>a</wsse:Password>"), token("<wsse:Password>b</wsse:Password>")),
+            LoginError::Unsupported,
+            "wsse:UnsupportedSecurityToken",
+        ),
+    ];
+    for (header, error, expected) in cases {
+        let refused = refused_with(&header);
+        assert_eq!(refused.refusal, Refusal::Login(error), "{header}");
+        assert_eq!(code(&refused), expected, "{header}");
+    }
+
+    let wrong = token("<wsse:Password>zle-haslo</wsse:Password>");
+    let signed = service::login(XML_11, envelope_11(&wrong, RUN).as_bytes(), now()).unwrap();
+    let failed = signed.login.check(PASSWORD, true, now()).unwrap_err();
+    let answer = service::refused_unnamed(&signed.refused(failed));
+    assert!(answer
+        .body
+        .contains("<faultcode>wsse:FailedAuthentication</faultcode>"));
+    assert!(!answer.body.contains("zle-haslo") && !answer.body.contains(PASSWORD));
+    let answer = service::refused_unnamed(&signed.refused(LoginError::Replayed));
+    assert!(answer.body.contains("Nonce of its own"), "{}", answer.body);
+
+    let body12 = envelope_11("", RUN).replace(
+        "http://schemas.xmlsoap.org/soap/envelope/",
+        "http://www.w3.org/2003/05/soap-envelope",
+    );
+    let refused = service::login("application/soap+xml", body12.as_bytes(), now()).unwrap_err();
+    let answer = service::refused_unnamed(&refused);
+    assert_eq!(answer.status, 400);
+    assert!(
+        answer
+            .body
+            .contains("<soap:Value>wsse:InvalidSecurity</soap:Value>"),
+        "{}",
+        answer.body
+    );
 }
 
 #[test]

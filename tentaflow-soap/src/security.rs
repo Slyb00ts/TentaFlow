@@ -94,11 +94,15 @@ fn username_token(credentials: &Credentials<'_>, nonce: &[u8], created: &str) ->
 
 /// `Base64(SHA-1(nonce + created + password))`, as the standard defines it.
 fn digest(nonce: &[u8], created: &str, password: &str) -> String {
+    base64(&digest_bytes(nonce, created, password))
+}
+
+fn digest_bytes(nonce: &[u8], created: &str, password: &str) -> [u8; 20] {
     let mut hash = Sha1::new();
     hash.update(nonce);
     hash.update(created.as_bytes());
     hash.update(password.as_bytes());
-    base64(&hash.finalize())
+    hash.finalize().into()
 }
 
 fn instant(time: DateTime<Utc>) -> String {
@@ -137,6 +141,243 @@ fn check_time(timestamp: Node<'_, '_>, now: DateTime<Utc>) -> Result<(), Securit
         return Err(SecurityError::Expired);
     }
     Ok(())
+}
+
+// ----- The other side: a login that comes with a question to our service -----
+
+/// The longest user name taken, in characters.
+const MAX_USERNAME: usize = 256;
+/// The longest password taken, in bytes.
+const MAX_PASSWORD: usize = 1024;
+/// A shorter nonce does not keep a message from being sent again.
+const MIN_NONCE: usize = 8;
+const MAX_NONCE: usize = 128;
+
+/// A user name with a password, from the `Security` header of a question.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Login {
+    pub username: String,
+    password: Given,
+}
+
+/// The password as the asker gave it.
+#[derive(Clone, PartialEq, Eq)]
+enum Given {
+    Text(String),
+    /// `SHA-1(nonce + created + password)` with what it was made from.
+    Digest {
+        digest: Vec<u8>,
+        nonce: Vec<u8>,
+        created: String,
+        at: DateTime<Utc>,
+    },
+}
+
+/// Never the password, not even its digest.
+impl std::fmt::Debug for Login {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let form = match self.password {
+            Given::Text(_) => "text",
+            Given::Digest { .. } => "digest",
+        };
+        f.debug_struct("Login")
+            .field("username", &self.username)
+            .field("password", &form)
+            .finish()
+    }
+}
+
+/// The nonce of a right login: until `until` it must not come again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Once {
+    /// Made from the user name and the nonce; says nothing of the password.
+    pub key: String,
+    pub until: DateTime<Utc>,
+}
+
+/// Why a login does not let the asker in. Each is a fault of WS-Security.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum LoginError {
+    #[error(
+        "the message carries no login; send a user name and password in the WS-Security header, \
+         or the API key in the Authorization header"
+    )]
+    Missing,
+    #[error("the message carries a login and the request an API key; send only one of them")]
+    Twice,
+    #[error("a login is taken only over an encrypted connection (https)")]
+    NotEncrypted,
+    #[error(
+        "this service takes only a user name with a password (UsernameToken), \
+         without a signature or encryption"
+    )]
+    Unsupported,
+    #[error("the login in the message cannot be read")]
+    Malformed,
+    #[error(
+        "the login is out of date or comes from the future; compare the clocks of both systems"
+    )]
+    Expired,
+    #[error("the user name or the password is wrong")]
+    Failed,
+    #[error("this login was used already; every message needs a Nonce of its own")]
+    Replayed,
+}
+
+impl LoginError {
+    /// The fault code of WS-Security 1.1, in the namespace [`WSSE`].
+    pub fn code(self) -> &'static str {
+        match self {
+            LoginError::Missing | LoginError::Twice | LoginError::NotEncrypted => "InvalidSecurity",
+            LoginError::Unsupported => "UnsupportedSecurityToken",
+            LoginError::Malformed => "InvalidSecurityToken",
+            LoginError::Expired => "MessageExpired",
+            LoginError::Failed | LoginError::Replayed => "FailedAuthentication",
+        }
+    }
+}
+
+/// Reads the login of the `Security` header of a question. A time the header
+/// gives is checked here, the password by [`Login::check`].
+pub(crate) fn login(security: Node<'_, '_>, now: DateTime<Utc>) -> Result<Login, LoginError> {
+    let mut token = None;
+    for part in security.children().filter(Node::is_element) {
+        if part.has_tag_name((WSSE, "UsernameToken")) && token.is_none() {
+            token = Some(part);
+        } else if part.has_tag_name((WSU, "Timestamp")) {
+            check_time(part, now).map_err(|_| LoginError::Expired)?;
+        } else {
+            return Err(LoginError::Unsupported);
+        }
+    }
+    let token = token.ok_or(LoginError::Missing)?;
+    let (mut username, mut password, mut nonce, mut created) = (None, None, None, None);
+    for part in token.children().filter(Node::is_element) {
+        let name = part.tag_name();
+        let slot = match (name.namespace(), name.name()) {
+            (Some(WSSE), "Username") => &mut username,
+            (Some(WSSE), "Password") => &mut password,
+            (Some(WSSE), "Nonce") => &mut nonce,
+            (Some(WSU), "Created") => &mut created,
+            _ => return Err(LoginError::Unsupported),
+        };
+        if slot.replace(part).is_some() {
+            return Err(LoginError::Malformed);
+        }
+    }
+    let username = username
+        .map(|node| text(node).trim().to_string())
+        .filter(|name| {
+            !name.is_empty()
+                && name.chars().count() <= MAX_USERNAME
+                && !name.chars().any(char::is_control)
+        })
+        .ok_or(LoginError::Malformed)?;
+    let password = password.ok_or(LoginError::Malformed)?;
+    let given = text(password);
+    if given.len() > MAX_PASSWORD {
+        return Err(LoginError::Malformed);
+    }
+    let kind = password.attribute("Type").map(str::trim);
+    let password = match kind.and_then(|kind| kind.strip_prefix(TOKEN_PROFILE)) {
+        None if kind.is_none() => Given::Text(given),
+        Some("#PasswordText") => Given::Text(given),
+        Some("#PasswordDigest") => {
+            let digest = unbase64(&given)
+                .filter(|digest| digest.len() == 20)
+                .ok_or(LoginError::Malformed)?;
+            let nonce = nonce.ok_or(LoginError::Malformed)?;
+            if !matches!(
+                nonce.attribute("EncodingType").map(str::trim),
+                None | Some(BASE64_BINARY)
+            ) {
+                return Err(LoginError::Unsupported);
+            }
+            let nonce = unbase64(&text(nonce))
+                .filter(|nonce| (MIN_NONCE..=MAX_NONCE).contains(&nonce.len()))
+                .ok_or(LoginError::Malformed)?;
+            let created = created
+                .map(|node| text(node).trim().to_string())
+                .ok_or(LoginError::Malformed)?;
+            let at = DateTime::parse_from_rfc3339(&created)
+                .map_err(|_| LoginError::Malformed)?
+                .with_timezone(&Utc);
+            Given::Digest {
+                digest,
+                nonce,
+                created,
+                at,
+            }
+        }
+        _ => return Err(LoginError::Unsupported),
+    };
+    Ok(Login { username, password })
+}
+
+impl Login {
+    /// Checks the password against the one kept for this user name;
+    /// `encrypted` says the question came over TLS. A right digest leaves its
+    /// nonce, which has to be kept until [`Once::until`] and refused before.
+    pub fn check(
+        &self,
+        kept: &str,
+        encrypted: bool,
+        now: DateTime<Utc>,
+    ) -> Result<Option<Once>, LoginError> {
+        if !encrypted {
+            return Err(LoginError::NotEncrypted);
+        }
+        match &self.password {
+            Given::Text(given) => {
+                // Digests of both, so the comparison takes as long whatever
+                // the length of either.
+                let given: [u8; 20] = Sha1::digest(given.as_bytes()).into();
+                let kept: [u8; 20] = Sha1::digest(kept.as_bytes()).into();
+                same(&given, &kept)
+                    .then_some(None)
+                    .ok_or(LoginError::Failed)
+            }
+            Given::Digest {
+                digest,
+                nonce,
+                created,
+                at,
+            } => {
+                if *at > now + VALID || *at < now - VALID {
+                    return Err(LoginError::Expired);
+                }
+                if !same(digest, &digest_bytes(nonce, created, kept)) {
+                    return Err(LoginError::Failed);
+                }
+                Ok(Some(Once {
+                    key: once_key(&self.username, nonce),
+                    until: *at + VALID,
+                }))
+            }
+        }
+    }
+}
+
+/// Compares in a time that does not depend on where the bytes differ.
+fn same(a: &[u8], b: &[u8]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+}
+
+fn once_key(username: &str, nonce: &[u8]) -> String {
+    let mut hash = Sha1::new();
+    hash.update(username.as_bytes());
+    hash.update([0]);
+    hash.update(nonce);
+    hash.finalize()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+fn unbase64(text: &str) -> Option<Vec<u8>> {
+    use base64::Engine as _;
+    let text: String = text.chars().filter(|c| !c.is_ascii_whitespace()).collect();
+    base64::engine::general_purpose::STANDARD.decode(text).ok()
 }
 
 #[cfg(test)]

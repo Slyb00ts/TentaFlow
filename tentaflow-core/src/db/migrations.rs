@@ -1625,8 +1625,17 @@ fn get_migrations() -> Vec<(i64, &'static str, MigrationStep)> {
                 Ok(conn.execute_batch(crate::services::mail::outbox::FILES)?)
             }),
         ),
+        (
+            SOAP_LOGINS_MIGRATION,
+            "soap_logins",
+            MigrationStep::Sql(super::repository::soap_logins::CREATE),
+        ),
     ]
 }
+
+/// The logins of SOAP services. A working number: the final one is given when
+/// the work is joined, so nothing else names it.
+pub(crate) const SOAP_LOGINS_MIGRATION: i64 = 273;
 
 // external_services - foreign HTTP systems an administrator let the flows call. The configuration
 // is one JSON document (`tentaflow_protocol::ExternalServiceForm`), so another kind of service, login
@@ -17642,6 +17651,7 @@ mod tests {
                 (270, "mail_outbox".into()),
                 (271, "audit_data_switch".into()),
                 (272, "data_watch_runs_and_files_of_letters".into()),
+                (SOAP_LOGINS_MIGRATION, "soap_logins".into()),
             ]
         );
         conn.execute(
@@ -17808,7 +17818,7 @@ mod tests {
             assert_eq!(*version, index as i64 + 1, "the ladder must stay contiguous");
         }
         let head = ladder.last().unwrap().0;
-        assert_eq!(head, 272);
+        assert_eq!(head, SOAP_LOGINS_MIGRATION);
 
         let fresh = Connection::open_in_memory().unwrap();
         run(&fresh).unwrap();
@@ -17829,7 +17839,7 @@ mod tests {
             .unwrap();
         // Rung 216 (`bus_bridges`) comes from parallel work; the rungs of the
         // knowledge rewrite follow it.
-        assert_eq!(applied_after_179.len(), 93);
+        assert_eq!(applied_after_179.len(), 94);
         assert_eq!(applied_after_179[0], "org_structure");
         assert_eq!(applied_after_179[19], "bpmn_activity_io_witnesses");
         assert_eq!(applied_after_179[20], "org_absences_drop_reason");

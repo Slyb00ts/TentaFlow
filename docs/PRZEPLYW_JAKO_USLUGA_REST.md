@@ -128,8 +128,8 @@ przepływu jeszcze tych pól nie pokazuje.
 
 - Klucz API idzie w nagłówku `Authorization: Bearer <klucz>`, także przy pobieraniu
   WSDL. Prawa, limity, zapisy w „Zdarzeniach” i sprawdzanie danych są te same co przy
-  REST. Logowania nazwą i hasłem w samej wiadomości (WS-Security) jeszcze nie ma:
-  pytanie z nagłówkiem `wsse:Security` dostaje błąd `wsse:UnsupportedSecurityToken`.
+  REST. Pytanie może też przyjść bez klucza, z nazwą i hasłem w samej wiadomości
+  (niżej).
 - Adres w WSDL bierze się z adresu, przez który ludzie logują się do programu
   (ustawienie `oauth_redirect_base_url`). Bez niego z adresu, pod który przyszło
   pytanie o WSDL.
@@ -158,3 +158,50 @@ przepływu jeszcze tych pól nie pokazuje.
 - Kody HTTP: odpowiedź `200`; błąd SOAP 1.1 zawsze `500`; błąd SOAP 1.2 z kodem
   `Sender` `400`, pozostałe `500`. Nieznana usługa i brak prawa dają ten sam `404`
   co przy REST.
+
+### Logowanie w wiadomości (WS-Security)
+
+Systemy, które nie umieją dodać nagłówka HTTP, logują się w samej wiadomości:
+nagłówek `wsse:Security` z `wsse:UsernameToken` (WS-Security 1.1, profil
+UsernameToken 1.0). Nazwę i hasło dostaje klucz API; pytanie wchodzi wtedy jako ten
+klucz, z jego prawami, limitem i zapisami w „Zdarzeniach”.
+
+- Login nadaje administrator poleceniem na serwerze, z tym samym `--home` (i `--db`,
+  jeśli serwer go ma), co serwer. Hasło idzie na standardowe wejście, więc nie ma go w
+  historii poleceń ani na liście procesów:
+
+  ```sh
+  printf '%s\n' "$HASLO" | tentaflow --home /opt/tentaflow soap-login set --key <uid klucza> --user izba
+  tentaflow --home /opt/tentaflow soap-login show --key <uid klucza>
+  tentaflow --home /opt/tentaflow soap-login remove --key <uid klucza>
+  ```
+
+  Klucz ma jeden login, nazwa należy do jednego klucza. Nazwa: 3 do 128 znaków
+  (litery, cyfry, `.`, `_`, `-`, `@`); hasło: 12 do 256 znaków. Klucz mostu nie
+  dostaje loginu. Ekran kluczy API loginu jeszcze nie pokazuje.
+- Hasło jest w bazie zaszyfrowane tym samym szyfrem co inne tajne ustawienia i
+  związane z nazwą i kluczem: przeniesione do innego klucza się nie otworzy.
+  Skasowanie klucza kasuje jego login, także na węzłach, do których dojdzie
+  skasowanie klucza. Login działa na węźle, na którym go nadano; z kluczem do innych
+  węzłów nie wędruje. Eksport danych zawiera nazwę i klucz, bez hasła.
+- Hasło jawne (`PasswordText`) albo skrót (`PasswordDigest`: Base64 z SHA-1 z
+  `Nonce`, `Created` i hasła). Oba tylko przez połączenie szyfrowane (https). Skrót
+  musi mieć `Nonce` (8 do 128 bajtów) i `wsu:Created` nie dalej niż 5 minut od zegara
+  serwera. `Nonce` skrótu, który wpuścił pytanie, jest pamiętany do końca tego okna,
+  więc ta sama wiadomość drugi raz nie wejdzie; stare wpisy znikają przy następnym
+  zapisie. `wsu:Timestamp` w nagłówku jest sprawdzany tak samo.
+- Pytanie bez klucza i bez loginu, ze złym hasłem albo nieznaną nazwą dostaje ten
+  sam błąd i nie dowiaduje się, czy usługa istnieje. Dopiero po zalogowaniu działają
+  prawa: brak prawa do usługi daje ten sam `404` co nieznana usługa.
+- Pytanie z kluczem w nagłówku i loginem w wiadomości dostaje błąd: tylko jedno z
+  nich.
+- Kody błędów WS-Security (w SOAP 1.1 w `faultcode`, w 1.2 w `Subcode`):
+  `wsse:InvalidSecurity` (brak loginu, login i klucz naraz, połączenie bez
+  szyfrowania), `wsse:UnsupportedSecurityToken` (podpis, szyfrowanie, inny token,
+  nieznany rodzaj hasła), `wsse:InvalidSecurityToken` (loginu nie da się odczytać),
+  `wsse:MessageExpired` (czas poza oknem), `wsse:FailedAuthentication` (zła nazwa
+  albo hasło, wyłączony albo skasowany klucz, powtórzony `Nonce`). Adres, z którego
+  klucz nie może pytać, i przekroczony limit dają te same odpowiedzi `403` i `429`
+  co przy kluczu w nagłówku.
+- WSDL pobiera się z kluczem w nagłówku. Systemowi, który ma tylko login, daje się
+  plik WSDL pobrany wcześniej.

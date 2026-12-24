@@ -5,33 +5,60 @@
 // `?wsdl`) gives the WSDL. It is the REST service of the flow
 // (`flow_service.rs`) in another dress: the same key, right, limits, records
 // and check of the data, and the same run. The WSDL is made from the two
-// descriptions in the declaration by `tentaflow_soap::service`; a login inside
-// the message (WS-Security) is not taken, the key goes in `Authorization`.
+// descriptions in the declaration by `tentaflow_soap::service`.
+//
+// The key goes in `Authorization`, or the question signs in inside the message
+// (WS-Security UsernameToken) with a login an administrator gave the key
+// (`db::repository::soap_logins`). Such a question passes the gate of `/v1`
+// without a key; here its login is checked first, over TLS only, and it is
+// then let in as that key, with the same checks the gate makes.
 
 use std::sync::Arc;
 
+use chrono::{DateTime, Utc};
+use http_body_util::Full;
 use hyper::body::Bytes;
 use hyper::header::{HeaderValue, CONTENT_TYPE, HOST};
 use hyper::{Request, Response, StatusCode};
 use serde_json::{json, Value};
 use tentaflow_soap::message::Version;
 use tentaflow_soap::read::ReadError;
-use tentaflow_soap::service::{Answer, Failure, Offer, OfferError, Refusal, Refused, Service};
+use tentaflow_soap::security::{Login, LoginError};
+use tentaflow_soap::service::{
+    self, Answer, Entry, Failure, Offer, OfferError, Refusal, Refused, Service,
+};
 
 use super::bus_rest::{error_response, json_response};
 use super::bus_schema_rest::{read_body_capped, BodyError};
-use super::flow_service::{compile, PATH};
+use super::flow_service::{compile, flow_route, not_offered, offered, PATH};
 use super::openai::server::{core_error_told, v1_actor, with_retry_after, OpenAIBody};
+use super::unified_server::{identity_for_api_key, ApiKeyIdentity};
 use crate::auth::acl::UserContext;
 use crate::bus::schema_registry::{SchemaError, SchemaType};
+use crate::crypto::SettingsCipher;
 use crate::db::models::DbFlow;
-use crate::db::repository;
+use crate::db::repository::{self, soap_logins};
+use crate::db::DbPool;
 use crate::flow_engine::envelope::FlowValue;
 use crate::flow_engine::types::FlowRestService;
 use crate::routing::Router;
 
 /// The largest question taken, the limit of a message of `tentaflow_soap`.
 const MAX_BYTES: usize = tentaflow_soap::read::MESSAGE.bytes;
+
+/// Put by the gate of the HTTPS server on a SOAP question that came without an
+/// API key: its login is to be checked with the cipher of this node.
+#[derive(Clone)]
+pub(crate) struct SignInByMessage {
+    pub(crate) cipher: Arc<SettingsCipher>,
+    /// The question came over TLS; a login is taken only then.
+    pub(crate) encrypted: bool,
+}
+
+/// A request the gate lets on without an API key, to sign in inside it.
+pub(crate) fn takes_login(method: &str, path: &str) -> bool {
+    flow_route(method, path).is_some_and(|route| route.is_soap_question())
+}
 
 /// Why a declaration cannot be saved as a SOAP service.
 pub(super) fn check(service: &FlowRestService) -> Result<(), String> {
@@ -148,6 +175,7 @@ pub(super) async fn run<B>(
     name: &str,
     flow: &DbFlow,
     service: &FlowRestService,
+    entry: Entry,
 ) -> Response<OpenAIBody>
 where
     B: hyper::body::Body<Data = Bytes>,
@@ -169,29 +197,9 @@ where
     let actor = v1_actor(&req);
     let bytes = match read_body_capped(req, MAX_BYTES).await {
         Ok(bytes) => bytes,
-        Err(error) => {
-            let refusal = match error {
-                BodyError::TooLarge => Refusal::Read(ReadError::TooLarge),
-                BodyError::Unreadable(_) => Refusal::Read(ReadError::Malformed),
-            };
-            let version = if content_type
-                .trim_start()
-                .to_ascii_lowercase()
-                .starts_with("application/soap+xml")
-            {
-                Version::Soap12
-            } else {
-                Version::Soap11
-            };
-            let refused = Refused {
-                version,
-                message_id: None,
-                refusal,
-            };
-            return respond(soap.refused(&refused), None);
-        }
+        Err(error) => return respond(soap.refused(&unread(&content_type, error)), None),
     };
-    let asked = match soap.question(&content_type, soap_action.as_deref(), &bytes) {
+    let asked = match soap.question(&content_type, soap_action.as_deref(), &bytes, entry) {
         Ok(asked) => asked,
         Err(refused) => return respond(soap.refused(&refused), None),
     };
@@ -271,6 +279,191 @@ where
             respond(soap.failed(&asked, &failure), None)
         }
     }
+}
+
+/// A body that could not be read, as a refused question.
+fn unread(content_type: &str, error: BodyError) -> Refused {
+    let refusal = match error {
+        BodyError::TooLarge => Refusal::Read(ReadError::TooLarge),
+        BodyError::Unreadable(_) => Refusal::Read(ReadError::Malformed),
+    };
+    let version = if content_type
+        .trim_start()
+        .to_ascii_lowercase()
+        .starts_with("application/soap+xml")
+    {
+        Version::Soap12
+    } else {
+        Version::Soap11
+    };
+    Refused {
+        version,
+        message_id: None,
+        refusal,
+    }
+}
+
+/// `POST /v1/flows/{name}/soap` without an API key: the login inside the
+/// question lets it in as the key of the login, then it is asked as any other.
+/// Until then nothing tells whether the service is there.
+pub(super) async fn signed_in<B>(
+    req: Request<B>,
+    router: &Arc<Router>,
+    name: &str,
+    entry: SignInByMessage,
+) -> Response<OpenAIBody>
+where
+    B: hyper::body::Body<Data = Bytes>,
+    B::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
+{
+    let (mut parts, body) = req.into_parts();
+    let content_type = parts
+        .headers
+        .get(CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or_default()
+        .to_string();
+    let bytes = match read_body_capped(Request::new(body), MAX_BYTES).await {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            return respond(
+                service::refused_unnamed(&unread(&content_type, error)),
+                None,
+            )
+        }
+    };
+    let now = Utc::now();
+    let signed = match service::login(&content_type, &bytes, now) {
+        Ok(signed) => signed,
+        Err(refused) => return respond(service::refused_unnamed(&refused), None),
+    };
+    let Some(db) = router.db.as_ref() else {
+        return unavailable();
+    };
+    let identity = match admitted(db, &entry, &signed.login, now) {
+        Ok(identity) => identity,
+        Err(Shut::Login(error)) => {
+            return respond(service::refused_unnamed(&signed.refused(error)), None)
+        }
+        Err(Shut::Address) => {
+            return json_response(
+                StatusCode::FORBIDDEN,
+                super::addresses::REFUSAL.as_bytes().to_vec(),
+            )
+        }
+        Err(Shut::Busy(secs)) => {
+            let refusal = error_response(
+                StatusCode::TOO_MANY_REQUESTS,
+                "rate_limit_exceeded",
+                "too many requests with this API key",
+            );
+            return with_retry_after(refusal, secs);
+        }
+        Err(Shut::Broken) => return unavailable(),
+    };
+    if let Some(user) = identity.user_ctx {
+        parts.extensions.insert(user);
+    }
+    parts.extensions.insert(identity.actor);
+    parts.extensions.insert(identity.principal.clone());
+    let req = Request::from_parts(parts, Full::new(bytes));
+    let found = offered(router, Some(&identity.principal), name).filter(|(_, found)| found.soap);
+    let Some((flow, declared)) = found else {
+        return not_offered();
+    };
+    run(req, router, name, &flow, &declared, Entry::Login).await
+}
+
+/// Why a login did not let a question in.
+enum Shut {
+    Login(LoginError),
+    /// The key may not be used from this address.
+    Address,
+    /// Too many questions with the key; seconds to wait.
+    Busy(u64),
+    /// The login could not be checked.
+    Broken,
+}
+
+fn unavailable() -> Response<OpenAIBody> {
+    error_response(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "soap_login_unavailable",
+        "the login cannot be checked now; try again later",
+    )
+}
+
+/// The key of a right login, after the checks the gate of `/v1` makes for a
+/// key in a header, in the same order and with the same records.
+fn admitted(
+    db: &DbPool,
+    entry: &SignInByMessage,
+    login: &Login,
+    now: DateTime<Utc>,
+) -> Result<ApiKeyIdentity, Shut> {
+    if !entry.encrypted {
+        return Err(Shut::Login(LoginError::NotEncrypted));
+    }
+    let broken = |error: anyhow::Error| {
+        tracing::warn!(user = %login.username, "a SOAP login cannot be checked: {error:#}");
+        Shut::Broken
+    };
+    let Some(kept) = soap_logins::find(db, &login.username).map_err(broken)? else {
+        // As much work as for a name that is there, so the time does not tell.
+        let _ = login.check("", entry.encrypted, now);
+        crate::audit::access::key_refused(db, None, "unknown_login");
+        return Err(Shut::Login(LoginError::Failed));
+    };
+    let password = kept
+        .password(&entry.cipher, &login.username)
+        .map_err(broken)?;
+    let key = repository::get_api_key_by_uid(db, &kept.api_key_uid).map_err(broken)?;
+    let once = login
+        .check(&password, entry.encrypted, now)
+        .map_err(|error| {
+            let reason = match error {
+                LoginError::Failed => "wrong_password",
+                LoginError::Expired => "expired",
+                _ => "check_failed",
+            };
+            crate::audit::access::key_refused(db, key.as_ref(), reason);
+            Shut::Login(error)
+        })?;
+    let key = match key {
+        Some(key) if key.is_active && !key.key_verifier.starts_with("no-token:") => key,
+        other => {
+            crate::audit::access::key_refused(db, other.as_ref(), "key_off");
+            return Err(Shut::Login(LoginError::Failed));
+        }
+    };
+    if let Some(once) = once {
+        let until = once.until.timestamp_millis();
+        let fresh = soap_logins::spend_once(db, &once.key, until, now.timestamp_millis())
+            .map_err(broken)?;
+        if !fresh {
+            crate::audit::access::key_refused(db, Some(&key), "used_code");
+            return Err(Shut::Login(LoginError::Replayed));
+        }
+    }
+    crate::api::request_log::sent_with_key(&key);
+    let Ok(identity) = identity_for_api_key(db, &key) else {
+        crate::audit::access::key_refused(db, Some(&key), "owner_off");
+        return Err(Shut::Login(LoginError::Failed));
+    };
+    if !super::addresses::may_use(db, Some(&key.uid)) {
+        crate::audit::access::key_refused(db, Some(&key), "address");
+        return Err(Shut::Address);
+    }
+    crate::audit::access::key_used(db, &key);
+    if let Err(error) = repository::mark_api_key_used(db, key.id) {
+        tracing::debug!("the last use of a key was not stamped: {error:#}");
+    }
+    if let Some(retry) =
+        crate::api::rate_limit::per_key_rate_limiter().check(&key.uid, key.rate_limit_rps)
+    {
+        return Err(Shut::Busy(retry.ceil().max(1.0) as u64));
+    }
+    Ok(identity)
 }
 
 fn kind_of(value: &FlowValue) -> &'static str {
@@ -524,5 +717,221 @@ mod tests {
         rest["soap"] = json!(false);
         rest["input_schema"]["properties"]["kod badania"] = json!({"type": "string"});
         assert!(check(&declared(rest)).is_ok());
+    }
+
+    // ----- a login inside the message -----
+
+    const PASSWORD: &str = "haslo-izby-2026";
+
+    /// A key of the lab with a login, and the right to `name`.
+    fn signing_key(fixture: &Fixture, cipher: &SettingsCipher, name: &str) -> String {
+        let verifier = "ab".repeat(32);
+        let (_, uid) = repository::create_api_key(
+            &fixture.db,
+            &verifier,
+            "sk-zmy",
+            "Izba przyjęć",
+            "general",
+            None,
+            0,
+        )
+        .unwrap();
+        repository::resource_permissions::set(&fixture.db, "flow", name, "api_key", &uid, "allow")
+            .unwrap();
+        soap_logins::set(&fixture.db, cipher, &uid, "izba", PASSWORD).unwrap();
+        uid
+    }
+
+    /// A question our own client signs with a user name and password.
+    fn signed_question(described: &Description, password: &str) -> message::Request {
+        let endpoint = described.endpoint("FlowSoap11").unwrap();
+        let to = url::Url::parse(&endpoint.address).unwrap();
+        let options = Options {
+            to: &to,
+            credentials: Some(tentaflow_soap::security::Credentials {
+                username: "izba",
+                password,
+                form: tentaflow_soap::security::PasswordForm::Digest,
+            }),
+            timestamp: true,
+            message_id: Some("urn:uuid:pytanie-z-izby"),
+            reply_to: None,
+            now: chrono::Utc::now(),
+        };
+        let operation = endpoint.operation("Run").unwrap();
+        let value = json!({"pesel": "85010100000", "nr": 7});
+        message::request(&described.types, endpoint, operation, &value, &options).unwrap()
+    }
+
+    /// A question with no key, let on by the gate to sign in.
+    async fn knock(
+        fixture: &Fixture,
+        path: &str,
+        request: &message::Request,
+        entry: Option<SignInByMessage>,
+    ) -> (StatusCode, String) {
+        let action = request.soap_action.clone().unwrap_or_default();
+        let mut built = Request::builder()
+            .method("POST")
+            .uri(path)
+            .header(HOST, HOST_NAME)
+            .header("content-type", request.content_type.as_str())
+            .header("soapaction", action.as_str())
+            .body(Full::new(Bytes::from(request.body.clone())))
+            .unwrap();
+        if let Some(entry) = entry {
+            built.extensions_mut().insert(entry);
+        }
+        let route = flow_route("POST", path).unwrap();
+        let response = handle(built, &fixture.router, route).await;
+        let status = response.status();
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        (status, String::from_utf8(body.to_vec()).unwrap())
+    }
+
+    fn fault(described: &Description, body: &str) -> tentaflow_soap::message::Fault {
+        match read(described, body) {
+            Reply::Fault(fault) => fault,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_question_signs_in_with_the_login_of_a_key_once() {
+        let fixture = Fixture::new();
+        let cipher = Arc::new(SettingsCipher::new(&[9; 32]));
+        let entry = || {
+            Some(SignInByMessage {
+                cipher: cipher.clone(),
+                encrypted: true,
+            })
+        };
+        publish(&fixture, "przyjecie", Some(declaration()));
+        signing_key(&fixture, &cipher, "przyjecie");
+        grant(&fixture, "przyjecie");
+        let path = "/v1/flows/przyjecie/soap";
+        let described = described(&fixture, path).await;
+
+        let request = signed_question(&described, PASSWORD);
+        let (status, body) = knock(&fixture, path, &request, entry()).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let value = json!({"pesel": "85010100000", "nr": 7});
+        assert_eq!(read(&described, &body), Reply::Answer(value));
+        assert_eq!(runs(&fixture), 1);
+
+        // The same message again is refused: its nonce was used.
+        let (_, body) = knock(&fixture, path, &request, entry()).await;
+        let replayed = fault(&described, &body);
+        assert_eq!(replayed.code, "FailedAuthentication");
+        assert!(replayed.reason.contains("Nonce"), "{replayed:?}");
+
+        // A wrong password and an unknown name read the same.
+        let (_, body) = knock(
+            &fixture,
+            path,
+            &signed_question(&described, "zle-haslo"),
+            entry(),
+        )
+        .await;
+        let wrong = fault(&described, &body);
+        assert_eq!(wrong.code, "FailedAuthentication");
+        soap_logins::remove(
+            &fixture.db,
+            &repository::soap_logins::find(&fixture.db, "izba")
+                .unwrap()
+                .unwrap()
+                .api_key_uid,
+        )
+        .unwrap();
+        let (_, body) = knock(
+            &fixture,
+            path,
+            &signed_question(&described, PASSWORD),
+            entry(),
+        )
+        .await;
+        assert_eq!(fault(&described, &body).reason, wrong.reason);
+        assert_eq!(runs(&fixture), 1);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_login_tells_nothing_before_it_is_right_and_goes_with_its_key() {
+        let fixture = Fixture::new();
+        let cipher = Arc::new(SettingsCipher::new(&[9; 32]));
+        publish(&fixture, "przyjecie", Some(declaration()));
+        publish(&fixture, "bez-prawa", Some(declaration()));
+        let uid = signing_key(&fixture, &cipher, "przyjecie");
+        grant(&fixture, "przyjecie");
+        let path = "/v1/flows/przyjecie/soap";
+        let described = described(&fixture, path).await;
+        let over_tls = Some(SignInByMessage {
+            cipher: cipher.clone(),
+            encrypted: true,
+        });
+
+        // Without TLS no login is looked up.
+        let plain = Some(SignInByMessage {
+            cipher: cipher.clone(),
+            encrypted: false,
+        });
+        let request = signed_question(&described, PASSWORD);
+        let (_, body) = knock(&fixture, path, &request, plain).await;
+        assert_eq!(fault(&described, &body).code, "InvalidSecurity");
+
+        // Without the mark of the gate, a question without a key is nobody's.
+        let (status, _) = knock(&fixture, path, &signed_question(&described, PASSWORD), None).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+
+        // A right login to a service the key may not use: as if it were not there.
+        let other = "/v1/flows/bez-prawa/soap";
+        let unknown = "/v1/flows/nie-ma/soap";
+        let (status, body) = knock(
+            &fixture,
+            other,
+            &signed_question(&described, PASSWORD),
+            over_tls.clone(),
+        )
+        .await;
+        let (status_unknown, body_unknown) = knock(
+            &fixture,
+            unknown,
+            &signed_question(&described, PASSWORD),
+            over_tls.clone(),
+        )
+        .await;
+        assert_eq!((status, body), (status_unknown, body_unknown));
+        assert_eq!(status, StatusCode::NOT_FOUND);
+
+        // A key in the header and a login in the message: one of them.
+        let request = signed_question(&described, PASSWORD);
+        let action = request.soap_action.clone().unwrap_or_default();
+        let headers = [
+            ("content-type", request.content_type.as_str()),
+            ("soapaction", action.as_str()),
+        ];
+        let (_, _, body) = ask(&fixture, "POST", path, &headers, &request.body).await;
+        assert_eq!(fault(&described, &body).code, "InvalidSecurity");
+
+        // A key switched off, then deleted, lets nobody in.
+        fixture
+            .db
+            .write()
+            .unwrap()
+            .execute(
+                "UPDATE api_keys SET is_active = 0 WHERE uid = ?1",
+                rusqlite::params![uid],
+            )
+            .unwrap();
+        let (_, body) = knock(
+            &fixture,
+            path,
+            &signed_question(&described, PASSWORD),
+            over_tls.clone(),
+        )
+        .await;
+        assert_eq!(fault(&described, &body).code, "FailedAuthentication");
+        repository::delete_api_key_by_uid(&fixture.db, &uid).unwrap();
+        assert!(soap_logins::find(&fixture.db, "izba").unwrap().is_none());
+        assert_eq!(runs(&fixture), 0);
     }
 }

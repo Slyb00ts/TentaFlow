@@ -17,6 +17,7 @@ use hyper::body::Bytes;
 use hyper::header::{HeaderValue, CONTENT_DISPOSITION, CONTENT_TYPE};
 use hyper::{Request, Response, StatusCode};
 use serde_json::{json, Value};
+use tentaflow_soap::service::Entry;
 
 use super::bus_rest::{error_response, json_response};
 use super::bus_schema_rest::{read_body_capped, BodyError};
@@ -24,6 +25,7 @@ use super::flow_jobs::{self, Ask, Jobs, Order, Work};
 use super::openai::server::{
     core_error_to_response, v1_actor, v1_authorize_public, OpenAIBody, MAX_JSON_BODY_BYTES,
 };
+use super::soap_service::SignInByMessage;
 use crate::auth::acl::{Principal, UserContext};
 use crate::bus::schema_registry::{CompiledSchema, SchemaError, SchemaType};
 use crate::db::models::DbFlow;
@@ -53,6 +55,13 @@ enum What {
     Wsdl,
     /// The number of a job.
     Job(String, Ask),
+}
+
+impl FlowRoute {
+    /// A SOAP question, which may bring its login inside the message.
+    pub(super) fn is_soap_question(&self) -> bool {
+        self.what == What::Soap
+    }
 }
 
 /// What a request under `/v1/flows/` asks for, `None` for any other request.
@@ -115,17 +124,18 @@ where
     B::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
 {
     let principal = req.extensions().get::<Principal>().cloned();
+    if what == What::Soap && principal.is_none() {
+        // No API key: the gate let the question on to sign in by the login
+        // inside it, before anything about the service is told.
+        if let Some(entry) = req.extensions().get::<SignInByMessage>().cloned() {
+            return super::soap_service::signed_in(req, router, &name, entry).await;
+        }
+    }
     let is_soap = matches!(what, What::Soap | What::Wsdl);
     let found =
         offered(router, principal.as_ref(), &name).filter(|(_, service)| service.soap || !is_soap);
     let Some((flow, service)) = found else {
-        // The same for a flow that does not exist, one that is no service and
-        // one the key may not use: which of them it is, is not theirs to know.
-        return error_response(
-            StatusCode::NOT_FOUND,
-            "not_found",
-            "there is no such service, or this API key has no right to it",
-        );
+        return not_offered();
     };
     // A job belongs to whoever sent it.
     let of_jobs = || {
@@ -151,7 +161,8 @@ where
         }
         What::Wsdl => return super::soap_service::wsdl(&req, router, &name, &flow, &service),
         What::Soap => {
-            return super::soap_service::run(req, router, &name, &flow, &service).await;
+            return super::soap_service::run(req, router, &name, &flow, &service, Entry::Outside)
+                .await;
         }
         What::Send => true,
         What::Run => false,
@@ -182,8 +193,18 @@ where
     }
 }
 
+/// The same for a flow that does not exist, one that is no service and one
+/// the key may not use: which of them it is, is not theirs to know.
+pub(super) fn not_offered() -> Response<OpenAIBody> {
+    error_response(
+        StatusCode::NOT_FOUND,
+        "not_found",
+        "there is no such service, or this API key has no right to it",
+    )
+}
+
 /// The flow published as `name`, if it is a service this caller may use.
-fn offered(
+pub(super) fn offered(
     router: &Router,
     principal: Option<&Principal>,
     name: &str,

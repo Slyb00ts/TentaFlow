@@ -62,6 +62,12 @@ pub(super) const MAIN: Database = Database {
                 )
                 .csv()
                 .without(&["key_verifier"]),
+                take(
+                    "soap_logins",
+                    "SOAP logins of access keys: user name and key, without the password",
+                )
+                .csv()
+                .without(&["password_encrypted"]),
                 take("sso_providers", "Sign-in providers, without their secret")
                     .without(&["client_secret_encrypted"]),
                 take("pii_rules", "Dictionary: patterns of personal data").csv(),
@@ -515,6 +521,7 @@ pub(super) const MAIN: Database = Database {
                 "session_assertion_jti",
                 "skill_curator_snapshot_rows",
                 "skill_curator_snapshots",
+                "soap_login_nonces",
                 "mail_outbox",
                 "mail_outbox_files",
                 "system_alert_letters",

@@ -8,6 +8,7 @@
 
 use std::fmt::Write as _;
 
+use chrono::{DateTime, Utc};
 use roxmltree::Node;
 use serde_json::{Map, Value};
 use url::Url;
@@ -16,7 +17,7 @@ use crate::addressing::{self, ANONYMOUS};
 use crate::files::{File, WSDL, XSD};
 use crate::message::{charset, Version, SOAP_11, SOAP_12};
 use crate::read::{self, ReadError, MESSAGE};
-use crate::security::WSSE;
+use crate::security::{self, Login, LoginError, WSSE};
 use crate::value::{self, text, Reading, ValueError};
 use crate::wsdl::{Description, Operation};
 use crate::xml::{escape, Element};
@@ -34,6 +35,8 @@ const HTTP: &str = "http://schemas.xmlsoap.org/soap/http";
 const NONE: &str = "http://www.w3.org/2005/08/addressing/none";
 /// The action of every fault, by WS-Addressing.
 const FAULT_ACTION: &str = "http://www.w3.org/2005/08/addressing/soap/fault";
+/// The namespace of a fault written before anybody knows which service is asked.
+const NO_SERVICE: &str = "urn:tentaflow:flow";
 /// Levels of fields inside fields.
 const MAX_DEPTH: usize = 32;
 /// Fields of the input and the result together.
@@ -133,8 +136,36 @@ pub enum Refusal {
     Action { expected: String, found: String },
     #[error("the body has to hold `{expected}`, it holds `{found}`")]
     Body { expected: String, found: String },
-    #[error("a login inside the message is not accepted here; send the API key in the Authorization header")]
+    #[error("{0}")]
+    Login(LoginError),
+}
+
+/// How the asker was let in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Entry {
+    /// By something outside the message, an API key; a login inside it is refused.
+    Outside,
+    /// By the login inside the message, checked after [`login`].
     Login,
+}
+
+/// The login of a question, read before anybody knows which service it asks.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Signed {
+    pub version: Version,
+    pub message_id: Option<String>,
+    pub login: Login,
+}
+
+impl Signed {
+    /// The question refused because of its login.
+    pub fn refused(&self, error: LoginError) -> Refused {
+        Refused {
+            version: self.version,
+            message_id: self.message_id.clone(),
+            refusal: Refusal::Login(error),
+        }
+    }
 }
 
 /// A question refused before the flow runs, with what the fault needs.
@@ -222,85 +253,65 @@ impl Service {
         content_type: &str,
         soap_action: Option<&str>,
         bytes: &[u8],
+        entry: Entry,
     ) -> Result<Asked, Refused> {
-        let kind = content_type.trim_start().to_ascii_lowercase();
-        let guessed = if kind.starts_with("application/soap+xml") {
-            Version::Soap12
-        } else {
-            Version::Soap11
-        };
-        let refused = |version, message_id: Option<&str>, refusal| Refused {
-            version,
-            message_id: message_id.map(str::to_string),
-            refusal,
-        };
-        if kind.starts_with("multipart/") {
-            return Err(refused(guessed, None, Refusal::Attachments));
-        }
-        let source = read::decode(bytes, charset(content_type), &MESSAGE)
-            .map_err(|error| refused(guessed, None, Refusal::Read(error)))?;
-        let document = read::parse(&source, &MESSAGE)
-            .map_err(|error| refused(guessed, None, Refusal::Read(error)))?;
-        let envelope = document.root_element();
-        let ns = envelope.tag_name().namespace().unwrap_or_default();
-        let version = match ns {
-            SOAP_11 => Version::Soap11,
-            SOAP_12 => Version::Soap12,
-            _ => return Err(refused(guessed, None, Refusal::NotSoap)),
-        };
-        if envelope.tag_name().name() != "Envelope" {
-            return Err(refused(guessed, None, Refusal::NotSoap));
-        }
-        let header = envelope
-            .children()
-            .find(|node| node.has_tag_name((ns, "Header")));
-        let message_id = header.and_then(|header| addressed(header, "MessageID"));
-        let refuse = |refusal| refused(version, message_id.as_deref(), refusal);
-        let operation = self.operation(version);
-        if let Some(header) = header {
-            self.check_header(header, ns, operation).map_err(refuse)?;
-        }
-        let asked_action = match version {
-            Version::Soap11 => soap_action.map(unquoted),
-            Version::Soap12 => content_action(content_type),
-        };
-        if let Some(found) = asked_action.filter(|found| !found.is_empty()) {
-            if found != operation.soap_action {
-                return Err(refuse(Refusal::Action {
-                    expected: operation.soap_action.clone(),
-                    found,
-                }));
+        envelope(content_type, bytes, |opened| {
+            let version = opened.version;
+            let message_id = opened.message_id;
+            let refuse = |refusal| Refused {
+                version,
+                message_id: message_id.clone(),
+                refusal,
+            };
+            let operation = self.operation(version);
+            if let Some(header) = opened.header {
+                self.check_header(header, opened.ns, operation, entry)
+                    .map_err(refuse)?;
             }
-        }
-        let mut bodies = envelope
-            .children()
-            .filter(|node| node.has_tag_name((ns, "Body")));
-        let (Some(body), None) = (bodies.next(), bodies.next()) else {
-            return Err(refused(version, message_id.as_deref(), Refusal::NotSoap));
-        };
-        let expected = operation
-            .input
-            .body
-            .as_ref()
-            .expect("the operation of a flow has a body");
-        let first = body.children().find(Node::is_element);
-        let found_name = first.map(|node| node.tag_name());
-        let is_expected = found_name.is_some_and(|name| {
-            name.name() == expected.name.local && name.namespace() == expected.name.ns.as_deref()
-        });
-        let Some(first) = first.filter(|_| is_expected) else {
-            return Err(refuse(Refusal::Body {
-                expected: expected.name.local.clone(),
-                found: found_name.map_or(String::new(), |name| name.name().to_string()),
-            }));
-        };
-        let input = Reading::new(&self.description.types)
-            .message(expected, first)
-            .map_err(|error| refuse(Refusal::Read(error)))?;
-        Ok(Asked {
-            version,
-            input,
-            message_id,
+            let asked_action = match version {
+                Version::Soap11 => soap_action.map(unquoted),
+                Version::Soap12 => content_action(content_type),
+            };
+            if let Some(found) = asked_action.filter(|found| !found.is_empty()) {
+                if found != operation.soap_action {
+                    return Err(refuse(Refusal::Action {
+                        expected: operation.soap_action.clone(),
+                        found,
+                    }));
+                }
+            }
+            let mut bodies = opened
+                .envelope
+                .children()
+                .filter(|node| node.has_tag_name((opened.ns, "Body")));
+            let (Some(body), None) = (bodies.next(), bodies.next()) else {
+                return Err(refuse(Refusal::NotSoap));
+            };
+            let expected = operation
+                .input
+                .body
+                .as_ref()
+                .expect("the operation of a flow has a body");
+            let first = body.children().find(Node::is_element);
+            let found_name = first.map(|node| node.tag_name());
+            let is_expected = found_name.is_some_and(|name| {
+                name.name() == expected.name.local
+                    && name.namespace() == expected.name.ns.as_deref()
+            });
+            let Some(first) = first.filter(|_| is_expected) else {
+                return Err(refuse(Refusal::Body {
+                    expected: expected.name.local.clone(),
+                    found: found_name.map_or(String::new(), |name| name.name().to_string()),
+                }));
+            };
+            let input = Reading::new(&self.description.types)
+                .message(expected, first)
+                .map_err(|error| refuse(Refusal::Read(error)))?;
+            Ok(Asked {
+                version,
+                input,
+                message_id: message_id.clone(),
+            })
         })
     }
 
@@ -311,11 +322,16 @@ impl Service {
         header: Node<'_, '_>,
         ns: &str,
         operation: &Operation,
+        entry: Entry,
     ) -> Result<(), Refusal> {
         for part in header.children().filter(Node::is_element) {
             let name = part.tag_name();
             if name.namespace() == Some(WSSE) && name.name() == "Security" {
-                return Err(Refusal::Login);
+                match entry {
+                    // Understood: it let the asker in.
+                    Entry::Login => continue,
+                    Entry::Outside => return Err(Refusal::Login(LoginError::Twice)),
+                }
             }
             if name.namespace() == Some(addressing::NS) {
                 match name.name() {
@@ -380,26 +396,7 @@ impl Service {
 
     /// The fault for a question this service refused.
     pub fn refused(&self, refused: &Refused) -> Answer {
-        let (code, subcode) = match &refused.refusal {
-            Refusal::NotSoap => (Code::VersionMismatch, None),
-            Refusal::MustUnderstand(_) => (Code::MustUnderstand, None),
-            Refusal::OnlyAnonymous(_) => (
-                Code::Sender,
-                Some((addressing::NS, "OnlyAnonymousAddressSupported")),
-            ),
-            Refusal::Action { .. } => (Code::Sender, Some((addressing::NS, "ActionNotSupported"))),
-            Refusal::Login => (Code::Sender, Some((WSSE, "UnsupportedSecurityToken"))),
-            Refusal::Read(_) | Refusal::Attachments | Refusal::Body { .. } => (Code::Sender, None),
-        };
-        let reason = refused.refusal.to_string();
-        self.fault(
-            refused.version,
-            refused.message_id.as_deref(),
-            code,
-            subcode,
-            &reason,
-            None,
-        )
+        refusal_fault(&self.target, refused)
     }
 
     /// The fault for a question that was taken and then did not succeed.
@@ -409,7 +406,8 @@ impl Service {
         } else {
             Code::Receiver
         };
-        self.fault(
+        fault(
+            &self.target,
             asked.version,
             asked.message_id.as_deref(),
             code,
@@ -418,91 +416,203 @@ impl Service {
             failure.event,
         )
     }
+}
 
-    fn fault(
-        &self,
-        version: Version,
-        message_id: Option<&str>,
-        code: Code,
-        subcode: Option<(&str, &str)>,
-        reason: &str,
-        event: Option<&str>,
-    ) -> Answer {
-        let tns = escape(&self.target);
-        let mut out = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>");
+/// Reads the login of a question before anybody knows which service it asks,
+/// so that only an asker let in learns whether the service is there.
+pub fn login(content_type: &str, bytes: &[u8], now: DateTime<Utc>) -> Result<Signed, Refused> {
+    envelope(content_type, bytes, |opened| {
+        let refuse = |error| Refused {
+            version: opened.version,
+            message_id: opened.message_id.clone(),
+            refusal: Refusal::Login(error),
+        };
+        let mut found = opened
+            .header
+            .into_iter()
+            .flat_map(|header| header.children())
+            .filter(|node| node.has_tag_name((WSSE, "Security")));
+        let security = match (found.next(), found.next()) {
+            (Some(security), None) => security,
+            (None, _) => return Err(refuse(LoginError::Missing)),
+            (Some(_), Some(_)) => return Err(refuse(LoginError::Unsupported)),
+        };
+        let login = security::login(security, now).map_err(refuse)?;
+        Ok(Signed {
+            version: opened.version,
+            message_id: opened.message_id.clone(),
+            login,
+        })
+    })
+}
+
+/// The fault for a question refused before anybody knew which service it asks.
+pub fn refused_unnamed(refused: &Refused) -> Answer {
+    refusal_fault(NO_SERVICE, refused)
+}
+
+/// The envelope of a message, read.
+struct Opened<'a, 'input> {
+    envelope: Node<'a, 'input>,
+    version: Version,
+    ns: &'a str,
+    header: Option<Node<'a, 'input>>,
+    message_id: Option<String>,
+}
+
+/// Reads the envelope of a message and hands it to `then`.
+fn envelope<T>(
+    content_type: &str,
+    bytes: &[u8],
+    then: impl FnOnce(Opened<'_, '_>) -> Result<T, Refused>,
+) -> Result<T, Refused> {
+    let kind = content_type.trim_start().to_ascii_lowercase();
+    let guessed = if kind.starts_with("application/soap+xml") {
+        Version::Soap12
+    } else {
+        Version::Soap11
+    };
+    let refused = |refusal| Refused {
+        version: guessed,
+        message_id: None,
+        refusal,
+    };
+    if kind.starts_with("multipart/") {
+        return Err(refused(Refusal::Attachments));
+    }
+    let source = read::decode(bytes, charset(content_type), &MESSAGE)
+        .map_err(|error| refused(Refusal::Read(error)))?;
+    let document = read::parse(&source, &MESSAGE).map_err(|error| refused(Refusal::Read(error)))?;
+    let envelope = document.root_element();
+    let ns = envelope.tag_name().namespace().unwrap_or_default();
+    let version = match ns {
+        SOAP_11 => Version::Soap11,
+        SOAP_12 => Version::Soap12,
+        _ => return Err(refused(Refusal::NotSoap)),
+    };
+    if envelope.tag_name().name() != "Envelope" {
+        return Err(refused(Refusal::NotSoap));
+    }
+    let header = envelope
+        .children()
+        .find(|node| node.has_tag_name((ns, "Header")));
+    let message_id = header.and_then(|header| addressed(header, "MessageID"));
+    then(Opened {
+        envelope,
+        version,
+        ns,
+        header,
+        message_id,
+    })
+}
+
+fn refusal_fault(target: &str, refused: &Refused) -> Answer {
+    let (code, subcode) = match &refused.refusal {
+        Refusal::NotSoap => (Code::VersionMismatch, None),
+        Refusal::MustUnderstand(_) => (Code::MustUnderstand, None),
+        Refusal::OnlyAnonymous(_) => (
+            Code::Sender,
+            Some((addressing::NS, "OnlyAnonymousAddressSupported")),
+        ),
+        Refusal::Action { .. } => (Code::Sender, Some((addressing::NS, "ActionNotSupported"))),
+        Refusal::Login(error) => (Code::Sender, Some((WSSE, error.code()))),
+        Refusal::Read(_) | Refusal::Attachments | Refusal::Body { .. } => (Code::Sender, None),
+    };
+    let reason = refused.refusal.to_string();
+    fault(
+        target,
+        refused.version,
+        refused.message_id.as_deref(),
+        code,
+        subcode,
+        &reason,
+        None,
+    )
+}
+
+fn fault(
+    target: &str,
+    version: Version,
+    message_id: Option<&str>,
+    code: Code,
+    subcode: Option<(&str, &str)>,
+    reason: &str,
+    event: Option<&str>,
+) -> Answer {
+    let tns = escape(target);
+    let mut out = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>");
+    let _ = write!(
+        out,
+        "<soap:Envelope xmlns:soap=\"{}\" xmlns:wsa=\"{}\" xmlns:wsse=\"{}\" xmlns:tns=\"{tns}\">",
+        version.ns(),
+        addressing::NS,
+        WSSE
+    );
+    if let Some(id) = message_id {
         let _ = write!(
             out,
-            "<soap:Envelope xmlns:soap=\"{}\" xmlns:wsa=\"{}\" xmlns:wsse=\"{}\" xmlns:tns=\"{tns}\">",
-            version.ns(),
-            addressing::NS,
-            WSSE
+            "<soap:Header><wsa:Action>{}</wsa:Action><wsa:MessageID>{}</wsa:MessageID>\
+                 <wsa:RelatesTo>{}</wsa:RelatesTo><wsa:To>{ANONYMOUS}</wsa:To></soap:Header>",
+            FAULT_ACTION,
+            escape(&addressing::message_id()),
+            escape(id)
         );
-        if let Some(id) = message_id {
+    }
+    let prefixed = |(ns, local): (&str, &str)| {
+        let prefix = if ns == WSSE { "wsse" } else { "wsa" };
+        format!("{prefix}:{local}")
+    };
+    let detail = event.map(|event| {
+        format!(
+            "<tns:Failure><tns:event>{}</tns:event></tns:Failure>",
+            escape(event)
+        )
+    });
+    let reason = escape(reason);
+    out.push_str("<soap:Body><soap:Fault>");
+    match version {
+        Version::Soap11 => {
+            // WS-Addressing puts its own code in place of the general one.
+            let code = subcode.map_or_else(|| format!("soap:{}", code.v11()), prefixed);
             let _ = write!(
                 out,
-                "<soap:Header><wsa:Action>{}</wsa:Action><wsa:MessageID>{}</wsa:MessageID>\
-                 <wsa:RelatesTo>{}</wsa:RelatesTo><wsa:To>{ANONYMOUS}</wsa:To></soap:Header>",
-                FAULT_ACTION,
-                escape(&addressing::message_id()),
-                escape(id)
+                "<faultcode>{code}</faultcode><faultstring xml:lang=\"en\">{reason}</faultstring>"
             );
-        }
-        let prefixed = |(ns, local): (&str, &str)| {
-            let prefix = if ns == WSSE { "wsse" } else { "wsa" };
-            format!("{prefix}:{local}")
-        };
-        let detail = event.map(|event| {
-            format!(
-                "<tns:Failure><tns:event>{}</tns:event></tns:Failure>",
-                escape(event)
-            )
-        });
-        let reason = escape(reason);
-        out.push_str("<soap:Body><soap:Fault>");
-        match version {
-            Version::Soap11 => {
-                // WS-Addressing puts its own code in place of the general one.
-                let code = subcode.map_or_else(|| format!("soap:{}", code.v11()), prefixed);
-                let _ = write!(
-                    out,
-                    "<faultcode>{code}</faultcode><faultstring xml:lang=\"en\">{reason}</faultstring>"
-                );
-                if let Some(detail) = detail {
-                    let _ = write!(out, "<detail>{detail}</detail>");
-                }
+            if let Some(detail) = detail {
+                let _ = write!(out, "<detail>{detail}</detail>");
             }
-            Version::Soap12 => {
+        }
+        Version::Soap12 => {
+            let _ = write!(
+                out,
+                "<soap:Code><soap:Value>soap:{}</soap:Value>",
+                code.v12()
+            );
+            if let Some(subcode) = subcode {
                 let _ = write!(
                     out,
-                    "<soap:Code><soap:Value>soap:{}</soap:Value>",
-                    code.v12()
+                    "<soap:Subcode><soap:Value>{}</soap:Value></soap:Subcode>",
+                    prefixed(subcode)
                 );
-                if let Some(subcode) = subcode {
-                    let _ = write!(
-                        out,
-                        "<soap:Subcode><soap:Value>{}</soap:Value></soap:Subcode>",
-                        prefixed(subcode)
-                    );
-                }
-                let _ = write!(
+            }
+            let _ = write!(
                     out,
                     "</soap:Code><soap:Reason><soap:Text xml:lang=\"en\">{reason}</soap:Text></soap:Reason>"
                 );
-                if let Some(detail) = detail {
-                    let _ = write!(out, "<soap:Detail>{detail}</soap:Detail>");
-                }
+            if let Some(detail) = detail {
+                let _ = write!(out, "<soap:Detail>{detail}</soap:Detail>");
             }
         }
-        out.push_str("</soap:Fault></soap:Body></soap:Envelope>");
-        let status = match (version, code) {
-            (Version::Soap12, Code::Sender) => 400,
-            _ => 500,
-        };
-        Answer {
-            status,
-            content_type: content_type(version),
-            body: out,
-        }
+    }
+    out.push_str("</soap:Fault></soap:Body></soap:Envelope>");
+    let status = match (version, code) {
+        (Version::Soap12, Code::Sender) => 400,
+        _ => 500,
+    };
+    Answer {
+        status,
+        content_type: content_type(version),
+        body: out,
     }
 }
 

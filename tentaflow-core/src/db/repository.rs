@@ -783,6 +783,7 @@ fn delete_api_key_in_tx(
     if affected > 0 {
         rights = resource_permissions::delete_subject_tx(tx, "api_key", uid)?;
         policies = bus_field_policies_delete_for_subject_tx(tx, "api_key", uid)?;
+        tx.execute(soap_logins::FORGET_KEY, rusqlite::params![uid])?;
         record_core_capture_tx(
             tx,
             crate::sync::core_registry::CoreSyncResourceKind::ApiKey,
@@ -898,19 +899,25 @@ fn record_api_key_full_row_capture_tx(tx: &rusqlite::Transaction<'_>, uid: &str)
 pub fn verify_api_key(pool: &DbPool, key_verifier: &str) -> Result<Option<DbApiKey>> {
     let result = find_api_key(pool, key_verifier, true)?;
     if let Some(ref key) = result {
-        // Throttle the write-on-read: under a shared Arc<Mutex<Connection>> a
-        // stamp on every request would serialize verification. Only refresh
-        // when the row was never used or last used more than 60s ago, keyed by
-        // the indexed primary key.
-        acquire(pool)?.execute(
-            "UPDATE api_keys SET last_used_at = datetime('now') \
-             WHERE id = ?1 \
-               AND (last_used_at IS NULL \
-                    OR last_used_at < datetime('now','-60 seconds'))",
-            rusqlite::params![key.id],
-        )?;
+        mark_api_key_used(pool, key.id)?;
     }
     Ok(result)
+}
+
+/// Stamps `last_used_at` of a key that let a request in.
+pub fn mark_api_key_used(pool: &DbPool, id: i64) -> Result<()> {
+    // Throttle the write-on-read: under a shared Arc<Mutex<Connection>> a
+    // stamp on every request would serialize verification. Only refresh
+    // when the row was never used or last used more than 60s ago, keyed by
+    // the indexed primary key.
+    acquire(pool)?.execute(
+        "UPDATE api_keys SET last_used_at = datetime('now') \
+         WHERE id = ?1 \
+           AND (last_used_at IS NULL \
+                OR last_used_at < datetime('now','-60 seconds'))",
+        rusqlite::params![id],
+    )?;
+    Ok(())
 }
 
 /// The key a token belongs to. `active: false` finds one that is switched off,
@@ -28153,6 +28160,7 @@ pub mod external_services;
 pub mod previous_access;
 pub mod ready_roles;
 pub mod s3;
+pub mod soap_logins;
 pub mod tables;
 pub mod tables_collections;
 
