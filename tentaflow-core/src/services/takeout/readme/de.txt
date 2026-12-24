@@ -1,0 +1,94 @@
+ALLE DATEN AUS TENTAFLOW
+
+Server: {server}
+Beginn: {started}
+Ende: {finished}
+
+
+ACHTUNG: DIESE DATEIEN SIND NICHT VERSCHLÜSSELT
+
+Wer diesen Datenträger hat, kann sie öffnen und lesen. Sie können
+personenbezogene Daten enthalten, auch Daten von Patienten. Schützen Sie den
+Datenträger so wie die ursprünglichen Daten und löschen Sie die Dateien,
+wenn sie nicht mehr gebraucht werden.
+
+
+WAS IN DEN ORDNERN IST
+
+people      Konten, Rollen, Gruppen, Aufbau der Organisation
+setup       Einstellungen und Wörterbücher
+flows       Abläufe, Prozesse, Vorgänge und Aufgaben; in „processes“ die
+            Prozesse als BPMN-2.0-Dateien, die andere Programme öffnen
+log         Protokoll der Ereignisse und der Nutzung
+messages    Nachrichten aus Themen
+projects    Projekte, Aufgaben, Tests, Meldungen, Code, Wissensquellen
+documents   Vorlagen und fertige Dokumente
+media       Aufnahmen, Bilder und Karten
+files       Dateien aus dem S3-Speicher; frühere Versionen liegen im Ordner
+            mit dem Zusatz „(older versions)“
+addons      Daten der Add-ons
+models      auf diesem Server trainierte Modelle und ihre Trainingsdaten
+
+Ein Ordner fehlt, wenn es nichts gab, was hineingehört.
+
+
+WIE MAN SIE ÖFFNET
+
+.jsonl      Jede Zeile ist ein Eintrag in JSON, der Text ist UTF-8. Das ist
+            die genaue Form der Daten. Was kein Text ist, sieht so aus:
+            {"base64": "..."}.
+.csv        Dieselben Einträge als Tabelle. Ein Text, der mit =, +, - oder @
+            beginnt, hat vorn einen Apostroph, damit das Programm ihn nicht
+            für eine Formel hält.
+list.jsonl  Liste der Dateien in ihrem Ordner mit den echten Namen. Ein Name
+            mit „~“ wurde geändert, weil ihn nicht jedes System annimmt.
+
+Alles andere sind Dateien, so wie jemand sie hinzugefügt hat.
+
+manifest.json beschreibt jede Datei mit Einträgen: was darin steht, wie
+viele Einträge und welche Spalten sie hat und von welchem Zeitpunkt sie
+stammt.
+
+
+WIE MAN PRÜFT, OB DIE DATEIEN VOLLSTÄNDIG SIND
+
+In diesem Ordner ausführen:
+
+Linux       sha256sum -c SHA256SUMS
+macOS       shasum -a 256 -c SHA256SUMS
+
+
+WAS HIER FEHLT UND WARUM
+
+- Passwörter, Schlüssel und Tokens. Mit ihnen könnte jeder in Ihre Systeme
+  gelangen. Im neuen System müssen sie neu vergeben werden. Wo eines davon
+  stand, steht [redacted].
+- Private Gespräche, Notizen und Dateien, die nur ihr Eigentümer sieht.
+- Ein Teil der Unterlagen zum Datenschutz. In „people/data-protection“ sind
+  das Verzeichnis der Tätigkeiten, die Verletzungen und die KI-Aufgaben.
+  Andere Listen exportiert das Programm noch nicht.
+- Was aus den mitgenommenen Daten neu entsteht, zum Beispiel Indizes.
+- Einstellungen des Servers selbst und seiner Verbindungen zu anderen
+  Servern.
+- Warteschlangen und Arbeitsnotizen des Programms.
+- Was mit dem Programm kam, zum Beispiel heruntergeladene Modelle.
+- Festplatten virtueller Maschinen und freigegebene Ordner. Das sind schon
+  gewöhnliche Dateien, man kann sie ohne das Programm kopieren.
+
+Tabellen und Ordner, die das Programm nicht erkannt hat: {unknown}.
+Dateien, die nicht mitgenommen werden konnten: {missing}.
+
+Die genauen Listen mit Gründen stehen in manifest.json unter „not_taken“ und
+„missing“.
+
+
+GUT ZU WISSEN
+
+- Die Einträge einer Datenbank stammen von einem Zeitpunkt. Die Datenbanken
+  wurden nacheinander gelesen; die Zeiten stehen in manifest.json
+  („read_at“).
+- Nachrichten haben alle Felder, auch solche, die im Programm für manche
+  Personen verborgen sind.
+- Wenn Sie mehrere verbundene Server haben, nehmen Sie die Daten von jedem
+  mit. Manche Daten sind auf allen. In manifest.json haben solche Einträge
+  "repeats": true: eine Kopie davon genügt.

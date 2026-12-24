@@ -85,6 +85,7 @@ pub mod stream_hub;
 pub mod streaming;
 pub mod edit;
 pub mod supervisor;
+pub mod takeout;
 pub mod tentagraf;
 pub mod transport;
 pub mod vector;

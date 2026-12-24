@@ -20,7 +20,7 @@ await I18n.setLanguage('pl').catch(() => {});
 const { ApiBinary } = await import('../../protocol/api-binary-shim.js');
 const { mountSignIn } = await import('./signin.js');
 
-test('the kept time is chosen, also one that is not on the list, and a new one is saved', async () => {
+test('what is kept is chosen, also a time that is not on the list, and each card saves its own', async () => {
   const sent = [];
   let entries = [];
   ApiBinary.one = async () => ({ entries });
@@ -40,4 +40,11 @@ test('the kept time is chosen, also one that is not on the list, and a new one i
   host.querySelector('tf-button').click();
   await new Promise((done) => { setTimeout(done, 0); });
   assert.deepEqual(sent, [['settingsUpdateRequest', { entries: [{ key: 'auth.idle_logout_minutes', value: '240', isSecret: false }] }]]);
+
+  const code = host.querySelector('[data-key="auth.second_factor"]');
+  assert.equal(code.querySelector('tf-select').value, 'optional');
+  code.querySelector('tf-select').value = 'admins';
+  code.querySelector('tf-button').click();
+  await new Promise((done) => { setTimeout(done, 0); });
+  assert.deepEqual(sent[1][1].entries, [{ key: 'auth.second_factor', value: 'admins', isSecret: false }]);
 });

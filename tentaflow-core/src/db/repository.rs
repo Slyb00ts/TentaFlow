@@ -334,9 +334,11 @@ const API_KEY_PEPPER_RETIRED_KEY: &str = "api_key_pepper_retired";
 /// under earlier peppers depend on. The node's environment changes only by its
 /// own switch (`EnvironmentSetKindRequest`), which confirms Prod and moves the
 /// sync ledger and TentaBus along: the row written alone would leave them
-/// working in the old environment until a restart.
+/// working in the old environment until a restart. The code from the phone of an
+/// account is changed by its owner alone (`auth::second_factor`).
 pub fn is_system_managed_setting_key(key: &str) -> bool {
     key == API_KEY_PEPPER_RETIRED_KEY
+        || second_factor_account(key).is_some()
         || key == crate::services::environment::NODE_ENVIRONMENT_SETTING_KEY
 }
 
@@ -1176,8 +1178,66 @@ pub const SHARED_SECRET_SETTING_KEYS: &[&str] = &[
     API_KEY_PEPPER_RETIRED_KEY,
 ];
 
+/// Followed by the id of an account: what its codes from a phone are checked by
+/// (`auth::second_factor`). A shared secret like those above, so whoever turned
+/// the codes on is asked for one by every node.
+const SECOND_FACTOR_SECRET_PREFIX: &str = "auth.second_factor_secret:";
+
+pub fn second_factor_key(account_id: &str) -> String {
+    format!("{SECOND_FACTOR_SECRET_PREFIX}{account_id}")
+}
+
+/// The account a key of `second_factor_key` is about.
+pub fn second_factor_account(key: &str) -> Option<&str> {
+    key.strip_prefix(SECOND_FACTOR_SECRET_PREFIX)
+        .filter(|id| uuid::Uuid::parse_str(id).is_ok())
+}
+
 pub fn is_shared_secret_setting_key(key: &str) -> bool {
-    SHARED_SECRET_SETTING_KEYS.contains(&key)
+    SHARED_SECRET_SETTING_KEYS.contains(&key) || second_factor_account(key).is_some()
+}
+
+/// Every stored `second_factor_key` with its value, still encrypted.
+pub fn list_second_factor_settings(pool: &DbPool) -> Result<Vec<(String, String)>> {
+    let conn = acquire(pool)?;
+    let mut stmt = conn.prepare_cached(
+        "SELECT substr(key, length(?1) + 1), value FROM settings \
+         WHERE substr(key, 1, length(?1)) = ?1",
+    )?;
+    let rows = stmt.query_map([SECOND_FACTOR_SECRET_PREFIX], |row| {
+        Ok((row.get(0)?, row.get(1)?))
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// Goes with the account, on the node that deletes it and on those that hear of it.
+pub(crate) fn forget_second_factor_tx(
+    tx: &rusqlite::Transaction<'_>,
+    account_id: &str,
+) -> rusqlite::Result<()> {
+    let key = second_factor_key(account_id);
+    tx.execute("DELETE FROM settings WHERE key = ?1", [&key])?;
+    tx.execute(
+        "DELETE FROM core_resource_versions WHERE resource_type = ?1 AND resource_id = ?2",
+        [
+            crate::sync::core_registry::SHARED_SETTING_RESOURCE_TYPE,
+            &key,
+        ],
+    )?;
+    Ok(())
+}
+
+/// Whether the account was here and is gone: its version stays behind.
+fn account_was_deleted_tx(tx: &rusqlite::Transaction<'_>, account_id: &str) -> Result<bool> {
+    let kind = crate::sync::core_registry::CoreSyncResourceKind::UserAccount;
+    let resource_type = crate::sync::core_registry::descriptor_for_kind(kind).resource_type;
+    Ok(tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM core_resource_versions \
+                       WHERE resource_type = ?1 AND resource_id = ?2) \
+            AND NOT EXISTS(SELECT 1 FROM user_accounts WHERE id = ?2)",
+        [resource_type, account_id],
+        |row| row.get(0),
+    )?)
 }
 
 /// Allowlist of NON-secret `settings` keys that replicate fleet-wide (stored
@@ -1210,8 +1270,12 @@ pub const SHARED_SETTING_KEYS: &[&str] = &[
     "stats.retention_hour_days",
     // How long nobody may be at the computer before a sign-in ends.
     crate::auth::sessions::IDLE_KEY,
+    // Who has to give a code from a phone after the password.
+    crate::auth::second_factor::REQUIRED_KEY,
     // The sites whose pages may use the API from a browser.
     crate::api::sites::KEY,
+    // The network addresses the API may be used from.
+    crate::api::addresses::KEY,
     // The record of requests to the API: how long and where it is kept.
     crate::api::request_log::settings::KEEP_DAYS_KEY,
     crate::api::request_log::settings::STORAGE_KEY,
@@ -1325,8 +1389,19 @@ pub fn list_shared_secret_versions(
 ) -> Result<Vec<SharedSecretVersion>> {
     let conn = acquire(pool)?;
     let tx = conn.unchecked_transaction()?;
+    let mut keys: Vec<String> = SHARED_SECRET_SETTING_KEYS
+        .iter()
+        .map(|key| key.to_string())
+        .collect();
+    keys.extend(
+        tx.prepare_cached(
+            "SELECT s.key FROM user_accounts a JOIN settings s ON s.key = ?1 || a.id",
+        )?
+        .query_map([SECOND_FACTOR_SECRET_PREFIX], |row| row.get(0))?
+        .collect::<rusqlite::Result<Vec<String>>>()?,
+    );
     let mut secrets = Vec::new();
-    for &key in SHARED_SECRET_SETTING_KEYS {
+    for key in keys {
         let raw: Option<String> = tx
             .query_row(
                 "SELECT value FROM settings WHERE key = ?1",
@@ -1338,18 +1413,14 @@ pub fn list_shared_secret_versions(
             continue;
         };
         let value = cipher.decrypt(&raw).map_err(|e| anyhow::anyhow!("{}", e))?;
-        let hlc = shared_secret_version_tx(&tx, key)?.unwrap_or_else(|| {
+        let hlc = shared_secret_version_tx(&tx, &key)?.unwrap_or_else(|| {
             crate::sync::ledger::HybridLogicalTimestamp {
                 wall_time_ms: 0,
                 logical: 0,
                 node_id: String::new(),
             }
         });
-        secrets.push(SharedSecretVersion {
-            key: key.to_string(),
-            value,
-            hlc,
-        });
+        secrets.push(SharedSecretVersion { key, value, hlc });
     }
     Ok(secrets)
 }
@@ -1366,6 +1437,12 @@ pub fn adopt_shared_secret_version(
     }
     let conn = acquire(pool)?;
     let tx = conn.unchecked_transaction()?;
+    // A peer that has not heard of the deletion yet still sends it.
+    if let Some(account) = second_factor_account(&secret.key) {
+        if account_was_deleted_tx(&tx, account)? {
+            return Ok(false);
+        }
+    }
     let held: Option<String> = tx
         .query_row(
             "SELECT value FROM settings WHERE key = ?1",
@@ -13222,6 +13299,7 @@ fn delete_user_account_tx(
         rusqlite::params![id],
     )?;
     if rows_affected > 0 {
+        forget_second_factor_tx(tx, id)?;
         // Provider accounts carry no FK to this table (migration 156 keeps
         // own-feature FKs only, so a replicated row may name a user this node
         // has not materialized), so the cascade a FK would have performed is

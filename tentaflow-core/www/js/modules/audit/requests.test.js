@@ -37,7 +37,7 @@ test('a request is named by what it does, who sent it and how it ended', () => {
   assert.equal(sender(request()), 'Portal');
   assert.equal(sender(request(), true), 'klucz „Portal”, Ewa Zielińska');
   assert.equal(sender(request({ keyName: null })), 'Ewa Zielińska');
-  assert.equal(sender(request({ keyName: null, who: null })), 'bez klucza');
+  assert.equal(sender(request({ keyName: null, who: null })), 'nieznany');
   assert.deepEqual([200, 401, 403, 429, 404, 500].map((status) => outcome(status)[1]), ['udane', 'odmowa', 'odmowa', 'odmowa', 'błąd', 'błąd']);
   assert.deepEqual([3, 840, 2400, 90_000].map(lasted), ['3 ms', '840 ms', '2,4 s', '1,5 min']);
   assert.deepEqual(routesNamed('ROZMOWA').map(({ start }) => start), ['/v1/chat/completions', '/v1/messages']);

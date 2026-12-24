@@ -1093,7 +1093,16 @@ impl CoreNode {
             mesh.map(|m| m.relay_health.clone()),
             self.port_allocator.clone(),
             self.mesh_services_registry.clone(),
-        )
+        )?;
+
+        let server = crate::services::takeout::service::Server {
+            db: self.db.clone(),
+            node: self.local_node_id.clone(),
+        };
+        if let Err(e) = crate::services::takeout::service::wake(&server) {
+            error!("The takeout interrupted by the last stop did not go on: {e:#}");
+        }
+        Ok(())
     }
 
     /// First step of a graceful shutdown: the BPMN process runtime stops

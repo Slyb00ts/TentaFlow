@@ -76,9 +76,17 @@ test('an entry says what happened, to whom, from what to what and why', () => {
   assert.equal(whatAbout(kept), '30 dni');
   assert.equal(whatAbout(entry('audit.export', null, { details: 'rows=5', resource: 'api_requests' })), 'Żądania do API');
 
-  // An action nobody named here still shows its code and its text.
-  const other = entry('mesh.pair', null, { details: 'node=1', resource: 'node:abc' });
-  assert.equal(whatHappened(other), 'mesh.pair');
+  // An action without words of its own is told by its place, what was done and to what.
+  const happened = (action) => whatHappened(entry(action, null));
+  assert.equal(happened('s3.bucket.create'), 'Magazyn danych: dodanie (bucket)');
+  assert.equal(happened('cluster.add_member'), 'Clusters: dodanie (uczestnik)');
+  assert.equal(happened('alias.list_owned'), 'Modele: podgląd');
+  assert.equal(happened('nas.approval.expired'), 'TentaNas');
+  assert.equal(whatAbout(entry('settings.update', null, { details: '1 keys', resource: 'mesh:abc' })), 'abc');
+
+  // One nobody can place still shows its code and its text.
+  const other = entry('cosmos.flare', null, { details: 'node=1', resource: 'node:abc' });
+  assert.equal(whatHappened(other), 'cosmos.flare');
   assert.equal(whatAbout(other), 'abc · node=1');
 });
 

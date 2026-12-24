@@ -7,6 +7,7 @@ pub mod acl;
 pub mod actor;
 pub mod rate_limit;
 pub mod ready_roles;
+pub mod second_factor;
 pub mod sessions;
 pub mod sso;
 
