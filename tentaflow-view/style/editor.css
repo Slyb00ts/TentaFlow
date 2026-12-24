@@ -56,11 +56,6 @@
 .tv-editor__line > .is-bad, .tv-editor__line > .is-warn, .tv-editor__line > .is-info { text-decoration: underline wavy var(--tf-danger) 1px; text-underline-offset: 4px; }
 .tv-editor__line > .is-warn { text-decoration-color: var(--tf-warning); }
 .tv-editor__line > .is-info { text-decoration-color: var(--tf-accent-2); }
-.tv-editor__line > .is-word { color: #b39dff; }
-.tv-editor__line > .is-text { color: #7fd6b4; }
-.tv-editor__line > .is-number { color: #f2b36b; }
-.tv-editor__line > .is-remark { color: var(--tf-text-3); }
-.tv-editor__line > .is-name { color: #8cc3ff; }
 @keyframes tv-lit { from { background: var(--tf-warning); } }
 
 /* ---- the bar that finds ---- */

@@ -5,7 +5,6 @@
 // =============================================================================
 
 use super::*;
-use crate::code::Look;
 use crate::node::{boxed, icon, text, Kind, Node, On, Place};
 use crate::parts::{self, Button, Field, Weight};
 
@@ -60,34 +59,6 @@ impl Editor {
         all
     }
 
-    fn letters(&self, line: usize) -> Vec<Node<EditorMsg>> {
-        let over = self.over(line);
-        let mut nodes = Vec::new();
-        let mut at = 0;
-        for (look, part) in self.sheet.colours(&self.tongue, line) {
-            let long = text::letters(part);
-            let mut cuts: Vec<usize> = over.iter().flat_map(|(a, b, _)| [*a, *b]).filter(|cut| (at + 1..at + long).contains(cut)).collect();
-            cuts.extend([at, at + long]);
-            cuts.sort_unstable();
-            cuts.dedup();
-            for pair in cuts.windows(2) {
-                let (from, to) = (pair[0], pair[1]);
-                let mut class = look.class().to_owned();
-                for (_, _, own) in over.iter().filter(|(a, b, _)| *a <= from && to <= *b) {
-                    class.push_str(if class.is_empty() { "" } else { " " });
-                    class.push_str(own);
-                }
-                let says = &part[text::bytes(part, from - at)..text::bytes(part, to - at)];
-                if class.is_empty() && look == Look::Plain {
-                    class = "is-rest".into();
-                }
-                nodes.push(text(class, says));
-            }
-            at += long;
-        }
-        nodes
-    }
-
     fn line(&self, nth: usize) -> Node<EditorMsg> {
         let line = self.lines[nth];
         let own = self.sheet.line(line);
@@ -96,13 +67,13 @@ impl Editor {
         let step = self.step();
         // An empty line shows the margin of what it stands in.
         let deep = self.sheet.depth(line, step).unwrap_or_else(|| (line + 1..self.sheet.len()).take(40).find_map(|next| self.sheet.depth(next, step)).unwrap_or(0));
-        boxed(format!("tv-editor__line{}{}", if here { " is-here" } else { "" }, if folded { " is-folded" } else { "" }))
+        boxed(format!("tv-editor__line tv-coded{}{}", if here { " is-here" } else { "" }, if folded { " is-folded" } else { "" }))
             .key(line as u64)
             .attr("line", line.to_string())
             .place(self.top_of(nth))
             .place(Place::Var("--deep", (deep / step + usize::from(deep % step > 0)).to_string()))
             .leaves(if self.settles { 120 } else { 0 })
-            .all(self.letters(line))
+            .all(code::lit(self.sheet.colours(&self.tongue, line), &self.over(line)))
             .maybe(own.is_empty().then(|| Node::new(Kind::Break, "")))
     }
 

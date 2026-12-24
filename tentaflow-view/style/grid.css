@@ -66,8 +66,8 @@
 .tv-body:not(.is-said) { overflow: clip; }
 .tv-body.is-old > .tv-window-of-rows { opacity: 0.45; transition: opacity var(--tf-calm) 180ms; }
 /* Rows on their way go over the ones that are being hidden or uncovered. */
-.is-over { z-index: 1; }
-.is-gone { pointer-events: none; }
+.tv-sheet .is-over { z-index: 1; }
+.tv-sheet .is-gone { pointer-events: none; }
 .is-bare .is-over { background: #0d1029; }
 .tv-body.is-still .tv-sheet * { transition: none; }
 

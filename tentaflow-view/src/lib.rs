@@ -13,6 +13,7 @@ pub mod board;
 pub mod busy;
 pub mod calendar;
 pub mod cards;
+pub mod changes;
 pub mod chart;
 pub mod code;
 pub mod compose;
@@ -43,6 +44,8 @@ mod tests_calendar;
 #[cfg(test)]
 mod tests_cards;
 #[cfg(test)]
+mod tests_changes;
+#[cfg(test)]
 mod tests_chart;
 #[cfg(test)]
 mod tests_editor;
@@ -67,4 +70,4 @@ pub use run::{Control, Cx, Effect, Nested, Told};
 pub use toasts::Say;
 
 /// Looks of everything in this crate, for a surface that understands CSS.
-pub const STYLE: &str = concat!(include_str!("../style/tokens.css"), include_str!("../style/parts.css"), include_str!("../style/grid.css"), include_str!("../style/frame.css"), include_str!("../style/work.css"), include_str!("../style/talk.css"), include_str!("../style/chart.css"), include_str!("../style/cards.css"), include_str!("../style/board.css"), include_str!("../style/calendar.css"), include_str!("../style/writer.css"), include_str!("../style/editor.css"));
+pub const STYLE: &str = concat!(include_str!("../style/tokens.css"), include_str!("../style/parts.css"), include_str!("../style/grid.css"), include_str!("../style/frame.css"), include_str!("../style/work.css"), include_str!("../style/talk.css"), include_str!("../style/chart.css"), include_str!("../style/cards.css"), include_str!("../style/board.css"), include_str!("../style/calendar.css"), include_str!("../style/writer.css"), include_str!("../style/editor.css"), include_str!("../style/changes.css"));

@@ -23,6 +23,7 @@ mod stage;
 mod taken;
 mod talks;
 mod tip;
+mod versions;
 mod writing;
 
 pub use host::{mount, Mounted};

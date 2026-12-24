@@ -12,13 +12,7 @@ const SIGHT: usize = 3000;
 /// Longer lines are coloured only so far; nobody reads a packed file by colours.
 const COLOURED: usize = 4000;
 
-pub(super) fn bytes(line: &str, letters: usize) -> usize {
-    if line.is_ascii() { letters.min(line.len()) } else { line.char_indices().nth(letters).map_or(line.len(), |(at, _)| at) }
-}
-
-pub(super) fn letters(line: &str) -> usize {
-    if line.is_ascii() { line.len() } else { line.chars().count() }
-}
+pub(super) use crate::code::{bytes, letters};
 
 pub struct Sheet {
     lines: Vec<String>,

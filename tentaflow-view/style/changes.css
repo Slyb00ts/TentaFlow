@@ -1,0 +1,135 @@
+/* =============================================================================
+   File: tentaflow-view/style/changes.css
+   Purpose: Looks of two versions of a text: what went, what came, what is folded
+            between, and the buttons of every change.
+   ============================================================================= */
+
+.tv-delta { --gone: var(--tf-danger); --come: var(--tf-success); --tv-delta-font: 500 12px/20px 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; container: delta / inline-size; position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; max-height: 100%; overflow: hidden; border: 1px solid var(--tf-border); border-radius: 10px; background: var(--tf-bg-input); }
+.tv-delta.is-many { max-height: none; }
+
+/* ---- the head ---- */
+
+.tv-delta__head { display: flex; flex: none; align-items: center; gap: 6px; min-height: 38px; padding: 0 6px 0 12px; border-bottom: 1px solid var(--tf-border); background: var(--tf-fill); transition: border-color var(--tf-calm); }
+.tv-delta__head.is-folded { border-bottom-color: transparent; }
+.tv-delta__title { display: flex; flex: 0 1 auto; align-items: center; gap: 8px; min-width: 0; padding: 0; border: 0; background: none; color: inherit; }
+button.tv-delta__title { height: 28px; margin-left: -6px; padding: 0 6px 0 4px; border-radius: 6px; cursor: pointer; transition: background var(--tf-quick); }
+button.tv-delta__title:hover { background: var(--tf-fill-hover); }
+.tv-delta__title > .tv-icon { flex: none; width: 15px; height: 15px; color: var(--tf-text-3); }
+button.tv-delta__title > .tv-icon:first-child { width: 14px; height: 14px; transition: transform var(--tf-calm) var(--tf-ease-out); }
+.is-folded > button.tv-delta__title > .tv-icon:first-child { transform: rotate(-90deg); }
+.tv-delta__name { overflow: hidden; min-width: 0; color: var(--tf-text-1); font: 600 12px/18px 'JetBrains Mono', ui-monospace, monospace; text-overflow: ellipsis; white-space: nowrap; }
+.is-prose .tv-delta__name { font: var(--tf-font-small); font-weight: 600; }
+.tv-delta__was { overflow: hidden; flex: 0 1 auto; min-width: 0; color: var(--tf-text-3); font: var(--tf-font-tiny); text-overflow: ellipsis; white-space: nowrap; }
+.tv-delta__counts { display: flex; flex: none; gap: 7px; margin: 0 4px; font: 600 11px/16px 'JetBrains Mono', ui-monospace, monospace; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.tv-delta__counts > .is-come { color: var(--come); }
+.tv-delta__counts > .is-gone { color: var(--gone); }
+.tv-delta__head > .tv-tag, .tv-delta__head > .tv-state { flex: none; }
+.tv-delta__ways { flex: none; margin-right: 4px; }
+
+/* ---- lines ---- */
+
+.tv-delta__body { flex: 0 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--tf-border-hover) transparent; }
+.is-many > .tv-delta__body { display: grid; flex: none; grid-template-rows: 1fr; overflow: visible; transition: grid-template-rows var(--tf-calm) var(--tf-ease-out), visibility var(--tf-calm); }
+.is-many > .tv-delta__body > .tv-delta__in { min-height: 0; overflow: hidden; }
+.is-many.is-folded > .tv-delta__body { grid-template-rows: 0fr; visibility: hidden; }
+.tv-delta__in > .tv-notice { margin: 10px 10px 4px; }
+.tv-delta__table { --nth: calc(var(--digits) * 1ch + 12px); padding: 6px 0; font: var(--tv-delta-font); font-variant-ligatures: none; }
+.tv-delta__sides { position: sticky; z-index: 2; top: 0; display: grid; grid-template-columns: 1fr 1fr; margin-top: -6px; border-bottom: 1px solid var(--tf-border); background: var(--tf-bg-window); color: var(--tf-text-3); font: var(--tf-font-tiny); }
+.tv-delta__sides > * { padding: 5px 12px; }
+.tv-delta__sides > * + * { border-left: 1px solid var(--tf-border); }
+
+.tv-delta__row { display: grid; grid-template-columns: var(--nth) var(--nth) minmax(0, 1fr); }
+.tv-delta__two { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.tv-delta__half { display: grid; grid-template-columns: var(--nth) minmax(0, 1fr); min-width: 0; }
+.tv-delta__half + .tv-delta__half { border-left: 1px solid var(--tf-border); }
+.tv-delta__half.is-none { background: repeating-linear-gradient(-45deg, var(--tf-fill) 0 4px, transparent 4px 8px); }
+.tv-delta__nth { padding-right: 8px; color: var(--tf-text-3); font-size: 11px; opacity: 0.8; text-align: right; user-select: none; }
+.tv-delta__says { position: relative; min-width: 0; padding: 0 12px 0 20px; overflow-wrap: anywhere; white-space: pre-wrap; tab-size: 4; }
+.is-prose .tv-delta__says { color: var(--tf-text-1); font: var(--tf-font-body); }
+
+.tv-delta__row, .tv-delta__half { transition: background var(--tf-calm), opacity var(--tf-calm); }
+.tv-delta__row.is-gone, .tv-delta__half.is-gone { background: color-mix(in srgb, var(--gone) 11%, transparent); }
+.tv-delta__row.is-come, .tv-delta__half.is-come { background: color-mix(in srgb, var(--come) 10%, transparent); }
+.is-gone > .tv-delta__says::before, .is-come > .tv-delta__says::before { content: '\2212'; position: absolute; left: 7px; color: var(--gone); }
+.is-come > .tv-delta__says::before { content: '+'; color: var(--come); }
+.tv-delta__says > .is-changed { border-radius: 3px; background: color-mix(in srgb, var(--come) 32%, transparent); box-decoration-break: clone; -webkit-box-decoration-break: clone; }
+.is-gone > .tv-delta__says > .is-changed { background: color-mix(in srgb, var(--gone) 36%, transparent); }
+.tv-delta__row.is-both { background: var(--tf-fill); }
+.is-both > .tv-delta__says > .is-cut, .is-both > .tv-delta__says > .is-put { border-radius: 3px; transition: background var(--tf-calm), opacity var(--tf-calm); }
+.is-both > .tv-delta__says > .is-cut { background: color-mix(in srgb, var(--gone) 20%, transparent); color: color-mix(in srgb, var(--gone) 55%, var(--tf-text-1)); text-decoration: line-through; text-decoration-thickness: 1px; }
+.is-both > .tv-delta__says > .is-put { background: color-mix(in srgb, var(--come) 22%, transparent); color: color-mix(in srgb, var(--come) 45%, var(--tf-text-1)); }
+
+/* What is decided takes the look of the result: what goes away folds, what stays
+   loses its colour. */
+.tv-delta__fold, .tv-delta__opened { display: grid; grid-template-rows: 1fr; transition: grid-template-rows var(--tf-calm) var(--tf-ease-out), opacity var(--tf-calm); }
+.tv-delta__fold.is-shut { grid-template-rows: 0fr; opacity: 0; }
+.tv-delta__clip { min-height: 0; overflow: hidden; }
+.tv-delta__opened { animation: tv-open var(--tf-calm) var(--tf-ease-out); }
+@keyframes tv-open { from { grid-template-rows: 0fr; opacity: 0; } }
+
+.tv-delta__part { position: relative; scroll-margin: 48px 0; }
+.tv-delta__part::before { content: ''; position: absolute; z-index: 1; top: 0; bottom: 0; left: 0; width: 0; background: var(--tf-accent-1); transition: width var(--tf-quick); }
+.tv-delta__part.is-here::before { width: 2px; }
+.is-taken .tv-delta__row.is-come, .is-taken .tv-delta__half.is-come, .is-left .tv-delta__row.is-gone, .is-left .tv-delta__half.is-gone { background: color-mix(in srgb, var(--come) 4%, transparent); }
+.is-taken .is-come .is-changed, .is-left .is-gone .is-changed { background: none; }
+.is-left .is-gone > .tv-delta__says::before { content: ''; }
+.is-taken:not(.is-left) .tv-delta__half.is-gone, .is-left:not(.is-taken) .tv-delta__half.is-come { opacity: 0.32; }
+.is-taken .is-both > .tv-delta__says > .is-cut, .is-left .is-both > .tv-delta__says > .is-put { display: none; }
+.is-taken .is-both > .tv-delta__says > .is-put, .is-left .is-both > .tv-delta__says > .is-cut { background: none; color: inherit; text-decoration: none; }
+.is-taken .tv-delta__row.is-both, .is-left .tv-delta__row.is-both { background: color-mix(in srgb, var(--come) 4%, transparent); }
+
+.tv-delta__bar { display: flex; align-items: center; gap: 4px; min-height: 32px; padding: 0 6px 0 12px; border-top: 1px solid var(--tf-border); background: var(--tf-fill); font: var(--tf-font-small); }
+.tv-delta__which { color: var(--tf-text-3); font: var(--tf-font-tiny); }
+.tv-delta__bar > .tv-btn { --tf-control-sm: 24px; animation: tv-fade var(--tf-calm); }
+.tv-delta__bar > .tv-state { animation: tv-fade var(--tf-calm); }
+.is-clash > .tv-delta__bar { background: color-mix(in srgb, var(--tf-warning) 9%, transparent); }
+.tv-delta__caption { display: block; padding: 4px 12px; color: var(--tf-text-3); font: var(--tf-font-tiny); }
+
+.tv-delta__gap-box { display: flex; align-items: center; justify-content: center; margin: 4px 0; border-block: 1px solid var(--tf-border); background: var(--tf-fill); }
+.tv-delta__gap { display: block; flex: 1 1 auto; height: 26px; padding: 0 12px; border: 0; background: none; color: var(--tf-text-3); font: var(--tf-font-tiny); text-align: center; cursor: pointer; transition: background var(--tf-quick), color var(--tf-quick); }
+.tv-delta__part > .tv-delta__gap, .tv-delta__table > .tv-delta__gap { width: 100%; }
+.tv-delta__arrow { display: grid; flex: none; width: 34px; height: 26px; padding: 0; place-items: center; border: 0; background: none; color: var(--tf-text-3); cursor: pointer; transition: background var(--tf-quick), color var(--tf-quick); }
+.tv-delta__arrow > .tv-icon { width: 13px; height: 13px; }
+.tv-delta__gap:hover, .tv-delta__arrow:hover { background: var(--tf-fill-hover); color: var(--tf-text-1); }
+.tv-delta__gap-box + .tv-delta__part > .tv-delta__bar { margin-top: -5px; }
+
+/* ---- under the text ---- */
+
+.tv-delta__foot { display: flex; flex: none; align-items: center; gap: 8px; min-height: 42px; padding: 0 7px 0 12px; border-top: 1px solid var(--tf-border); background: var(--tf-fill); }
+.tv-delta__foot > .tv-progress { flex: 0 1 90px; }
+.tv-delta__done { flex: none; color: var(--tf-text-2); font: var(--tf-font-tiny); font-variant-numeric: tabular-nums; }
+.tv-delta__foot > .tv-btn { flex: none; animation: tv-fade var(--tf-calm); }
+
+@container delta (max-width: 719px) {
+  .tv-delta__ways, .tv-delta__was { display: none; }
+  .tv-delta__row { grid-template-columns: var(--nth) minmax(0, 1fr); }
+  .tv-delta__row:not(.is-gone) > .is-old, .tv-delta__row.is-gone > .is-new { display: none; }
+}
+@container delta (max-width: 519px) {
+  /* The name has a row of its own with the buttons; what is known about it goes under. */
+  .tv-delta__head { flex-wrap: wrap; row-gap: 0; }
+  .tv-delta__head > .tv-space { display: none; }
+  .tv-delta__title { flex: 1 1 calc(100% - 150px); }
+  .tv-delta__head > .tv-btn { order: 1; }
+  .tv-delta__head > .tv-tag, .tv-delta__counts, .tv-delta__head > .tv-state { order: 2; margin-bottom: 8px; }
+  .tv-delta__counts { margin-left: 0; }
+  .tv-delta__counts:empty { display: none; }
+  .tv-delta__foot { flex-wrap: wrap; padding: 8px; }
+  .tv-delta__foot > .tv-progress { flex: 1 1 50%; }
+  .tv-delta__foot > .tv-btn--main:disabled { display: none; }
+  .tv-delta__foot > .tv-kept { flex: 0 1 auto; }
+  .tv-delta__foot > .tv-kept:empty { display: none; }
+  .tv-delta__foot > .tv-kept:not(:empty) { flex: 1 1 100%; }
+  .tv-delta__foot > .tv-btn { flex: 1 1 40%; }
+  .is-clash > .tv-delta__bar { flex-wrap: wrap; padding: 6px 8px 8px; }
+  .is-clash > .tv-delta__bar > .tv-space { flex: 1 1 100%; height: 0; }
+  .is-clash > .tv-delta__bar > .tv-btn:not(:only-of-type) { flex: 1 1 0; padding: 0 6px; }
+}
+@media (pointer: coarse) {
+  .tv-delta { --tv-delta-font: 500 13px/21px 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+  .tv-delta__head { min-height: 48px; }
+  .tv-delta__bar { min-height: 44px; }
+  .tv-delta__bar > .tv-btn { --tf-control-sm: 34px; }
+  .tv-delta__gap, .tv-delta__arrow { height: 36px; }
+  .tv-delta__arrow { width: 44px; }
+}

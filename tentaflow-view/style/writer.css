@@ -56,10 +56,10 @@
 .is-quote + .is-quote > .tv-bl__text { padding-top: 6px; }
 .tv-bl.is-rule { padding-top: 10px; padding-bottom: 10px; animation: tv-fade var(--tf-calm); }
 .tv-bl.is-rule > .tv-rule { margin: 0; user-select: none; }
-.is-under { text-decoration: underline; text-underline-offset: 3px; }
-.is-under.is-crossed { text-decoration: underline line-through; }
-.is-lit { border-radius: 3px; background: color-mix(in srgb, var(--tf-warning) 26%, transparent); }
-.is-held { background: color-mix(in srgb, var(--tf-accent-1) 42%, transparent); }
+span.is-under { text-decoration: underline; text-underline-offset: 3px; }
+span.is-under.is-crossed { text-decoration: underline line-through; }
+span.is-lit { border-radius: 3px; background: color-mix(in srgb, var(--tf-warning) 26%, transparent); }
+span.is-held { background: color-mix(in srgb, var(--tf-accent-1) 42%, transparent); }
 .tv-writer__body .tv-link { cursor: text; }
 .is-read .tv-link { cursor: pointer; }
 

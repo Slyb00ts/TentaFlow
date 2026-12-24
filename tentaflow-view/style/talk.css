@@ -12,10 +12,10 @@
 .tv-h { margin-top: 5px; font: 700 15.5px/22px Manrope, system-ui, sans-serif; letter-spacing: -0.005em; }
 .tv-h.is-small { font: 700 13.5px/20px Manrope, system-ui, sans-serif; }
 .tv-prose > .tv-h:first-child { margin-top: 0; }
-.is-strong { font-weight: 700; }
-.is-soft { font-style: italic; }
-.is-crossed { text-decoration: line-through; opacity: 0.7; }
-.is-code { padding: 1px 5px; border-radius: 5px; background: var(--tf-fill-hover); font: 500 12px/18px 'JetBrains Mono', ui-monospace, monospace; }
+span.is-strong { font-weight: 700; }
+span.is-soft { font-style: italic; }
+span.is-crossed { text-decoration: line-through; opacity: 0.7; }
+span.is-code { padding: 1px 5px; border-radius: 5px; background: var(--tf-fill-hover); font: 500 12px/18px 'JetBrains Mono', ui-monospace, monospace; }
 .tv-link { border-radius: 3px; color: color-mix(in srgb, var(--tf-accent-2) 82%, #fff); text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--tf-accent-2) 45%, transparent); text-underline-offset: 3px; transition: text-decoration-color var(--tf-quick); }
 .tv-link:hover { text-decoration-color: currentColor; }
 .tv-link:focus-visible { outline: 2px solid var(--tf-accent-1); outline-offset: 2px; }
@@ -35,11 +35,11 @@
 .tv-code-box__head > .tv-btn { --tf-control-sm: 24px; }
 .tv-code { padding: 9px 12px 10px; overflow-x: auto; color: #d5daf0; font: 500 12px/19px 'JetBrains Mono', ui-monospace, monospace; font-variant-ligatures: none; white-space: pre; overflow-wrap: normal; scrollbar-width: thin; scrollbar-color: var(--tf-border-hover) transparent; tab-size: 4; }
 .tv-code:focus-visible { outline: none; box-shadow: inset 0 0 0 1px var(--tf-accent-1); }
-.tv-code > .is-word { color: #b39dff; }
-.tv-code > .is-text { color: #7fd6b4; }
-.tv-code > .is-number { color: #f2b36b; }
-.tv-code > .is-remark { color: var(--tf-text-3); }
-.tv-code > .is-name { color: #8cc3ff; }
+:is(.tv-code, .tv-coded) > .is-word { color: #b39dff; }
+:is(.tv-code, .tv-coded) > .is-text { color: #7fd6b4; }
+:is(.tv-code, .tv-coded) > .is-number { color: #f2b36b; }
+:is(.tv-code, .tv-coded) > .is-remark { color: var(--tf-text-3); }
+:is(.tv-code, .tv-coded) > .is-name { color: #8cc3ff; }
 
 .tv-sums { max-width: 100%; overflow-x: auto; border: 1px solid var(--tf-border); border-radius: 10px; scrollbar-width: thin; scrollbar-color: var(--tf-border-hover) transparent; }
 .tv-sums:focus-visible { outline: none; border-color: var(--tf-accent-1); }

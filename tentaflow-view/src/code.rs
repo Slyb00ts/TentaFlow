@@ -271,6 +271,40 @@ fn page(code: &str, at: usize) -> (Look, usize, Inside) {
     done(Look::Plain, letter.len_utf8())
 }
 
+/// Bytes of so many letters.
+pub(crate) fn bytes(line: &str, letters: usize) -> usize {
+    if line.is_ascii() { letters.min(line.len()) } else { line.char_indices().nth(letters).map_or(line.len(), |(at, _)| at) }
+}
+
+pub(crate) fn letters(line: &str) -> usize {
+    if line.is_ascii() { line.len() } else { line.chars().count() }
+}
+
+/// A line in its colours, with what lies over them: from which letter to which, and
+/// how it looks.
+pub(crate) fn lit<M: 'static>(parts: Parts, over: &[(usize, usize, &'static str)]) -> Vec<Node<M>> {
+    let mut nodes = Vec::new();
+    let mut at = 0;
+    for (look, part) in parts {
+        let long = letters(part);
+        let mut cuts: Vec<usize> = over.iter().flat_map(|(a, b, _)| [*a, *b]).filter(|cut| (at + 1..at + long).contains(cut)).collect();
+        cuts.extend([at, at + long]);
+        cuts.sort_unstable();
+        cuts.dedup();
+        for pair in cuts.windows(2) {
+            let (from, to) = (pair[0], pair[1]);
+            let mut class = look.class().to_owned();
+            for (_, _, own) in over.iter().filter(|(a, b, _)| *a <= from && to <= *b) {
+                class.push_str(if class.is_empty() { "" } else { " " });
+                class.push_str(own);
+            }
+            nodes.push(text(class, &part[bytes(part, from - at)..bytes(part, to - at)]));
+        }
+        at += long;
+    }
+    nodes
+}
+
 /// The code in its colours, in a box that scrolls sideways.
 pub fn block<M: 'static>(language: &str, code: &str) -> Node<M> {
     boxed("tv-code").attr("tabindex", "0").all(parts(language, code).into_iter().map(|(look, piece)| text(look.class(), piece)))
