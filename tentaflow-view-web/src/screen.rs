@@ -4,7 +4,7 @@
 //          there is no style here but places worked out by a control.
 // =============================================================================
 
-use js_sys::{Array, Function, Reflect};
+use js_sys::{Array, Function, Object, Reflect};
 use tentaflow_view::{icons, Kind, On, Place, Surface};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
@@ -14,6 +14,10 @@ const SVG: &str = "http://www.w3.org/2000/svg";
 /// Property of an element with the number of its node.
 const NUMBER: &str = "__tv";
 const EDGE: f64 = 8.0;
+/// How long and how a node goes to its new place: `--tf-calm` and
+/// `--tf-spring-smooth` of the stylesheet.
+const WAY_MS: f64 = 240.0;
+const WAY: &str = "cubic-bezier(0.32, 0.72, 0, 1)";
 /// The same width at which the stylesheet turns an overlay into a sheet.
 pub const PHONE: f64 = 640.0;
 
@@ -42,6 +46,14 @@ pub struct Screen {
     /// gets another row.
     pub filler: Option<Function>,
     pub hosts: Vec<u32>,
+    /// The person asked the computer for less movement.
+    calm: bool,
+}
+
+fn asks_for_calm() -> Option<bool> {
+    let window = web_sys::window()?;
+    let ask = Reflect::get(&window, &"matchMedia".into()).ok()?.dyn_into::<Function>().ok()?;
+    Reflect::get(&ask.call1(&window, &"(prefers-reduced-motion: reduce)".into()).ok()?, &"matches".into()).ok()?.as_bool()
 }
 
 pub fn number_of(element: &Element) -> Option<u32> {
@@ -57,7 +69,7 @@ pub fn number_of(element: &Element) -> Option<u32> {
 
 impl Screen {
     pub fn new(document: Document, root: Element, sizes: ResizeObserver) -> Screen {
-        Screen { document, root, spots: Vec::new(), sizes, opened: Vec::new(), back: Vec::new(), filler: None, hosts: Vec::new() }
+        Screen { document, root, spots: Vec::new(), sizes, opened: Vec::new(), back: Vec::new(), filler: None, hosts: Vec::new(), calm: asks_for_calm().unwrap_or(false) }
     }
 
     pub fn element(&self, id: u32) -> Option<&Element> {
@@ -233,6 +245,8 @@ impl Surface for Screen {
             Place::W(wide) => self.style(id, "width", &format!("{wide}px")),
             Place::H(high) => self.style(id, "height", &format!("{high}px")),
             Place::Var(name, value) => self.style(id, name, value),
+            Place::Slide { by, .. } => self.play(id, "translate", &format!("0 {by}px"), "0 0", "add"),
+            Place::Grow { from, to, .. } => self.play(id, "height", &format!("{from}px"), &format!("{to}px"), "replace"),
         }
     }
 
@@ -249,6 +263,8 @@ impl Surface for Screen {
             }
             "w" => self.style(id, "width", ""),
             "h" => self.style(id, "height", ""),
+            // What has begun comes to its end by itself.
+            "slide" | "grow" => {}
             name => self.style(id, name, ""),
         }
     }
@@ -295,9 +311,25 @@ impl Surface for Screen {
 }
 
 impl Screen {
+    /// A place between two points of the screen would blur the letters.
     fn shift(&self, id: u32) {
         if let Some(spot) = self.spots.get(id as usize).and_then(Option::as_ref) {
-            self.style(id, "transform", &format!("translate({}px, {}px)", spot.x, spot.y));
+            let points = web_sys::window().map_or(1.0, |window| window.device_pixel_ratio());
+            let whole = |at: f64| (at * points).round() / points;
+            self.style(id, "transform", &format!("translate({}px, {}px)", whole(spot.x), whole(spot.y)));
+        }
+    }
+
+    fn play(&self, id: u32, what: &str, from: &str, to: &str, composite: &str) {
+        let Some(element) = self.element(id).filter(|_| !self.calm) else { return };
+        let options = Object::new();
+        let steps = Object::new();
+        let _ = Reflect::set(&steps, &what.into(), &Array::of2(&from.into(), &to.into()));
+        for (name, value) in [("duration", JsValue::from_f64(WAY_MS)), ("easing", WAY.into()), ("composite", composite.into())] {
+            let _ = Reflect::set(&options, &name.into(), &value);
+        }
+        if let Some(animate) = Reflect::get(element, &"animate".into()).ok().and_then(|animate| animate.dyn_into::<Function>().ok()) {
+            let _ = animate.call2(element, &steps, &options);
         }
     }
 

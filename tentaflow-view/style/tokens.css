@@ -137,7 +137,7 @@ button:focus-visible { box-shadow: var(--tf-glow-accent), inset 0 0 0 1px var(--
 [data-tone="data-5"] { --tone: var(--tf-data-5); }
 
 @keyframes tv-spin { to { transform: rotate(1turn); } }
-@keyframes tv-wait { 50% { opacity: 0.35; } }
+@keyframes tv-wait { from { opacity: 0.3; } to { opacity: 0.8; } }
 @keyframes tv-rise { from { opacity: 0; transform: translateY(10px); } }
 @keyframes tv-open { from { opacity: 0; transform: translateY(var(--from-y, -4px)) scale(0.985); } }
 @keyframes tv-sheet { from { transform: translateY(100%); } }

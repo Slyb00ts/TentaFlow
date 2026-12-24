@@ -54,13 +54,18 @@ pub enum Done {
     Refused(Change, Str),
 }
 
+type Levels = HashMap<Option<Id>, Level>;
+
 pub struct Feed {
     source: Rc<dyn Source>,
     pub fields: Rc<[Field]>,
     sort: Rc<[Sort]>,
     filters: Rc<[Filter]>,
     search: Str,
-    levels: HashMap<Option<Id>, Level>,
+    levels: Levels,
+    /// What was read before the question changed. It stays on the screen until
+    /// there is something to put in its place.
+    before: Option<Levels>,
     /// Branches a person opened; they stay open when the question changes.
     open: HashSet<Id>,
     /// Branches closed by hand while a filter opens everything it found.
@@ -68,6 +73,8 @@ pub struct Feed {
     all_open: bool,
     asked: HashMap<Ticket, Asked>,
     facets: HashMap<Str, Facets>,
+    /// Counts from before the question changed, until the new ones come.
+    old_facets: HashMap<Str, Facets>,
     next: Cell<u64>,
 }
 
@@ -80,11 +87,13 @@ impl Feed {
             filters: Rc::from([]),
             search: "".into(),
             levels: HashMap::new(),
+            before: None,
             open: HashSet::new(),
             shut: HashSet::new(),
             all_open: false,
             asked: HashMap::new(),
             facets: HashMap::new(),
+            old_facets: HashMap::new(),
             next: Cell::new(1),
         }
     }
@@ -156,10 +165,13 @@ impl Feed {
 
     /// Reads everything again, e.g. after the source said it changed.
     pub fn again(&mut self, counts_too: bool) {
-        self.levels.clear();
+        let levels = std::mem::take(&mut self.levels);
+        if self.before.is_none() && levels.get(&None).is_some_and(|level| level.total.is_some()) {
+            self.before = Some(levels);
+        }
         self.asked.retain(|_, asked| matches!(asked, Asked::Change { .. }));
         if counts_too {
-            self.facets.clear();
+            self.forget_facets();
         }
     }
 
@@ -217,26 +229,17 @@ impl Feed {
         level.open.extend(opened);
     }
 
-    fn record(&self, parent: &Option<Id>, at: usize) -> Option<Rc<Record>> {
-        self.levels.get(parent)?.parts.get(&(at / PART))?.get(at % PART).cloned()
+    /// What is on the screen comes from an earlier question.
+    pub fn is_old(&self) -> bool {
+        self.before.is_some()
     }
 
-    /// Lines of the whole branch, open branches included.
-    fn count(&self, parent: &Option<Id>) -> usize {
-        match self.levels.get(parent) {
-            Some(level) => {
-                level.total.unwrap_or(1) + level.open.values().map(|id| self.count(&Some(id.clone()))).sum::<usize>()
-            }
-            // A branch that was just opened shows one line while it is read.
-            None => 1,
-        }
+    fn shown(&self) -> &Levels {
+        self.before.as_ref().unwrap_or(&self.levels)
     }
 
     pub fn len(&self) -> usize {
-        match self.levels.get(&None) {
-            Some(level) if level.total.is_some() => self.count(&None),
-            _ => 0,
-        }
+        length(self.shown())
     }
 
     pub fn is_empty(&self) -> bool {
@@ -245,7 +248,7 @@ impl Feed {
 
     /// Rows of the first level alone, the number a person is told.
     pub fn total(&self) -> Option<usize> {
-        self.levels.get(&None)?.total
+        self.shown().get(&None)?.total
     }
 
     /// Makes sure the lines `from..to` are here or asked for. Opening a branch
@@ -254,8 +257,8 @@ impl Feed {
         self.read(&None, 0);
         for _ in 0..64 {
             let mut missing: Vec<(Option<Id>, usize)> = Vec::new();
-            for line in from..to.min(self.len()) {
-                if let Some((parent, at, _)) = self.place(line) {
+            for line in from..to.min(length(&self.levels)) {
+                if let Some((parent, at, _)) = place(&self.levels, line) {
                     let wanted = (parent, at / PART);
                     if !missing.contains(&wanted) && !self.has_or_waits(&wanted.0, wanted.1) {
                         missing.push(wanted);
@@ -263,6 +266,10 @@ impl Feed {
                 }
             }
             if missing.is_empty() {
+                let here = |line| place(&self.levels, line).is_some_and(|(parent, at, _)| record(&self.levels, &parent, at).is_some());
+                if self.before.is_some() && self.levels.get(&None).is_some_and(|level| level.total.is_some()) && (from..to.min(length(&self.levels))).all(here) {
+                    self.before = None;
+                }
                 return;
             }
             for (parent, part) in missing {
@@ -276,52 +283,22 @@ impl Feed {
             || self.asked.values().any(|asked| matches!(asked, Asked::Part { parent: p, part: n } if p == parent && *n == part))
     }
 
-    /// Branch and place in it of one line, with the way to it from the top.
-    fn place(&self, line: usize) -> Option<(Option<Id>, usize, Vec<(Option<Id>, usize)>)> {
-        let mut parent: Option<Id> = None;
-        let mut left = line;
-        let mut way = Vec::new();
-        'level: loop {
-            let level = match self.levels.get(&parent) {
-                Some(level) => level,
-                None if left == 0 && parent.is_some() => return Some((parent, 0, way)),
-                None => return None,
-            };
-            let mut before = 0;
-            for (at, id) in &level.open {
-                // `at + before` is the line of the open row, its branch follows.
-                if left <= at + before {
-                    break;
-                }
-                let inside = self.count(&Some(id.clone()));
-                if left <= at + before + inside {
-                    way.push((parent.clone(), *at));
-                    left -= at + before + 1;
-                    parent = Some(id.clone());
-                    continue 'level;
-                }
-                before += inside;
-            }
-            let at = left - before;
-            return (at < level.total.unwrap_or(1)).then_some((parent, at, way));
-        }
-    }
-
     pub fn lines(&self, from: usize, to: usize) -> Lines {
+        let levels = self.shown();
         (from..to.min(self.len()))
             .filter_map(|line| {
-                let (parent, at, way) = self.place(line)?;
-                let record = self.record(&parent, at);
+                let (parent, at, way) = place(levels, line)?;
+                let record = record(levels, &parent, at);
                 let last = |parent: &Option<Id>, at: usize| {
-                    self.levels.get(parent).and_then(|level| level.total).is_none_or(|total| at + 1 >= total)
+                    levels.get(parent).and_then(|level| level.total).is_none_or(|total| at + 1 >= total)
                 };
                 let mut more: Vec<bool> = way.iter().map(|(parent, at)| !last(parent, *at)).collect();
                 more.push(!last(&parent, at));
                 Some(Line {
                     at: line,
                     depth: way.len(),
-                    open: record.as_ref().is_some_and(|record| self.levels.get(&parent).is_some_and(|level| level.open.get(&at) == Some(&record.id))),
-                    path: way.iter().filter_map(|(parent, at)| self.record(parent, *at)).collect(),
+                    open: record.as_ref().is_some_and(|record| levels.get(&parent).is_some_and(|level| level.open.get(&at) == Some(&record.id))),
+                    path: way.iter().filter_map(|(parent, at)| self::record(levels, parent, *at)).collect(),
                     record,
                     more,
                 })
@@ -339,11 +316,11 @@ impl Feed {
     }
 
     fn line_in(&self, parent: &Option<Id>, id: &Id) -> Option<usize> {
-        let level = self.levels.get(parent)?;
+        let level = self.shown().get(parent)?;
         for (part, rows) in &level.parts {
             if let Some(at) = rows.iter().position(|record| record.id == *id) {
                 let at = part * PART + at;
-                let inside: usize = level.open.range(..at).map(|(_, id)| self.count(&Some(id.clone()))).sum();
+                let inside: usize = level.open.range(..at).map(|(_, id)| count(self.shown(), &Some(id.clone()))).sum();
                 return Some(at + inside);
             }
         }
@@ -352,15 +329,18 @@ impl Feed {
             if let Some(line) = self.line_in(&Some(branch.clone()), id) {
                 return Some(at + before + 1 + line);
             }
-            before += self.count(&Some(branch.clone()));
+            before += count(self.shown(), &Some(branch.clone()));
         }
         None
     }
 
     /// Opens or closes a branch; `false` when the row has none.
     pub fn turn(&mut self, line: usize, open: Option<bool>) -> bool {
-        let Some((parent, at, _)) = self.place(line) else { return false };
-        let Some(record) = self.record(&parent, at).filter(|record| record.has_children) else { return false };
+        if self.is_old() {
+            return false;
+        }
+        let Some((parent, at, _)) = place(&self.levels, line) else { return false };
+        let Some(record) = record(&self.levels, &parent, at).filter(|record| record.has_children) else { return false };
         let is_open = self.levels.get(&parent).is_some_and(|level| level.open.contains_key(&at));
         let open = open.unwrap_or(!is_open);
         if open == is_open {
@@ -410,7 +390,9 @@ impl Feed {
             Reply::Now(Some(facets)) => {
                 self.facets.insert(field.into(), facets);
             }
-            Reply::Now(None) => {}
+            Reply::Now(None) => {
+                self.old_facets.remove(field);
+            }
             Reply::Later => {
                 self.asked.insert(ticket, Asked::Facets { field: field.into() });
             }
@@ -418,7 +400,11 @@ impl Feed {
     }
 
     pub fn known_facets(&self, field: &str) -> Option<&Facets> {
-        self.facets.get(field)
+        self.facets.get(field).or_else(|| self.old_facets.get(field))
+    }
+
+    fn forget_facets(&mut self) {
+        self.old_facets.extend(self.facets.drain());
     }
 
     /// `None`: the answer comes later.
@@ -445,7 +431,7 @@ impl Feed {
                         for record in &records {
                             self.replace(record);
                         }
-                        self.facets.clear();
+                        self.forget_facets();
                     }
                     _ => self.again(true),
                 }
@@ -455,7 +441,7 @@ impl Feed {
     }
 
     fn replace(&mut self, new: &Rc<Record>) {
-        for level in self.levels.values_mut() {
+        for level in self.before.iter_mut().flat_map(Levels::values_mut).chain(self.levels.values_mut()) {
             for rows in level.parts.values_mut() {
                 for record in rows.iter_mut().filter(|record| record.id == new.id) {
                     *record = new.clone();
@@ -484,5 +470,56 @@ impl Feed {
 
     pub fn waits(&self) -> bool {
         !self.asked.is_empty()
+    }
+}
+
+fn record(levels: &Levels, parent: &Option<Id>, at: usize) -> Option<Rc<Record>> {
+    levels.get(parent)?.parts.get(&(at / PART))?.get(at % PART).cloned()
+}
+
+/// Lines of the whole branch, open branches included.
+fn count(levels: &Levels, parent: &Option<Id>) -> usize {
+    match levels.get(parent) {
+        Some(level) => level.total.unwrap_or(1) + level.open.values().map(|id| count(levels, &Some(id.clone()))).sum::<usize>(),
+        // A branch that was just opened shows one line while it is read.
+        None => 1,
+    }
+}
+
+fn length(levels: &Levels) -> usize {
+    match levels.get(&None) {
+        Some(level) if level.total.is_some() => count(levels, &None),
+        _ => 0,
+    }
+}
+
+/// Branch and place in it of one line, with the way to it from the top.
+fn place(levels: &Levels, line: usize) -> Option<(Option<Id>, usize, Vec<(Option<Id>, usize)>)> {
+    let mut parent: Option<Id> = None;
+    let mut left = line;
+    let mut way = Vec::new();
+    'level: loop {
+        let level = match levels.get(&parent) {
+            Some(level) => level,
+            None if left == 0 && parent.is_some() => return Some((parent, 0, way)),
+            None => return None,
+        };
+        let mut before = 0;
+        for (at, id) in &level.open {
+            // `at + before` is the line of the open row, its branch follows.
+            if left <= at + before {
+                break;
+            }
+            let inside = count(levels, &Some(id.clone()));
+            if left <= at + before + inside {
+                way.push((parent.clone(), *at));
+                left -= at + before + 1;
+                parent = Some(id.clone());
+                continue 'level;
+            }
+            before += inside;
+        }
+        let at = left - before;
+        return (at < level.total.unwrap_or(1)).then_some((parent, at, way));
     }
 }

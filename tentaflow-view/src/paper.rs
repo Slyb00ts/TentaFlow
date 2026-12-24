@@ -92,6 +92,14 @@ impl Paper {
         self.nodes[&id].attrs.get(name).map_or("", String::as_str)
     }
 
+    pub fn has_attr(&self, id: u32, name: &str) -> bool {
+        self.nodes[&id].attrs.contains_key(name)
+    }
+
+    pub fn words_of_place(&self, id: u32, slot: &str) -> &str {
+        self.nodes[&id].places.get(slot).map_or("", String::as_str)
+    }
+
     pub fn place(&self, id: u32, slot: &str) -> f64 {
         self.nodes[&id].places.get(slot).and_then(|place| place.parse().ok()).unwrap_or(0.0)
     }
@@ -119,6 +127,8 @@ impl Surface for Paper {
         let value = match place {
             Place::X(n) | Place::Y(n) | Place::W(n) | Place::H(n) => n.to_string(),
             Place::Var(_, value) => value.clone(),
+            Place::Slide { by, .. } => by.to_string(),
+            Place::Grow { from, to, .. } => format!("{from} {to}"),
         };
         self.at(id).places.insert(place.slot(), value);
     }

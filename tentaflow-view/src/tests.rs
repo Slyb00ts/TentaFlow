@@ -274,10 +274,12 @@ fn frame() -> Desk<Frame> {
 #[test]
 fn the_menu_shows_where_the_person_is_and_what_waits() {
     let mut desk = frame();
-    assert_eq!(desk.words("tv-side__one"), ["Wszystkie aplikacje", "Moja praca 3"]);
+    // What a closed part holds is hidden, and nobody can get to it.
+    let folds = |desk: &Desk<Frame>| desk.paper.having("tv-side__fold").into_iter().map(|id| (desk.paper.has(id, "is-closed"), desk.paper.has_attr(id, "inert"))).collect::<Vec<_>>();
+    assert_eq!(folds(&desk), [(false, false), (true, true)]);
     assert_eq!(desk.words("is-on"), ["Wszystkie aplikacje"]);
     // A closed part says how much waits in it.
-    assert_eq!(desk.words("is-closed"), ["Zarządzanie 99+"]);
+    assert_eq!(desk.words("tv-side__part")[1], "Zarządzanie 99+");
     desk.press(desk.says("tv-side__one", "Moja praca"));
     assert_eq!(desk.words("is-on"), ["Moja praca 3"]);
     assert_eq!(desk.told, ["go"]);
@@ -285,6 +287,7 @@ fn the_menu_shows_where_the_person_is_and_what_waits() {
     desk.control.go("users");
     desk.send(FrameMsg::Drawer(false));
     assert_eq!(desk.words("is-on"), ["Użytkownicy"]);
+    assert_eq!(folds(&desk), [(false, false), (false, false)]);
     let off = desk.says("tv-side__one", "RODO");
     assert!(!desk.event(off, On::Press, Event::default()));
 }

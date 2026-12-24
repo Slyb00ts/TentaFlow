@@ -9,15 +9,14 @@ use crate::node::{boxed, icon, text, Node, On, Place};
 use crate::parts;
 
 use super::cells::share_of;
-use super::window::Holder;
 use super::{Column, Grid, Look, Msg, OpenPopup, Role, Select, View, TILE_GAP};
 
 impl Grid {
-    pub(super) fn card(&self, line: &Line, full: f64) -> Node<Msg> {
+    pub(super) fn card(&self, line: &Line, y: f64) -> Node<Msg> {
         let at = line.at;
-        let holder = line.record.as_ref().map_or(Holder::Blank(at), |record| Holder::Row(record.id.clone()));
+        let holder = super::holder(line);
         let row_height = if self.is_section(line) { self.section_height() } else { self.row_height() };
-        let mut card = boxed("tv-card").key(self.slots.of(&holder)).attr("role", "option").attr("aria-rowindex", (at + 1).to_string()).place(Place::Y(self.row_place(at, full)));
+        let mut card = boxed("tv-card").key(self.slots.of(&holder)).attr("role", "option").attr("aria-rowindex", (at + 1).to_string()).place(Place::Y(y));
         card = match self.view {
             View::Tiles => {
                 let many = self.tiles_in_row();
@@ -32,7 +31,7 @@ impl Grid {
         };
         if self.is_section(line) {
             card.class = "tv-card is-section".into();
-            return card.child(self.found_in(self.title(record), "tv-section"));
+            return self.on_its_way(card.child(self.found_in(self.title(record), "tv-section")), &holder);
         }
         let picked = self.options.select != Select::None && self.picked.has(&record.id);
         let mut class = String::from("tv-card");
@@ -56,11 +55,12 @@ impl Grid {
         if self.has_row_menu() {
             card = card.on(On::Menu, move |event| Some(Msg::Open(OpenPopup::Row { line: at, x: event.x, y: event.y, at_pointer: true })));
         }
-        match self.view {
+        let card = match self.view {
             View::Tiles => self.tile(card, line, record),
             View::Tree => self.leaf(card, line, record),
             _ => self.listed(card, line, record),
-        }
+        };
+        self.on_its_way(card, &holder)
     }
 
     pub(super) fn body_width(&self) -> f64 {

@@ -65,6 +65,12 @@ pub enum Place {
     H(f64),
     /// A named value the stylesheet reads, e.g. the template of the columns.
     Var(&'static str, String),
+    /// It is seen to come from `by` pixels lower to where it stands. A new `nth`
+    /// begins a new way; the ways that are not over yet add up, so what turns
+    /// back halfway does not jump.
+    Slide { by: f64, nth: u32 },
+    /// Its height is seen to change from one to the other.
+    Grow { from: f64, to: f64, nth: u32 },
 }
 
 impl Place {
@@ -76,6 +82,8 @@ impl Place {
             Place::W(_) => "w",
             Place::H(_) => "h",
             Place::Var(name, _) => name,
+            Place::Slide { .. } => "slide",
+            Place::Grow { .. } => "grow",
         }
     }
 }

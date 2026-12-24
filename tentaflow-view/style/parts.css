@@ -113,7 +113,7 @@
 /* A key of the keyboard; where there is none, nobody is told about it. */
 .tv-key { flex: none; min-width: 18px; padding: 0 5px; border: 1px solid var(--tf-border-control); border-radius: 5px; color: var(--tf-text-3); font: 600 11px/16px Manrope, system-ui, sans-serif; text-align: center; }
 .tv-field:focus-within > .tv-key { display: none; }
-@media (hover: none) { .tv-key { display: none; } }
+@media (hover: none), (max-width: 640px) { .tv-key { display: none; } }
 .tv-field__unit { flex: none; color: var(--tf-text-3); font: var(--tf-font-small); }
 .tv-field__clear { display: grid; flex: none; place-items: center; width: 20px; height: 20px; margin-right: -4px; border-radius: 5px; color: var(--tf-text-3); }
 .tv-field__clear .tv-icon { width: 13px; height: 13px; }

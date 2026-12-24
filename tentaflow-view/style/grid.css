@@ -59,6 +59,17 @@
 }
 .is-narrow .tv-scroll { scrollbar-width: none; }
 .tv-body { position: relative; min-width: var(--wide, 0); }
+/* The window stays where it is while the rest is scrolled, and the rows are moved
+   in it when they are drawn. So there is never a place without a row. */
+.tv-window-of-rows { position: sticky; top: calc(var(--head, 0px) + var(--gap, 0px)); height: 0; }
+.tv-sheet { will-change: transform; }
+.tv-body:not(.is-said) { overflow: clip; }
+.tv-body.is-old > .tv-window-of-rows { opacity: 0.45; transition: opacity var(--tf-calm) 180ms; }
+/* Rows on their way go over the ones that are being hidden or uncovered. */
+.is-over { z-index: 1; }
+.is-gone { pointer-events: none; }
+.is-bare .is-over { background: #0d1029; }
+.tv-body.is-still .tv-sheet * { transition: none; }
 
 /* ---- head of the table ---- */
 
@@ -154,15 +165,13 @@
   contain: layout style;
 }
 .is-ruled .tv-row.is-odd { --paint: #0d1130; }
-.tv-row:hover { --paint: #12163a; }
-.tv-row.is-picked { --paint: #181b48; }
-.tv-row.is-picked:hover { --paint: #1c2053; }
+.tv-body:not(.is-still) .tv-row:hover { --paint: #12163a; }
+.tv-body .tv-row.is-picked { --paint: #181b48; }
+.tv-body:not(.is-still) .tv-row.is-picked:hover { --paint: #1c2053; }
 .tv-row.is-path > .tv-td { opacity: 0.55; }
 .tv-row.is-new { animation: tv-new 1600ms var(--tf-ease-out); }
 @keyframes tv-new { from { background: color-mix(in srgb, var(--tf-accent-1) 46%, var(--tv-row)); } }
 .tv-row:has(> .is-editing), .tv-row:has(> .is-refused) { z-index: 2; contain: none; }
-.tv-body.is-moving > .tv-row, .tv-body.is-moving > .tv-card, .tv-body.is-moving > .tv-detail { transition: transform var(--tf-calm) var(--tf-spring-smooth), opacity var(--tf-calm); }
-@starting-style { .tv-body.is-moving > .tv-row, .tv-body.is-moving > .tv-card, .tv-body.is-moving > .tv-detail { opacity: 0; } }
 
 .tv-lead { display: grid; place-items: center; position: sticky; left: 0; z-index: 1; background: inherit; box-shadow: inherit; cursor: pointer; }
 .tv-td {
@@ -183,7 +192,7 @@
 .tv-td.is-middle:hover > .tv-right { filter: brightness(1.25); }
 .tv-row.is-section, .tv-card.is-section { display: flex; align-items: flex-end; padding: 0 14px 6px; color: var(--tf-text-3); font: var(--tf-font-small); font-weight: 600; }
 .is-fixed .tv-right { opacity: 0.55; }
-.tv-row.is-section:hover { --paint: var(--tv-row); }
+.tv-body .tv-row.tv-row.is-section:hover { --paint: var(--tv-row); }
 .tv-edit.is-right { justify-content: center; border-radius: 8px; background: none; }
 .tv-td.is-right { justify-content: flex-end; font-variant-numeric: tabular-nums; }
 .tv-th.is-pinned, .tv-td.is-pinned { position: sticky; left: var(--left); z-index: 1; }
@@ -204,7 +213,7 @@
 .tv-td.is-refused { box-shadow: inset 0 0 0 1.5px var(--tf-danger); }
 .tv-td.is-waiting > :first-child { opacity: 0.55; }
 .tv-td > .tv-spin { margin-left: auto; }
-.tv-wait { width: var(--share); height: 9px; border-radius: 5px; background: var(--tf-border-control); opacity: 0.8; animation: tv-wait 1.2s ease-in-out infinite; }
+.tv-wait { width: var(--share); height: 9px; border-radius: 5px; background: var(--tf-border-control); opacity: 0; animation: tv-wait 700ms 160ms ease-in-out infinite alternate; }
 
 .tv-bar, .tv-span { display: flex; flex: 1 1 0; align-items: center; gap: 10px; min-width: 0; }
 .tv-bar__says, .tv-span__says { flex: none; min-width: 58px; font-variant-numeric: tabular-nums; text-align: right; }
@@ -215,7 +224,7 @@
 .is-top .tv-span__fill { background: color-mix(in srgb, var(--tone) 45%, transparent); }
 
 .tv-more { opacity: 0; display: grid; flex: none; place-items: center; width: 26px; height: 26px; border-radius: 7px; color: var(--tf-text-3); transition: background var(--tf-quick), color var(--tf-quick), opacity var(--tf-quick); }
-.tv-row:hover .tv-more, .tv-card:hover .tv-more, .is-here .tv-more, .tv-more:focus-visible { opacity: 1; }
+.tv-body:not(.is-still) :is(.tv-row, .tv-card):hover .tv-more, .is-here .tv-more, .tv-more:focus-visible { opacity: 1; }
 @media (hover: none) { .tv-more { opacity: 1; } }
 .tv-more:hover { background: var(--tf-fill-hover); color: var(--tf-text); }
 .tv-row > .tv-tail { position: sticky; right: 0; display: flex; align-items: center; justify-content: flex-end; padding-right: 7px; background: linear-gradient(90deg, transparent, var(--paint) 45%); box-shadow: inset 0 -1px 0 var(--tv-line); }
@@ -254,13 +263,13 @@
 .tv-scroll[role="treegrid"] .tv-row.is-top > :is(.tv-tail, .is-pinned) { box-shadow: inset 0 1px 0 var(--tv-line); }
 
 .tv-detail { position: absolute; top: 0; left: 0; width: 100%; min-width: var(--wide); }
-.tv-detail__in { position: sticky; left: 0; width: 100cqi; border-bottom: 1px solid var(--tf-border); background: #090c22; box-shadow: inset 0 6px 10px -8px rgba(0, 0, 0, 0.7); animation: tv-fade var(--tf-calm); }
+.tv-detail__in { position: sticky; left: 0; width: 100cqi; border-bottom: 1px solid var(--tf-border); background: #090c22; box-shadow: inset 0 6px 10px -8px rgba(0, 0, 0, 0.7); }
 
 /* ---- list, tiles, tree of names ---- */
 
 .tv-card { --paint: var(--tv-row); position: absolute; top: 0; left: 0; display: flex; align-items: center; gap: 12px; width: 100%; padding: 0 10px 0 14px; background: var(--paint); box-shadow: inset 0 -1px 0 var(--tv-line); contain: layout style; cursor: default; }
-.tv-card:hover { --paint: #12163a; }
-.tv-card.is-picked { --paint: #181b48; }
+.tv-body:not(.is-still) .tv-card:hover { --paint: #12163a; }
+.tv-body .tv-card.is-picked { --paint: #181b48; }
 .tv-card.is-path { opacity: 0.6; }
 .tv-card.is-new { animation: tv-new 1600ms var(--tf-ease-out); }
 .tv-scroll[data-keys] .tv-card.is-here { box-shadow: inset 0 0 0 1.5px var(--tf-accent-1); }
@@ -281,7 +290,7 @@
 .is-tree .tv-card { gap: 8px; padding-left: 10px; box-shadow: none; }
 .is-tree .tv-name { font-weight: 500; }
 .is-tree .tv-card[aria-level="1"] > .tv-name { font-weight: 650; }
-.is-tree .tv-body { margin: 5px 0; }
+.is-tree .tv-body { --gap: 5px; margin: 5px 0; }
 .is-tree .tv-card { left: 5px; width: calc(100% - 10px); border-radius: 8px; }
 .is-tree .tv-card > .tv-rail { margin-right: -8px; }
 .is-tree .tv-state { flex: none; font: var(--tf-font-small); }
@@ -292,8 +301,7 @@
 .is-tiles .tv-card { flex-direction: column; align-items: stretch; gap: 0; padding: 12px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius-lg); background: var(--tf-surface), var(--tf-bg); box-shadow: var(--tf-surface-edge); transition: border-color var(--tf-quick); }
 .is-tiles .tv-card:hover { border-color: var(--tf-border-hover); }
 .is-tiles .tv-card.is-picked { border-color: var(--tf-accent-1); background: linear-gradient(var(--tf-accent-tint), var(--tf-accent-tint)), var(--tf-bg); }
-.is-tiles .tv-body { margin: 2px; }
-.is-tiles .tv-body.is-moving > .tv-card { transition: transform var(--tf-calm) var(--tf-spring-smooth), opacity var(--tf-calm), border-color var(--tf-quick); }
+.is-tiles .tv-body { --gap: 2px; margin: 2px; }
 .tv-tile-top { display: flex; flex: none; align-items: center; gap: 10px; min-width: 0; height: 36px; }
 .is-tiles .tv-words .tv-state { align-self: flex-start; font: var(--tf-font-small); }
 .is-tiles .tv-note { flex: none; height: 24px; padding-top: 7px; }

@@ -363,9 +363,42 @@ fn a_tree_opens_and_closes() {
     assert_eq!(names(&desk)[..6], ["t0", "t1", "t1.0", "t1.1", "t1.2", "t2"]);
     turn(&mut desk, "t0");
     assert_eq!(names(&desk)[..6], ["t0", "t0.0", "t0.1", "t0.2", "t1", "t1.0"]);
+    desk.wait();
     turn(&mut desk, "t1");
+    // What was closed is still seen while the rows below come over it.
+    let gone = |desk: &Desk<Grid>| desk.words("is-gone").iter().map(|words| words[..4].to_owned()).collect::<Vec<_>>();
+    assert_eq!(gone(&desk), ["t1.0", "t1.1", "t1.2"]);
+    let below = desk.says("tv-row", "t2");
+    assert_eq!((desk.paper.place(below, "y"), desk.paper.place(below, "slide")), (5.0 * 36.0, 3.0 * 36.0));
+    assert!(desk.paper.has(below, "is-over") && !desk.paper.has(desk.says("tv-row", "t1"), "is-over"));
+    // So do the rows that were below the screen.
+    let far = desk.paper.having("tv-row").into_iter().map(|id| (desk.paper.place(id, "y") as i64, desk.paper.place(id, "slide"))).max_by_key(|(y, _)| *y);
+    assert_eq!(far.expect("rows").1, 3.0 * 36.0);
+    desk.wait();
+    assert!(gone(&desk).is_empty());
     assert_eq!(names(&desk)[..6], ["t0", "t0.0", "t0.1", "t0.2", "t1", "t2"]);
     assert_eq!(desk.control.feed.len(), 303);
+}
+
+#[test]
+fn turning_back_halfway_takes_the_same_rows_again() {
+    let mut memory = Memory::new(fields()).tree();
+    for top in 0..4u64 {
+        memory.push(Id::Number(top), vec![Value::Text(format!("t{top}").into())]);
+        memory.push_under(&Id::Number(top), Id::Number(100 + top), vec![Value::Text(format!("t{top}.0").into())]);
+    }
+    let mut desk = desk_of(memory, Options { views: vec![View::Table], ..Options::default() }, 1000.0);
+    desk.send(Msg::Turn(1));
+    desk.wait();
+    let inner = desk.says("tv-row", "t1.0");
+    desk.send(Msg::Turn(1));
+    // The end of the rows is on the screen, so the frame gets lower with them.
+    assert_eq!(desk.paper.words_of_place(desk.paper.having("tv-body")[0], "grow"), format!("{} {}", 5 * 36, 4 * 36));
+    desk.send(Msg::Turn(1));
+    assert_eq!(desk.says("tv-row", "t1.0"), inner);
+    assert_eq!(desk.paper.place(inner, "slide"), 0.0);
+    assert!(desk.words("is-gone").is_empty());
+    assert_eq!(desk.paper.place(desk.says("tv-row", "t2"), "slide"), -36.0);
 }
 
 /// Answers when it is told to, in any order.
@@ -427,6 +460,9 @@ fn answers_of_a_server_may_come_late_and_in_any_order() {
     // Two questions, and the answer to the first comes last.
     let head = desk.says("tv-th", "Dawka");
     desk.press(head);
+    // Until the answer comes the rows stay as they were.
+    assert_eq!(names(&desk)[0], "P-000");
+    assert!(desk.paper.having("tv-wait").is_empty() && !desk.paper.having("is-old").is_empty());
     let old: Vec<_> = source.asked.borrow_mut().drain(..).collect();
     desk.press(head);
     answer(&mut desk, true);
@@ -434,6 +470,7 @@ fn answers_of_a_server_may_come_late_and_in_any_order() {
         desk.send(Msg::Data(ticket, late));
     }
     assert_eq!(names(&desk)[0], "P-009", "an old answer does not put the old order back");
+    assert!(desk.paper.having("is-old").is_empty());
 
     // While a far part is read its rows are empty places, then they are filled.
     desk.send(Msg::Scrolled { x: 0.0, y: 36.0 * 700.0 });

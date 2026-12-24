@@ -253,43 +253,47 @@ impl Frame {
         Node::new(Kind::Box, "tv-side")
             .attr("role", "navigation")
             .attr("aria-label", t("menu"))
-            .child(boxed("tv-side__head").child(self.name()).maybe((!small).then(|| self.mark_sign()).flatten()).maybe((!phone).then(|| fold.sends(FrameMsg::Small(!small)))))
+            .child(boxed("tv-side__head").child(self.name()).maybe(self.mark_sign()).maybe((!phone).then(|| fold.sends(FrameMsg::Small(!small)))))
             .child(boxed("tv-side__list").all(self.parts.iter().enumerate().map(|(at, part)| self.part(at, part, small))))
             .child(
-                boxed("tv-side__foot").child(self.person(small)).maybe((!small).then(|| {
-                    boxed("tv-words").child(text("tv-name", self.who.clone())).child(text("tv-note", self.role.clone()))
-                })).maybe((!small).then(|| Button::new(t("account")).icon("more").bare().small().weight(Weight::Quiet).on(self.open.is_some()).sends(FrameMsg::Account(self.open.is_none())))),
+                boxed("tv-side__foot")
+                    .child(self.person(small))
+                    .child(boxed("tv-words").attr_if(small, "inert", "").child(text("tv-name", self.who.clone())).child(text("tv-note", self.role.clone())))
+                    .maybe((!small).then(|| Button::new(t("account")).icon("more").bare().small().weight(Weight::Quiet).on(self.open.is_some()).sends(FrameMsg::Account(self.open.is_none())))),
             )
             .maybe(if phone && !self.drawer { None } else { self.popup() })
     }
 
+    /// The same nodes stand here whether the menu is wide, small or closed: only
+    /// their size changes, so nothing jumps or blinks when it does.
     fn part(&self, at: usize, part: &Part, small: bool) -> Node<FrameMsg> {
+        // With no names there is nothing to open a part by.
         let closed = part.closed && !small;
         let waits: u32 = part.entries.iter().map(|entry| entry.count).sum();
-        let head = (!small).then(|| {
-            Node::new(Kind::Button, if closed { "tv-side__part is-closed" } else { "tv-side__part" })
+        let head = Node::new(Kind::Button, if closed { "tv-side__part is-closed" } else { "tv-side__part" })
                 .attr("aria-expanded", if closed { "false" } else { "true" })
+                .attr_if(small, "inert", "")
                 .child(text("", part.label.clone()))
                 .maybe(closed.then(|| if waits > 0 { text("tv-count", count_says(waits)) } else { text("tv-side__many", part.entries.len().to_string()) }))
                 .child(icon("chevron-down"))
-                .sends(On::Press, FrameMsg::Fold(at))
-        });
-        let entries = part.entries.iter().filter(|_| !closed).map(|entry| {
+                .sends(On::Press, FrameMsg::Fold(at));
+        let entries = part.entries.iter().map(|entry| {
             let on = entry.id == self.here;
             let node = Node::new(Kind::Button, if on { "tv-side__one is-on" } else { "tv-side__one" })
                 .key(format!("side:{}", entry.id).as_str())
                 .attr_if(on, "aria-current", "page")
-                .attr_if(small, "title", entry.label.clone())
+                .attr_if(small && entry.off.is_none(), "title", entry.label.clone())
                 .attr_if(small, "aria-label", entry.label.clone())
                 .child(icon(entry.icon))
-                .maybe((!small).then(|| text("tv-side__label", entry.label.clone())))
-                .maybe((entry.count > 0).then(|| text("tv-count", if small { String::new() } else { count_says(entry.count) })));
+                .child(text("tv-side__label", entry.label.clone()))
+                .maybe((entry.count > 0).then(|| text("tv-count", count_says(entry.count))));
             match &entry.off {
-                Some(why) => node.attr("disabled", "").attr("title", why.clone()),
+                Some(why) => node.attr("disabled", "").attr("title", format!("{}: {why}", entry.label)),
                 None => node.sends(On::Press, FrameMsg::Go(entry.id.clone())),
             }
         });
-        boxed("tv-side__group").key(at as u64).maybe(head).all(entries)
+        let list = boxed(if closed { "tv-side__fold is-closed" } else { "tv-side__fold" }).attr_if(closed, "inert", "").child(boxed("tv-side__in").all(entries));
+        boxed("tv-side__group").key(at as u64).child(head).child(list)
     }
 
     /// The first letters of the person; where nothing else opens the menu of the

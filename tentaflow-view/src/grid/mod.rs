@@ -350,6 +350,33 @@ struct Detail {
     height: f64,
 }
 
+/// Rows on their way to new places.
+struct Moving {
+    serial: u32,
+    /// How far from its place a row begins.
+    slides: HashMap<Holder, f64>,
+    /// Rows that come over the ones that go away or were hidden under them.
+    over: HashSet<Holder>,
+    /// Rows that are no longer there but still can be seen, and where.
+    gone: Vec<(crate::data::Line, f64)>,
+    /// What was under the rows that were closed.
+    details: Vec<Detail>,
+    /// Height of all rows before and after, when the end of them can be seen.
+    grow: Option<(f64, f64)>,
+}
+
+/// How the rows stood before a change.
+struct Was {
+    rows: Vec<(crate::data::Line, f64)>,
+    details: Vec<Detail>,
+    top: f64,
+    full: f64,
+}
+
+fn holder(line: &crate::data::Line) -> Holder {
+    line.record.as_ref().map_or(Holder::Blank(line.at), |record| Holder::Row(record.id.clone()))
+}
+
 #[derive(Clone, Debug)]
 enum Drag {
     Width { field: Str, width: f64 },
@@ -408,6 +435,8 @@ pub enum Msg {
     Settled(u32),
     Act { action: Str, line: usize },
     DetailSized { id: Id, height: f64 },
+    /// Nothing was scrolled for a while.
+    Rested(u32),
     ForgetRefused,
 }
 
@@ -435,7 +464,12 @@ pub struct Grid {
     lines: Vec<crate::data::Line>,
     slots: Slots,
     /// The rows move to new places; for a moment they glide.
-    moving: Option<u32>,
+    moving: Option<Moving>,
+    /// Where the lines stand, and how high all rows are.
+    places: Vec<f64>,
+    full: f64,
+    still: bool,
+    rolled: u32,
     /// Cell the keyboard stands on. The column is one of the shown ones.
     active: Option<(usize, usize)>,
     by_keys: bool,
@@ -480,6 +514,10 @@ impl Grid {
             lines: Vec::new(),
             slots: Slots::default(),
             moving: None,
+            places: Vec::new(),
+            full: 0.0,
+            still: false,
+            rolled: 0,
             active: None,
             by_keys: false,
             picked: Picked::default(),
@@ -669,7 +707,7 @@ impl Grid {
     // ---- rows -----------------------------------------------------------------
 
     /// Reads and settles what is on the screen; called after every change.
-    fn arrange(&mut self, fresh: bool) {
+    fn arrange(&mut self) {
         self.details.retain(|detail| self.feed.line_of(&detail.id).is_some());
         let mut range = 0..0;
         for _ in 0..3 {
@@ -687,12 +725,8 @@ impl Grid {
             }
         }
         self.lines = self.feed.lines(range.start, range.end);
-        let holders: Vec<Holder> = self
-            .lines
-            .iter()
-            .map(|line| line.record.as_ref().map_or(Holder::Blank(line.at), |record| Holder::Row(record.id.clone())))
-            .collect();
-        self.slots.settle(&holders, fresh);
+        self.places = self.lines.iter().map(|line| self.y_of(line.at)).collect();
+        self.full = self.full_height();
         if self.options.pictures && self.view == View::Table && !self.narrow() {
             for at in self.shown() {
                 let field = self.columns[at].field.clone();
@@ -712,12 +746,112 @@ impl Grid {
         }
     }
 
-    /// Rows that stay on the screen glide to their new places.
-    fn glide(&mut self, cx: &mut Cx<Msg>) {
+    /// Every row on the screen gets a drawn one.
+    fn settle(&mut self) {
+        let mut holders: Vec<Holder> = self.lines.iter().map(holder).collect();
+        if let Some(moving) = &mut self.moving {
+            moving.gone.retain(|(line, _)| !holders.contains(&holder(line)));
+            holders.extend(moving.gone.iter().map(|(line, _)| holder(line)));
+        }
+        self.slots.settle(&holders, self.moving.is_some());
+    }
+
+    fn was(&self) -> Was {
+        let gone = self.moving.iter().flat_map(|moving| moving.gone.iter().cloned());
+        Was { rows: self.lines.iter().cloned().zip(self.places.iter().copied()).chain(gone).collect(), details: self.details.clone(), top: self.window.top, full: self.full }
+    }
+
+    /// After a change of the rows: the ones that stay on the screen glide to
+    /// their new places.
+    fn glide(&mut self, was: Was, cx: &mut Cx<Msg>) {
+        self.arrange();
+        let (full, seen, had) = (self.full, self.seen(), self.window.top);
+        let y = self.window.go(had, full, seen);
+        if self.window.top != had || Window::canvas(full) < full {
+            cx.effects.push(Effect::Scroll { key: "rows".into(), x: None, y: Some(y) });
+            self.arrange();
+        }
+        self.slide(was, cx);
+    }
+
+    fn slide(&mut self, was: Was, cx: &mut Cx<Msg>) {
+        // Further than this a row is off the screen, whatever the screen is.
+        let most = self.seen().max(1400.0);
+        let old: HashMap<Holder, f64> = was.rows.iter().map(|(line, y)| (holder(line), *y)).collect();
+        let stays = self.lines.iter().filter(|line| old.contains_key(&holder(line))).count();
+        // Other rows altogether: they change in place, all at once.
+        if stays * 2 < self.lines.len().min(old.len()) || old.is_empty() {
+            self.moving = None;
+            self.hold_still(cx);
+            return;
+        }
+        let shift = self.window.top - was.top;
+        let longer = self.full - was.full;
+        let (mut slides, mut over) = (HashMap::new(), HashSet::new());
+        // Under which rows that are gone the next one was.
+        let hidden = |feed: &Feed, line: &crate::data::Line| line.record.as_ref().is_none_or(|record| feed.line_of(&record.id).is_none());
+        let after: HashMap<Holder, bool> = was.rows.windows(2).map(|two| (holder(&two[0].0), hidden(&self.feed, &two[1].0))).collect();
+        let mut last = shift;
+        let mut under = false;
+        for (line, y) in self.lines.iter().zip(&self.places) {
+            let own = holder(line);
+            last = match old.get(&own) {
+                Some(before) => {
+                    under = after.get(&own).copied().unwrap_or(false);
+                    (before - y).clamp(-most, most) + shift
+                }
+                // It comes from below the ones that were closed.
+                None if under && longer < 0.0 => (-longer).min(most) + shift,
+                None => last,
+            };
+            if last.abs() > 0.5 {
+                slides.insert(own.clone(), last);
+            }
+            if (last - shift).abs() > 0.5 {
+                over.insert(own);
+            }
+        }
+        let now: HashMap<Holder, f64> = self.lines.iter().map(holder).zip(self.places.iter().copied()).collect();
+        let mut gone = Vec::new();
+        let (mut moved, mut slid) = (0.0, shift);
+        for (line, y) in was.rows {
+            let own = holder(&line);
+            if let Some(new) = now.get(&own) {
+                (moved, slid) = (new - y, slides.get(&own).copied().unwrap_or(0.0));
+                continue;
+            }
+            let Some(record) = &line.record else { continue };
+            let (place, slide) = match self.feed.line_of(&record.id) {
+                // Pushed out of the screen.
+                Some(at) => {
+                    let way = (self.y_of(at) - y).clamp(-most, most);
+                    over.insert(own.clone());
+                    (y + way, shift - way)
+                }
+                None => (y + moved, slid),
+            };
+            if slide.abs() > 0.5 {
+                slides.insert(own, slide);
+            }
+            gone.push((line, place));
+        }
         self.serial += 1;
-        self.moving = Some(self.serial);
+        // Only when the end of the rows is seen, the grid is as high as they are.
+        let seen = self.seen().min(was.full);
+        let grow = (longer.abs() > 0.5 && (was.full <= self.seen() + 1.0 || self.full < seen)).then(|| (seen, self.full.min(seen + most)));
+        let details = was.details.into_iter().filter(|old| !self.details.iter().any(|own| own.id == old.id)).collect();
+        self.moving = Some(Moving { serial: self.serial, slides, over, gone, details, grow });
         cx.after(280, Msg::Settled(self.serial));
-        self.arrange(true);
+    }
+
+    /// Drawn rows are given to other lines, which must not look like a change of
+    /// the lines themselves: until it is over nothing in them moves or lights up.
+    fn hold_still(&mut self, cx: &mut Cx<Msg>) {
+        self.rolled = self.rolled.wrapping_add(1);
+        if !self.still {
+            self.still = true;
+            cx.after(140, Msg::Rested(self.rolled));
+        }
     }
 
     fn line(&self, at: usize) -> Option<&crate::data::Line> {
@@ -801,17 +935,19 @@ impl Grid {
     }
 
     fn done(&mut self, done: Done, cx: &mut Cx<Msg>) {
+        let was = self.was();
         match done {
             Done::Saved(change, records) => {
                 match &change {
                     Change::Add { .. } => {
                         self.form = None;
                         self.fresh = records.first().map(|record| record.id.clone());
-                        self.glide(cx);
+                        self.arrange();
                         if let Some(line) = self.fresh.as_ref().and_then(|id| self.feed.line_of(id)) {
                             self.reveal(line, None, cx);
                             self.active = Some((line, 0));
                         }
+                        self.glide(was, cx);
                     }
                     Change::Set { id, field, .. } => {
                         self.pending.remove(&(id.clone(), field.clone()));
@@ -825,12 +961,12 @@ impl Grid {
                         self.undo = Some(Undo { ids: ids.clone(), serial: self.serial });
                         cx.after(8000, Msg::UndoGone(self.serial));
                         self.picked = Picked::default();
-                        self.glide(cx);
+                        self.glide(was, cx);
                     }
                     Change::Restore { ids } => {
                         self.undo = None;
                         self.fresh = ids.first().cloned();
-                        self.glide(cx);
+                        self.glide(was, cx);
                     }
                 }
                 cx.emit("changed", vec![("kind".into(), Value::Text(change_name(&change).into()))]);
@@ -942,7 +1078,7 @@ impl Grid {
         let column = column.clamp(0, (columns - 1).max(0)) as usize;
         self.active = Some((line, column));
         self.reveal(line, Some(column), cx);
-        self.arrange(false);
+        self.arrange();
     }
 
     fn open_form(&mut self, id: Option<Id>, parent: Option<Id>, cx: &mut Cx<Msg>) {
@@ -1104,8 +1240,9 @@ impl Grid {
 
     fn question_changed(&mut self, cx: &mut Cx<Msg>) {
         self.edit = None;
+        let was = self.was();
         self.top_of_rows(cx);
-        self.glide(cx);
+        self.glide(was, cx);
         cx.emit("asked", vec![("filters".into(), Value::Number(self.feed.filters().len() as f64))]);
     }
 
@@ -1259,18 +1396,20 @@ impl Grid {
     }
 
     fn turn_detail(&mut self, id: &Id, cx: &mut Cx<Msg>) {
+        let was = self.was();
         match self.details.iter().position(|detail| detail.id == *id) {
             Some(at) => {
                 self.details.remove(at);
             }
             None => self.details.push(Detail { id: id.clone(), height: 96.0 }),
         }
-        self.glide(cx);
+        self.glide(was, cx);
     }
 
     fn turn(&mut self, line: usize, open: Option<bool>, cx: &mut Cx<Msg>) {
+        let was = self.was();
         if self.feed.turn(line, open) {
-            self.glide(cx);
+            self.glide(was, cx);
         }
     }
 
@@ -1382,6 +1521,13 @@ impl Control for Grid {
     }
 
     fn update(&mut self, message: Msg, cx: &mut Cx<Msg>) {
+        self.take(message, cx);
+        self.settle();
+    }
+}
+
+impl Grid {
+    fn take(&mut self, message: Msg, cx: &mut Cx<Msg>) {
         match message {
             Msg::Sized { width, height } => {
                 if (width - self.width).abs() < 0.5 && (height - self.height).abs() < 0.5 {
@@ -1389,32 +1535,43 @@ impl Control for Grid {
                     return;
                 }
                 let was_narrow = self.narrow();
+                let shape = (self.tiles_in_row(), self.row_height());
                 let first = self.line_at(self.window.top);
                 (self.width, self.height) = (width, height);
                 if !self.view_chosen && (was_narrow != self.narrow() || self.lines.is_empty()) {
                     let wide = self.options.views.first().copied().unwrap_or(View::Table);
                     self.view = if self.narrow() { self.options.on_phone.unwrap_or(wide) } else { wide };
                 }
-                self.arrange(false);
-                if first > 0 {
+                self.arrange();
+                if first > 0 && shape != (self.tiles_in_row(), self.row_height()) {
                     // The same rows stay on the screen when a tile row gets another length.
                     let (full, seen) = (self.full_height(), self.seen());
                     let y = self.window.go(self.y_of(first), full, seen);
                     cx.effects.push(Effect::Scroll { key: "rows".into(), x: None, y: Some(y) });
-                    self.arrange(false);
+                    self.arrange();
                 }
             }
             Msg::Scrolled { x, y } => {
                 self.left = x;
                 let (full, seen) = (self.full_height(), self.seen());
                 self.window.moved(y, full, seen);
-                self.arrange(false);
+                self.hold_still(cx);
+                self.arrange();
             }
             Msg::Data(ticket, answer) => {
-                if let Some(done) = self.feed.answer(ticket, answer) {
+                let (was, old, long) = (self.was(), self.feed.is_old(), self.feed.len());
+                let done = self.feed.answer(ticket, answer);
+                if let Some(done) = done {
                     self.done(done, cx);
+                    self.arrange();
+                    return;
                 }
-                self.arrange(false);
+                self.arrange();
+                if long > 0 && long != self.feed.len() {
+                    self.glide(was, cx);
+                } else if old && !self.feed.is_old() {
+                    self.hold_still(cx);
+                }
             }
             Msg::View(view) => {
                 let first = self.line_at(self.window.top);
@@ -1422,11 +1579,11 @@ impl Control for Grid {
                 self.edit = None;
                 self.view = view;
                 self.view_chosen = true;
-                self.arrange(true);
+                self.arrange();
                 let (full, seen) = (self.full_height(), self.seen());
                 let y = self.window.go(self.y_of(first), full, seen);
                 cx.effects.push(Effect::Scroll { key: "rows".into(), x: Some(0.0), y: Some(y) });
-                self.arrange(true);
+                self.arrange();
                 cx.emit("view", vec![("view".into(), Value::Text(view_name(view).into()))]);
             }
             Msg::Search(text) => {
@@ -1478,7 +1635,7 @@ impl Control for Grid {
                     OpenPopup::Views => Popup::Views,
                 };
                 self.popup = if self.popup.as_ref() == Some(&popup) { None } else { Some(popup) };
-                self.arrange(false);
+                self.arrange();
             }
             Msg::Close => self.popup = None,
             Msg::Narrow { field, filter } => {
@@ -1556,7 +1713,7 @@ impl Control for Grid {
                 if !on && matches!(self.popup, Some(Popup::Field { .. })) {
                     self.popup = None;
                 }
-                self.arrange(false);
+                self.arrange();
             }
             Msg::Pin(field) => {
                 if let Some(column) = self.column_mut(&field) {
@@ -1618,8 +1775,9 @@ impl Control for Grid {
                 }
             }
             Msg::CloseAll => {
+                let was = self.was();
                 self.feed.close_all();
-                self.glide(cx);
+                self.glide(was, cx);
             }
             Msg::Key(event) => self.key(&event, cx),
             Msg::EditText(text) => {
@@ -1634,7 +1792,7 @@ impl Control for Grid {
                 if let Some(record) = self.record(line) {
                     if self.value(&record, &field) != value {
                         self.change(Change::Set { id: record.id.clone(), field, value }, cx);
-                        self.arrange(false);
+                        self.arrange();
                     }
                 }
                 cx.focus("rows");
@@ -1652,7 +1810,7 @@ impl Control for Grid {
             }
             Msg::FormSave => {
                 self.save_form(cx);
-                self.arrange(false);
+                self.arrange();
             }
             Msg::FormClose => self.form = None,
             Msg::Remove(ids) => {
@@ -1680,8 +1838,15 @@ impl Control for Grid {
                     cx.draw = false;
                 }
             }
+            Msg::Rested(rolled) => {
+                self.still = rolled != self.rolled;
+                if self.still {
+                    cx.after(140, Msg::Rested(self.rolled));
+                    cx.draw = false;
+                }
+            }
             Msg::Settled(serial) => {
-                if self.moving == Some(serial) {
+                if self.moving.as_ref().is_some_and(|moving| moving.serial == serial) {
                     self.moving = None;
                     self.fresh = None;
                 } else {
@@ -1695,6 +1860,7 @@ impl Control for Grid {
                 }
             }
             Msg::DetailSized { id, height } => {
+                let was = self.was();
                 match self.details.iter_mut().find(|detail| detail.id == id) {
                     Some(detail) if (detail.height - height).abs() > 0.5 => detail.height = height,
                     _ => {
@@ -1702,7 +1868,7 @@ impl Control for Grid {
                         return;
                     }
                 }
-                self.arrange(false);
+                self.glide(was, cx);
             }
             Msg::ForgetRefused => self.refused = None,
         }

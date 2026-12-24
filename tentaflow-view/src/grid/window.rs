@@ -19,7 +19,13 @@ pub struct Window {
     pub top: f64,
     /// The same for the surface, in the height it can scroll.
     scrolled: f64,
+    /// Rows stand at their distance from here. Numbers of many millions are not
+    /// exact enough for a surface to place a row by them.
+    base: f64,
 }
+
+/// So far from the base new places are given to all rows.
+const FAR: f64 = 100_000.0;
 
 impl Window {
     pub fn canvas(full: f64) -> f64 {
@@ -42,15 +48,23 @@ impl Window {
             };
         }
         self.scrolled = scrolled;
+        self.near();
     }
 
-    /// Where a row whose top is at `y` of the full height is drawn.
-    pub fn drawn(&self, y: f64, full: f64) -> f64 {
-        if full <= TALLEST {
-            y
-        } else {
-            y - self.top + self.scrolled
+    fn near(&mut self) {
+        if (self.top - self.base).abs() > FAR {
+            self.base = self.top.floor();
         }
+    }
+
+    /// Where a row whose top is at `y` of the full height stands in the sheet.
+    pub fn drawn(&self, y: f64) -> f64 {
+        y - self.base
+    }
+
+    /// Where the sheet with the rows stands in the visible part.
+    pub fn sheet(&self) -> f64 {
+        self.base - self.top
     }
 
     /// How far the surface has to scroll so that `top` is the first visible height.
@@ -58,6 +72,7 @@ impl Window {
         let top = top.clamp(0.0, (full - seen).max(0.0));
         self.scrolled = if full <= TALLEST { top } else { (top / (full - seen) * (TALLEST - seen)).round() };
         self.top = top;
+        self.near();
         self.scrolled
     }
 }
@@ -126,7 +141,7 @@ mod tests {
         let mut window = Window::default();
         window.moved(TALLEST - seen, full, seen);
         assert_eq!(window.top, full - seen);
-        assert_eq!(window.drawn(full - 36.0, full), TALLEST - 36.0);
+        assert_eq!(window.drawn(full - 36.0) + window.sheet(), seen - 36.0);
         window.moved(TALLEST - seen - 120.0, full, seen);
         assert_eq!(window.top, full - seen - 120.0, "a wheel moves by rows, not by shares");
         window.moved(0.0, full, seen);

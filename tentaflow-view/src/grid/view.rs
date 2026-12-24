@@ -230,7 +230,6 @@ impl Grid {
         let table = self.view == View::Table;
         let tree = self.draws_branches();
         let shown = self.shown();
-        let full = self.full_height();
         let mut scroll = boxed("tv-scroll")
             .key("rows")
             .attr("tabindex", "0")
@@ -271,12 +270,44 @@ impl Grid {
             let sum = widths.iter().sum::<f64>() + lead + tail;
             scroll = scroll.place(Place::Var("--cols", template)).place(Place::Var("--wide", format!("{sum}px"))).child(self.head(&shown, &widths));
         }
-        let mut body = boxed(if self.moving.is_some() { "tv-body is-moving" } else { "tv-body" }).place(Place::H(Window::canvas(full)));
-        body = match self.view {
-            View::Table => body.all(self.lines.iter().flat_map(|line| self.table_row(line, full))),
-            _ => body.all(self.lines.iter().map(|line| self.card(line, full))),
+        // The sheet with the rows is moved by the control and not by the browser,
+        // which would move it before there are rows to show there.
+        let gone = self.moving.iter().flat_map(|moving| &moving.gone).map(|(line, y)| (line, *y));
+        let lines = self.lines.iter().zip(self.places.iter().copied()).chain(gone).map(|(line, y)| (line, self.window.drawn(y)));
+        let sheet = boxed("tv-sheet").place(Place::Y(self.window.sheet()));
+        let sheet = match self.view {
+            View::Table => sheet.all(lines.flat_map(|(line, y)| self.table_row(line, y))),
+            _ => sheet.all(lines.map(|(line, y)| self.card(line, y))),
         };
-        scroll.child(body)
+        let mut class = String::from("tv-body");
+        for (on, name) in [(self.moving.is_some(), " is-moving"), (self.still, " is-still"), (self.feed.is_old(), " is-old"), (self.edit.is_some() || self.refused.is_some(), " is-said")] {
+            if on {
+                class.push_str(name);
+            }
+        }
+        let grow = self.moving.as_ref().and_then(|moving| moving.grow.map(|(from, to)| Place::Grow { from, to, nth: moving.serial }));
+        let mut body = boxed(class).place(Place::H(Window::canvas(self.full)));
+        if let Some(grow) = grow {
+            body = body.place(grow);
+        }
+        scroll.place(Place::Var("--head", format!("{}px", self.head_height()))).child(body.child(boxed("tv-window-of-rows").child(sheet)))
+    }
+
+    /// What the way of the row to its new place says about it.
+    pub(super) fn on_its_way(&self, mut node: Node<Msg>, own: &Holder) -> Node<Msg> {
+        let Some(moving) = &self.moving else { return node };
+        let mut class = node.class.to_string();
+        if moving.over.contains(own) {
+            class.push_str(" is-over");
+        }
+        if moving.gone.iter().any(|(line, _)| super::holder(line) == *own) {
+            class.push_str(" is-gone");
+        }
+        node.class = class.into();
+        match moving.slides.get(own) {
+            Some(by) => node.place(Place::Slide { by: *by, nth: moving.serial }),
+            None => node,
+        }
     }
 
     /// Only the keys that do something here; the others stay with the browser.
@@ -426,14 +457,10 @@ impl Grid {
         }
     }
 
-    pub(super) fn row_place(&self, line: usize, full: f64) -> f64 {
-        self.window.drawn(self.y_of(line), full)
-    }
-
-    fn table_row(&self, line: &crate::data::Line, full: f64) -> Vec<Node<Msg>> {
+    fn table_row(&self, line: &crate::data::Line, y: f64) -> Vec<Node<Msg>> {
         let shown = self.shown();
-        let (at, y) = (line.at, self.row_place(line.at, full));
-        let holder = line.record.as_ref().map_or(Holder::Blank(at), |record| Holder::Row(record.id.clone()));
+        let at = line.at;
+        let holder = super::holder(line);
         let row = boxed("tv-row").key(self.slots.of(&holder)).attr("role", "row").attr("aria-rowindex", (at + 1).to_string()).place(Place::Y(y)).place(Place::H(if self.is_section(line) { self.section_height() } else { self.row_height() }));
         let Some(record) = &line.record else {
             return vec![row.attr("aria-busy", "true").maybe((self.lead_width() > 0.0).then(|| boxed("tv-lead"))).all((0..shown.len()).map(|n| boxed("tv-td").child(boxed("tv-wait").place(share_of("--share", 0.4 + 0.12 * ((at + n) % 4) as f64)))))];
@@ -441,7 +468,7 @@ impl Grid {
         if self.is_section(line) {
             let mut row = row;
             row.class = "tv-row is-section".into();
-            return vec![row.child(self.found_in(self.title(record), "tv-section"))];
+            return vec![self.on_its_way(row.child(self.found_in(self.title(record), "tv-section")), &holder)];
         }
         let picked = self.options.select != Select::None && self.picked.has(&record.id);
         let mut class = String::from("tv-row");
@@ -472,15 +499,16 @@ impl Grid {
                 .child(boxed("tv-tail").child(self.row_menu_button(at)))
                 .on(On::Menu, move |event| Some(Msg::Open(OpenPopup::Row { line: at, x: event.x, y: event.y, at_pointer: true })));
         }
-        let mut nodes = vec![row];
-        if let Some(detail) = self.details.iter().find(|detail| detail.id == record.id) {
+        let mut nodes = vec![self.on_its_way(row, &holder)];
+        if let Some(detail) = self.details.iter().chain(self.moving.iter().flat_map(|moving| &moving.details)).find(|detail| detail.id == record.id) {
             let id = detail.id.clone();
-            nodes.push(
+            nodes.push(self.on_its_way(
                 boxed("tv-detail")
                     .key(format!("d:{}", record.id).as_str())
                     .place(Place::Y(y + self.row_height()))
                     .child(Node::new(Kind::Host, "tv-detail__in").attr("slot", "detail").attr("data-row", record.id.to_string()).on(On::Resize, move |event| Some(Msg::DetailSized { id: id.clone(), height: event.height }))),
-            );
+                &holder,
+            ));
         }
         nodes
     }
