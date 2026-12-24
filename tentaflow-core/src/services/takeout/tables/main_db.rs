@@ -138,6 +138,7 @@ pub(super) const MAIN: Database = Database {
                 take("flow_model_bindings", "Which model a flow answers for"),
                 take("flow_executions", "Runs of flows")
                     .personal(&["execution_log", "result_metadata_json"]),
+                take("data_watch_runs", "How much data the flows brought, and what was odd in it"),
                 take("flow_invocations", "Runs of flows started by modules")
                     .personal(&["result_toml"]),
                 take("agents", "Agents with their instructions"),
@@ -515,6 +516,7 @@ pub(super) const MAIN: Database = Database {
                 "skill_curator_snapshot_rows",
                 "skill_curator_snapshots",
                 "mail_outbox",
+                "mail_outbox_files",
                 "system_alert_letters",
                 "system_alert_watch",
                 "token_lease",

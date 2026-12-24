@@ -12,6 +12,7 @@ use std::sync::LazyLock;
 use super::store::Line;
 use super::Kind;
 use crate::db::DbPool;
+use crate::services::data_watch::{measure, Remark};
 
 type Texts = HashMap<String, serde_json::Value>;
 
@@ -132,8 +133,88 @@ pub fn sentence(
             let ms = params.get(&format!("{name}_ms"))?.parse().ok()?;
             Some(clock.time(language, ms))
         }
+        "what" => {
+            let found: Vec<Remark> = serde_json::from_str(params.get("remarks")?).ok()?;
+            Some(remarks(language, &found))
+        }
         _ => params.get(name).cloned(),
     })
+}
+
+/// What was odd in the data of a flow, a sentence for each thing.
+pub fn remarks(language: &str, found: &[Remark]) -> String {
+    let said: Vec<_> = found.iter().map(|one| remark(language, one)).collect();
+    said.join(" ")
+}
+
+fn remark(language: &str, remark: &Remark) -> String {
+    let count = |n: u64| grouped(language, n);
+    let kind = |kind: measure::Kind| text(language, &format!("kind_{}", kind.as_str())).to_string();
+    let none = String::new;
+    // The name of the sentence, then `is`, what it is compared with, and the column.
+    let (key, is, other, column) = match remark {
+        Remark::RowsFew { is, limit } => ("rows_few", count(*is), count(*limit), none()),
+        Remark::RowsMany { is, limit } => ("rows_many", count(*is), count(*limit), none()),
+        Remark::RowsOdd { is, usual } => ("rows_odd", count(*is), count(*usual), none()),
+        Remark::SizeOdd { is, usual } => ("size_odd", bytes(*is), bytes(*usual), none()),
+        Remark::TimeLong { is_ms, limit_ms } => {
+            ("time_long", lasted(*is_ms), lasted(*limit_ms), none())
+        }
+        Remark::TimeOdd { is_ms, usual_ms } => {
+            ("time_odd", lasted(*is_ms), lasted(*usual_ms), none())
+        }
+        Remark::ColumnGone { column } => ("column_gone", none(), none(), column.clone()),
+        Remark::ColumnNew { column } => ("column_new", none(), none(), column.clone()),
+        Remark::ColumnKind { column, was, is } => {
+            ("column_kind", kind(*is), kind(*was), column.clone())
+        }
+        Remark::RowsEmpty { is } => ("rows_empty", count(*is), none(), none()),
+        Remark::FieldsEmpty { column, is, usual } => {
+            ("fields_empty", count(*is), count(*usual), column.clone())
+        }
+    };
+    filled(text(language, &format!("remark_{key}")), |name| {
+        Some(match name {
+            "is" => is.clone(),
+            "column" => column.clone(),
+            _ => other.clone(),
+        })
+    })
+}
+
+/// `12400` as `12 400`, `12,400` or `12.400`.
+fn grouped(language: &str, n: u64) -> String {
+    let mark = match language {
+        "en" => ',',
+        "de" | "es" => '.',
+        _ => '\u{a0}',
+    };
+    let digits = n.to_string();
+    let mut out = String::with_capacity(digits.len() + 8);
+    for (i, digit) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i) % 3 == 0 {
+            out.push(mark);
+        }
+        out.push(digit);
+    }
+    out
+}
+
+fn lasted(ms: u64) -> String {
+    match ms {
+        0..=119_999 => format!("{} s", ms.div_ceil(1000)),
+        120_000..=7_199_999 => format!("{} min", ms / 60_000),
+        _ => format!("{} h {} min", ms / 3_600_000, ms / 60_000 % 60),
+    }
+}
+
+fn bytes(n: u64) -> String {
+    match n {
+        0..=9_999 => format!("{n} B"),
+        10_000..=9_999_999 => format!("{} kB", n / 1000),
+        10_000_000..=9_999_999_999 => format!("{} MB", n / 1_000_000),
+        _ => size(n),
+    }
 }
 
 /// The name people know this server by.

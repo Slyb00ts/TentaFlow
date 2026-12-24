@@ -9400,6 +9400,8 @@
       "nobody": "Die E-Mail wurde nicht gesendet: In den Daten steht keine Adresse.",
       "people": "Die E-Mail wurde nicht gesendet: Es sind mehr als {name} Adressen.",
       "text_long": "Die E-Mail wurde nicht gesendet: Der Text ist länger als 256 KB.",
+      "no_file": "Die E-Mail wurde nicht gesendet: Es kamen keine Daten an, die angehängt werden können.",
+      "file_large": "Die E-Mail wurde nicht gesendet: Die Datei ist größer als 10 MB.",
       "no_server": "Die E-Mail wurde nicht gesendet: Der Administrator hat noch keinen Mailserver eingestellt.",
       "domain": "Die E-Mail wurde nicht gesendet: Der Administrator erlaubt Abläufen nicht, an Adressen der Domain {name} zu schreiben.",
       "full": "Die E-Mail wurde nicht gesendet: Es warten schon zu viele andere.",

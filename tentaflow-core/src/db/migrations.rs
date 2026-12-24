@@ -1617,6 +1617,14 @@ fn get_migrations() -> Vec<(i64, &'static str, MigrationStep)> {
             "audit_data_switch",
             MigrationStep::Rust(crate::audit::data::create),
         ),
+        (
+            272,
+            "data_watch_runs_and_files_of_letters",
+            MigrationStep::Rust(|conn| {
+                conn.execute_batch(crate::services::data_watch::store::TABLE)?;
+                Ok(conn.execute_batch(crate::services::mail::outbox::FILES)?)
+            }),
+        ),
     ]
 }
 
@@ -11360,6 +11368,12 @@ fn intentionally_text_non_identity() -> Vec<IntentionalTextNonIdentity> {
             "pinned Flow UUID of the invocation; born TEXT in v198, never held an INTEGER id",
         ),
         t(
+            "data_watch_runs",
+            "flow_id",
+            "flow UUID whose data was measured (flows.id is TEXT UUID); born TEXT in \
+             v272, never held an INTEGER id",
+        ),
+        t(
             "document_files",
             "created_by",
             "born TEXT in v233 (user_accounts UUID of the uploader, audit only, no FK): \
@@ -17627,6 +17641,7 @@ mod tests {
                 (269, "system_alerts".into()),
                 (270, "mail_outbox".into()),
                 (271, "audit_data_switch".into()),
+                (272, "data_watch_runs_and_files_of_letters".into()),
             ]
         );
         conn.execute(
@@ -17793,7 +17808,7 @@ mod tests {
             assert_eq!(*version, index as i64 + 1, "the ladder must stay contiguous");
         }
         let head = ladder.last().unwrap().0;
-        assert_eq!(head, 271);
+        assert_eq!(head, 272);
 
         let fresh = Connection::open_in_memory().unwrap();
         run(&fresh).unwrap();
@@ -17814,7 +17829,7 @@ mod tests {
             .unwrap();
         // Rung 216 (`bus_bridges`) comes from parallel work; the rungs of the
         // knowledge rewrite follow it.
-        assert_eq!(applied_after_179.len(), 92);
+        assert_eq!(applied_after_179.len(), 93);
         assert_eq!(applied_after_179[0], "org_structure");
         assert_eq!(applied_after_179[19], "bpmn_activity_io_witnesses");
         assert_eq!(applied_after_179[20], "org_absences_drop_reason");

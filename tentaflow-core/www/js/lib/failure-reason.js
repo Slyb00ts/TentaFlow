@@ -52,7 +52,7 @@ function hl7Stop(text) {
 
 // The name beside the code is a field of the message or a domain, never a value.
 const EMAIL = /\bsend_email\.([a-z_]+) \[("(?:[^"\\]|\\.)*")\]: /;
-const EMAIL_STOPS = new Set(['settings', 'field', 'address', 'nobody', 'people', 'text_long', 'no_server', 'domain', 'full']);
+const EMAIL_STOPS = new Set(['settings', 'field', 'address', 'nobody', 'people', 'text_long', 'no_file', 'file_large', 'no_server', 'domain', 'full']);
 
 function emailStop(text) {
   const found = EMAIL.exec(text);

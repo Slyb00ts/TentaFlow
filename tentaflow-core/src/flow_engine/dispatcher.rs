@@ -42,7 +42,7 @@ use crate::flow_engine::executor::{
 };
 use crate::flow_engine::node_adapter::{AdapterRegistry, ExecutionContext, NodeAdapter, UsageSink};
 use crate::flow_engine::node_adapters::{
-    external_service, hl7_message, send_email, settings::SettingsError, AgentContextNodeAdapter, AgentNodeAdapter, AgentRouterNodeAdapter, AskUserNodeAdapter,
+    data_watch, external_service, hl7_message, send_email, settings::SettingsError, AgentContextNodeAdapter, AgentNodeAdapter, AgentRouterNodeAdapter, AskUserNodeAdapter,
     AwaitSubagentsNodeAdapter, CameraAlertNodeAdapter, CameraVerdictNodeAdapter, ChunkNodeAdapter,
     CombineNodeAdapter, CompactContextNodeAdapter, ConditionNodeAdapter,
     ConversationHistoryNodeAdapter, CriticGateNodeAdapter, DelegateCliNodeAdapter,
@@ -1252,6 +1252,7 @@ impl FlowDispatcher {
                     external_service::Settings::parse(&node.config).map(|_| ())
                 }
                 hl7_message::NODE_TYPE => hl7_message::check_settings(&node.config),
+                data_watch::NODE_TYPE => data_watch::check_settings(&node.config),
                 send_email::NODE_TYPE => {
                     send_email::check_settings(&node.config, mail_server.as_ref())
                 }
@@ -2991,6 +2992,7 @@ fn build_registry(
         Arc::new(OutputNodeAdapter::new()),
         Arc::new(crate::flow_engine::node_adapters::DocumentCreateNodeAdapter::new()),
         Arc::new(send_email::SendEmailNodeAdapter),
+        Arc::new(data_watch::DataWatchNodeAdapter),
         Arc::new(crate::flow_engine::node_adapters::ActivityResultNodeAdapter::new()),
         Arc::new(ConditionNodeAdapter::new()),
         Arc::new(CombineNodeAdapter::new()),

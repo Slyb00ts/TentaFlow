@@ -36,6 +36,7 @@ pub mod coding_agent;
 pub mod coding_agent_proxy;
 pub mod config_bundle;
 pub mod cpu_limit;
+pub mod data_watch;
 pub mod deploy;
 pub mod detection_bus;
 pub mod document;

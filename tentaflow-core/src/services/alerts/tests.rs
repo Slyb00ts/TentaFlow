@@ -322,6 +322,129 @@ async fn a_flow_that_nobody_watches_is_told_of() {
     assert!(!node.known()[0].2);
 }
 
+/// The remarks are kept as numbers, so everybody reads them in their own language.
+#[tokio::test]
+async fn data_that_is_not_as_usual_is_told_of_until_it_is_again() {
+    use crate::services::data_watch::{rules, store::look, store::Run, Measured};
+
+    let mut node = fixture();
+    let flow = "INSERT INTO flows(id, name, flow_json) \
+                VALUES('f', 'Wyniki z laboratorium', '{\"nodes\": [{\"id\": \"w\"}]}')";
+    let db = node.db.clone();
+    db.write().unwrap().execute(flow, []).unwrap();
+    let rules = rules(&serde_json::json!({"rows_min": 1000, "columns": "no"})).unwrap();
+    let comes = |rows: u64, minute: i64, by_hand: bool| {
+        let run = Run {
+            flow_id: "f".into(),
+            node_id: "w".into(),
+            execution_id: 0,
+            at_ms: START + minute * MINUTE_MS,
+            took_ms: None,
+            by_hand,
+        };
+        let now = Measured {
+            rows: Some(rows),
+            ..Measured::default()
+        };
+        look(&db, &run, &rules, &now).unwrap();
+    };
+    comes(12, 0, true);
+    node.minute(0).await;
+    assert!(
+        node.known().is_empty(),
+        "who tries the flow sees the remark"
+    );
+
+    comes(12, 1, false);
+    node.minute(1).await;
+    let known = node.known();
+    assert_eq!(
+        known[0].0,
+        "Przepływ „Wyniki z laboratorium” przyniósł nietypowe dane. \
+         Za mało wierszy: 12, a powinno być co najmniej 1\u{a0}000."
+    );
+    let told = &store::history(&node.db, 1).unwrap()[0];
+    let clock = words::Clock::of(&node.db);
+    assert_eq!(
+        words::sentence("en", told.kind, &told.params, false, clock),
+        "The flow “Wyniki z laboratorium” brought unusual data. \
+         Too few rows: 12, at least 1,000 expected."
+    );
+
+    // A week without a run is not a week of good data.
+    node.minute(8 * 24 * 60).await;
+    assert!(node.known()[0].2);
+    comes(1200, 8 * 24 * 60 + 1, false);
+    node.minute(8 * 24 * 60 + 1).await;
+    assert_eq!(node.known().len(), 1);
+    assert!(!node.known()[0].2);
+}
+
+#[test]
+fn every_remark_is_a_whole_sentence_in_every_language() {
+    use crate::services::data_watch::{measure::Kind as Holds, Remark};
+
+    let column = || "pesel".to_string();
+    let mut remarks = vec![
+        Remark::RowsFew { is: 1, limit: 2 },
+        Remark::RowsMany { is: 1, limit: 2 },
+        Remark::RowsOdd { is: 1, usual: 2 },
+        Remark::SizeOdd { is: 1, usual: 2 },
+        Remark::TimeLong {
+            is_ms: 1,
+            limit_ms: 2,
+        },
+        Remark::TimeOdd {
+            is_ms: 1,
+            usual_ms: 2,
+        },
+        Remark::ColumnGone { column: column() },
+        Remark::ColumnNew { column: column() },
+        Remark::RowsEmpty { is: 1 },
+        Remark::FieldsEmpty {
+            column: column(),
+            is: 1,
+            usual: 0,
+        },
+    ];
+    let kinds = [
+        Holds::Number,
+        Holds::Flag,
+        Holds::DateYmd,
+        Holds::DateDots,
+        Holds::DateSlashes,
+        Holds::Text,
+        Holds::List,
+        Holds::Object,
+    ];
+    remarks.extend(kinds.map(|is| Remark::ColumnKind {
+        column: column(),
+        was: Holds::Text,
+        is,
+    }));
+    for language in words::all_texts().keys() {
+        for remark in &remarks {
+            let said = words::remarks(language, std::slice::from_ref(remark));
+            assert!(
+                said.ends_with('.') && said.len() > 10,
+                "{language}: {remark:?}"
+            );
+            assert!(
+                !said.contains(": ,") && !said.contains(": ."),
+                "{language}: {said}"
+            );
+        }
+    }
+    let two = [
+        Remark::RowsEmpty { is: 3 },
+        Remark::ColumnGone { column: column() },
+    ];
+    assert_eq!(
+        words::remarks("pl", &two),
+        "Puste wiersze: 3. Brakuje kolumny „pesel”."
+    );
+}
+
 /// A run that failed is no better for being a week old.
 #[tokio::test]
 async fn a_flow_that_failed_and_did_not_run_since_is_not_told_to_work() {
