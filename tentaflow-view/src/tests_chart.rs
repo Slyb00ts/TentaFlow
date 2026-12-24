@@ -305,7 +305,7 @@ impl Source for Far {
 }
 
 fn page(value: f64) -> Answer {
-    Answer::Page(Page { rows: vec![Rc::new(Record::new(Id::Number(1), vec![Value::Text("pon".into()), Value::Number(value)]))], total: 1 })
+    Answer::Page(Page { rows: vec![Rc::new(Record::new(Id::Number(1), vec![Value::Text("pon".into()), Value::Number(value)]))], total: 1, sums: Vec::new() })
 }
 
 #[test]

@@ -16,6 +16,7 @@ use tentaflow_view::toasts::{Toasts, ToastsMsg};
 use tentaflow_view::voice::{Dictation, Hears, VoiceMsg};
 use tentaflow_view::{Control, Cx, Locale, Nested, Node, Say, Str, Told};
 
+use crate::boards::{Boards, BoardsMsg};
 use crate::cards::{Cards, CardsMsg};
 use crate::charts::{Charts, ChartsMsg};
 use crate::talks::{Talks, TalksMsg};
@@ -35,6 +36,7 @@ pub enum Page {
     Charts,
     Cards,
     States,
+    Boards,
 }
 
 impl Page {
@@ -48,6 +50,7 @@ impl Page {
             "charts" => Page::Charts,
             "cards" => Page::Cards,
             "states" => Page::States,
+            "boards" => Page::Boards,
             _ => return None,
         })
     }
@@ -73,6 +76,7 @@ pub enum GalleryMsg {
     Talks(TalksMsg),
     Charts(ChartsMsg),
     Cards(CardsMsg),
+    Boards(BoardsMsg),
 }
 
 /// A file that is being sent in the picture of it.
@@ -108,6 +112,7 @@ pub struct Gallery {
     talks: Talks,
     charts: Charts,
     cards: Cards,
+    boards: Boards,
 }
 
 fn sample(name: &str, size: f64) -> Taken {
@@ -168,6 +173,7 @@ impl Gallery {
             folds: [true, false],
             charts: Charts::new(locale.clone(), locale.present().unwrap_or(0)),
             cards: Cards::new(locale.clone(), locale.present().unwrap_or(0)),
+            boards: Boards::new(locale.clone(), locale.present().unwrap_or(0)),
             talks: Talks::new(locale.clone(), locale.present().unwrap_or(0)),
             locale,
         };
@@ -383,6 +389,7 @@ impl Control for Gallery {
                 Page::Charts => self.charts.view().map(GalleryMsg::Charts),
                 Page::Cards => self.cards.cards().map(GalleryMsg::Cards),
                 Page::States => self.cards.states().map(GalleryMsg::Cards),
+                Page::Boards => self.boards.view().map(GalleryMsg::Boards),
             })
             .child(self.toasts.view(GalleryMsg::Toasts))
     }
@@ -432,6 +439,7 @@ impl Control for Gallery {
                     Page::Talks => cx.inside(GalleryMsg::Talks, |cx| self.talks.update(TalksMsg::Tick, cx)),
                     Page::Charts => cx.inside(GalleryMsg::Charts, |cx| self.charts.begin(cx)),
                     Page::Cards | Page::States => cx.inside(GalleryMsg::Cards, |cx| self.cards.begin(cx)),
+                    Page::Boards => {}
                     _ => self.hear_on(cx),
                 }
             }
@@ -447,6 +455,7 @@ impl Control for Gallery {
             GalleryMsg::Fold(at) => self.folds[at] = !self.folds[at],
             GalleryMsg::Talks(message) => cx.inside(GalleryMsg::Talks, |cx| self.talks.update(message, cx)),
             GalleryMsg::Charts(message) => cx.inside(GalleryMsg::Charts, |cx| self.charts.update(message, cx)),
+            GalleryMsg::Boards(message) => cx.inside(GalleryMsg::Boards, |cx| self.boards.update(message, cx)),
             GalleryMsg::Cards(message) => cx.inside(GalleryMsg::Cards, |cx| self.cards.update(message, cx)),
             GalleryMsg::Act(says) => cx.say(Say::new(Tone::Info, says)),
         }

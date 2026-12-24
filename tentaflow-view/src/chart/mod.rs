@@ -216,7 +216,7 @@ impl Chart {
     fn read(&mut self) {
         let Some(reads) = &mut self.reads else { return };
         reads.asked += 1;
-        let query = Query { parent: None, start: 0, count: ROWS, sort: Rc::new([]), filters: Rc::new([]), search: "".into() };
+        let query = Query { parent: None, start: 0, count: ROWS, sort: Rc::new([]), filters: Rc::new([]), search: "".into(), sums: Rc::new([]) };
         match reads.source.load(&query, Ticket(reads.asked)) {
             Reply::Now(page) => self.rows(page),
             Reply::Later => reads.waits = true,

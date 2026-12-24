@@ -66,6 +66,8 @@ pub struct Query {
     pub sort: Rc<[Sort]>,
     pub filters: Rc<[Filter]>,
     pub search: Str,
+    /// Fields of numbers whose sums over everything that matches are wanted too.
+    pub sums: Rc<[Str]>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -73,6 +75,8 @@ pub struct Page {
     /// How many rows the whole question matches, not only this part of it.
     pub total: usize,
     pub rows: Vec<Rc<Record>>,
+    /// As many as were asked for, or none when the source does not count.
+    pub sums: Vec<f64>,
 }
 
 /// What the values of one field look like, for its filter and for the small
@@ -102,6 +106,9 @@ pub enum Facets {
 pub enum Change {
     Add { parent: Option<Id>, values: Vec<(Str, Value)> },
     Set { id: Id, field: Str, value: Value },
+    /// A `Set` of a row a person put into a place: before another one, or after
+    /// all that have the value now. A source that keeps no order takes the value.
+    Put { id: Id, field: Str, value: Value, before: Option<Id> },
     Remove { ids: Vec<Id> },
     /// Takes back a `Remove`.
     Restore { ids: Vec<Id> },

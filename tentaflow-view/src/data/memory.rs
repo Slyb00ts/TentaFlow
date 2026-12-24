@@ -117,6 +117,8 @@ struct Store {
     at: HashMap<Id, u32>,
     columns: Vec<Column>,
     parents: Option<Vec<u32>>,
+    /// All rows as a person put them; without it they stand as they came.
+    order: Option<Vec<u32>>,
     removed: HashSet<u32>,
     fixed: HashSet<u32>,
     /// Where a row takes the rights it has not set itself, the nearest first.
@@ -156,6 +158,7 @@ impl Memory {
                 at: HashMap::new(),
                 columns,
                 parents: None,
+                order: None,
                 removed: HashSet::new(),
                 fixed: HashSet::new(),
                 above: HashMap::new(),
@@ -238,6 +241,9 @@ impl Store {
         if let Some(parents) = &mut self.parents {
             parents.push(parent);
         }
+        if let Some(order) = &mut self.order {
+            order.push(row);
+        }
         let mut values = values.into_iter();
         for column in &mut self.columns {
             let value = values.next().unwrap_or_default();
@@ -294,14 +300,25 @@ impl Store {
         }
     }
 
+    fn rows(&self) -> impl Iterator<Item = u32> + '_ {
+        (0..self.ids.len()).map(|at| self.order.as_ref().map_or(at as u32, |order| order[at]))
+    }
+
+    /// Puts the row before another one, or after all of them.
+    fn put(&mut self, row: u32, before: Option<u32>) {
+        let mut order: Vec<u32> = self.rows().filter(|own| *own != row).collect();
+        let at = before.and_then(|before| order.iter().position(|own| *own == before)).unwrap_or(order.len());
+        order.insert(at, row);
+        self.order = Some(order);
+        self.forget();
+    }
+
     fn children(&mut self) -> &HashMap<u32, Vec<u32>> {
         if self.children.is_none() {
             let mut children: HashMap<u32, Vec<u32>> = HashMap::new();
             if let Some(parents) = &self.parents {
-                for (row, parent) in parents.iter().enumerate() {
-                    if !self.removed.contains(&(row as u32)) {
-                        children.entry(*parent).or_default().push(row as u32);
-                    }
+                for row in self.rows().filter(|row| !self.removed.contains(row)) {
+                    children.entry(parents[row as usize]).or_default().push(row);
                 }
             }
             self.children = Some(children);
@@ -369,7 +386,7 @@ impl Store {
         let mut rows: Vec<u32> = if self.parents.is_some() {
             self.children().get(&parent).map_or_else(Vec::new, |rows| rows.iter().copied().filter(|row| shown(*row)).collect())
         } else {
-            (0..self.ids.len() as u32).filter(|row| (self.removed.is_empty() || !self.removed.contains(row)) && shown(*row)).collect()
+            self.rows().filter(|row| (self.removed.is_empty() || !self.removed.contains(row)) && shown(*row)).collect()
         };
         // From the least important order to the most: every sort is stable.
         for sort in query.sort.iter().rev() {
@@ -580,6 +597,10 @@ impl Source for Memory {
         Reply::Now(Page {
             total: rows.len(),
             rows: part.map(|row| Rc::new(store.record(&self.fields, *row))).collect(),
+            sums: query.sums.iter().map(|field| match self.at(field).map(|at| &store.columns[at]) {
+                Some(Column::Number(list)) => rows.iter().map(|row| list[*row as usize]).filter(|number| !number.is_nan()).sum(),
+                _ => 0.0,
+            }).collect(),
         })
     }
 
@@ -722,6 +743,15 @@ impl Source for Memory {
                 }),
                 _ => Err("gone".into()),
             },
+            Change::Put { id, field, value, before } => match (store.at.get(id).copied(), self.at(field)) {
+                (Some(row), _) if store.fixed.contains(&row) => Err("fixed".into()),
+                (Some(row), Some(column)) => self.check(&self.fields[column], value).map(|()| {
+                    store.set(row, column, value);
+                    store.put(row, before.as_ref().and_then(|id| store.at.get(id).copied()));
+                    vec![Rc::new(store.record(&self.fields, row))]
+                }),
+                _ => Err("gone".into()),
+            },
             Change::Remove { ids } if ids.iter().any(|id| store.at.get(id).is_some_and(|row| store.fixed.contains(row))) => Err("fixed".into()),
             Change::Remove { ids } => {
                 let mut going: Vec<u32> = ids.iter().filter_map(|id| store.at.get(id).copied()).collect();
@@ -782,7 +812,7 @@ mod tests {
     }
 
     fn everything() -> Query {
-        Query { parent: None, start: 0, count: 100, sort: Rc::from([]), filters: Rc::from([]), search: "".into() }
+        Query { parent: None, start: 0, count: 100, sort: Rc::from([]), filters: Rc::from([]), search: "".into(), sums: Rc::from([]) }
     }
 
     fn filtered(memory: &Memory, field: &str, test: Test) -> Vec<u64> {

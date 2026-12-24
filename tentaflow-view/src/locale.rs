@@ -185,6 +185,7 @@ impl Locale {
         match today - day {
             0 => return format!("{}{hour}", self.t("today")),
             1 => return format!("{}{hour}", self.t("yesterday")),
+            -1 => return format!("{}{hour}", self.t("tomorrow")),
             _ => {}
         }
         let year = civil(day).0;

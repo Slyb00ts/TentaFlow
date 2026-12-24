@@ -19,6 +19,8 @@ pub enum Effect<M> {
     Focus { key: Key, select: bool },
     /// Moves what the node shows. `None` leaves that direction alone.
     Scroll { key: Key, x: Option<f64>, y: Option<f64> },
+    /// Brings the node into sight, if some of it is not.
+    Reveal(Key),
     /// Tells the owner of the control that something happened.
     Emit { name: &'static str, data: Vec<(Str, Value)> },
     /// The message comes back after this time.
@@ -62,6 +64,7 @@ impl<C: Control> Nested<C> {
             cx.effects.push(match effect {
                 Effect::Focus { key, select } => Effect::Focus { key: named(key), select },
                 Effect::Scroll { key, x, y } => Effect::Scroll { key: named(key), x, y },
+                Effect::Reveal(key) => Effect::Reveal(named(key)),
                 Effect::Emit { name, data } => {
                     told.push((name, data));
                     continue;
@@ -105,6 +108,7 @@ impl<M> Cx<M> {
         self.effects.extend(inner.effects.into_iter().map(|effect| match effect {
             Effect::Focus { key, select } => Effect::Focus { key, select },
             Effect::Scroll { key, x, y } => Effect::Scroll { key, x, y },
+            Effect::Reveal(key) => Effect::Reveal(key),
             Effect::Emit { name, data } => Effect::Emit { name, data },
             Effect::After { ms, message } => Effect::After { ms, message: wrap(message) },
             Effect::Copy(text) => Effect::Copy(text),

@@ -46,6 +46,8 @@ pub enum Kind {
     /// A container; everything that is not one of the others. With the attribute
     /// `follows` = `end` its end stays in sight while it grows, unless the person
     /// went up; it then has one child, a frame, with the thing that grows in it.
+    /// With the attribute `settles` any node is seen to go to its new place when
+    /// the tree changes, also when it is another node with the same name there.
     Box,
     /// A run of text inside a line.
     Text,
@@ -125,8 +127,16 @@ pub enum On {
     Input,
     Focus,
     Blur,
-    /// Press, move, let go; the surface keeps the pointer for the node.
+    /// Press, move, let go; the surface keeps the pointer for the node. With the
+    /// attribute `lifts` the node is carried away from its place: a finger has to
+    /// rest on it first, so it can still scroll what is under it, the nodes it is
+    /// carried over are told (`Over`), and what scrolls goes on by itself when it
+    /// is held at the edge.
     Drag,
+    /// Something is carried over the node (`Move`), and no longer over any node
+    /// that listens for this (`Cancel`). `nth` says between which of its children.
+    /// Nobody is told when it is let go: whoever carries it knows.
+    Over,
     Scroll,
     /// The node got a size, at first and after every change of it.
     Resize,
@@ -181,11 +191,14 @@ pub struct Event {
     /// Size of the node.
     pub width: f64,
     pub height: f64,
+    /// For `Over`: how many of the children the pointer has passed, without the
+    /// ones hidden from a reader (`aria-hidden`).
+    pub nth: usize,
     pub files: Vec<Taken>,
 }
 
 /// Attributes that name another node, or this one for another.
-const NAMES: [&str; 5] = ["anchor", "id", "aria-activedescendant", "aria-controls", "aria-labelledby"];
+const NAMES: [&str; 6] = ["anchor", "id", "settles", "aria-activedescendant", "aria-controls", "aria-labelledby"];
 
 pub type Handler<M> = Rc<dyn Fn(&Event) -> Option<M>>;
 

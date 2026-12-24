@@ -182,7 +182,7 @@ impl Feed {
     }
 
     fn query(&self, parent: Option<Id>, start: usize, count: usize) -> Query {
-        Query { parent, start, count, sort: self.sort.clone(), filters: self.filters.clone(), search: self.search.clone() }
+        Query { parent, start, count, sort: self.sort.clone(), filters: self.filters.clone(), search: self.search.clone(), sums: Rc::new([]) }
     }
 
     fn is_open(&self, record: &Record) -> bool {

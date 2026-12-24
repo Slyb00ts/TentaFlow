@@ -1,0 +1,69 @@
+/* =============================================================================
+   File: tentaflow-view/style/board.css
+   Purpose: Cards in columns, and how a card is carried from one to another.
+   ============================================================================= */
+
+.tv-board { position: relative; display: flex; gap: 10px; height: 100%; min-height: 0; overflow: auto hidden; overscroll-behavior-x: contain; scrollbar-width: thin; scrollbar-color: var(--tf-border-control) transparent; }
+.tv-lane { position: relative; display: flex; flex: 1 0 248px; flex-direction: column; max-width: 400px; min-height: 0; border: 1px solid var(--tf-border); border-radius: 12px; background: var(--tf-fill); transition: border-color var(--tf-calm), background var(--tf-calm); }
+.tv-lane.is-over { border-color: color-mix(in srgb, var(--tone) 55%, var(--tf-border)); background: color-mix(in srgb, var(--tone) 7%, var(--tf-fill)); }
+.tv-lane__head { display: flex; flex: none; align-items: center; gap: 8px; height: 40px; padding: 0 6px 0 12px; }
+.tv-lane__name { min-width: 0; overflow: hidden; font: var(--tf-font-head); font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
+.tv-lane__head > .tv-count { overflow: hidden; transition: background var(--tf-calm), color var(--tf-calm); }
+.tv-lane__sum { color: var(--tf-text-2); font: var(--tf-font-small); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.tv-lane__list { position: relative; flex: 1 1 auto; min-height: 64px; padding: 2px 8px 0; overflow: hidden auto; overscroll-behavior-y: contain; scrollbar-width: thin; scrollbar-color: var(--tf-border-control) transparent; }
+.tv-lane__none { display: grid; place-items: center; height: 46px; border: 1px dashed var(--tf-border-control); border-radius: var(--tf-radius); color: var(--tf-text-3); font: var(--tf-font-small); animation: tv-fade var(--tf-calm); }
+.tv-lane__more { display: grid; padding: 0 0 8px; }
+.tv-lane__new { display: grid; flex: none; grid-template-rows: 1fr; animation: tv-unfold var(--tf-calm) var(--tf-spring-smooth); }
+.tv-lane__new.is-leaving { grid-template-rows: 0fr; opacity: 0; transition: grid-template-rows 200ms var(--tf-spring-smooth), opacity var(--tf-quick); }
+/* It opens right under the last card. */
+.tv-lane:has(> .tv-lane__new) > .tv-lane__list { flex: 0 1 auto; min-height: 0; }
+.tv-lane__sheet { min-height: 0; padding: 0 8px; overflow: hidden; }
+.tv-lane__write { display: block; width: 100%; margin-top: 3px; padding: 7px 10px; border: 1px solid var(--tf-accent-1); border-radius: var(--tf-radius); background: var(--tf-bg-input); font-size: var(--tf-field-font); line-height: 20px; resize: none; }
+.tv-lane__write:focus { outline: none; box-shadow: var(--tf-glow-accent); }
+.tv-lane__does { display: flex; gap: 6px; padding: 7px 0 8px; }
+
+/* The room between cards belongs to the card, so a card that leaves takes it along. */
+.tv-place { padding-bottom: 8px; }
+.tv-place[lifts] { -webkit-touch-callout: none; }
+.tv-place.is-away { height: 0; padding: 0; overflow: hidden; visibility: hidden; }
+.tv-place__slot { position: relative; animation: tv-fade var(--tf-quick); }
+.tv-place__slot::before { content: ''; position: absolute; inset: 0 0 8px; border: 1px dashed color-mix(in srgb, var(--tone) 60%, var(--tf-border)); border-radius: var(--tf-radius); background: color-mix(in srgb, var(--tone) 9%, transparent); }
+
+.tv-slip { position: relative; border: 1px solid #262d5c; border-radius: var(--tf-radius); background: #0d1130; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25); cursor: pointer; user-select: none; -webkit-user-select: none; transition: border-color var(--tf-quick), background var(--tf-quick), box-shadow var(--tf-calm); animation: tv-fade var(--tf-calm); }
+.tv-slip:hover { border-color: var(--tf-border-hover); background: #11163a; }
+.tv-slip:focus-visible { border-color: var(--tf-accent-1); box-shadow: var(--tf-glow-accent); }
+.tv-slip.is-held { border-color: var(--tf-accent-2); background: #171c48; box-shadow: var(--tf-glow-accent), var(--tf-shadow); }
+.tv-slip__in { display: flex; flex-direction: column; gap: 7px; padding: 9px 11px; }
+.tv-slip__title { padding-right: 18px; overflow-wrap: anywhere; font-weight: 600; line-height: 18px; }
+.tv-slip__marks { display: flex; flex-wrap: wrap; gap: 4px; }
+.tv-slip__foot { display: flex; align-items: center; gap: 10px; min-height: 22px; color: var(--tf-text-3); font: var(--tf-font-small); }
+.tv-slip__fact { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.tv-slip__fact > .tv-icon { width: 13px; height: 13px; }
+.tv-slip__fact.is-late { color: var(--tf-danger-text); }
+.tv-slip > .tv-more { position: absolute; top: 5px; right: 5px; }
+.tv-slip:hover > .tv-more, .tv-slip:focus-visible > .tv-more { opacity: 1; }
+
+.tv-carried, .tv-flight { position: fixed; inset: 0 auto auto 0; margin: 0; padding: 0; overflow: visible; border: 0; background: none; color: inherit; pointer-events: none; }
+.tv-slip.is-carried { border-color: var(--tf-accent-2); background: #171c48; box-shadow: var(--tf-shadow-lg); transform: rotate(1.4deg) scale(1.02); animation: tv-lift var(--tf-quick) var(--tf-ease-out); }
+.tv-flight .tv-slip.is-carried { animation: tv-land var(--tf-calm) var(--tf-spring-smooth) both; }
+[data-comes] { opacity: 0; }
+@keyframes tv-lift { from { box-shadow: none; transform: none; } }
+@keyframes tv-land { to { border-color: #262d5c; background: #0d1130; box-shadow: none; transform: none; } }
+.tv-board.is-carrying { cursor: grabbing; scroll-snap-type: none; }
+.is-carrying .tv-slip { cursor: grabbing; }
+.is-carrying .tv-slip:hover { border-color: #262d5c; background: #0d1130; }
+.is-carrying .tv-more { opacity: 0; }
+
+.tv-pop__label { padding: 3px 9px 4px; color: var(--tf-text-3); font: var(--tf-font-small); }
+.tv-item > .tv-dot { margin: 0 4px 0 5px; }
+
+@media (max-width: 640px) {
+  .tv-board { gap: 8px; scroll-padding: 0; scroll-snap-type: x mandatory; scrollbar-width: none; }
+  .tv-lane { flex: 0 0 84%; max-width: none; scroll-snap-align: start; }
+  .tv-lane:last-of-type { scroll-snap-align: end; }
+  .tv-lane__head { height: 44px; }
+  .tv-slip__in { padding: 11px 12px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tv-slip.is-carried { transform: none; }
+}

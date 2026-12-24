@@ -4,22 +4,22 @@
 //          there is no style here but places worked out by a control.
 // =============================================================================
 
-use js_sys::{Array, Function, Object, Reflect};
+use std::cell::Cell;
+use std::rc::Rc;
+
+use js_sys::{Array, Function, Reflect};
 use tentaflow_view::{icons, Key, Kind, On, Place, Surface};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
-use web_sys::{Document, Element, HtmlElement, HtmlInputElement, HtmlTextAreaElement, ResizeObserver};
+use web_sys::{AddEventListenerOptions, Document, Element, HtmlElement, HtmlInputElement, HtmlTextAreaElement, ResizeObserver};
 
+use crate::settle::{self, Settles};
 use crate::{shape, tip};
 
 const SVG: &str = "http://www.w3.org/2000/svg";
 /// Property of an element with the number of its node.
 const NUMBER: &str = "__tv";
 const EDGE: f64 = 8.0;
-/// How long and how a node goes to its new place: `--tf-calm` and
-/// `--tf-spring-smooth` of the stylesheet.
-const WAY_MS: f64 = 240.0;
-const WAY: &str = "cubic-bezier(0.32, 0.72, 0, 1)";
 /// The longest way that is shown when a node goes to its end.
 const WAY_MOST: f64 = 260.0;
 /// So little below still counts as the end.
@@ -40,6 +40,8 @@ struct Spot {
     fits: bool,
     /// It takes files.
     takes: bool,
+    /// It can be carried away.
+    lifts: bool,
 }
 
 /// A node whose end stays in sight while it grows, unless the person went up;
@@ -72,6 +74,10 @@ pub struct Screen {
     /// Nodes that lie on another child of their parent, and on which.
     pub over: Vec<(u32, Key)>,
     follows: Vec<Follow>,
+    settles: Settles,
+    /// Something is carried by a finger, so the page under it stands still.
+    pub lifted: Rc<Cell<bool>>,
+    stills: Closure<dyn FnMut(web_sys::Event)>,
     /// The person asked the computer for less movement.
     calm: bool,
 }
@@ -116,7 +122,14 @@ pub fn number_of(element: &Element) -> Option<u32> {
 
 impl Screen {
     pub fn new(document: Document, root: Element, sizes: ResizeObserver) -> Screen {
-        Screen { document, root, spots: Vec::new(), sizes, opened: Vec::new(), back: Vec::new(), filler: None, hosts: Vec::new(), floats: Vec::new(), over: Vec::new(), follows: Vec::new(), calm: asks_for_calm().unwrap_or(false) }
+        let lifted = Rc::new(Cell::new(false));
+        let carried = lifted.clone();
+        let stills = Closure::new(move |event: web_sys::Event| {
+            if carried.get() && event.cancelable() {
+                event.prevent_default();
+            }
+        });
+        Screen { document, root, spots: Vec::new(), sizes, opened: Vec::new(), back: Vec::new(), filler: None, hosts: Vec::new(), floats: Vec::new(), over: Vec::new(), follows: Vec::new(), settles: Settles::default(), lifted, stills, calm: asks_for_calm().unwrap_or(false) }
     }
 
     pub fn element(&self, id: u32) -> Option<&Element> {
@@ -135,6 +148,10 @@ impl Screen {
 
     pub fn overlays(&self) -> Vec<u32> {
         (0..self.spots.len() as u32).filter(|id| self.spots[*id as usize].as_ref().is_some_and(|spot| spot.kind == Kind::Overlay)).collect()
+    }
+
+    pub fn lifts(&self, id: u32) -> bool {
+        self.spots.get(id as usize).and_then(Option::as_ref).is_some_and(|spot| spot.lifts && spot.element.has_attribute("lifts"))
     }
 
     pub fn takes_files(&self) -> bool {
@@ -254,7 +271,7 @@ impl Surface for Screen {
         if self.spots.len() <= id as usize {
             self.spots.resize_with(id as usize + 1, || None);
         }
-        self.spots[id as usize] = Some(Spot { element, kind, x: 0.0, y: 0.0, anchor: None, at: None, side_end: false, fits: false, takes: false });
+        self.spots[id as usize] = Some(Spot { element, kind, x: 0.0, y: 0.0, anchor: None, at: None, side_end: false, fits: false, takes: false, lifts: false });
     }
 
     fn text(&mut self, id: u32, text: &str) {
@@ -300,6 +317,20 @@ impl Surface for Screen {
                 }
             }
             "fit" => spot.fits = value == Some("anchor"),
+            "lifts" => {
+                let (element, had) = (spot.element.clone(), std::mem::replace(&mut spot.lifts, true));
+                let _ = if value.is_some() { element.set_attribute(name, "") } else { element.remove_attribute(name) };
+                if !had {
+                    // Has to be there before the finger is, or the page scrolls.
+                    let options = AddEventListenerOptions::new();
+                    options.set_passive(false);
+                    let _ = element.add_event_listener_with_callback_and_add_event_listener_options("touchmove", self.stills.as_ref().unchecked_ref(), &options);
+                }
+            }
+            "settles" => {
+                let element = spot.element.clone();
+                self.settles.named(id, &element, value);
+            }
             _ => {
                 let name = match name {
                     "slot" => "data-slot",
@@ -384,6 +415,7 @@ impl Surface for Screen {
 
     fn remove(&mut self, id: u32, leave_ms: u16) {
         let element = self.spot(id).element.clone();
+        self.settles.leaves(id);
         self.sizes.unobserve(&element);
         if leave_ms == 0 {
             element.remove();
@@ -406,6 +438,7 @@ impl Surface for Screen {
         self.over.retain(|(own, _)| *own != id);
         self.floats.retain(|own| *own != id);
         self.follows.retain(|own| own.id != id);
+        self.settles.free(id);
     }
 }
 
@@ -426,17 +459,8 @@ impl Screen {
     }
 
     fn animate(&self, element: &Element, what: &str, from: &str, to: &str, composite: &str) {
-        if self.calm {
-            return;
-        }
-        let options = Object::new();
-        let steps = Object::new();
-        let _ = Reflect::set(&steps, &what.into(), &Array::of2(&from.into(), &to.into()));
-        for (name, value) in [("duration", JsValue::from_f64(WAY_MS)), ("easing", WAY.into()), ("composite", composite.into())] {
-            let _ = Reflect::set(&options, &name.into(), &value);
-        }
-        if let Some(animate) = Reflect::get(element, &"animate".into()).ok().and_then(|animate| animate.dyn_into::<Function>().ok()) {
-            let _ = animate.call2(element, &steps, &options);
+        if !self.calm {
+            settle::animate(element, &[(what, from, to)], composite);
         }
     }
 
@@ -449,6 +473,11 @@ impl Screen {
             call(&float.element, "hidePopover");
             call(&float.element, "showPopover");
         }
+    }
+
+    /// Lets everything that has another place now go to it.
+    pub fn settle(&mut self) {
+        self.settles.go(&self.root, self.calm);
     }
 
     pub fn float(&mut self) {
@@ -477,9 +506,10 @@ impl Screen {
         }
     }
 
-    /// Remembers what the person sees in a node they scrolled up, before the
-    /// tree changes.
+    /// Remembers where things are, and what the person sees in a node they
+    /// scrolled up, before the tree changes.
     pub fn hold(&mut self) {
+        self.settles.hold();
         for at in 0..self.follows.len() {
             let own = &self.follows[at];
             let holds = if own.at_end { None } else { self.element(own.id).and_then(first_in_sight) };

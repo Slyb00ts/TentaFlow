@@ -15,11 +15,16 @@ use wasm_bindgen::JsCast;
 use web_sys::{AddEventListenerOptions, DragEvent, Element, HtmlElement, HtmlInputElement, HtmlTextAreaElement, KeyboardEvent, MouseEvent, PointerEvent, ResizeObserver, ResizeObserverEntry};
 
 use crate::screen::{number_of, Screen};
-use crate::taken;
+use crate::settle::{self, now as web_time};
+use crate::{carry, taken};
 use crate::tip::Tip;
 
 /// Movement after which a press is a drag, not a click.
 const DRAG: f64 = 4.0;
+/// A finger that rests this long on something that `lifts` takes it; one that
+/// moves further before scrolls.
+const REST_MS: i32 = 320;
+const RESTS: f64 = 10.0;
 
 struct Pointer {
     node: u32,
@@ -28,6 +33,10 @@ struct Pointer {
     y: f64,
     moved: bool,
     touch: bool,
+    /// It is carried away from its place.
+    lifts: bool,
+    /// Where the pointer is now.
+    now: (f64, f64),
 }
 
 struct Inside<C: Control> {
@@ -53,6 +62,8 @@ struct Running<C: Control> {
     held: Cell<Option<u32>>,
     /// The node the pointer moves on.
     walks: Cell<Option<u32>>,
+    /// The node something is carried over.
+    under: Cell<Option<u32>>,
     /// The window of the system for choosing files lives as long as its field.
     picker: RefCell<Option<HtmlInputElement>>,
     tip: Option<Rc<Tip>>,
@@ -104,6 +115,7 @@ pub fn mount<C: Control + 'static>(control: C, root: Element) -> Mounted<C> {
         over: Cell::new(None),
         held: Cell::new(None),
         walks: Cell::new(None),
+        under: Cell::new(None),
         picker: RefCell::new(None),
         tip,
         listeners: RefCell::new(Vec::new()),
@@ -191,6 +203,7 @@ impl<C: Control + 'static> Running<C> {
             if let Some(running) = running.upgrade() {
                 match (name, outside) {
                     ("pointerdown", true) => running.pressed_outside(&event),
+                    ("keydown", _) if running.lets_go(&event) => {}
                     ("keydown", true) => running.typed_anywhere(&event),
                     ("click", true) => {
                         if running.spent.take() {
@@ -282,6 +295,8 @@ impl<C: Control + 'static> Running<C> {
             "dblclick" => {
                 self.answer(node, On::Double, mouse(event, &element));
             }
+            // A long touch that carries something away does not open its menu too.
+            "contextmenu" if self.pointer.borrow().as_ref().is_some_and(|own| own.touch && own.lifts) => event.prevent_default(),
             "contextmenu" => {
                 if self.answer(node, On::Menu, mouse(event, &element)) {
                     event.prevent_default();
@@ -515,8 +530,14 @@ impl<C: Control + 'static> Running<C> {
             if pointer.button() != 0 {
                 return;
             }
-            if let Some(node) = self.inside.borrow().live.dragged(node) {
-                *self.pointer.borrow_mut() = Some(Pointer { node, id: pointer.pointer_id(), x, y, moved: false, touch: pointer.pointer_type() == "touch" });
+            let dragged = self.inside.borrow().live.dragged(node);
+            if let Some(node) = dragged {
+                let touch = pointer.pointer_type() == "touch";
+                let lifts = self.inside.borrow().screen.lifts(node);
+                *self.pointer.borrow_mut() = Some(Pointer { node, id: pointer.pointer_id(), x, y, moved: false, touch, lifts, now: (x, y) });
+                if touch && lifts {
+                    self.rests(pointer.pointer_id());
+                }
             }
             return;
         }
@@ -530,6 +551,15 @@ impl<C: Control + 'static> Running<C> {
         let rect = element.get_bounding_client_rect();
         let mut drag = Event { x, y, dx, dy, in_x: x - rect.left(), in_y: y - rect.top(), width: rect.width(), height: rect.height(), touch: own.touch, ..Event::default() };
         let node = own.node;
+        own.now = (x, y);
+        let lifts = own.lifts;
+        if lifts && own.touch && !own.moved {
+            // It scrolls, or was only touched.
+            if name != "pointermove" || dx.hypot(dy) > RESTS {
+                *held = None;
+            }
+            return;
+        }
         let starts = !own.moved && dx.hypot(dy) >= DRAG && name == "pointermove";
         if starts {
             own.moved = true;
@@ -542,6 +572,16 @@ impl<C: Control + 'static> Running<C> {
         drop(held);
         if starts {
             self.answer(node, On::Drag, Event { phase: Phase::Start, ..drag.clone() });
+            if lifts {
+                self.glides(web_time());
+            }
+        }
+        if lifts && moved {
+            if name == "pointermove" {
+                self.carried_over(x, y);
+            } else {
+                self.put_down();
+            }
         }
         if !moved && name == "pointermove" {
             return;
@@ -557,6 +597,83 @@ impl<C: Control + 'static> Running<C> {
         if self.answer(node, On::Drag, drag) {
             event.prevent_default();
         }
+    }
+
+    /// A finger is on something that can be carried; if it stays there, it is.
+    fn rests(self: &Rc<Self>, id: i32) {
+        let running = Rc::downgrade(self);
+        let after = Closure::once_into_js(move || {
+            let Some(running) = running.upgrade().filter(|running| !running.ended.get()) else { return };
+            let taken = {
+                let mut held = running.pointer.borrow_mut();
+                let Some(own) = held.as_mut().filter(|own| own.id == id && !own.moved) else { return };
+                own.moved = true;
+                (own.node, own.now)
+            };
+            let (node, (x, y)) = taken;
+            let Some(element) = running.inside.borrow().screen.element(node).cloned() else { return };
+            let _ = element.set_pointer_capture(id);
+            running.inside.borrow().screen.lifted.set(true);
+            let rect = element.get_bounding_client_rect();
+            let start = Event { x, y, in_x: x - rect.left(), in_y: y - rect.top(), width: rect.width(), height: rect.height(), touch: true, ..Event::default() };
+            running.answer(node, On::Drag, start);
+            running.glides(web_time());
+        });
+        if let Some(window) = web_sys::window() {
+            let _ = window.set_timeout_with_callback_and_timeout_and_arguments_0(after.unchecked_ref(), REST_MS);
+        }
+    }
+
+    /// Tells the node under the pointer that something is carried over it.
+    fn carried_over(self: &Rc<Self>, x: f64, y: f64) {
+        let over = carry::under(&self.root, x, y).and_then(|element| number_of(&element)).and_then(|node| self.inside.borrow().live.listener(node, On::Over));
+        let had = self.under.replace(over);
+        match (over, had) {
+            (Some(over), _) => {
+                let Some(element) = self.inside.borrow().screen.element(over).cloned() else { return };
+                let rect = element.get_bounding_client_rect();
+                let at = Event { x, y, in_x: x - rect.left(), in_y: y - rect.top(), width: rect.width(), height: rect.height(), nth: carry::passed(&element, x, y), phase: Phase::Move, ..Event::default() };
+                self.answer(over, On::Over, at);
+            }
+            (None, Some(had)) => {
+                self.answer(had, On::Over, Event { phase: Phase::Cancel, ..Event::default() });
+            }
+            _ => {}
+        }
+    }
+
+    fn put_down(&self) {
+        self.under.set(None);
+        self.inside.borrow().screen.lifted.set(false);
+    }
+
+    /// While something is carried, what is held at the edge of a list makes the
+    /// list go on, also when the pointer stands still.
+    fn glides(self: &Rc<Self>, then: f64) {
+        let running = Rc::downgrade(self);
+        settle::next_frame(move || {
+            let Some(running) = running.upgrade().filter(|running| !running.ended.get()) else { return };
+            let Some((x, y)) = running.pointer.borrow().as_ref().filter(|own| own.moved && own.lifts).map(|own| own.now) else { return };
+            let now = web_time();
+            if carry::glide(&running.root, x, y, (now - then).min(50.0)) {
+                running.carried_over(x, y);
+            }
+            running.glides(now);
+        });
+    }
+
+    /// Escape takes back a drag that is not over yet.
+    fn lets_go(self: &Rc<Self>, event: &web_sys::Event) -> bool {
+        if event.dyn_ref::<KeyboardEvent>().is_none_or(|key| key.key() != "Escape") || self.busy() {
+            return false;
+        }
+        let Some(own) = self.pointer.borrow_mut().take_if(|own| own.moved) else { return false };
+        self.put_down();
+        self.swallow.set(true);
+        self.answer(own.node, On::Drag, Event { phase: Phase::Cancel, touch: own.touch, ..Event::default() });
+        event.prevent_default();
+        event.stop_propagation();
+        true
     }
 
     /// The pointer moved on something that follows it. A finger does so only while
@@ -675,6 +792,7 @@ impl<C: Control + 'static> Running<C> {
             screen.hold();
             live.show(control.view(), screen);
             screen.float();
+            screen.settle();
             std::mem::take(&mut screen.opened)
         };
         if opened.is_empty() {
@@ -775,6 +893,11 @@ impl<C: Control + 'static> Running<C> {
                     if let (true, Some(field)) = (select, element.dyn_ref::<HtmlInputElement>()) {
                         field.select();
                     }
+                }
+            }
+            Effect::Reveal(key) => {
+                if let Some(element) = element(&key) {
+                    into_sight(&element);
                 }
             }
             Effect::Scroll { key, y: Some(f64::INFINITY), .. } => {
