@@ -52,13 +52,13 @@ risk = "low"
 [[permission]]
 id = "sql.read"
 display_name = "Odczyt SQL"
-description = "SELECT/WITH/EXPLAIN na per-addon bazie SQLite (kamery, profile, alarmy, strefy, modele, audyt)."
+description = "SELECT/WITH/EXPLAIN na osobnej bazie SQLite dodatku (kamery, profile, alarmy, strefy, modele, audyt)."
 risk = "medium"
 
 [[permission]]
 id = "sql.write"
 display_name = "Zapis SQL"
-description = "INSERT/UPDATE/DELETE na per-addon bazie SQLite."
+description = "INSERT/UPDATE/DELETE na osobnej bazie SQLite dodatku."
 risk = "medium"
 
 [[permission]]
