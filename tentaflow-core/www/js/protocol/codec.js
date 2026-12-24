@@ -981,7 +981,8 @@ function processModel(model, bodyType = 'primary') {
   }
   processKnownFields(model, ['schemaVersion', 'processId', 'nodes', 'sequenceFlows', 'variables', 'diagram',
     'timerTimezone', 'workCalendar', 'calendarPin', 'messages', 'errors', 'targetNamespace', 'escalations',
-    'signals', 'processName', 'additionalProcesses', 'modeling', 'collaboration', 'dataStores', 'fields', 'application'], 'process model');
+    'signals', 'processName', 'additionalProcesses', 'modeling', 'collaboration', 'dataStores', 'fields', 'application',
+    'fieldRule'], 'process model');
   if ((model.additionalProcesses != null && !Array.isArray(model.additionalProcesses)) ||
     (model.dataStores != null && !Array.isArray(model.dataStores))) {
     throw new TypeError('process bodies and data stores must be arrays');
@@ -993,6 +994,8 @@ function processModel(model, bodyType = 'primary') {
     timer_timezone: processField(model, 'timerTimezone') ?? null,
     ...(model.workCalendar == null ? {} : { work_calendar: processWorkCalendar(model.workCalendar) }),
     ...(model.calendarPin == null ? {} : { calendar_pin: processCalendarPin(model.calendarPin) }),
+    // Set by publishing; a model read back from a version carries it unchanged.
+    ...(model.fieldRule == null || model.fieldRule === 'Lenient' ? {} : { field_rule: String(model.fieldRule) }),
     ...(model.messages?.length ? { messages: model.messages.map((message) => {
       processKnownFields(message, ['messageId', 'name'], 'message declaration');
       return { message_id: message.messageId, name: message.name };

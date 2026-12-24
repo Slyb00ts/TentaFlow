@@ -48,6 +48,30 @@ pub struct ProcessModel {
     /// The application form this process steers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub application: Option<ProcessApplication>,
+    /// What a field that is not there means to the inputs of a step and to what
+    /// the process sends out. Publishing sets it, not the author; a version
+    /// published before it existed has none and keeps reading such a field as
+    /// `false`, so its cases replay as they ran.
+    #[serde(default, skip_serializing_if = "ProcessFieldRule::is_lenient")]
+    pub field_rule: ProcessFieldRule,
+}
+
+/// How an expression of a process treats `a.b` when `a` has no field `b`.
+/// Conditions are always lenient; the rule governs only the inputs of a step
+/// and the content the process sends out.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ProcessFieldRule {
+    /// `a.b` of something without fields is `false`.
+    #[default]
+    Lenient,
+    /// A field that is not there is an error of the step.
+    Strict,
+}
+
+impl ProcessFieldRule {
+    pub fn is_lenient(&self) -> bool {
+        *self == Self::Lenient
+    }
 }
 
 /// The form of an application steered by the process. The sections and buttons

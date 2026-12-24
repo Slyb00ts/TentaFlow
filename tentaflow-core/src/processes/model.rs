@@ -215,6 +215,7 @@ pub fn starter_model() -> ProcessModel {
         data_stores: Vec::new(),
         fields: Vec::new(),
         application: None,
+        field_rule: Default::default(),
     }
 }
 
