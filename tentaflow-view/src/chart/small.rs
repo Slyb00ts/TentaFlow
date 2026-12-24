@@ -30,7 +30,7 @@ pub fn spark<M: 'static>(values: &[Option<f64>], tone: Tone, label: impl Into<St
         .attr("data-tone", tone.name())
         .attr("role", "img")
         .attr("aria-label", label)
-        .child(field("tv-draw is-wash").child(path("tv-area", outline::area(&spots, &vec![HIGH; spots.len()]))))
+        .child(field("tv-draw is-wash").child(path("tv-ground", outline::area(&spots, &vec![HIGH; spots.len()]))))
         .child(field("tv-draw").child(path("tv-line-of", outline::line(&spots))))
         .maybe(last.map(|value| boxed("tv-spark__end").place(Place::Var("--y", format!("{:.1}%", y(value) / HIGH * 100.0)))))
 }

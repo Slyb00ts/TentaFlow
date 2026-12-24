@@ -148,6 +148,16 @@ pub fn tag<M: 'static>(tone: Tone, says: Str) -> Node<M> {
     text("tv-tag", says).attr("data-tone", tone.name())
 }
 
+/// A tag with its own picture, and one that can be taken off when `out` says how.
+pub fn label<M: Clone + 'static>(glyph: Option<&'static str>, tone: Tone, says: Str, out: Option<(Str, M)>) -> Node<M> {
+    boxed("tv-tag").attr("data-tone", tone.name()).maybe(glyph.map(icon)).child(text("", says)).maybe(out.map(|(label, message)| Node::new(Kind::Button, "tv-tag__out").attr("aria-label", label).child(icon("x")).sends(On::Press, message)))
+}
+
+/// How many, or how much, on a pill of its tone.
+pub fn count<M: 'static>(says: impl Into<Str>, tone: Tone) -> Node<M> {
+    text("tv-count", says).attr("data-tone", tone.name())
+}
+
 /// First letters on a colour that belongs to the name.
 pub fn face<M: 'static>(name: &str) -> Node<M> {
     let mut letters: Vec<char> = name
@@ -160,6 +170,11 @@ pub fn face<M: 'static>(name: &str) -> Node<M> {
     }
     let hue = name.bytes().fold(7u32, |sum, byte| sum.wrapping_mul(31).wrapping_add(u32::from(byte))) % 5 + 1;
     text("tv-face", letters.into_iter().collect::<String>()).attr("data-tone", format!("data-{hue}")).attr("aria-hidden", "true")
+}
+
+/// The same in another size; 22 pixels is the one in a line of words.
+pub fn sized<M: 'static>(face: Node<M>, size: u16) -> Node<M> {
+    face.place(Place::Var("--size", format!("{size}px")))
 }
 
 /// The picture of a thing on a tile of its colour.
@@ -196,9 +211,9 @@ pub fn note<M: 'static>(tone: Tone, title: Str, says: Str, does: Option<Node<M>>
         .maybe(does)
 }
 
-/// Names on the left, values on the right.
-pub fn pairs<M: 'static>(rows: impl IntoIterator<Item = (Str, Node<M>)>) -> Node<M> {
-    boxed("tv-pairs").all(rows.into_iter().map(|(name, value)| boxed("tv-pair").child(text("tv-pair__name", name)).child(boxed("tv-pair__value").child(value))))
+/// What a thing is: names on the left, values on the right.
+pub fn facts<M: 'static>(rows: impl IntoIterator<Item = (Str, Node<M>)>) -> Node<M> {
+    boxed("tv-about").all(rows.into_iter().map(|(name, value)| boxed("tv-about__one").child(text("tv-about__name", name)).child(boxed("tv-about__value").child(value))))
 }
 
 /// The sign of a right: a tick or a cross, or R, W and D. A right that is not set
@@ -304,6 +319,11 @@ pub fn split<M: 'static>(even: bool, first: Node<M>, second: Node<M>) -> Node<M>
 /// A framed part of a screen with its name.
 pub fn card<M: 'static>(title: Str, does: Option<Node<M>>) -> Node<M> {
     boxed("tv-card-frame").child(boxed("tv-card-frame__head").child(text("tv-card-frame__title", title)).maybe(does))
+}
+
+/// The name of a part with its picture before it.
+pub fn named_card<M: 'static>(glyph: &'static str, title: Str, does: Option<Node<M>>) -> Node<M> {
+    boxed("tv-card-frame").child(boxed("tv-card-frame__head").child(icon(glyph)).child(text("tv-card-frame__title", title)).maybe(does))
 }
 
 pub struct Field {

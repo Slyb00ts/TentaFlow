@@ -522,7 +522,7 @@ fn rights(width: f64) -> Desk<Grid> {
 
 /// The signs of the rights in the order they are read, e.g. `ma`, `nie ma (z: Wszyscy)`.
 fn signs(desk: &Desk<Grid>) -> Vec<String> {
-    let legend = desk.paper.having("tv-legend")[0];
+    let legend = desk.paper.having("tv-signs")[0];
     desk.paper.having("tv-right").into_iter().filter(|id| !within(desk, *id, legend)).map(|id| desk.paper.attr(id, "title").to_owned()).collect()
 }
 

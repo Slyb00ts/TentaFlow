@@ -132,17 +132,17 @@ fn a_missing_number_is_a_gap() {
 #[test]
 fn the_pointer_shows_the_numbers_of_the_nearest_place() {
     let mut desk = desk(week(Shape::Line));
-    assert!(desk.paper.having("tv-tip").is_empty());
+    assert!(desk.paper.having("tv-read").is_empty());
     point(&mut desk, 130.0);
-    assert_eq!(desk.words("tv-tip"), ["wt Tomografia 142 badania Rezonans brak danych"]);
+    assert_eq!(desk.words("tv-read"), ["wt Tomografia 142 badania Rezonans brak danych"]);
     // What was not measured has no dot.
     assert_eq!(desk.paper.having("tv-chart__spot").len(), 1);
     point(&mut desk, 399.0);
-    assert_eq!(desk.words("tv-tip__title"), ["czw"]);
+    assert_eq!(desk.words("tv-read__title"), ["czw"]);
     assert!(desk.paper.has(desk.paper.having("tv-chart__card")[0], "is-left"), "the card would stand beyond the edge");
     let plot = plot_of(&desk);
     desk.event(plot, On::Move, Event { phase: Phase::Cancel, ..Event::default() });
-    assert!(desk.paper.having("tv-tip").is_empty());
+    assert!(desk.paper.having("tv-read").is_empty());
 }
 
 #[test]
@@ -152,14 +152,14 @@ fn a_finger_that_is_gone_leaves_the_numbers_for_a_while() {
     let touch = |desk: &mut Desk<Chart>, phase| desk.event(plot, On::Move, Event { in_x: 30.0, touch: true, phase, ..Event::default() });
     touch(&mut desk, Phase::Move);
     touch(&mut desk, Phase::Cancel);
-    assert_eq!(desk.words("tv-tip__title"), ["pon"]);
+    assert_eq!(desk.words("tv-read__title"), ["pon"]);
     // Touched again before the time: the first clock does not take it away.
     touch(&mut desk, Phase::Move);
     desk.wait();
-    assert_eq!(desk.words("tv-tip__title"), ["pon"]);
+    assert_eq!(desk.words("tv-read__title"), ["pon"]);
     touch(&mut desk, Phase::Cancel);
     desk.wait();
-    assert!(desk.paper.having("tv-tip").is_empty());
+    assert!(desk.paper.having("tv-read").is_empty());
 }
 
 #[test]
@@ -210,7 +210,7 @@ fn stacked_bars_stand_on_each_other_with_a_space_between() {
     let ends = desk.paper.having("is-end");
     assert_eq!(ends.len(), 4);
     point(&mut desk, 30.0);
-    assert_eq!(desk.words("tv-tip"), ["pon Tomografia 120 badań Rezonans 80 badań Razem 200 badań"]);
+    assert_eq!(desk.words("tv-read"), ["pon Tomografia 120 badań Rezonans 80 badań Razem 200 badań"]);
 }
 
 #[test]
@@ -267,14 +267,14 @@ fn a_live_chart_moves_with_the_time_and_keeps_its_scale() {
     assert_eq!(moves(&desk), -40.0);
     assert_eq!(desk.words("tv-chart__x"), ["teraz \u{2212}2 s \u{2212}4 s \u{2212}6 s \u{2212}8 s \u{2212}10 s"]);
     point(&mut desk, 399.0);
-    assert_eq!(desk.words("tv-tip__title"), ["00:16:51"]);
+    assert_eq!(desk.words("tv-read__title"), ["00:16:51"]);
     let scale = desk.words("tv-chart__y");
     for at in 0..40 {
         desk.send(ChartMsg::Add { at: from + 12_000.0 + 1000.0 * f64::from(at), values: vec![Some(50.0 + f64::from(at % 3))] });
     }
     assert_eq!(moves(&desk), -40.0 * 41.0);
     // The chosen moment goes away to the left with its number, and is gone.
-    assert!(desk.paper.having("tv-tip").is_empty());
+    assert!(desk.paper.having("tv-read").is_empty());
     assert_eq!(desk.words("tv-chart__y"), scale);
     desk.send(ChartMsg::Add { at: from + 52_000.0, values: vec![Some(900.0)] });
     assert_ne!(desk.words("tv-chart__y"), scale);
@@ -332,7 +332,7 @@ fn a_late_answer_is_waited_for_and_an_old_one_is_dropped() {
     desk.send(ChartMsg::Data(Ticket(2), page(7.0)));
     assert!(desk.paper.having("tv-spin").is_empty());
     point(&mut desk, 10.0);
-    assert_eq!(desk.words("tv-tip"), ["pon Liczba 7"]);
+    assert_eq!(desk.words("tv-read"), ["pon Liczba 7"]);
 }
 
 #[test]
@@ -392,7 +392,7 @@ fn squares_are_as_strong_as_their_numbers() {
     let steps: Vec<String> = desk.paper.inside(field).into_iter().skip(1).map(|id| desk.paper.attr(id, "data-step").to_owned()).collect();
     assert_eq!(steps, ["0", "1", "5", "none", "3", "2"]);
     desk.event(field, On::Move, Event { in_x: 299.0, in_y: 30.0, width: 300.0, height: 40.0, phase: Phase::Move, ..Event::default() });
-    assert_eq!(desk.words("tv-tip"), ["wt, 10 20"]);
+    assert_eq!(desk.words("tv-read"), ["wt, 10 20"]);
     desk.send(HeatMsg::Step(-1, 1));
     assert_eq!(desk.words("tv-aloud"), ["pon, 10: 50"]);
 }
@@ -423,10 +423,10 @@ fn things_that_went_on_together_are_one_over_the_other() {
     desk.send(SpansMsg::Even(true));
     assert_eq!(at(&desk, "b"), (80.0, 44.0, 240.0));
     desk.send(SpansMsg::Step(1));
-    assert_eq!(desk.words("tv-tip"), ["Plan trwało 1 s po czasie 0 ms"]);
+    assert_eq!(desk.words("tv-read"), ["Plan trwało 1 s po czasie 0 ms"]);
     let answer = desk.live.find(&Key::from("e")).expect("the answer");
     desk.event(answer, On::Hover, Event { phase: Phase::Start, ..Event::default() });
-    assert_eq!(desk.words("tv-tip"), ["Odpowiedź trwało 3 s, jeszcze trwa po czasie 1 s"]);
+    assert_eq!(desk.words("tv-read"), ["Odpowiedź trwało 3 s, jeszcze trwa po czasie 1 s"]);
     desk.press(answer);
     assert_eq!(desk.told, ["open"]);
 }

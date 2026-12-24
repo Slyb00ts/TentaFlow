@@ -322,7 +322,8 @@
 .tv-nothing { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; min-height: 220px; padding: 24px; animation: tv-fade var(--tf-calm); }
 .tv-nothing__mark { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 13px; background: var(--tf-accent-tint); color: var(--tf-accent-2); }
 .tv-nothing__mark > .tv-icon { width: 20px; height: 20px; }
-.tv-nothing__title { color: var(--tf-text-2); font: var(--tf-font-head); }
+.tv-nothing__title { font: var(--tf-font-head); text-align: center; }
+.tv-nothing__says { max-width: 46ch; color: var(--tf-text-2); text-align: center; }
 
 /* ---- over the lower edge ---- */
 

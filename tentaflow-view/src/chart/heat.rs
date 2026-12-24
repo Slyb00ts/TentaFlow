@@ -84,7 +84,7 @@ impl Control for Heat {
                 .attr("aria-hidden", "true")
                 .place(Place::Var("--x", share(column, columns)))
                 .place(Place::Var("--y", share(row, rows)))
-                .child(boxed("tv-tip").child(text("tv-tip__title", self.name(row, column))).child(text("tv-tip__value", self.says(row, column))))
+                .child(boxed("tv-read").child(text("tv-read__title", self.name(row, column))).child(text("tv-read__value", self.says(row, column))))
         });
         let field = boxed("tv-heat__cells")
             .key("cells")

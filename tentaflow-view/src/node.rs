@@ -30,6 +30,11 @@ impl From<Str> for Key {
         Key::Name(name)
     }
 }
+impl From<String> for Key {
+    fn from(name: String) -> Self {
+        Key::Name(name.into())
+    }
+}
 impl From<u64> for Key {
     fn from(at: u64) -> Self {
         Key::At(at)

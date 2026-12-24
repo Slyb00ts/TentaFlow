@@ -189,7 +189,7 @@ impl Spans {
 
     fn card(&self, at: usize) -> Node<SpansMsg> {
         let span = &self.spans[at];
-        let row = |name: Str, value: String| boxed("tv-tip__row is-plain").child(text("tv-tip__name", name)).child(text("tv-tip__value", value));
+        let row = |name: Str, value: String| boxed("tv-read__row is-plain").child(text("tv-read__name", name)).child(text("tv-read__value", value));
         let mut took = self.length(span.to - span.from);
         if span.on {
             took = format!("{took}, {}", self.locale.t("spans.on"));
@@ -202,8 +202,8 @@ impl Spans {
             .place(Place::X(if middle > self.wide / 2.0 { to.round() } else { from.round() }))
             .place(Place::Y(self.above() + (self.rows[at] + 1) as f64 * ROW + 4.0))
             .child(
-                boxed("tv-tip")
-                    .child(text("tv-tip__title", span.name.clone()))
+                boxed("tv-read")
+                    .child(text("tv-read__title", span.name.clone()))
                     .child(row(self.locale.t("spans.took").into(), took))
                     .maybe((span.waits > 0.0).then(|| row(self.locale.t("spans.waited").into(), self.length(span.waits))))
                     .child(row(self.locale.t("spans.after").into(), self.length(span.from))),
@@ -229,7 +229,7 @@ impl Spans {
             let long = (to.min(self.wide + 6.0) - left).max(3.0);
             let waits = if span.waits > 0.0 { (self.x(span.from + span.waits) - left).clamp(0.0, long) } else { 0.0 };
             let fits = span.name.chars().count() as f64 * LETTER + 14.0 <= long - waits;
-            let class = format!("tv-span{}{}", if self.here == Some(at) { " is-here" } else { "" }, if span.on { " is-on" } else { "" });
+            let class = format!("tv-lap{}{}", if self.here == Some(at) { " is-here" } else { "" }, if span.on { " is-on" } else { "" });
             Some(
                 Node::new(Kind::Button, class)
                     .key(span.id.clone())
@@ -241,7 +241,7 @@ impl Spans {
                     .place(Place::W(long))
                     .maybe((waits > 0.0).then(|| boxed("tv-span__waits").place(Place::W(waits))))
                     .maybe((span.tone == Tone::Bad && long > 22.0).then(|| icon("alert")))
-                    .maybe(fits.then(|| text("tv-span__name", span.name.clone())))
+                    .maybe(fits.then(|| text("tv-lap__name", span.name.clone())))
                     .on(On::Hover, move |event| Some(SpansMsg::Over((event.phase == Phase::Start).then_some(at))))
                     .on(On::Press, move |_| Some(SpansMsg::Open(at)))
                     .on(On::Move, move |event| (event.touch && event.phase == Phase::Move).then_some(SpansMsg::Touch(at))),

@@ -518,7 +518,7 @@ impl Grid {
     /// What the signs of the rights mean; drawn once under all of them.
     fn legend(&self) -> Option<Node<Msg>> {
         let has = |right: Right| self.feed.fields.iter().any(|field| field.kind == FieldKind::Right(right));
-        let one = |sign: Node<Msg>, says: &str| boxed("tv-legend__one").child(sign).child(text("", says.to_owned()));
+        let one = |sign: Node<Msg>, says: &str| boxed("tv-signs__one").child(sign).child(text("", says.to_owned()));
         let value = |right: &str| Value::Text(right.into());
         let mut signs = Vec::new();
         if has(Right::Level) {
@@ -534,7 +534,7 @@ impl Grid {
         }
         let taken = if has(Right::Level) { Value::Missing } else { Value::Inherited { value: Rc::new(value("allow")), from: "".into() } };
         signs.push(one(parts::right(Right::Has, &taken, "".into()), self.locale.t("right.inherits")));
-        Some(boxed("tv-legend").all(signs))
+        Some(boxed("tv-signs").all(signs))
     }
 
     fn nothing(&self) -> Option<Node<Msg>> {

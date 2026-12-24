@@ -171,19 +171,20 @@ impl Screen {
         if let (true, Some(rect)) = (spot.fits, &anchor) {
             self.style(id, "min-width", &format!("{}px", rect.width()));
         }
-        let own = spot.element.get_bounding_client_rect();
+        // Its size when it is open; now it may still be growing.
+        let Some((own_wide, own_high)) = spot.element.dyn_ref::<HtmlElement>().map(|own| (f64::from(own.offset_width()), f64::from(own.offset_height()))) else { return };
         let (left, top, bottom) = match (spot.at, anchor) {
             (Some((x, y)), _) => (x, y, y),
-            (None, Some(rect)) => (if spot.side_end { rect.right() - own.width() } else { rect.left() }, rect.top() - 6.0, rect.bottom() + 6.0),
+            (None, Some(rect)) => (if spot.side_end { rect.right() - own_wide } else { rect.left() }, rect.top() - 6.0, rect.bottom() + 6.0),
             _ => return,
         };
         let below = match spot.element.get_attribute("data-stands").filter(|_| stay) {
             Some(side) => side == "below",
-            None => bottom + own.height() + EDGE <= high || top < high - bottom,
+            None => bottom + own_high + EDGE <= high || top < high - bottom,
         };
-        let y = if below { bottom } else { top - own.height() };
-        self.style(id, "left", &format!("{}px", left.min(wide - own.width() - EDGE).max(EDGE).round()));
-        self.style(id, "top", &format!("{}px", y.min(high - own.height() - EDGE).max(EDGE).round()));
+        let y = if below { bottom } else { top - own_high };
+        self.style(id, "left", &format!("{}px", left.min(wide - own_wide - EDGE).max(EDGE).round()));
+        self.style(id, "top", &format!("{}px", y.min(high - own_high - EDGE).max(EDGE).round()));
         let room = if below { high - bottom - EDGE } else { top - EDGE };
         self.style(id, "max-height", &format!("{}px", room.max(160.0).round()));
         let _ = spot.element.set_attribute("data-stands", if below { "below" } else { "above" });

@@ -239,7 +239,7 @@ fn the_last_step_shows_everything_and_a_refusal_loses_nothing() {
     desk.press(desk.paper.having("tv-select")[0]);
     desk.press(desk.paper.having("tv-item")[5]);
     desk.send(WizardMsg::Next);
-    let pairs: Vec<_> = desk.paper.having("tv-pair").into_iter().map(|id| desk.paper.words(id)).collect();
+    let pairs: Vec<_> = desk.paper.having("tv-about__one").into_iter().map(|id| desk.paper.words(id)).collect();
     assert_eq!(pairs, ["Nazwa Laboratorium", "Oddział Laboratorium"]);
     desk.send(WizardMsg::Next);
     assert_eq!(desk.paper.words(desk.paper.having("tv-notice")[0]), "Serwer nie odpowiada");
@@ -354,7 +354,7 @@ fn an_application_is_found_by_its_name_or_by_what_it_does() {
 /// Two controls that chose the same name for a class spoil each other's looks.
 #[test]
 fn a_class_gets_its_looks_in_one_stylesheet() {
-    let sheets = [("tokens", include_str!("../style/tokens.css")), ("parts", include_str!("../style/parts.css")), ("grid", include_str!("../style/grid.css")), ("frame", include_str!("../style/frame.css")), ("work", include_str!("../style/work.css")), ("talk", include_str!("../style/talk.css"))];
+    let sheets = [("tokens", include_str!("../style/tokens.css")), ("parts", include_str!("../style/parts.css")), ("grid", include_str!("../style/grid.css")), ("frame", include_str!("../style/frame.css")), ("work", include_str!("../style/work.css")), ("talk", include_str!("../style/talk.css")), ("chart", include_str!("../style/chart.css")), ("cards", include_str!("../style/cards.css"))];
     let mut owners: std::collections::HashMap<&str, &str> = std::collections::HashMap::new();
     for (sheet, css) in sheets {
         // Only the rule that makes the thing; inside @media it stands deeper.

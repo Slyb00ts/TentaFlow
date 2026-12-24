@@ -16,6 +16,7 @@ use tentaflow_view::toasts::{Toasts, ToastsMsg};
 use tentaflow_view::voice::{Dictation, Hears, VoiceMsg};
 use tentaflow_view::{Control, Cx, Locale, Nested, Node, Say, Str, Told};
 
+use crate::cards::{Cards, CardsMsg};
 use crate::charts::{Charts, ChartsMsg};
 use crate::talks::{Talks, TalksMsg};
 
@@ -32,6 +33,8 @@ pub enum Page {
     Heads,
     Talks,
     Charts,
+    Cards,
+    States,
 }
 
 impl Page {
@@ -43,6 +46,8 @@ impl Page {
             "heads" => Page::Heads,
             "talk" => Page::Talks,
             "charts" => Page::Charts,
+            "cards" => Page::Cards,
+            "states" => Page::States,
             _ => return None,
         })
     }
@@ -67,6 +72,7 @@ pub enum GalleryMsg {
     Act(&'static str),
     Talks(TalksMsg),
     Charts(ChartsMsg),
+    Cards(CardsMsg),
 }
 
 /// A file that is being sent in the picture of it.
@@ -101,6 +107,7 @@ pub struct Gallery {
     folds: [bool; 2],
     talks: Talks,
     charts: Charts,
+    cards: Cards,
 }
 
 fn sample(name: &str, size: f64) -> Taken {
@@ -160,6 +167,7 @@ impl Gallery {
             small: 1,
             folds: [true, false],
             charts: Charts::new(locale.clone(), locale.present().unwrap_or(0)),
+            cards: Cards::new(locale.clone(), locale.present().unwrap_or(0)),
             talks: Talks::new(locale.clone(), locale.present().unwrap_or(0)),
             locale,
         };
@@ -333,8 +341,8 @@ impl Gallery {
             .tabs(tabs("Części tabeli", &all, &self.tab, GalleryMsg::Tab));
         let plain = Head::new("Raport tygodniowy").icon("file-text", Family::Work).about("Wysyłany w poniedziałki o 7:00").does([Button::new("Uruchom teraz").icon("play").sends(act("Uruchom"))]);
         let small = parts::switcher("Widok".into(), [("table", "Tabela"), ("list", "Lista"), ("bar-chart", "Wykres"), ("pin", "Mapa")].into_iter().enumerate().map(|(at, (glyph, name))| (Some(glyph), name.into(), at == self.small, GalleryMsg::Small(at))));
-        let settings = parts::pairs([("Pamięć na zapytanie".into(), text("", "4 GB")), ("Najdłuższy czas".into(), text("", "5 min")), ("Kopie danych".into(), text("", "2"))]);
-        let technical = parts::pairs([("Plik".into(), text("tv-mono", "onkologia/badania/v12")), ("Wierszy".into(), text("", "1 284 006"))]);
+        let settings = parts::facts([("Pamięć na zapytanie".into(), text("", "4 GB")), ("Najdłuższy czas".into(), text("", "5 min")), ("Kopie danych".into(), text("", "2"))]);
+        let technical = parts::facts([("Plik".into(), text("tv-mono", "onkologia/badania/v12")), ("Wierszy".into(), text("", "1 284 006"))]);
         parts::stack([
             parts::card("Nagłówek ekranu z zakładkami".into(), None).child(head.node()).child(boxed("").key(self.tab.clone()).child(text("tv-window__says", says))),
             parts::beside(420, [
@@ -373,6 +381,8 @@ impl Control for Gallery {
                 Page::Heads => self.heads(),
                 Page::Talks => self.talks.view().map(GalleryMsg::Talks),
                 Page::Charts => self.charts.view().map(GalleryMsg::Charts),
+                Page::Cards => self.cards.cards().map(GalleryMsg::Cards),
+                Page::States => self.cards.states().map(GalleryMsg::Cards),
             })
             .child(self.toasts.view(GalleryMsg::Toasts))
     }
@@ -421,6 +431,7 @@ impl Control for Gallery {
                     Page::Files => self.send_on(cx),
                     Page::Talks => cx.inside(GalleryMsg::Talks, |cx| self.talks.update(TalksMsg::Tick, cx)),
                     Page::Charts => cx.inside(GalleryMsg::Charts, |cx| self.charts.begin(cx)),
+                    Page::Cards | Page::States => cx.inside(GalleryMsg::Cards, |cx| self.cards.begin(cx)),
                     _ => self.hear_on(cx),
                 }
             }
@@ -436,6 +447,7 @@ impl Control for Gallery {
             GalleryMsg::Fold(at) => self.folds[at] = !self.folds[at],
             GalleryMsg::Talks(message) => cx.inside(GalleryMsg::Talks, |cx| self.talks.update(message, cx)),
             GalleryMsg::Charts(message) => cx.inside(GalleryMsg::Charts, |cx| self.charts.update(message, cx)),
+            GalleryMsg::Cards(message) => cx.inside(GalleryMsg::Cards, |cx| self.cards.update(message, cx)),
             GalleryMsg::Act(says) => cx.say(Say::new(Tone::Info, says)),
         }
         self.toasts.gather(cx, GalleryMsg::Toasts);

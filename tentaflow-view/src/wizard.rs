@@ -6,10 +6,11 @@
 
 use std::rc::Rc;
 
+use crate::busy;
 use crate::data::{Answer, Change, Id, Reply, Source, Ticket, Value};
 use crate::form::{Form, FormMsg};
 use crate::locale::Locale;
-use crate::node::{boxed, icon, text, Kind, Node, On, Str};
+use crate::node::{boxed, text, Kind, Node, Str};
 use crate::parts::{self, Button, Weight};
 use crate::run::{Control, Cx};
 use crate::windows::{Size, Window};
@@ -165,21 +166,9 @@ impl Wizard {
     }
 
     fn line(&self) -> Node<WizardMsg> {
-        let many = self.steps.len();
-        let steps = self.steps.iter().enumerate().map(|(at, step)| {
-            let class = match at.cmp(&self.at) {
-                std::cmp::Ordering::Less => "tv-step is-done",
-                std::cmp::Ordering::Equal => "tv-step is-now",
-                std::cmp::Ordering::Greater => "tv-step",
-            };
-            let sign = if at < self.at { boxed("tv-step__sign").child(icon("check")) } else { text("tv-step__sign", (at + 1).to_string()) };
-            let node = Node::new(Kind::Button, class).attr_if(at == self.at, "aria-current", "step").child(sign).child(text("tv-step__label", step.label.clone()));
-            // Only what was filled in can be gone back to.
-            if at < self.at && self.waits.is_none() { node.sends(On::Press, WizardMsg::To(at)) } else { node.attr("tabindex", "-1") }
-        });
-        boxed("tv-steps")
-            .child(text("tv-steps__says", self.locale.with("step", &[&(self.at + 1).to_string(), &many.to_string()])))
-            .all(steps)
+        // Only what was filled in can be gone back to, and not while it is being saved.
+        let free = self.waits.is_none();
+        busy::steps(&self.locale, self.steps.iter().map(|step| step.label.clone()), self.at, move |at| free.then_some(WizardMsg::To(at)))
     }
 
     fn body(&self) -> Node<WizardMsg> {

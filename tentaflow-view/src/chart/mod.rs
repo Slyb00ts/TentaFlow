@@ -461,7 +461,7 @@ impl Chart {
         if self.plot.shape == Shape::Area {
             let areas = spans.iter().map(|(index, ends)| {
                 let floor: Vec<f64> = ends.iter().map(|ends| ends.map_or(base, |(from, _)| if self.stacks() { y(from) } else { base })).collect();
-                Node::new(Kind::Path, class("tv-area", *index)).key(*index as u64).attr("data-tone", tone(*index)).place(draws(outline::area(&spots(ends), &floor)))
+                Node::new(Kind::Path, class("tv-ground", *index)).key(*index as u64).attr("data-tone", tone(*index)).place(draws(outline::area(&spots(ends), &floor)))
             });
             // The wash is thinner towards the ground of the chart, wherever a live
             // line has got to, so its place has the look and not the drawing.
@@ -530,11 +530,11 @@ impl Chart {
         let total = (self.stacks() && spans.len() > 1).then(|| self.shown().filter_map(|(_, own)| own.values.get(at).copied().flatten()).sum::<f64>());
         let row = |tone: Option<Tone>, name: Str, says: Str| {
             let mark = tone.map(|tone| boxed("tv-square").attr("data-tone", tone.name()));
-            boxed(if mark.is_some() { "tv-tip__row" } else { "tv-tip__row is-total" }).maybe(mark).child(text("tv-tip__name", name)).child(text("tv-tip__value", says))
+            boxed(if mark.is_some() { "tv-read__row" } else { "tv-read__row is-total" }).maybe(mark).child(text("tv-read__name", name)).child(text("tv-read__value", says))
         };
         let names = self.plot.series.len() > 1;
-        let card = boxed("tv-tip")
-            .child(text("tv-tip__title", self.title(at)))
+        let card = boxed("tv-read")
+            .child(text("tv-read__title", self.title(at)))
             .all(self.shown().map(|(_, own)| row(Some(own.tone), if names { own.name.clone() } else { self.plot.measure.label.clone() }, self.says(own.values.get(at).copied().flatten()))))
             .maybe(total.map(|total| row(None, self.locale.t("chart.total").into(), self.says(Some(total)))));
         let seen = x - self.gone();

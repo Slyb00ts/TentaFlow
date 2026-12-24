@@ -743,7 +743,7 @@ impl Form {
             let says = self.locale.show(field, &value);
             Some((field.label.clone(), text("", says)))
         });
-        parts::pairs(rows)
+        parts::facts(rows)
     }
 }
 
