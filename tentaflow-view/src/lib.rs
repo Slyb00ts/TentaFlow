@@ -9,6 +9,7 @@
 
 pub mod agents;
 pub mod apps;
+pub mod chart;
 pub mod code;
 pub mod compose;
 pub mod data;
@@ -30,6 +31,8 @@ pub mod run;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod tests_chart;
+#[cfg(test)]
 mod tests_talk;
 #[cfg(test)]
 mod tests_work;
@@ -47,4 +50,4 @@ pub use run::{Control, Cx, Effect, Nested, Told};
 pub use toasts::Say;
 
 /// Looks of everything in this crate, for a surface that understands CSS.
-pub const STYLE: &str = concat!(include_str!("../style/tokens.css"), include_str!("../style/parts.css"), include_str!("../style/grid.css"), include_str!("../style/frame.css"), include_str!("../style/work.css"), include_str!("../style/talk.css"));
+pub const STYLE: &str = concat!(include_str!("../style/tokens.css"), include_str!("../style/parts.css"), include_str!("../style/grid.css"), include_str!("../style/frame.css"), include_str!("../style/work.css"), include_str!("../style/talk.css"), include_str!("../style/chart.css"));

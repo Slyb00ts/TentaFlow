@@ -146,14 +146,16 @@ impl Locale {
         }
         let seconds = ms / 1000.0;
         if seconds < 60.0 {
-            return format!("{}\u{a0}s", self.number(seconds, usize::from(seconds < 10.0)));
+            return format!("{}\u{a0}s", self.number(seconds, usize::from(seconds < 10.0 && (seconds * 10.0).round() % 10.0 != 0.0)));
         }
         let minutes = (seconds / 60.0).floor();
         if minutes < 60.0 {
-            return format!("{minutes}\u{a0}min {}\u{a0}s", (seconds - minutes * 60.0).round().min(59.0));
+            let left = (seconds - minutes * 60.0).round().min(59.0);
+            return if left > 0.0 { format!("{minutes}\u{a0}min {left}\u{a0}s") } else { format!("{minutes}\u{a0}min") };
         }
         let hours = (minutes / 60.0).floor();
-        format!("{hours}\u{a0}h {}\u{a0}min", minutes - hours * 60.0)
+        let left = minutes - hours * 60.0;
+        if left > 0.0 { format!("{hours}\u{a0}h {left}\u{a0}min") } else { format!("{hours}\u{a0}h") }
     }
 
     /// `2026-12-24` and `13:58`.
@@ -185,9 +187,8 @@ impl Locale {
             1 => return format!("{}{hour}", self.t("yesterday")),
             _ => {}
         }
-        let (year, month, date) = civil(day);
-        let name = self.t("months.short").split('|').nth(month as usize - 1).unwrap_or("");
-        let short = self.t("short.day").replace("{d}", &date.to_string()).replace("{m}", name);
+        let year = civil(day).0;
+        let short = self.short_day(day);
         if year == civil(today).0 { format!("{short}{hour}") } else { format!("{short} {year}") }
     }
 
@@ -473,6 +474,37 @@ impl Locale {
     /// Days since 1970 in the time of the person.
     pub fn day_of(&self, ms: i64) -> i64 {
         (ms + i64::from((self.clock)(ms)) * 60_000).div_euclid(86_400_000)
+    }
+
+    /// The moment the day begins for the person.
+    pub fn midnight(&self, day: i64) -> i64 {
+        let local = day * 86_400_000;
+        let guess = local - i64::from((self.clock)(local)) * 60_000;
+        // On the day the clocks change the first guess can be an hour off.
+        local - i64::from((self.clock)(guess)) * 60_000
+    }
+
+    /// `24 gru`.
+    pub fn short_day(&self, day: i64) -> String {
+        let (_, month, date) = civil(day);
+        self.t("short.day").replace("{d}", &date.to_string()).replace("{m}", self.months_short(month))
+    }
+
+    /// `gru`, and in January the year: a row of months says once which one it is.
+    pub fn short_month(&self, month: i64) -> String {
+        match month.rem_euclid(12) {
+            0 => month.div_euclid(12).to_string(),
+            own => self.months_short(own + 1).to_owned(),
+        }
+    }
+
+    fn months_short(&self, month: i64) -> &'static str {
+        self.t("months.short").split('|').nth(month as usize - 1).unwrap_or("")
+    }
+
+    /// The first day of a month counted from the year 0.
+    pub fn first_of(&self, month: i64) -> i64 {
+        days_of(month.div_euclid(12), month.rem_euclid(12) + 1, 1)
     }
 
     pub fn present(&self) -> Option<i64> {

@@ -130,6 +130,7 @@ impl Surface for Paper {
             Place::Slide { by, .. } => by.to_string(),
             Place::Grow { from, to, .. } => format!("{from} {to}"),
             Place::Over(key) => format!("{key:?}"),
+            Place::Shape { path, .. } => path.clone(),
         };
         self.at(id).places.insert(place.slot(), value);
     }
@@ -195,6 +196,11 @@ impl<C: Control> Desk<C> {
     pub fn send(&mut self, message: C::Msg) {
         let mut cx = Cx::default();
         self.control.update(message, &mut cx);
+        if !cx.draw {
+            let mut same = Paper::default();
+            Live::default().show(self.control.view(), &mut same);
+            assert_eq!(self.paper.write(), same.write(), "it changed and did not ask to be drawn");
+        }
         self.draw();
         for effect in cx.effects {
             match effect {

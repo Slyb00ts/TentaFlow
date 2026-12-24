@@ -10,7 +10,7 @@ use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 use web_sys::{Document, Element, HtmlElement, HtmlInputElement, HtmlTextAreaElement, ResizeObserver};
 
-use crate::tip;
+use crate::{shape, tip};
 
 const SVG: &str = "http://www.w3.org/2000/svg";
 /// Property of an element with the number of its node.
@@ -207,8 +207,10 @@ impl Surface for Screen {
             Kind::Icon(_) => "svg",
             Kind::Picture => "img",
             Kind::Link => "a",
+            Kind::Drawing => "svg",
+            Kind::Path => "path",
         };
-        let made = if tag == "svg" { self.document.create_element_ns(Some(SVG), tag) } else { self.document.create_element(tag) };
+        let made = if matches!(tag, "svg" | "path") { self.document.create_element_ns(Some(SVG), tag) } else { self.document.create_element(tag) };
         let element = made.expect("a known tag");
         match kind {
             Kind::Icon(name) => {
@@ -239,6 +241,9 @@ impl Surface for Screen {
                 }
             }
             Kind::Host => self.hosts.push(id),
+            Kind::Drawing => {
+                let _ = element.set_attribute("aria-hidden", "true");
+            }
             Kind::Picture => {
                 let _ = element.set_attribute("draggable", "false");
             }
@@ -330,6 +335,11 @@ impl Surface for Screen {
                 self.over.retain(|(own, _)| *own != id);
                 self.over.push((id, key.clone()));
             }
+            Place::Shape { path, seen } => {
+                if let Some(element) = self.element(id) {
+                    shape::change(element, path, *seen && !self.calm);
+                }
+            }
         }
     }
 
@@ -347,7 +357,7 @@ impl Surface for Screen {
             "w" => self.style(id, "width", ""),
             "h" => self.style(id, "height", ""),
             // What has begun comes to its end by itself.
-            "slide" | "grow" => {}
+            "slide" | "grow" | "shape" => {}
             "over" => self.over.retain(|(own, _)| *own != id),
             name => self.style(id, name, ""),
         }

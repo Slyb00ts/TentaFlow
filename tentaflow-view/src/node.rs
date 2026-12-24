@@ -55,6 +55,11 @@ pub enum Kind {
     Picture,
     /// Words that open an address (attribute `href`) beside the program.
     Link,
+    /// A field for shapes, as large as the stylesheet makes it; one unit is one
+    /// pixel, unless the attribute `viewBox` says otherwise.
+    Drawing,
+    /// One shape of a drawing (`Place::Shape`).
+    Path,
     /// Lies above everything, next to the node its `anchor` attribute names.
     /// On a phone it is a sheet that comes from the bottom.
     Overlay,
@@ -83,6 +88,9 @@ pub enum Place {
     /// Lies exactly on another child of its parent, and is seen to go to the
     /// next one when the key changes: the line under a tab.
     Over(Key),
+    /// The outline of a `Path`, written as in SVG. When it changes and is to be
+    /// `seen`, the old one goes to the new one, if both have the same points.
+    Shape { path: String, seen: bool },
 }
 
 impl Place {
@@ -97,6 +105,7 @@ impl Place {
             Place::Slide { .. } => "slide",
             Place::Grow { .. } => "grow",
             Place::Over(_) => "over",
+            Place::Shape { .. } => "shape",
         }
     }
 }
@@ -120,6 +129,9 @@ pub enum On {
     Dismiss,
     /// The pointer came over the node (`Start`) or left it (`Cancel`).
     Hover,
+    /// The pointer moves over the node, or a finger lies on it (`Move`), and goes
+    /// away from it (`Cancel`).
+    Move,
     /// The node takes files. A press on it opens the window of the system to
     /// choose them; what was chosen or dropped comes in `files` (`End`). Files
     /// held over it are told too (`Start`, `Cancel`). What may be chosen stands
@@ -155,8 +167,9 @@ pub struct Event {
     /// `dy` how much of it is still below.
     pub x: f64,
     pub y: f64,
-    /// Pointer from the left edge of the node.
+    /// Pointer from the left and the top edge of the node.
     pub in_x: f64,
+    pub in_y: f64,
     /// Way of the pointer since the press.
     pub dx: f64,
     pub dy: f64,

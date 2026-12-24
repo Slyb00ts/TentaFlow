@@ -259,6 +259,8 @@
 .tv-form-row:not(.is-bool) + .tv-form-row.is-bool { grid-column-start: 1; }
 .tv-label { display: flex; justify-content: space-between; gap: 8px; color: var(--tf-text-2); font: var(--tf-font-small); font-weight: 600; }
 .tv-label__may { color: var(--tf-text-3); font-weight: 500; }
+/* Said to a screen reader, not shown. */
+.tv-aloud { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .tv-hint { color: var(--tf-text-3); font: var(--tf-font-small); }
 .tv-hint.is-wrong { color: var(--tf-danger-text); }
 .tv-options { display: flex; flex-wrap: wrap; gap: 6px; }

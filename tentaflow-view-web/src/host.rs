@@ -51,6 +51,8 @@ struct Running<C: Control> {
     /// that want to know.
     over: Cell<Option<u32>>,
     held: Cell<Option<u32>>,
+    /// The node the pointer moves on.
+    walks: Cell<Option<u32>>,
     /// The window of the system for choosing files lives as long as its field.
     picker: RefCell<Option<HtmlInputElement>>,
     tip: Option<Rc<Tip>>,
@@ -101,6 +103,7 @@ pub fn mount<C: Control + 'static>(control: C, root: Element) -> Mounted<C> {
         swallow: Cell::new(false),
         over: Cell::new(None),
         held: Cell::new(None),
+        walks: Cell::new(None),
         picker: RefCell::new(None),
         tip,
         listeners: RefCell::new(Vec::new()),
@@ -239,6 +242,7 @@ impl<C: Control + 'static> Running<C> {
         }
         if name == "pointerleave" {
             self.hovers(None);
+            self.leaves(false);
             return;
         }
         let Some(node) = number_of(&element) else { return };
@@ -503,6 +507,7 @@ impl<C: Control + 'static> Running<C> {
 
     fn pointed(self: &Rc<Self>, name: &str, node: u32, event: &web_sys::Event) {
         let Some(pointer) = event.dyn_ref::<PointerEvent>() else { return };
+        self.walked(name, node, pointer);
         let (x, y) = (f64::from(pointer.client_x()), f64::from(pointer.client_y()));
         if name == "pointerdown" {
             self.swallow.set(false);
@@ -523,7 +528,7 @@ impl<C: Control + 'static> Running<C> {
             return;
         };
         let rect = element.get_bounding_client_rect();
-        let mut drag = Event { x, y, dx, dy, in_x: x - rect.left(), width: rect.width(), height: rect.height(), touch: own.touch, ..Event::default() };
+        let mut drag = Event { x, y, dx, dy, in_x: x - rect.left(), in_y: y - rect.top(), width: rect.width(), height: rect.height(), touch: own.touch, ..Event::default() };
         let node = own.node;
         let starts = !own.moved && dx.hypot(dy) >= DRAG && name == "pointermove";
         if starts {
@@ -551,6 +556,34 @@ impl<C: Control + 'static> Running<C> {
         }
         if self.answer(node, On::Drag, drag) {
             event.prevent_default();
+        }
+    }
+
+    /// The pointer moved on something that follows it. A finger does so only while
+    /// it lies there.
+    fn walked(self: &Rc<Self>, name: &str, node: u32, pointer: &PointerEvent) {
+        let touch = pointer.pointer_type() != "mouse";
+        if touch && matches!(name, "pointerup" | "pointercancel") {
+            self.leaves(true);
+            return;
+        }
+        if self.pointer.borrow().as_ref().is_some_and(|own| own.moved) {
+            return;
+        }
+        let on = self.inside.borrow().live.listener(node, On::Move);
+        if self.walks.get() != on {
+            self.leaves(touch);
+        }
+        let Some(rect) = on.and_then(|on| self.inside.borrow().screen.element(on).map(Element::get_bounding_client_rect)) else { return };
+        self.walks.set(on);
+        let (x, y) = (f64::from(pointer.client_x()), f64::from(pointer.client_y()));
+        let at = Event { x, y, in_x: x - rect.left(), in_y: y - rect.top(), width: rect.width(), height: rect.height(), touch, phase: Phase::Move, ..Event::default() };
+        self.answer(node, On::Move, at);
+    }
+
+    fn leaves(self: &Rc<Self>, touch: bool) {
+        if let Some(had) = self.walks.take() {
+            self.answer(had, On::Move, Event { phase: Phase::Cancel, touch, ..Event::default() });
         }
     }
 
@@ -855,6 +888,7 @@ fn mouse(event: &web_sys::Event, element: &Element) -> Event {
             x: f64::from(mouse.client_x()),
             y: f64::from(mouse.client_y()),
             in_x: f64::from(mouse.client_x()) - rect.left(),
+            in_y: f64::from(mouse.client_y()) - rect.top(),
             width: rect.width(),
             height: rect.height(),
             shift: mouse.shift_key(),

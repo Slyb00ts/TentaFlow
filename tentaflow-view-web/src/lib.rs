@@ -4,11 +4,13 @@
 //          the page, draws its tree as HTML and brings the events back.
 // =============================================================================
 
+mod charts;
 mod demo;
 mod gallery;
 mod host;
 mod program;
 mod screen;
+mod shape;
 mod shelf;
 mod stage;
 mod taken;
