@@ -329,7 +329,7 @@ pub struct TablesChange {
     /// A number longer than a page can count with.
     pub change_id: String,
     pub made_ms: i64,
-    /// `append` | `overwrite` | `delete` | `replace`.
+    /// `create` (the first state) | `append` | `overwrite` | `delete` | `replace`.
     pub what: String,
     pub added_rows: Option<u64>,
     pub removed_rows: Option<u64>,

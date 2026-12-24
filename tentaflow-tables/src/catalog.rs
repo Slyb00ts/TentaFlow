@@ -92,7 +92,8 @@ pub enum Kind {
 pub struct Change {
     pub id: i64,
     pub made_ms: i64,
-    /// `append`, `overwrite`, `delete`, `replace`.
+    /// `create` for the first state of the table, then `append`,
+    /// `overwrite`, `delete`, `replace`.
     pub what: String,
     pub added_rows: Option<u64>,
     pub removed_rows: Option<u64>,
@@ -161,7 +162,12 @@ impl Described {
                     .as_i64()
                     .context("a change without a number")?,
                 made_ms: s["timestamp-ms"].as_i64().unwrap_or(0),
-                what: text(&said["operation"]).unwrap_or_default(),
+                // The first state has no parent. Trino writes it as an
+                // `append`, also for a table made without rows.
+                what: match s["parent-snapshot-id"].is_null() {
+                    true => "create".to_string(),
+                    false => text(&said["operation"]).unwrap_or_default(),
+                },
                 added_rows: number("added-records"),
                 removed_rows: number("deleted-records"),
                 rows: number("total-records"),
