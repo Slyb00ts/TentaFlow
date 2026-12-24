@@ -17,10 +17,6 @@ use crate::db::DbPool;
 use crate::services::mail::{self, NotSent, Trouble};
 use crate::tentanas::forward::{self, AddressPolicy};
 
-fn now_ms() -> i64 {
-    chrono::Utc::now().timestamp_millis()
-}
-
 /// The way out of this node.
 pub struct Post {
     server: Option<mail::Server>,
@@ -59,9 +55,9 @@ impl Post {
     }
 }
 
-/// Sends everything that is due.
-pub async fn deliver(db: &DbPool, cipher: &SettingsCipher, node: &str) -> Result<()> {
-    let waiting = store::waiting(db, now_ms())?;
+/// Sends everything that is due at `now_ms`.
+pub async fn deliver(db: &DbPool, cipher: &SettingsCipher, node: &str, now_ms: i64) -> Result<()> {
+    let waiting = store::waiting(db, now_ms)?;
     if waiting.is_empty() {
         return Ok(());
     }
@@ -83,7 +79,7 @@ pub async fn deliver(db: &DbPool, cipher: &SettingsCipher, node: &str) -> Result
             );
         }
         let problem = sent.err().map(|e| e.trouble.code());
-        store::tried(db, &address, &lines, problem, now_ms())?;
+        store::tried(db, &address, &lines, problem, now_ms)?;
     }
     Ok(())
 }
