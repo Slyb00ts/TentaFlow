@@ -3,6 +3,7 @@
 // A "File" block writes and reads its file in a real bucket as the person who chose the
 // bucket, whoever runs the flow. A flow is saved with a bucket only by somebody the data
 // storage lets read it, or write it, and the server, never the author, writes down who.
+// Once that person may no longer use the bucket, the save of somebody who may names them.
 
 use super::live::Live;
 use super::objects_tests::call;
@@ -406,4 +407,56 @@ async fn a_flow_names_a_bucket_only_when_its_author_may_use_it() {
         refused.message,
         format!("block 'Sprawdź wynik': you may not read files from the bucket '{B}'")
     );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_block_whose_chooser_lost_the_bucket_is_named_anew_by_somebody_who_may() {
+    let l = Live::start("place-chooser");
+    let owner = l.user("owner", &["s3.read", "s3.write"]);
+    let reader = l.user("reader", &["s3.read", "s3.write"]);
+    let keeper = l.user("keeper", &["s3.read", "s3.write"]);
+    let stranger = l.user("stranger", &["s3.read", "s3.write"]);
+    l.bucket(B, &owner, false).await;
+    l.acl(B, ("user", &reader), "read", "allow");
+    l.acl(B, ("user", &keeper), "write", "allow");
+    let author = |user: &str| ctx_in(&l.state, user, false, "org-1", Some("power_user"));
+    let place = in_bucket(&l, "fhir/");
+    let read = flow("read", &place);
+    let stored = settle_file_places(&author(&reader), &read, None).unwrap();
+    assert_eq!(granted_by(&stored).as_deref(), Some(reader.as_str()));
+
+    // While the person who chose the bucket may still use it, the block stays theirs.
+    assert!(grantor_may(&author(&owner), &reader, &l.inst, B, "fhir/", false).unwrap());
+    let again = settle_file_places(&author(&owner), &read, Some(&stored)).unwrap();
+    assert_eq!(granted_by(&again).as_deref(), Some(reader.as_str()));
+
+    // Their right taken, the same block is named by the next person who may use it and
+    // saves the flow; somebody who may not leaves it as it was.
+    l.acl(B, ("user", &reader), "read", "deny");
+    repo::bump_s3_generation();
+    assert!(!grantor_may(&author(&owner), &reader, &l.inst, B, "fhir/", false).unwrap());
+    let again = settle_file_places(&author(&stranger), &read, Some(&stored)).unwrap();
+    assert_eq!(granted_by(&again).as_deref(), Some(reader.as_str()));
+    let again = settle_file_places(&author(&reader), &read, Some(&stored)).unwrap();
+    assert_eq!(granted_by(&again).as_deref(), Some(reader.as_str()));
+    let again = settle_file_places(&author(&owner), &read, Some(&stored)).unwrap();
+    assert_eq!(granted_by(&again).as_deref(), Some(owner.as_str()));
+
+    // So too when their account is closed.
+    let written = flow("write", &place);
+    let stored = settle_file_places(&author(&keeper), &written, None).unwrap();
+    assert_eq!(granted_by(&stored).as_deref(), Some(keeper.as_str()));
+    let closed = "UPDATE user_accounts SET is_active = 0 WHERE id = ?1";
+    l.state
+        .db
+        .write()
+        .unwrap()
+        .execute(closed, [&keeper])
+        .unwrap();
+    repo::bump_s3_generation();
+    assert!(!grantor_may(&author(&owner), &keeper, &l.inst, B, "fhir/", true).unwrap());
+    let again = settle_file_places(&author(&stranger), &written, Some(&stored)).unwrap();
+    assert_eq!(granted_by(&again).as_deref(), Some(keeper.as_str()));
+    let again = settle_file_places(&author(&owner), &written, Some(&stored)).unwrap();
+    assert_eq!(granted_by(&again).as_deref(), Some(owner.as_str()));
 }

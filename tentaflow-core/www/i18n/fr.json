@@ -29838,6 +29838,7 @@
       "folder_missing": "Bloc « {node} » : ce dossier n'existe pas ou ne peut pas être ouvert.",
       "folder_disk": "Bloc « {node} » : le disque entier ne peut pas être un emplacement de fichiers. Choisissez un dossier.",
       "folder_ours": "Bloc « {node} » : ce dossier contient des données du programme. Choisissez un autre dossier.",
+      "folder_write": "Bloc « {node} » : seul un administrateur peut laisser le bloc écrire des fichiers dans un dossier du serveur. Gardez la lecture ou demandez à un administrateur.",
       "bucket": "Bloc « {node} » : choisissez un bucket.",
       "prefix": "Bloc « {node} » : le dossier du bucket est mal écrit.",
       "name_empty": "Bloc « {node} » : saisissez le nom du fichier.",

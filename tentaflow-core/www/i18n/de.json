@@ -29838,6 +29838,7 @@
       "folder_missing": "Block „{node}“: diesen Ordner gibt es nicht, oder er lässt sich nicht öffnen.",
       "folder_disk": "Block „{node}“: die ganze Festplatte kann kein Ort für Dateien sein. Wählen Sie einen Ordner.",
       "folder_ours": "Block „{node}“: dieser Ordner enthält Daten des Programms. Wählen Sie einen anderen Ordner.",
+      "folder_write": "Block „{node}“: nur ein Administrator darf den Block Dateien in einen Ordner des Servers schreiben lassen. Lassen Sie das Lesen, oder bitten Sie einen Administrator.",
       "bucket": "Block „{node}“: wählen Sie einen Bucket.",
       "prefix": "Block „{node}“: der Ordner im Bucket ist falsch geschrieben.",
       "name_empty": "Block „{node}“: geben Sie den Dateinamen ein.",

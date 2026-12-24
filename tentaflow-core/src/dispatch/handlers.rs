@@ -811,15 +811,18 @@ fn forget_granted(graph: &mut serde_json::Value) {
 /// to store.
 ///
 /// A folder of this server is given only by an administrator: a block whose folder is
-/// new, or other than the one it has in `stored_json`, is refused for anybody else, while
-/// the rest of the flow and the name of the file stay theirs to change.
+/// new, or other than the one it has in `stored_json`, or that writes where it read, is
+/// refused for anybody else, while the rest of the flow, the name of the file and reading
+/// where it wrote stay theirs to change.
 ///
 /// A bucket is read and written, on every run, as the person who chose it, whom the graph
 /// to store names in `granted_by`; what the graph sent says there is never taken. A
 /// block whose bucket, folder in the bucket and action are as stored keeps that person,
-/// whoever saves the rest of the flow or another name of the file. A bucket that is new
-/// or other, or written where it was read, is saved only by somebody who may read it, or
-/// write it, by the rights of the data storage, and from then on it is used as them.
+/// whoever saves the rest of the flow or another name of the file, for as long as they may
+/// use it there. Once they may not, their account closed or their right taken, the save of
+/// somebody who may makes the block theirs. A bucket that is new or other, or written
+/// where it was read, is saved only by somebody who may read it, or write it, by the
+/// rights of the data storage, and from then on it is used as them.
 ///
 /// Every way a graph is stored runs it: a new flow (also a copy), a change, a version or
 /// the factory graph put back, an import. `stored_json` is the graph stored before, `None`
@@ -848,12 +851,30 @@ pub(crate) fn settle_file_places(
             before.node == one.node
                 && before.dictionary.is_some() == one.dictionary.is_some()
                 && before.place == one.place
-                && (before.writes == one.writes || matches!(one.place, Place::Folder { .. }))
+                && (before.writes == one.writes
+                    || (matches!(one.place, Place::Folder { .. }) && !one.writes))
         });
         let label = &one.label;
         let granted_by = match (&one.place, before) {
             (Place::Folder { .. }, Some(_)) => None,
             (Place::Folder { .. }, None) if is_admin => None,
+            (Place::Folder { .. }, None)
+                if stored.iter().any(|before| {
+                    before.node == one.node
+                        && before.dictionary.is_none()
+                        && before.place == one.place
+                }) =>
+            {
+                return Err(sa_error(
+                    ProtocolErrorCode::PolicyDenied,
+                    "file",
+                    serde_json::json!({"node": label, "code": "folder_write", "name": ""}),
+                    format!(
+                        "block '{label}': only an administrator may let a block write files \
+                         to a folder of the server"
+                    ),
+                ));
+            }
             (Place::Folder { .. }, None) => {
                 return Err(ProtocolError::new(
                     ProtocolErrorCode::PolicyDenied,
@@ -863,12 +884,26 @@ pub(crate) fn settle_file_places(
                 ));
             }
             (
-                _,
+                Place::Bucket {
+                    instance,
+                    bucket,
+                    prefix,
+                },
                 Some(PlaceUse {
                     granted_by: Some(by),
                     ..
                 }),
-            ) => Some(by.clone()),
+            ) => {
+                use crate::dispatch::s3::{grantor_may, person_may};
+                // What cannot be asked now leaves the block as it was saved.
+                let lost =
+                    !grantor_may(ctx, by, instance, bucket, prefix, one.writes).unwrap_or(true);
+                if lost && person_may(ctx, instance, bucket, prefix, one.writes).unwrap_or(false) {
+                    saver.clone()
+                } else {
+                    Some(by.clone())
+                }
+            }
             (
                 Place::Bucket {
                     instance,
@@ -15443,8 +15478,9 @@ mod network_config_handler_tests {
 
 #[cfg(test)]
 mod file_place_save_tests {
-    //! Only an administrator gives a "File" block a folder of the server, on every way a
-    //! graph is saved; an author who may edit the flow changes the rest of it.
+    //! Only an administrator gives a "File" block a folder of the server, or lets it write
+    //! there, on every way a graph is saved; an author who may edit the flow changes the
+    //! rest of it.
     use std::sync::Arc;
 
     use super::*;
@@ -15455,6 +15491,8 @@ mod file_place_save_tests {
     const ADMIN: [u8; 16] = [9u8; 16];
     const ONLY_ADMIN: &str =
         "block 'Zapisz wynik': only an administrator may choose a folder of the server";
+    const ONLY_ADMIN_WRITES: &str =
+        "only an administrator may let a block write files to a folder of the server";
 
     fn session(state: &Arc<AppState>, user: [u8; 16], role: &str) -> HandlerContext {
         let ctx = HandlerContext {
@@ -15567,6 +15605,16 @@ mod file_place_save_tests {
         let moved = graph(folder(&second), "read", "wyniki/{payload.numer}.json");
         let refused = save(&author, update(&flow_id, &moved)).await.unwrap_err();
         assert!(refused.contains(ONLY_ADMIN), "{refused}");
+        assert_eq!(stored(&state, &flow_id), renamed);
+
+        // Nor let the block write to the folder it reads; reading where it wrote stays theirs.
+        let writes = graph(folder(&first), "write", "wyniki/{payload.numer}.json");
+        let refused = save(&author, update(&flow_id, &writes)).await.unwrap_err();
+        assert!(refused.contains(ONLY_ADMIN_WRITES), "{refused}");
+        assert!(refused.contains("[sa:file "), "{refused}");
+        assert_eq!(stored(&state, &flow_id), renamed);
+        save(&admin, update(&flow_id, &writes)).await.unwrap();
+        save(&author, update(&flow_id, &renamed)).await.unwrap();
         assert_eq!(stored(&state, &flow_id), renamed);
 
         // A version with another folder is put back only by an administrator.

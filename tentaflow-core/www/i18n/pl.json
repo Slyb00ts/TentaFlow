@@ -29838,6 +29838,7 @@
       "folder_missing": "Blok „{node}”: takiego folderu nie ma albo nie da się go otworzyć.",
       "folder_disk": "Blok „{node}”: cały dysk nie może być miejscem na pliki. Wybierz folder.",
       "folder_ours": "Blok „{node}”: w tym folderze są dane programu. Wybierz inny folder.",
+      "folder_write": "Blok „{node}”: zapis do folderu na serwerze może włączyć tylko administrator. Zostaw odczyt albo poproś administratora.",
       "bucket": "Blok „{node}”: wybierz bucket.",
       "prefix": "Blok „{node}”: folder w buckecie jest źle zapisany.",
       "name_empty": "Blok „{node}”: wpisz nazwę pliku.",

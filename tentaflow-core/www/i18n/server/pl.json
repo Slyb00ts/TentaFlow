@@ -229,6 +229,7 @@
     "bind_ipv4 '{}' is not a valid IPv4 address": "{1} nie jest poprawnym adresem IPv4.",
     "bind_ipv4 '{}' is not present on any local interface": "Ten węzeł nie ma adresu {1}.",
     "block '{label}': only an administrator may choose a folder of the server": "Blok „{label}”: folder na serwerze może wskazać tylko administrator. Wybierz bucket albo poproś administratora o wskazanie folderu.",
+    "block '{label}': only an administrator may let a block write files to a folder of the server": "Blok „{label}”: zapis do folderu na serwerze może włączyć tylko administrator. Zostaw odczyt albo poproś administratora.",
     "block '{label}': you may not read files from the bucket '{bucket}'": "Blok „{label}”: nie masz prawa odczytywać plików z bucketu „{bucket}”. Wybierz inny bucket albo poproś o to prawo.",
     "block '{label}': you may not write files to the bucket '{bucket}'": "Blok „{label}”: nie masz prawa zapisywać plików w buckecie „{bucket}”. Wybierz inny bucket albo poproś o to prawo.",
     "both days are required": "Podaj oba dni.",

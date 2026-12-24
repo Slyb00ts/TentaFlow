@@ -29838,6 +29838,7 @@
       "folder_missing": "Block “{node}”: there is no such folder, or it cannot be opened.",
       "folder_disk": "Block “{node}”: the whole disk cannot be a place for files. Choose a folder.",
       "folder_ours": "Block “{node}”: this folder holds data of the program. Choose another folder.",
+      "folder_write": "Block “{node}”: only an administrator may let the block write files to a folder of the server. Keep reading, or ask an administrator.",
       "bucket": "Block “{node}”: choose a bucket.",
       "prefix": "Block “{node}”: the folder in the bucket is written wrongly.",
       "name_empty": "Block “{node}”: type the file name.",

@@ -141,6 +141,9 @@ test('every refusal of a save and of a run has a sentence of its own', () => {
   const placeCodes = found(rust('tentaflow-core/src/flow_engine/places.rs').split('#[cfg(test)]')[0], /Err\(\(\s*"([a-z_]+)"/g);
   assert.deepEqual([...placeCodes].sort(), ['bucket', 'folder_disk', 'folder_missing', 'folder_ours', 'folder_whole', 'prefix']);
   const withPlaces = (codes) => new Set([...codes, ...placeCodes]);
+  // The save of a flow refuses a "File" block that writes where it read in a folder of the server.
+  const settled = found(rust('tentaflow-core/src/dispatch/handlers.rs').split('fn settle_file_places')[1].split('\n}\n')[0], /"code": "([a-z_]+)"/g);
+  assert.deepEqual([...settled], ['folder_write']);
   // `kind` is refused only when a saved flow names a resource this server no longer has.
   const fhirRuns = runs(fhir);
   assert.ok(fhirRuns.delete('kind'));
@@ -148,7 +151,7 @@ test('every refusal of a save and of a run has a sentence of its own', () => {
     `${[...saves(fhir)]} | ${[...fhirRuns]} | ${[...saves(file)]} | ${[...runs(file)]}`);
   const keys = (type, words) => [...seeded(type).matchAll(new RegExp(`"${words}\\.([a-z_]+)"`, 'g'))].map((match) => match[1]);
   for (const lang of LANGUAGES) {
-    for (const [words, type, save, run] of [['fhir_resource', 'fhir_resource', withPlaces(saves(fhir)), fhirRuns], ['file_block', 'file', withPlaces(saves(file)), runs(file)]]) {
+    for (const [words, type, save, run] of [['fhir_resource', 'fhir_resource', withPlaces(saves(fhir)), fhirRuns], ['file_block', 'file', new Set([...withPlaces(saves(file)), ...settled]), runs(file)]]) {
       const { error, stop, rule, ...labels } = texts(lang)[words];
       assert.deepEqual(keys(type, words).filter((key) => typeof labels[key] !== 'string'), [], `${lang} ${words}`);
       assert.deepEqual(Object.keys(error).sort(), [...save].sort(), `${lang} ${words}`);
@@ -161,6 +164,8 @@ test('every refusal of a save and of a run has a sentence of its own', () => {
     'Blok „Utwórz wynik”: FHIR R4 nie ma zasobu „Pacjent”. Wybierz rodzaj z listy.');
   assert.equal(explainServiceAccountError('protocol error BadRequest: flow validation failed: x [sa:file {"node":"Zapisz","code":"place_empty","name":""}]'),
     'Blok „Zapisz”: wybierz folder albo bucket.');
+  assert.equal(explainServiceAccountError('protocol error PolicyDenied: block \'Zapisz\': only an administrator may let a block write files to a folder of the server [sa:file {"code":"folder_write","name":"","node":"Zapisz"}]'),
+    'Blok „Zapisz”: zapis do folderu na serwerze może włączyć tylko administrator. Zostaw odczyt albo poproś administratora.');
   assert.equal(failureReason('node f: fhir_resource.not_valid [{"place":"Patient.gender","rule":"code","level":"error","about":"http://hl7.org/fhir/ValueSet/administrative-gender"}]: the resource breaks the rules of FHIR R4'),
     'Zasób jest niezgodny z FHIR R4. Patient.gender: kodu nie ma w wymaganym słowniku.');
   assert.equal(failureReason('fhir_resource.no_resource []: what came'), I18n.t('fhir_resource.stop.no_resource'));

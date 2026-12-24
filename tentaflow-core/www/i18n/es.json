@@ -29838,6 +29838,7 @@
       "folder_missing": "Bloque «{node}»: no existe esa carpeta o no se puede abrir.",
       "folder_disk": "Bloque «{node}»: el disco entero no puede ser un lugar para archivos. Elija una carpeta.",
       "folder_ours": "Bloque «{node}»: esta carpeta contiene datos del programa. Elija otra carpeta.",
+      "folder_write": "Bloque «{node}»: solo un administrador puede permitir que el bloque escriba archivos en una carpeta del servidor. Deje la lectura o pida ayuda a un administrador.",
       "bucket": "Bloque «{node}»: elija un bucket.",
       "prefix": "Bloque «{node}»: la carpeta del bucket está mal escrita.",
       "name_empty": "Bloque «{node}»: escriba el nombre del archivo.",
