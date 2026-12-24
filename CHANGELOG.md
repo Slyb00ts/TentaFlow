@@ -646,8 +646,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
 - Podgląd serwera w Zabbixie włącza się teraz w panelu: „Ustawienia”, „Dostępy
   zewnętrzne”, karta „Podgląd w Zabbix”. Jest tam klucz, adres i gotowy szablon.
   Szablon ma dwa nowe alarmy: serwer nie daje danych od 5 minut i dysk z danymi
-  jest zajęty w ponad 90% (oba progi to makra szablonu). Kto wczytał szablon
-  wcześniej, musi wczytać go jeszcze raz.
+  jest zajęty w ponad 90% (oba progi to makra szablonu). Pomiary magazynu są
+  osobno dla każdego magazynu na serwerze, więc serwer bez magazynu nie ma już
+  w Zabbixie błędnych pozycji. Kto wczytał szablon wcześniej, musi wczytać go
+  jeszcze raz.
 - Administrator może wskazać adresy IP i sieci, z których wolno albo nie wolno używać
   API, dla wszystkich kluczy albo dla jednego: „Dostęp i klucze API”, karta „Adresy
   IP”. Lista jest na początku pusta i wtedy API działa z każdego adresu. Liczy się
