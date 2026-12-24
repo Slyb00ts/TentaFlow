@@ -179,7 +179,7 @@ impl Terminal {
 
     pub(super) fn draw(&self) -> Node<TerminalMsg> {
         let end = Button::new(self.t("out.end")).icon("arrow-down").small().sends(TerminalMsg::End);
-        let node = boxed(if self.takes() || self.shell == Shell::Runs { "tv-term" } else { "tv-term is-still" }).key("terminal").attr("avoids", "keyboard");
+        let node = boxed(if self.takes() || self.shell == Shell::Runs { "tv-term tv-inks" } else { "tv-term tv-inks is-still" }).key("terminal").attr("avoids", "keyboard");
         let node = match self.size {
             Some(size) => node.place(Place::Var("--tv-term-size", format!("{size}px"))),
             None => node,

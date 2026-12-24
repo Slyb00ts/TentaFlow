@@ -6,6 +6,7 @@
 //          Nothing here computes a state; it comes from a simulator.
 // =============================================================================
 
+pub mod amplitudes;
 pub mod balls;
 pub mod circuit;
 pub mod density;
@@ -14,6 +15,7 @@ pub mod ties;
 mod turn;
 pub mod wires;
 
+pub use amplitudes::amplitudes;
 pub use balls::{Balls, BallsMsg, Cloud, CloudMsg};
 pub use circuit::{Circuit, Does, Gate, Op};
 pub use density::{Density, DensityMsg};

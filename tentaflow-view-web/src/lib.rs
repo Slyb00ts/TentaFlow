@@ -12,6 +12,7 @@ mod charts;
 mod codes;
 mod consoles;
 mod maps;
+mod outcomes;
 mod quantum;
 mod demo;
 mod gallery;

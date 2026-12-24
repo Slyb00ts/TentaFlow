@@ -45,7 +45,7 @@ span.is-code { padding: 1px 5px; border-radius: 5px; background: var(--tf-fill-h
 .tv-sums:focus-visible { outline: none; border-color: var(--tf-accent-1); }
 .tv-sums__in { display: table; width: 100%; border-collapse: collapse; font: var(--tf-font-body); }
 .tv-sums__row { display: table-row; }
-.tv-sums__cell { display: table-cell; padding: 6px 12px; border-top: 1px solid var(--tv-line); vertical-align: top; }
+.tv-sums__cell { display: table-cell; padding: 6px 12px; overflow-wrap: break-word; border-top: 1px solid var(--tv-line); vertical-align: top; }
 .tv-sums__row.is-head > .tv-sums__cell { border-top: 0; background: var(--tv-head); color: var(--tf-text-2); font: var(--tf-font-small); font-weight: 600; white-space: nowrap; }
 .tv-sums__cell.is-end { font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
 

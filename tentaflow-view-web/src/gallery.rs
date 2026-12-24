@@ -24,6 +24,7 @@ use crate::charts::{Charts, ChartsMsg};
 use crate::codes::{Codes, CodesMsg};
 use crate::consoles::{Consoles, ConsolesMsg};
 use crate::maps::{Maps, MapsMsg};
+use crate::outcomes::{Outcomes, OutcomesMsg};
 use crate::quantum::{Quantum, QuantumMsg};
 use crate::notes::{Notes, NotesMsg};
 use crate::versions::{Versions, VersionsMsg};
@@ -52,6 +53,7 @@ pub enum Page {
     Console,
     Maps,
     Quantum,
+    Outcomes,
 }
 
 impl Page {
@@ -73,6 +75,7 @@ impl Page {
             "console" => Page::Console,
             "maps" => Page::Maps,
             "quantum" => Page::Quantum,
+            "outcomes" => Page::Outcomes,
             _ => return None,
         })
     }
@@ -106,6 +109,7 @@ pub enum GalleryMsg {
     Consoles(ConsolesMsg),
     Maps(MapsMsg),
     Quantum(QuantumMsg),
+    Outcomes(OutcomesMsg),
 }
 
 /// A file that is being sent in the picture of it.
@@ -149,6 +153,7 @@ pub struct Gallery {
     consoles: Consoles,
     maps: Maps,
     quantum: Quantum,
+    outcomes: Outcomes,
 }
 
 fn sample(name: &str, size: f64) -> Taken {
@@ -216,6 +221,7 @@ impl Gallery {
             consoles: Consoles::new(locale.clone()),
             maps: Maps::new(locale.clone()),
             quantum: Quantum::new(locale.clone()),
+            outcomes: Outcomes::new(locale.clone()),
             agenda: Agenda::new(locale.clone(), locale.present().unwrap_or(0)),
             talks: Talks::new(locale.clone(), locale.present().unwrap_or(0)),
             locale,
@@ -440,6 +446,7 @@ impl Control for Gallery {
                 Page::Console => self.consoles.view().map(GalleryMsg::Consoles),
                 Page::Maps => self.maps.view().map(GalleryMsg::Maps),
                 Page::Quantum => self.quantum.view().map(GalleryMsg::Quantum),
+                Page::Outcomes => self.outcomes.view().map(GalleryMsg::Outcomes),
             })
             .child(self.toasts.view(GalleryMsg::Toasts))
     }
@@ -492,6 +499,7 @@ impl Control for Gallery {
                     Page::Console => cx.inside(GalleryMsg::Consoles, |cx| self.consoles.begin(cx)),
                     Page::Maps => cx.inside(GalleryMsg::Maps, |cx| self.maps.begin(cx)),
                     Page::Quantum => cx.inside(GalleryMsg::Quantum, |cx| self.quantum.begin(cx)),
+                    Page::Outcomes => cx.inside(GalleryMsg::Outcomes, |cx| self.outcomes.begin(cx)),
                     Page::Boards | Page::Agenda | Page::Notes | Page::Code | Page::Versions => {}
                     _ => self.hear_on(cx),
                 }
@@ -513,6 +521,7 @@ impl Control for Gallery {
             GalleryMsg::Consoles(message) => cx.inside(GalleryMsg::Consoles, |cx| self.consoles.update(message, cx)),
             GalleryMsg::Maps(message) => cx.inside(GalleryMsg::Maps, |cx| self.maps.update(message, cx)),
             GalleryMsg::Quantum(message) => cx.inside(GalleryMsg::Quantum, |cx| self.quantum.update(message, cx)),
+            GalleryMsg::Outcomes(message) => cx.inside(GalleryMsg::Outcomes, |cx| self.outcomes.update(message, cx)),
             GalleryMsg::Notes(message) => cx.inside(GalleryMsg::Notes, |cx| self.notes.update(message, cx)),
             GalleryMsg::Agenda(message) => cx.inside(GalleryMsg::Agenda, |cx| self.agenda.update(message, cx)),
             GalleryMsg::Boards(message) => cx.inside(GalleryMsg::Boards, |cx| self.boards.update(message, cx)),

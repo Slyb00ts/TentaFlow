@@ -4,10 +4,13 @@
             colours both of them have.
    ============================================================================= */
 
-.tv-term, .tv-out {
+/* The colours a program asks for by number. */
+.tv-inks {
   --tv-ink-own: #cdd3f5; --tv-ink-paper: #080b1f;
   --tv-ink-0: #4a4f74; --tv-ink-1: #f7768e; --tv-ink-2: #7fdca0; --tv-ink-3: #f2cc74; --tv-ink-4: #7ea6ff; --tv-ink-5: #bd9bff; --tv-ink-6: #74d8d8; --tv-ink-7: #bac2e6;
   --tv-ink-8: #7c83ad; --tv-ink-9: #ff9db0; --tv-ink-10: #a4eebd; --tv-ink-11: #fbe0a0; --tv-ink-12: #a5c1ff; --tv-ink-13: #d6c0ff; --tv-ink-14: #a3ecec; --tv-ink-15: #ffffff;
+}
+.tv-term, .tv-out {
   position: relative; display: flex; flex-direction: column; min-width: 0; height: 100%; min-height: 0; overflow: hidden; border: 1px solid var(--tf-border); border-radius: 10px; background: var(--tf-bg-input); color: var(--tv-ink-own); transition: border-color var(--tf-quick);
 }
 .tv-term:focus-within, .tv-out:focus-within { border-color: var(--tf-border-hover); }

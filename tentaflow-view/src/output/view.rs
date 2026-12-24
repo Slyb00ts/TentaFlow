@@ -216,7 +216,7 @@ impl Output {
 
     pub(super) fn draw(&self) -> Node<OutputMsg> {
         let end = if self.unseen > 0 { self.locale.with("out.new", &[&self.locale.number(self.unseen as f64, 0)]) } else { self.t("out.end").into() };
-        let class = format!("tv-out{}{}{}", if self.is_wrapped() { " is-wrapped" } else { "" }, if self.settles { " is-folding" } else { "" }, if self.is_narrow() && !self.clock { " is-bare-lines" } else { "" });
+        let class = format!("tv-out tv-inks{}{}{}", if self.is_wrapped() { " is-wrapped" } else { "" }, if self.settles { " is-folding" } else { "" }, if self.is_narrow() && !self.clock { " is-bare-lines" } else { "" });
         let empty = self.lines.is_empty() && self.steps.is_empty();
         boxed(class)
             .key("output")

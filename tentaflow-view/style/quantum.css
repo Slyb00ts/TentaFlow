@@ -217,6 +217,26 @@
 .tv-phase__at:nth-child(n + 3) { display: flex; justify-content: center; }
 .tv-phase__at:last-child { justify-content: flex-end; }
 
+/* ---- the numbers of a state ---- */
+
+.tv-amps { display: grid; grid-template-columns: auto auto minmax(90px, 1fr) auto; min-width: 0; }
+.tv-amps__row { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: center; gap: 0 18px; min-height: 30px; padding: 0 8px; border-bottom: 1px solid var(--tv-line); transition: background var(--tf-quick), opacity var(--tf-quick); animation: tv-fade var(--tf-calm); }
+.tv-amps__row:hover { background: var(--tf-fill); }
+.tv-amps__row.is-head { min-height: 28px; background: none; }
+.tv-amps__row:last-child { border-bottom: 0; }
+.tv-amps__row.is-leaving { opacity: 0; }
+.tv-amps__head { color: var(--tf-text-3); font: var(--tf-font-tiny); }
+.tv-amps__state { font: var(--tf-font-mono); font-size: 12px; }
+.tv-amps__number { color: var(--tf-text-2); font: var(--tf-font-mono); font-size: 12px; text-align: right; white-space: nowrap; }
+.tv-amps__head:nth-child(2) { text-align: right; }
+.tv-amps__share { display: flex; align-items: center; gap: 9px; min-width: 0; }
+.tv-amps__room { flex: 1 1 0; max-width: 220px; height: 7px; overflow: hidden; border-radius: 4px; background: var(--tf-fill-hover); }
+.tv-amps__bar { width: var(--much); min-width: 2px; height: 100%; border-radius: 4px; background: oklch(0.7 0.15 var(--hue)); transition: width var(--tf-slow) var(--tf-spring-smooth), background var(--tf-calm); }
+.tv-amps__says { flex: none; min-width: 42px; color: var(--tf-text-2); font: var(--tf-font-small); font-variant-numeric: tabular-nums; text-align: right; }
+.tv-amps__phase { display: flex; align-items: center; gap: 7px; min-width: 62px; color: var(--tf-text-2); font: var(--tf-font-mono); font-size: 12px; white-space: nowrap; }
+.tv-amps__dial { position: relative; flex: none; width: 15px; height: 15px; border: 1.5px solid oklch(0.7 0.15 var(--hue)); border-radius: 50%; }
+.tv-amps__dial::after { position: absolute; top: 5px; left: 6px; width: 6px; height: 2px; border-radius: 1px; background: oklch(0.78 0.15 var(--hue)); transform-origin: 0 50%; rotate: var(--turn); transition: rotate var(--tf-slow) var(--tf-spring-smooth); content: ""; }
+
 /* ---- who is entangled with whom ---- */
 
 .tv-tied { position: relative; min-width: 0; }

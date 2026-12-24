@@ -7,6 +7,7 @@
 
 use std::f64::consts::PI;
 
+use crate::data::json::Json;
 use crate::node::Str;
 
 /// The family a gate belongs to decides its colour.
@@ -223,6 +224,59 @@ impl Circuit {
             self.push(op);
         }
         self
+    }
+
+    /// As the program keeps it. What is not known here is no circuit: a gate that is
+    /// left out without a word would show another one.
+    pub fn read(own: &Json) -> Option<Circuit> {
+        let mut circuit = Circuit::new(own.get("numQubits")?.count()?, own.get("numClbits").and_then(Json::count).unwrap_or(0));
+        let whole = |own: &Json| own.list().iter().map(Json::count).collect::<Option<Vec<usize>>>();
+        let Json::List(ops) = own.get("ops")? else { return None };
+        for op in ops {
+            let (name, kind) = op.get("kind")?.named().first()?;
+            let mut one = match &**name {
+                "Gate" => {
+                    let (name, angles) = match kind.get("gate")? {
+                        Json::Text(own) => (own.clone(), Vec::new()),
+                        own => {
+                            let (name, angles) = own.named().first()?;
+                            let angles = if let Some(own) = angles.number() { vec![own] } else { angles.list().iter().map(Json::number).collect::<Option<Vec<f64>>>()? };
+                            (name.clone(), angles)
+                        }
+                    };
+                    let gate = Gate::of(&name).filter(|own| own.angles.len() == angles.len())?;
+                    Op::new(Does::Gate(gate), whole(kind.get("qubits")?).filter(|own| own.len() == gate.wires)?).angles(angles)
+                }
+                "GlobalPhase" => Op::new(Does::Phase, []).angles([kind.number()?]),
+                "Measure" => Op::new(Does::Measure, [kind.get("qubit")?.count()?]).bit(kind.get("clbit")?.count()?),
+                "Reset" => Op::new(Does::Reset, [kind.get("qubit")?.count()?]),
+                "Barrier" => Op::new(Does::Barrier, whole(kind.get("qubits")?)?),
+                _ => return None,
+            };
+            let (mut bits, mut says) = (Vec::new(), Vec::new());
+            for when in op.get("conditions").map(Json::list).unwrap_or_default() {
+                let (name, when) = when.named().first()?;
+                if &**name == "Bit" {
+                    let bit = when.get("clbit")?.count()?;
+                    bits.push(bit);
+                    says.push(format!("c{bit}={}", u8::from(*when.get("value")? == Json::Is(true))));
+                } else {
+                    let (register, value) = (when.get("register")?.count()?, when.get("value")?.count()?);
+                    let own = own.get("clbitRegisters")?.list().get(register)?;
+                    let from = own.get("start")?.count()?;
+                    bits.extend(from..from + own.get("size")?.count()?.min(64));
+                    says.push(format!("{}{}{value}", own.get("name")?.text()?, if *when.get("equal")? == Json::Is(true) { "=" } else { "≠" }));
+                }
+            }
+            if !bits.is_empty() {
+                one = one.when(bits, says.join(", "));
+            }
+            if !circuit.fits(&one) {
+                return None;
+            }
+            circuit.push(one);
+        }
+        Some(circuit)
     }
 
     fn named(&mut self, mut op: Op) -> Op {
