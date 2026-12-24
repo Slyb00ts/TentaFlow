@@ -12314,6 +12314,116 @@ export const encode = {
   },
 
   // ===========================================================================
+  // Tabele i zapytania - MessageBody::TablesBody. The app works on one node;
+  // a page sends its requests there (`targetNodeId`). The fields are the
+  // wire's own, in camelCase.
+  // ===========================================================================
+  // wire: TablesBody::StatusRequest
+  tablesStatusRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeTablesStatusRequest, payload, correlationId, sequence);
+  },
+  // wire: TablesBody::EnableRequest
+  tablesEnableRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeTablesEnableRequest, payload, correlationId, sequence);
+  },
+  // wire: TablesBody::DisableRequest
+  tablesDisableRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeTablesDisableRequest, payload, correlationId, sequence);
+  },
+  // wire: TablesBody::CopyRequest
+  tablesCopyRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeTablesCopyRequest, payload, correlationId, sequence);
+  },
+  // wire: TablesBody::CopyListRequest
+  tablesCopyListRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeTablesCopyListRequest, payload, correlationId, sequence);
+  },
+  // wire: TablesBody::RestoreRequest
+  tablesRestoreRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeTablesRestoreRequest, payload, correlationId, sequence);
+  },
+  // wire: TablesBody::TakeNewerRequest
+  tablesTakeNewerRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeTablesTakeNewerRequest, payload, correlationId, sequence);
+  },
+  // wire: TablesBody::LeaveNewerRequest
+  tablesLeaveNewerRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeTablesLeaveNewerRequest, payload, correlationId, sequence);
+  },
+  // wire: TablesBody::CollectionListRequest
+  tablesCollectionListRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeTablesCollectionListRequest, payload, correlationId, sequence);
+  },
+  // wire: TablesBody::CollectionAddRequest
+  tablesCollectionAddRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeTablesCollectionAddRequest, payload, correlationId, sequence);
+  },
+  // wire: TablesBody::CollectionChangeRequest
+  tablesCollectionChangeRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeTablesCollectionChangeRequest, payload, correlationId, sequence);
+  },
+  // wire: TablesBody::CollectionRemoveRequest
+  tablesCollectionRemoveRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeTablesCollectionRemoveRequest, payload, correlationId, sequence);
+  },
+  // wire: TablesBody::AccessListRequest
+  tablesAccessListRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeTablesAccessListRequest, payload, correlationId, sequence);
+  },
+  // wire: TablesBody::AccessSetRequest
+  tablesAccessSetRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeTablesAccessSetRequest, payload, correlationId, sequence);
+  },
+  // wire: TablesBody::TableListRequest
+  tablesTableListRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeTablesTableListRequest, payload, correlationId, sequence);
+  },
+  // wire: TablesBody::TableRequest
+  tablesTableRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeTablesTableRequest, payload, correlationId, sequence);
+  },
+  // wire: TablesBody::QueryRequest
+  tablesQueryRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeTablesQueryRequest, payload, correlationId, sequence);
+  },
+  // wire: TablesBody::QueryPartRequest
+  tablesQueryPartRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeTablesQueryPartRequest, payload, correlationId, sequence);
+  },
+  // wire: TablesBody::QueryStopRequest
+  tablesQueryStopRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeTablesQueryStopRequest, payload, correlationId, sequence);
+  },
+  // wire: TablesBody::SavedListRequest
+  tablesSavedListRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeTablesSavedListRequest, payload, correlationId, sequence);
+  },
+  // wire: TablesBody::SavedPutRequest
+  tablesSavedPutRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeTablesSavedPutRequest, payload, correlationId, sequence);
+  },
+  // wire: TablesBody::SavedRemoveRequest
+  tablesSavedRemoveRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeTablesSavedRemoveRequest, payload, correlationId, sequence);
+  },
+  // wire: TablesBody::JournalRequest
+  tablesJournalRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeTablesJournalRequest, payload, correlationId, sequence);
+  },
+  // wire: TablesBody::LimitsRequest
+  tablesLimitsRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeTablesLimitsRequest, payload, correlationId, sequence);
+  },
+  // wire: TablesBody::LimitsSetRequest
+  tablesLimitsSetRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeTablesLimitsSetRequest, payload, correlationId, sequence);
+  },
+  // wire: TablesBody::WhoFindRequest
+  tablesWhoFindRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeTablesWhoFindRequest, payload, correlationId, sequence);
+  },
+
+  // ===========================================================================
   // TentaNas - MessageBody::TentaNasBody. Every request except NodesList is
   // forwarded to the node picked in the header (`targetNodeId`), the fields
   // are the wire's snake_case; `sudoPassword` rides the encrypted mesh in the
@@ -14776,12 +14886,15 @@ function csPropertyChanges(value) {
   }));
 }
 
-/** The S3 messages carry no map with keys of its own, so every key of a payload is a field name. */
+/**
+ * The S3 and Tables messages carry no map with keys of its own: a key is a field name in camelCase, or the name of an
+ * enum variant (`{ Sql: { sql } }`), which starts with a capital and goes as it is.
+ */
 function s3Fields(value) {
   if (Array.isArray(value)) return value.map(s3Fields);
   if (value === null || typeof value !== 'object') return value;
   return Object.fromEntries(Object.entries(value)
-    .map(([k, v]) => [k.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`), s3Fields(v)]));
+    .map(([k, v]) => [/^[A-Z]/.test(k) ? k : k.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`), s3Fields(v)]));
 }
 
 function s3Frame(encodeRequest, payload, correlationId, sequence) {
