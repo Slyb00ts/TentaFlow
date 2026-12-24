@@ -298,7 +298,8 @@ pub(super) fn access(ctx: &HandlerContext, id: &str) -> Result<P, ProtocolError>
     let named = |g: records::Grant| {
         let name = match g.subject_type.as_str() {
             "group" => repository::get_group_by_id(db, &g.subject_id)?.map(|g| g.name),
-            _ => repository::get_user_account_by_id(db, &g.subject_id)?.map(|u| u.username),
+            _ => repository::get_user_account_by_id(db, &g.subject_id)?
+                .map(|u| called(&u.display_name, u.username)),
         };
         Ok(TablesGrant {
             name: name.unwrap_or_else(|| g.subject_id.clone()),
@@ -366,11 +367,7 @@ pub(super) fn who_find(ctx: &HandlerContext, text: &str) -> Result<P, ProtocolEr
     let people = users.into_iter().map(|(id, name, login)| TablesWho {
         subject_type: "user".into(),
         subject_id: id,
-        name: if name.trim().is_empty() {
-            login.clone()
-        } else {
-            name
-        },
+        name: called(&name, login.clone()),
         login,
     });
     let groups = groups.into_iter().map(|g| TablesWho {
@@ -381,6 +378,15 @@ pub(super) fn who_find(ctx: &HandlerContext, text: &str) -> Result<P, ProtocolEr
     });
     let (found, more) = matching(people.chain(groups), &text);
     Ok(P::WhoFindResponse { found, more })
+}
+
+/// What a person is called on the screen: their name, or the login of
+/// somebody without one.
+fn called(name: &str, login: String) -> String {
+    match name.trim() {
+        "" => login,
+        name => name.to_string(),
+    }
 }
 
 /// Those whose name or login has `text` (in lower case), the ones with a word
