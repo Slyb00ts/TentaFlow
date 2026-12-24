@@ -271,6 +271,26 @@ mod tests {
     }
 
     #[test]
+    fn what_the_python_of_a_job_wrote_says_why_it_failed() {
+        // spark-submit gives what the Python of the job writes to its errors
+        // on the standard output.
+        let out = "Traceback (most recent call last):\n  \
+                   File \"/etc/spark/append.py\", line 131, in read\n\
+                   IllegalArgumentException: [INVALID_PARAMETER_VALUE.CHARSET] windows-1250\n";
+        let Ended::Failed(t) = ended(1, out, "WARN NativeCodeLoader: builtin-java") else {
+            panic!("not a failure");
+        };
+        assert_eq!(t.code, "failed");
+        assert!(t.detail.ends_with("windows-1250"), "{}", t.detail);
+        let bad = "SparkException: [MALFORMED_RECORD_IN_PARSING.WITHOUT_SUGGESTION] Malformed";
+        let refused = Ended::Refused {
+            code: "bad_file".into(),
+            params: BTreeMap::new(),
+        };
+        assert_eq!(ended(1, bad, ""), refused);
+    }
+
+    #[test]
     fn a_file_spark_cannot_read_is_refused_and_not_a_failure() {
         for err in [
             "[MALFORMED_RECORD_IN_PARSING.WITHOUT_SUGGESTION] Malformed records are detected",
