@@ -1,0 +1,46 @@
+[package]
+name = "tentaflow-tables"
+version = "0.6.0-beta"
+edition = "2021"
+license = "Apache-2.0"
+rust-version = "1.96"
+publish = false
+description = "Tables and queries over the files of the TentaFlow store: runs the Iceberg catalog, Trino and Spark in closed containers and decides what they may do"
+
+[features]
+# A stand-in for Trino, for the tests of whoever runs queries.
+fake = []
+
+[dependencies]
+anyhow = { workspace = true }
+base64 = { workspace = true }
+bytes = { workspace = true }
+flate2 = { workspace = true, default-features = true }
+futures = { workspace = true }
+getrandom = { workspace = true }
+hex = { workspace = true, features = ["std"] }
+http = { workspace = true }
+http-body-util = { workspace = true }
+hyper = { workspace = true, features = ["client", "server", "http1"] }
+hyper-util = { workspace = true, features = ["tokio"] }
+jsonwebtoken = { workspace = true, features = ["rust_crypto"] }
+libc = { workspace = true }
+parking_lot = { workspace = true }
+rcgen = { workspace = true }
+rustls = { workspace = true, features = ["ring", "std", "tls12"] }
+rustls-pemfile = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true, features = ["std"] }
+sha2 = { workspace = true }
+subtle = { workspace = true }
+tentaflow-s3 = { workspace = true }
+time = { workspace = true, features = ["formatting", "parsing"] }
+tokio = { workspace = true, features = ["fs", "io-util", "macros", "net", "process", "rt", "sync", "time"] }
+tokio-rustls = { workspace = true }
+tracing = { workspace = true }
+urlencoding = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+tokio = { workspace = true, features = ["io-std", "rt-multi-thread", "test-util"] }
+tracing-subscriber = { workspace = true, features = ["env-filter", "fmt"] }

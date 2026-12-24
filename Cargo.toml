@@ -71,6 +71,7 @@ members = [
     "tentaflow-sdk-gen",
     "tentaflow-sdk-spec",
     "tentaflow-slam",
+    "tentaflow-tables",
     "tentaflow-transport",
     "tentaflow-ui",
     "tentaflow-ui-validate-wasm",
@@ -307,6 +308,7 @@ tentaflow-richdoc = {path = "tentaflow-richdoc"}
 tentaflow-s3 = {path = "tentaflow-s3"}
 tentaflow-sdk-spec = {path = "tentaflow-sdk-spec"}
 tentaflow-slam = {path = "tentaflow-slam"}
+tentaflow-tables = {path = "tentaflow-tables"}
 tentaflow-transport = {path = "tentaflow-transport"}
 tentaflow-ui = {path = "tentaflow-ui"}
 tentaflow-ui-validate-wasm = {path = "tentaflow-ui-validate-wasm"}
