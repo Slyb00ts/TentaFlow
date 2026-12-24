@@ -6,6 +6,7 @@
 
 import { I18n } from '/js/i18n.js';
 import { buildField } from '/js/lib/actions/fields.js';
+import { serverText } from '/js/protocol/server-words.js';
 import '/js/components/tf-disclosure.js';
 import '/js/components/tf-input.js';
 import '/js/components/tf-toggle.js';
@@ -37,7 +38,7 @@ export function withRestService(flowJson, service) {
 }
 
 /** What the server found wrong with the data description, or `null` for another refusal. */
-export const schemaRefusal = (err) => /flow rest service: (?:invalid schema: )?(.+)/is.exec(String(err?.message ?? ''))?.[1] ?? null;
+export const schemaRefusal = (err) => /flow rest service: (?:invalid schema: )?(.+)/is.exec(serverText(err))?.[1] ?? null;
 
 /** A JSON text: `{ value }` (`null` when empty) or `{ problem }`. */
 function readSchema(text) {
