@@ -399,6 +399,16 @@ fn health(url: &str) -> Option<bool> {
     Some(resp.status().is_success())
 }
 
+/// The `/health` address of the installed server, as `status` probes it.
+pub fn health_probe_url(receipt: Option<&InstallReceipt>) -> String {
+    dashboard_url(receipt).probe
+}
+
+/// Whether the server at `url` answers `/health` with success.
+pub fn healthy(url: &str) -> bool {
+    health(url) == Some(true)
+}
+
 pub fn status() -> Result<()> {
     let receipt = InstallReceipt::load();
     let manager = detect();
@@ -512,7 +522,51 @@ pub fn status() -> Result<()> {
         Some(false) => println!("  health:    bad response (the server is starting or unhealthy)"),
         None => println!("  health:    no response"),
     }
+    if let Some(r) = &receipt {
+        print_last_update(&r.home);
+    }
     Ok(())
+}
+
+/// The last update as its journal tells it, and what is left to do.
+fn print_last_update(home: &Path) {
+    use tentaflow_core::upgrade::journal::{updater_alive, Journal, Phase};
+    let Ok(Some(journal)) = Journal::load(home) else {
+        return;
+    };
+    let state = match journal.phase {
+        Phase::Done => match &journal.reason {
+            Some(reason) => format!("done ({reason})"),
+            None => "done".to_string(),
+        },
+        Phase::RolledBack => format!(
+            "undone ({})",
+            journal.reason.as_deref().unwrap_or("no reason recorded")
+        ),
+        Phase::Aborted => format!(
+            "stopped before any change ({})",
+            journal.reason.as_deref().unwrap_or("no reason recorded")
+        ),
+        phase if updater_alive(home) => format!("in progress ({})", phase.as_str()),
+        phase => format!(
+            "cut off at '{}' - the next start of the service completes it, or run: tentaflow update --recover",
+            phase.as_str()
+        ),
+    };
+    println!(
+        "  update:    {} -> {}, {}, {}",
+        journal.from_version, journal.to_version, journal.updated_at, state
+    );
+    for difference in &journal.differences {
+        println!("             - {difference}");
+    }
+    if journal.needs_current_back() {
+        println!(
+            "  WARNING:   `current` still points at {}, which the service no longer runs - run: \
+             tentaflow update --recover",
+            journal.to_version
+        );
+    }
 }
 
 #[cfg(windows)]

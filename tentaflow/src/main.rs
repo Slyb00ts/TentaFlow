@@ -103,11 +103,18 @@ enum Subcommand {
     /// Sprawdza czy jest nowsza wersja na GitHub Releases i podmienia binarke
     Update {
         /// Tylko sprawdz, nie aktualizuj
-        #[arg(long)]
+        #[arg(long, conflicts_with_all = ["file", "recover"])]
         check: bool,
         /// Wymus aktualizacje nawet jesli juz na najnowszej
         #[arg(long)]
         force: bool,
+        /// Install a release archive from disk instead of downloading one; its
+        /// `.sha256` file must lie beside it
+        #[arg(long, value_name = "ARCHIVE")]
+        file: Option<PathBuf>,
+        /// Complete an update that was cut off (power cut, killed process)
+        #[arg(long, conflicts_with_all = ["force", "file"])]
+        recover: bool,
     },
     /// Wypisuje informacje o systemie + wykrytych GPU + dostepnych silnikach
     SystemCheck,
@@ -184,6 +191,9 @@ fn main() -> Result<()> {
         return run_subcommand(cmd, args.verbose);
     }
 
+    // An update cut off half way is completed before anything is opened.
+    finish_interrupted_update()?;
+
     if args.windows_service {
         #[cfg(windows)]
         return windows_host::run(args);
@@ -193,6 +203,34 @@ fn main() -> Result<()> {
     let result = serve(args);
     flush_logs();
     result
+}
+
+/// Completes an update of this installation that was cut off (see
+/// `tentaflow_core::upgrade::journal`). When it went back and this binary is
+/// the new version, the old one is run in its place and this never returns.
+fn finish_interrupted_update() -> Result<()> {
+    use tentaflow_core::upgrade::journal::{own_dir, recover_at_boot, BootAction};
+    let Some(own_dir) = own_dir() else {
+        return Ok(());
+    };
+    let home = paths::tentaflow_home();
+    match recover_at_boot(home, &own_dir) {
+        Ok(BootAction::Continue) => Ok(()),
+        Ok(BootAction::RunOldVersion {
+            from_dir,
+            prefix,
+            current_restored,
+        }) => update::run_old_version(home, &from_dir, &prefix, current_restored),
+        Err(e) => {
+            // The databases may be half replaced; serving from them could
+            // lose data, so the server does not start.
+            eprintln!("tentaflow: completing the interrupted update failed: {e:#}");
+            Err(e.context(
+                "completing an interrupted update - see `tentaflow status`, or run \
+                 `tentaflow update --recover`",
+            ))
+        }
+    }
 }
 
 /// Builds the async runtime and runs the server until a shutdown signal. Shared
@@ -465,6 +503,14 @@ async fn run_server(args: Args) -> Result<()> {
     }
 
     node.start_server(&metrics, &addon_manager, mesh_handles.as_ref())?;
+    // When an updater is checking this version, it waits for this inventory.
+    tentaflow_core::upgrade::server::on_started(
+        paths::tentaflow_home(),
+        env!("CARGO_PKG_VERSION"),
+        db.clone(),
+        node.router.clone(),
+        addon_manager.clone(),
+    );
 
     // Multi-process vision workers (docs/VISION_WORKER_SHARDING.md).
     // Configured EXCLUSIVELY via the `[vision]` config TOML section;
@@ -502,6 +548,14 @@ async fn run_server(args: Args) -> Result<()> {
     wait_for_shutdown_signal().await?;
 
     info!("Otrzymano sygnal shutdown, zamykanie routera...");
+    // An updater stopping this version compares against what it saw last.
+    tentaflow_core::upgrade::server::on_shutdown(
+        paths::tentaflow_home(),
+        env!("CARGO_PKG_VERSION"),
+        &db,
+        &node.router,
+        &addon_manager,
+    );
     node.stop_process_runtime().await?;
     // Stop the vision worker fleet first: each worker gets a link Shutdown
     // (drain + clean exit), then a bounded group kill - GPU memory must be
@@ -1028,7 +1082,12 @@ fn run_subcommand(cmd: &Subcommand, verbose: bool) -> Result<()> {
             println!("{}", serde_json::to_string_pretty(&caps)?);
             Ok(())
         }
-        Subcommand::Update { check, force } => update::run(*check, *force),
+        Subcommand::Update {
+            check,
+            force,
+            file,
+            recover,
+        } => update::run(*check, *force, file.as_deref(), *recover),
         Subcommand::SoapLogin { db, action } => soap_login::run(action, db.as_deref()),
         Subcommand::VisionWorker {
             worker_id,

@@ -433,16 +433,28 @@ fn prune_versions(prefix: &Path, keep: &[&str]) {
     }
 }
 
-pub fn run(check_only: bool, force: bool) -> Result<()> {
+/// `tentaflow update`. `file` installs a release archive from disk instead of
+/// downloading one (its `.sha256` must lie beside it); `recover` completes an
+/// update that was cut off.
+pub fn run(check_only: bool, force: bool, file: Option<&Path>, recover: bool) -> Result<()> {
+    if recover {
+        return recover_interrupted();
+    }
     let current = env!("CARGO_PKG_VERSION");
     let client = http()?;
 
-    let tag = latest_tag(&client)?;
+    let tag = match file {
+        Some(archive) => release_tag_of(archive, &load_receipt()?)?,
+        None => latest_tag(&client)?,
+    };
     let latest = Version::parse(&tag);
     let newer = latest > Version::parse(current);
 
     println!("Installed: {current}");
-    println!("Newest:    {tag}");
+    match file {
+        Some(_) => println!("Archive:   {tag}"),
+        None => println!("Newest:    {tag}"),
+    }
 
     if check_only {
         println!(
@@ -456,20 +468,20 @@ pub fn run(check_only: bool, force: bool) -> Result<()> {
         return Ok(());
     }
     if !newer && !force {
-        println!("You are on the newest version.");
+        println!(
+            "{}",
+            match file {
+                Some(_) => "The archive is not newer than the installed version - add --force to install it anyway.",
+                None => "You are on the newest version.",
+            }
+        );
         return Ok(());
     }
 
     // Everything below rewrites an installation, so it needs one: a repo build
     // or a hand-unpacked tarball has no prefix to swap and no edition to pick
     // an asset with, and guessing either would install the wrong artifact.
-    let receipt = InstallReceipt::load().ok_or_else(|| {
-        anyhow!(
-            "No install-receipt.json - this binary did not come from the installer.\n   \
-             Update with: {}",
-            installer_command()
-        )
-    })?;
+    let receipt = record_finished_update(load_receipt()?)?;
 
     let asset = asset_name(&tag, &receipt.target, &receipt.edition, &receipt.variant);
     let (owner, name) = repo();
@@ -486,25 +498,34 @@ pub fn run(check_only: bool, force: bool) -> Result<()> {
         )
     })?;
 
-    let archive = work.join(&asset);
-    println!("Downloading {asset}");
-    download(&client, &base, &archive)?;
-
     // A release without its checksum is not installed. `curl | sh` already
     // trusts the network once; an unverified swap would extend that trust to
-    // every later update, silently.
-    let sums = work.join(format!("{asset}.sha256"));
-    download(&client, &format!("{base}.sha256"), &sums)
-        .context("the release has no .sha256 file - aborting")?;
-    let expected = std::fs::read_to_string(&sums)?
-        .split_whitespace()
-        .next()
-        .unwrap_or_default()
-        .to_lowercase();
-    let actual = sha256_of(&archive)?;
-    if expected != actual {
-        bail!("checksum mismatch (expected {expected}, got {actual})");
-    }
+    // every later update, silently. An archive from disk is held to the same
+    // rule: its `.sha256` lies beside it.
+    let (archive, sums) = match file {
+        Some(path) => {
+            let sums = sidecar_sha256(path);
+            if !sums.is_file() {
+                bail!(
+                    "{} has no {} beside it - an archive is installed only with its checksum",
+                    path.display(),
+                    sums.display()
+                );
+            }
+            println!("Using {}", path.display());
+            (path.to_path_buf(), sums)
+        }
+        None => {
+            let archive = work.join(&asset);
+            println!("Downloading {asset}");
+            download(&client, &base, &archive)?;
+            let sums = work.join(format!("{asset}.sha256"));
+            download(&client, &format!("{base}.sha256"), &sums)
+                .context("the release has no .sha256 file - aborting")?;
+            (archive, sums)
+        }
+    };
+    verify_checksum(&archive, &sums)?;
     println!("Checksum OK");
 
     let unpacked = unpack(&archive, &work)?;
@@ -525,51 +546,365 @@ pub fn run(check_only: bool, force: bool) -> Result<()> {
     std::fs::rename(&unpacked, &version_dir)
         .with_context(|| format!("moving {} -> {}", unpacked.display(), version_dir.display()))?;
 
-    // The service is stopped only once the new tree is complete on disk, so a
-    // failed download never costs downtime.
-    let was_running = crate::service::is_active();
-    if was_running {
-        println!("Stopping the service");
-        crate::service::stop()?;
-    }
-
-    #[cfg(windows)]
-    if let Err(err) = ensure_gstreamer(&client, &version_dir, &work) {
-        // Nothing was swapped yet: the old version still matches the runtime
-        // it was installed with, so it goes back up.
-        if was_running {
-            crate::service::start().ok();
-        }
-        return Err(err);
-    }
-
-    swap_current(&receipt.prefix, &version_dir)?;
-    prune_versions(
-        &receipt.prefix,
-        &[new_version.as_str(), receipt.version.as_str()],
-    );
+    // From here on the update copies the databases first, checks the new
+    // version once it runs, and goes back when it does not come up or loses
+    // something; the service is stopped only now that the new tree is complete
+    // on disk, so a failed download never costs downtime.
+    let plan = upgrade_plan(&receipt, &version_dir, &new_version)?;
+    let mut host = ServiceHost {
+        prefix: receipt.prefix.clone(),
+        probe: crate::service::health_probe_url(Some(&receipt)),
+        #[cfg(windows)]
+        gstreamer: Some((client.clone(), version_dir.clone(), work.clone())),
+    };
+    let outcome = tentaflow_core::upgrade::apply::run(
+        &plan,
+        &mut host,
+        &tentaflow_core::upgrade::backup::free_bytes,
+    )?;
     std::fs::remove_dir_all(&work).ok();
 
-    InstallReceipt {
-        version: new_version.clone(),
-        ..receipt.clone()
+    match outcome {
+        tentaflow_core::upgrade::apply::Outcome::Updated { checked_by_server } => {
+            prune_versions(
+                &receipt.prefix,
+                &[new_version.as_str(), &dir_name(&plan.from_dir)],
+            );
+            InstallReceipt {
+                version: new_version.clone(),
+                ..receipt.clone()
+            }
+            .write(&receipt_path(&receipt))?;
+            println!("Updated: {} -> {new_version}", plan.from_version);
+            if !checked_by_server {
+                println!(
+                    "NOTE: the inventory was read from the database, because {} takes none of its \
+                     own, so flows got the structural check only.",
+                    plan.from_version
+                );
+            }
+            println!(
+                "NOTE: mesh nodes must share a protocol version - an older and a newer binary \
+                 reject each other's handshake. Update every node."
+            );
+            if !plan_was_running(&plan) {
+                println!("The service was not running - start it with: tentaflow start");
+            }
+            Ok(())
+        }
+        tentaflow_core::upgrade::apply::Outcome::RolledBack {
+            reason,
+            differences,
+            current_restored,
+            old_version_healthy,
+        } => {
+            // The new version stays on disk for a look at what went wrong.
+            prune_versions(
+                &receipt.prefix,
+                &[new_version.as_str(), &dir_name(&plan.from_dir)],
+            );
+            println!("The update to {new_version} was undone: {reason}.");
+            for difference in &differences {
+                println!("  - {difference}");
+            }
+            println!(
+                "{} runs again with the databases from before the update{}.",
+                plan.from_version,
+                match old_version_healthy {
+                    Some(true) => " and answers /health",
+                    Some(false) => ", but it does not answer /health - see: tentaflow status",
+                    None => "",
+                }
+            );
+            if !current_restored {
+                println!(
+                    "`current` still points at {new_version}; the service starts {} in its place. \
+                     Run `tentaflow update --recover` to point it back.",
+                    plan.from_version
+                );
+            }
+            bail!("the update to {new_version} was undone")
+        }
     }
-    .write(&receipt_path(&receipt))?;
+}
 
-    if was_running {
-        println!("Starting the service");
-        crate::service::start()?;
-    }
-
-    println!("Updated: {current} -> {new_version}");
-    println!(
-        "NOTE: mesh nodes must share a protocol version - an older and a newer binary \
-         reject each other's handshake. Update every node."
-    );
-    if !was_running {
-        println!("The service was not running - start it with: tentaflow start");
+/// Compares the archive with the digest in its `.sha256` file (the first word,
+/// as `sha256sum` writes it).
+fn verify_checksum(archive: &Path, sums: &Path) -> Result<()> {
+    let expected = std::fs::read_to_string(sums)
+        .with_context(|| format!("reading {}", sums.display()))?
+        .split_whitespace()
+        .next()
+        .unwrap_or_default()
+        .to_lowercase();
+    let actual = sha256_of(archive)?;
+    if expected != actual {
+        bail!("checksum mismatch (expected {expected}, got {actual}) - nothing was installed");
     }
     Ok(())
+}
+
+/// The receipt, or why `update` cannot work without one.
+fn load_receipt() -> Result<InstallReceipt> {
+    InstallReceipt::load().ok_or_else(|| {
+        anyhow!(
+            "No install-receipt.json - this binary did not come from the installer.\n   \
+             Update with: {}",
+            installer_command()
+        )
+    })
+}
+
+/// The release tag of an archive from disk, read from its name, which must be
+/// the asset name of this installation: an archive of another platform,
+/// edition or GPU variant is refused rather than installed.
+fn release_tag_of(archive: &Path, receipt: &InstallReceipt) -> Result<String> {
+    let name = archive
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_default();
+    let probe = asset_name("TAG", &receipt.target, &receipt.edition, &receipt.variant);
+    let (head, tail) = probe.split_once("TAG").expect("the probe names a tag");
+    name.strip_prefix(head)
+        .and_then(|rest| rest.strip_suffix(tail))
+        .filter(|tag| !tag.is_empty())
+        .map(str::to_string)
+        .ok_or_else(|| {
+            anyhow!(
+                "{name} is not a release archive for this installation - expected a name like {}",
+                asset_name(
+                    "v<version>",
+                    &receipt.target,
+                    &receipt.edition,
+                    &receipt.variant
+                )
+            )
+        })
+}
+
+/// `<archive>.sha256`, the name release.yml gives the checksum file.
+fn sidecar_sha256(archive: &Path) -> PathBuf {
+    let mut name = archive.as_os_str().to_owned();
+    name.push(".sha256");
+    PathBuf::from(name)
+}
+
+/// The version directory `current` points at now.
+fn current_version_dir(receipt: &InstallReceipt) -> PathBuf {
+    let link = receipt.prefix.join("current");
+    match std::fs::read_link(&link) {
+        Ok(target) if target.is_absolute() => target,
+        Ok(target) => receipt.prefix.join(target),
+        Err(_) => receipt.prefix.join("versions").join(&receipt.version),
+    }
+}
+
+/// Where this installation keeps what the update must protect: the data and
+/// addon directories as the server resolves them (overrides included), the
+/// sync ledger, and the main database.
+fn upgrade_plan(
+    receipt: &InstallReceipt,
+    to_dir: &Path,
+    to_version: &str,
+) -> Result<tentaflow_core::upgrade::apply::Plan> {
+    use tentaflow_core::paths;
+    // The service runs with the home the installer gave it.
+    std::env::set_var("TENTAFLOW_HOME", &receipt.home);
+    paths::load_path_overrides(|_| None);
+    let main_db = paths::database_path();
+    if main_db.exists() {
+        let settings =
+            tentaflow_core::upgrade::backup::directory_overrides(&main_db).unwrap_or_default();
+        paths::load_path_overrides(|key| settings.get(key).cloned());
+    }
+    Ok(tentaflow_core::upgrade::apply::Plan {
+        home: receipt.home.clone(),
+        prefix: receipt.prefix.clone(),
+        from_version: receipt.version.clone(),
+        from_dir: current_version_dir(receipt),
+        to_version: to_version.to_string(),
+        to_dir: to_dir.to_path_buf(),
+        data: tentaflow_core::upgrade::backup::DataSet {
+            data_dir: paths::data_dir(),
+            addon_dir: paths::orgs_dir(),
+            dirs: vec![paths::sync_dir()],
+        },
+        main_db,
+        health_timeout: std::time::Duration::from_secs(300),
+        inventory_timeout: std::time::Duration::from_secs(180),
+        poll: std::time::Duration::from_secs(2),
+    })
+}
+
+fn plan_was_running(plan: &tentaflow_core::upgrade::apply::Plan) -> bool {
+    tentaflow_core::upgrade::journal::Journal::load(&plan.home)
+        .ok()
+        .flatten()
+        .is_some_and(|j| j.was_running)
+}
+
+/// `tentaflow update --recover`: completes an update that was cut off, and
+/// points `current` back after the service went back on its own.
+fn recover_interrupted() -> Result<()> {
+    let receipt = record_finished_update(load_receipt()?)?;
+    let own_dir = current_version_dir(&receipt);
+    let mut host = ServiceHost {
+        prefix: receipt.prefix.clone(),
+        probe: crate::service::health_probe_url(Some(&receipt)),
+        #[cfg(windows)]
+        gstreamer: None,
+    };
+    let said = tentaflow_core::upgrade::apply::recover(&receipt.home, &own_dir, &mut host)?;
+    println!("{said}");
+    if let Some(journal) = tentaflow_core::upgrade::journal::Journal::load(&receipt.home)? {
+        if journal.phase == tentaflow_core::upgrade::journal::Phase::RolledBack
+            && journal.current_restored
+        {
+            // The receipt names what runs.
+            InstallReceipt {
+                version: journal.from_version.clone(),
+                ..receipt.clone()
+            }
+            .write(&receipt_path(&receipt))?;
+        }
+    }
+    Ok(())
+}
+
+/// The receipt with the version of an update the new version finished itself,
+/// after its updater was gone (`upgrade::server::finish_unattended`): only an
+/// updater writes the receipt, and that one did not get to it.
+fn record_finished_update(receipt: InstallReceipt) -> Result<InstallReceipt> {
+    use tentaflow_core::upgrade::journal::{Journal, Phase};
+    let Some(journal) = Journal::load(&receipt.home)? else {
+        return Ok(receipt);
+    };
+    let runs_it = std::fs::canonicalize(current_version_dir(&receipt)).ok()
+        == std::fs::canonicalize(&journal.to_dir).ok();
+    if journal.phase != Phase::Done || receipt.version == journal.to_version || !runs_it {
+        return Ok(receipt);
+    }
+    println!(
+        "The update {} -> {} was finished by the new version itself; recording {} in the receipt",
+        journal.from_version, journal.to_version, journal.to_version
+    );
+    let receipt = InstallReceipt {
+        version: journal.to_version.clone(),
+        ..receipt
+    };
+    receipt.write(&receipt_path(&receipt))?;
+    Ok(receipt)
+}
+
+/// The name of a version directory, as `prune_versions` compares it.
+fn dir_name(dir: &Path) -> String {
+    dir.file_name()
+        .map(|name| name.to_string_lossy().to_string())
+        .unwrap_or_default()
+}
+
+/// Called by the server before it opens anything, when the update it belongs
+/// to went back: the old version runs in its place. `current` is pointed back
+/// when the service may write the prefix (a launchd daemon running as root);
+/// the systemd unit may not, and `tentaflow update --recover` does it later.
+pub fn run_old_version(
+    home: &Path,
+    from_dir: &Path,
+    prefix: &Path,
+    current_restored: bool,
+) -> Result<()> {
+    if !current_restored && swap_current(prefix, from_dir).is_ok() {
+        tentaflow_core::upgrade::journal::mark_current_restored(home).ok();
+    }
+    let binary = from_dir.join(if cfg!(windows) {
+        "tentaflow.exe"
+    } else {
+        "tentaflow"
+    });
+    eprintln!(
+        "tentaflow: the update this version came with was undone; starting {}",
+        binary.display()
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        // `exec` keeps the process id, so the service manager goes on
+        // supervising the same service.
+        let err = std::process::Command::new(&binary)
+            .args(std::env::args_os().skip(1))
+            .exec();
+        Err(anyhow!(err).context(format!("starting {}", binary.display())))
+    }
+    #[cfg(windows)]
+    {
+        // The Service Control Manager restarts a service that stopped with an
+        // error, and the restart runs `current`.
+        bail!(
+            "the update was undone; the service restarts the old version from `current`{}",
+            if current_restored || swap_current(prefix, from_dir).is_ok() {
+                String::new()
+            } else {
+                " once `tentaflow update --recover` points it back".to_string()
+            }
+        )
+    }
+}
+
+/// The service manager and the prefix, for `upgrade::apply`.
+struct ServiceHost {
+    prefix: PathBuf,
+    probe: String,
+    /// On Windows a new release may need a newer GStreamer, installed with the
+    /// service stopped, before `current` points at it.
+    #[cfg(windows)]
+    gstreamer: Option<(reqwest::blocking::Client, PathBuf, PathBuf)>,
+}
+
+impl tentaflow_core::upgrade::apply::Host for ServiceHost {
+    fn service_running(&mut self) -> bool {
+        crate::service::is_active()
+    }
+
+    fn stop_service(&mut self) -> Result<()> {
+        println!("Stopping the service");
+        crate::service::stop()?;
+        // The copy is taken once the process is gone, not when the manager
+        // only accepted the request.
+        for _ in 0..60 {
+            if !crate::service::is_active() {
+                return Ok(());
+            }
+            std::thread::sleep(std::time::Duration::from_secs(1));
+        }
+        bail!("the service is still running a minute after it was asked to stop")
+    }
+
+    fn start_service(&mut self) -> Result<()> {
+        println!("Starting the service");
+        crate::service::start()
+    }
+
+    fn healthy(&mut self) -> bool {
+        crate::service::healthy(&self.probe)
+    }
+
+    fn point_current(&mut self, version_dir: &Path) -> Result<()> {
+        #[cfg(windows)]
+        if let Some((client, new_dir, work)) = &self.gstreamer {
+            if version_dir == new_dir.as_path() {
+                ensure_gstreamer(client, new_dir, work)?;
+            }
+        }
+        swap_current(&self.prefix, version_dir)
+    }
+
+    fn pause(&mut self, how_long: std::time::Duration) {
+        std::thread::sleep(how_long);
+    }
+
+    fn say(&mut self, line: &str) {
+        println!("{line}");
+    }
 }
 
 /// Where the receipt is rewritten after a successful swap: next to the config
@@ -625,6 +960,66 @@ mod tests {
             sha256_of(&file).unwrap(),
             "3c2cd2412335000ff0431dfc2d6b10627d98adf652610201f186592e8ead52bb"
         );
+    }
+
+    fn receipt() -> InstallReceipt {
+        InstallReceipt {
+            version: "0.6.0-beta".into(),
+            edition: "full".into(),
+            variant: "vulkan".into(),
+            target: "x86_64-unknown-linux-gnu".into(),
+            prefix: "/opt/tentaflow".into(),
+            config: "/etc/tentaflow/config.toml".into(),
+            home: "/var/lib/tentaflow".into(),
+            service_scope: "system".into(),
+        }
+    }
+
+    #[test]
+    fn an_archive_from_disk_must_be_a_release_of_this_installation() {
+        let ours =
+            format!("tentaflow-v0.7.0-beta-x86_64-unknown-linux-gnu-full-vulkan.{ARCHIVE_EXT}");
+        assert_eq!(
+            release_tag_of(Path::new(&ours), &receipt()).unwrap(),
+            "v0.7.0-beta"
+        );
+        for other in [
+            format!("tentaflow-v0.7.0-x86_64-unknown-linux-gnu-full-cuda12.{ARCHIVE_EXT}"),
+            format!("tentaflow-v0.7.0-aarch64-apple-darwin-full-vulkan.{ARCHIVE_EXT}"),
+            format!("tentaflow--x86_64-unknown-linux-gnu-full-vulkan.{ARCHIVE_EXT}"),
+            "notes.txt".to_string(),
+        ] {
+            assert!(
+                release_tag_of(Path::new(&other), &receipt()).is_err(),
+                "{other}"
+            );
+        }
+        assert_eq!(
+            sidecar_sha256(Path::new("/srv/a.tar.gz")),
+            PathBuf::from("/srv/a.tar.gz.sha256")
+        );
+    }
+
+    #[test]
+    fn an_archive_whose_checksum_does_not_match_is_refused() {
+        let tmp = tempfile::tempdir().unwrap();
+        let archive = tmp.path().join("release.tar.gz");
+        fs::write(&archive, b"tentaflow").unwrap();
+        let sums = tmp.path().join("release.tar.gz.sha256");
+        fs::write(
+            &sums,
+            "3c2cd2412335000ff0431dfc2d6b10627d98adf652610201f186592e8ead52bb  release.tar.gz\n",
+        )
+        .unwrap();
+        verify_checksum(&archive, &sums).unwrap();
+
+        fs::write(&archive, b"tentaflow, changed on the way").unwrap();
+        let err = verify_checksum(&archive, &sums).unwrap_err().to_string();
+        assert!(err.contains("checksum mismatch"), "{err}");
+        assert!(err.contains("nothing was installed"), "{err}");
+
+        fs::write(&sums, "").unwrap();
+        assert!(verify_checksum(&archive, &sums).is_err());
     }
 
     #[cfg(unix)]
