@@ -64,19 +64,19 @@ risk = "medium"
 [[permission]]
 id = "vector.read"
 display_name = "Wyszukiwanie wektorowe"
-description = "k-NN nad wektorowymi przestrzeniami nazw addona (semantyczne wyszukiwanie zdarzeń)."
+description = "Wyszukiwanie najbliższych wektorów w przestrzeniach nazw dodatku (wyszukiwanie zdarzeń po znaczeniu)."
 risk = "low"
 
 [[permission]]
 id = "vector.write"
 display_name = "Zapis wektorów"
-description = "Upsert/usuwanie wektorów w przestrzeniach nazw addona (indeksowanie zdarzeń)."
+description = "Zapis i usuwanie wektorów w przestrzeniach nazw dodatku (indeksowanie zdarzeń)."
 risk = "medium"
 
 [[permission]]
 id = "llm.generate"
 display_name = "Generowanie przez model"
-description = "Wywołania modelu embeddingów do indeksowania i wyszukiwania semantycznego zdarzeń."
+description = "Wywołania modelu wektorów do indeksowania zdarzeń i wyszukiwania ich po znaczeniu."
 risk = "medium"
 
 [[permission]]
@@ -88,13 +88,13 @@ risk = "low"
 [[permission]]
 id = "alias.read"
 display_name = "Odczyt aliasów modeli"
-description = "Listowanie aliasów/modeli przyznanych addonowi przez system grantów (Bindings)."
+description = "Lista aliasów i modeli przydzielonych dodatkowi przez administratora."
 risk = "low"
 
 [[permission]]
 id = "events"
 display_name = "Subskrypcja zdarzeń"
-description = "Nasłuch zdarzeń systemowych (camera.alarm) i zapis alarmów z flow analizy."
+description = "Nasłuch zdarzeń systemowych (camera.alarm) i zapis alarmów z przepływu analizy."
 risk = "low"
 
 # AI aliases owned by TentaVision. Each is registered in the global model alias
@@ -131,7 +131,7 @@ visibility = "private"
 
 [[alias]]
 id = "tentavision-face-embed"
-display_name = "Embedding twarzy"
+display_name = "Wektor twarzy"
 methods = ["embed"]
 suggested_default = "adaface-r100"
 gate = "d4-historical"

@@ -1,8 +1,8 @@
 [addon]
 id = "deep-research"
-name = "Deep Research"
+name = "Wyszukiwanie w internecie"
 version = "0.5.7"
-description = "Wyszukiwanie internetu, pobieranie publicznych stron i ekstrakcja tekstu przez Core Web Research SDK."
+description = "Wyszukiwanie w internecie, pobieranie publicznych stron i wyciąganie z nich tekstu przez wbudowany moduł wyszukiwania (Core Web Research SDK)."
 category = "ai"
 keywords = ["research", "web", "search", "crawler", "internet", "sources"]
 author = "TentaFlow"
@@ -15,8 +15,8 @@ wasm_file = "addon.wasm"
 
 [[permission]]
 id = "web.research"
-display_name = "Web research"
-description = "Wyszukuje i czyta publiczne strony przez kontrolowany Core Web Research SDK."
+display_name = "Wyszukiwanie w internecie"
+description = "Wyszukuje i czyta publiczne strony przez kontrolowany moduł wyszukiwania (Core Web Research SDK)."
 risk = "critical"
 
 [[permission]]
@@ -27,8 +27,8 @@ risk = "medium"
 
 [[permission]]
 id = "flow_blocks"
-display_name = "Research flow blocks"
-description = "Udostępnia wyszukiwanie i czytanie stron jako bloki flow buildera."
+display_name = "Bloki wyszukiwania w przepływach"
+description = "Udostępnia wyszukiwanie i czytanie stron jako bloki edytora przepływów."
 risk = "medium"
 
 [visibility]
@@ -105,7 +105,7 @@ required = true
 [[tool.parameter]]
 name = "read_limit"
 param_type = "number"
-description = "Ile najlepszych stron zwrócić, 1-25. Czytane są wszystkie wyniki, a reranker wybiera strony najlepiej pasujące do zapytania."
+description = "Ile najlepszych stron zwrócić, 1-25. Czytane są wszystkie wyniki, a model porządkujący wybiera strony najlepiej pasujące do zapytania."
 required = false
 
 [[tool.parameter]]
@@ -129,13 +129,13 @@ required = true
 [[tool.parameter]]
 name = "question"
 param_type = "string"
-description = "Pytanie, względem którego reranker wybiera najlepsze strony i pod które są streszczane. Domyślnie samo zapytanie."
+description = "Pytanie, według którego model porządkujący wybiera najlepsze strony i pod które są streszczane. Domyślnie samo zapytanie."
 required = false
 
 [[tool.parameter]]
 name = "read_limit"
 param_type = "number"
-description = "Ile najlepszych stron zwrócić (domyślnie 2). Czytane są wszystkie kandydaty, a reranker wybiera te, które najlepiej odpowiadają na pytanie."
+description = "Ile najlepszych stron zwrócić (domyślnie 2). Czytane są wszystkie znalezione strony, a model porządkujący wybiera te, które najlepiej odpowiadają na pytanie."
 required = false
 
 [[tool.parameter]]

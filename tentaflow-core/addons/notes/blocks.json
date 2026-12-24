@@ -15,7 +15,7 @@
     "type": "notes.create",
     "title": "Utwórz notatkę",
     "category": "Notes",
-    "description": "Tworzy notatkę użytkownika flow w katalogu głównym (tytuł, treść, opcjonalne tagi jawne). Tagi #tag i wiki-linki [[Tytuł]] z treści są indeksowane od razu.",
+    "description": "Tworzy notatkę osoby, która uruchomiła przepływ, w katalogu głównym (tytuł, treść, opcjonalne tagi jawne). Tagi #tag i wiki-linki [[Tytuł]] z treści są indeksowane od razu.",
     "inputs": [
       { "name": "note", "type": "json", "required": true }
     ],
@@ -39,7 +39,7 @@
     "type": "notes.get_related",
     "title": "Powiązane notatki",
     "category": "Notes",
-    "description": "Zwraca notatki powiązane z podaną przez wiki-link lub jawne połączenie (do dwóch kroków). Uwzględnia uprawnienia użytkownika flow.",
+    "description": "Zwraca notatki powiązane z podaną przez wiki-link lub jawne połączenie (do dwóch kroków). Uwzględnia uprawnienia osoby, która uruchomiła przepływ.",
     "inputs": [
       { "name": "input", "type": "json", "required": true }
     ],

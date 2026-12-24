@@ -1,8 +1,8 @@
 [addon]
 id = "company-lookup"
-name = "Company Lookup PL"
+name = "Dane firm z Wykazu VAT"
 version = "1.0.4"
-description = "Online lookup firm w oficjalnym API Wykazu podatników VAT MF po NIP albo REGON. Addon nie cache'uje danych."
+description = "Sprawdza firmy przez internet w oficjalnym API Wykazu podatników VAT MF po NIP albo REGON. Dodatek nie przechowuje pobranych danych."
 category = "business"
 keywords = ["firma", "nip", "regon", "vat", "adres", "mf", "biala-lista"]
 author = "TentaFlow"
@@ -15,14 +15,14 @@ wasm_file = "addon.wasm"
 
 [[permission]]
 id = "http.request"
-display_name = "Online lookup w Wykazie VAT"
-description = "Wykonuje publiczne zapytania HTTP do wl-api.mf.gov.pl bez lokalnego cache."
+display_name = "Sprawdzanie firm w Wykazie VAT"
+description = "Wykonuje publiczne zapytania HTTP do wl-api.mf.gov.pl i niczego nie przechowuje u siebie."
 risk = "medium"
 
 [[permission]]
 id = "flow_blocks"
-display_name = "Company lookup jako flow block"
-description = "Udostępnia lookup firmy po NIP albo REGON innym flow/addonom."
+display_name = "Sprawdzanie firm jako blok przepływu"
+description = "Udostępnia sprawdzanie firmy po NIP albo REGON innym przepływom i dodatkom."
 risk = "low"
 
 [[network_rule]]
@@ -50,7 +50,7 @@ auto_start = false
 [[tool]]
 id = "lookup_by_nip"
 display_name = "Pobierz firmę po NIP"
-description = "Pobiera online dane firmy z oficjalnego Wykazu VAT MF po numerze NIP."
+description = "Pobiera przez internet dane firmy z oficjalnego Wykazu VAT MF po numerze NIP."
 keywords = ["firma", "nip", "adres", "vat"]
 
 [[tool.parameter]]
@@ -68,7 +68,7 @@ required = false
 [[tool]]
 id = "lookup_by_regon"
 display_name = "Pobierz firmę po REGON"
-description = "Pobiera online dane firmy z oficjalnego Wykazu VAT MF po numerze REGON."
+description = "Pobiera przez internet dane firmy z oficjalnego Wykazu VAT MF po numerze REGON."
 keywords = ["firma", "regon", "adres", "vat"]
 
 [[tool.parameter]]
@@ -86,7 +86,7 @@ required = false
 [[tool]]
 id = "lookup_many_by_nip"
 display_name = "Pobierz wiele firm po NIP"
-description = "Pobiera online dane wielu firm z oficjalnego Wykazu VAT MF po numerach NIP."
+description = "Pobiera przez internet dane wielu firm z oficjalnego Wykazu VAT MF po numerach NIP."
 keywords = ["firma", "nip", "batch", "vat"]
 
 [[tool.parameter]]
@@ -104,7 +104,7 @@ required = false
 [[tool]]
 id = "lookup_company"
 display_name = "Pobierz firmę po identyfikatorze"
-description = "Rozpoznaje NIP albo REGON i pobiera online dane firmy z Wykazu VAT MF."
+description = "Rozpoznaje NIP albo REGON i pobiera przez internet dane firmy z Wykazu VAT MF."
 keywords = ["firma", "nip", "regon", "adres", "vat"]
 
 [[tool.parameter]]

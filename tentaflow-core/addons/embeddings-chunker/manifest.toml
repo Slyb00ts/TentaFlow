@@ -63,7 +63,7 @@ embedding_model = { type = "string", label = "Model wektorów (nazwa albo alias)
 chunk_size = { type = "number", label = "Wielkość fragmentu (tokeny)", default = 512 }
 chunk_overlap = { type = "number", label = "Zakładka między fragmentami (tokeny)", default = 50 }
 embedding_dimensions = { type = "number", label = "Liczba wymiarów wektora (1024/512/256/128/64/32)", default = 1024 }
-task_adapter = { type = "string", label = "Adapter LoRA (retrieval/text-matching/clustering/classification)", default = "retrieval" }
+task_adapter = { type = "string", label = "Adapter LoRA: wyszukiwanie (retrieval), dopasowanie tekstu (text-matching), grupowanie (clustering) albo klasyfikacja (classification)", default = "retrieval" }
 batch_size = { type = "number", label = "Fragmentów w jednym wywołaniu", default = 32 }
 
 [[tool]]
@@ -87,7 +87,7 @@ required = false
 [[tool.parameter]]
 name = "task"
 param_type = "string"
-description = "Adapter LoRA: retrieval, text-matching, clustering, classification."
+description = "Adapter LoRA: wyszukiwanie (retrieval), dopasowanie tekstu (text-matching), grupowanie (clustering) albo klasyfikacja (classification)."
 required = false
 
 [[tool]]

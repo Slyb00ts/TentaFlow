@@ -2,7 +2,7 @@
 id = "ibm-mcp"
 name = "IBM MCP"
 version = "1.0.3"
-description = "Klient MCP dla serwerów IBM - watsonx Orchestrate, IBM MCP Gateway (ContextForge) i inne endpointy MCP IBM jako narzędzia AI. Gateway w LAN wymaga jawnej reguły sieciowej z dokładnym adresem (zakładka Network)."
+description = "Klient MCP dla serwerów IBM: watsonx Orchestrate, IBM MCP Gateway (ContextForge) i inne serwery MCP IBM jako narzędzia AI. Bramka w sieci lokalnej wymaga jawnej reguły sieciowej z dokładnym adresem (zakładka Sieć)."
 category = "ai"
 keywords = ["ibm", "mcp", "watsonx", "orchestrate", "contextforge", "tools", "agent"]
 author = "TentaFlow"
@@ -48,7 +48,7 @@ id = "ibm-mcp-https"
 protocol = "tcp"
 host = "*.ibm.com"
 port = 443
-description = "HTTPS do endpointów MCP hostowanych przez IBM (watsonx, IBM Cloud)."
+description = "HTTPS do serwerów MCP utrzymywanych przez IBM (watsonx, IBM Cloud)."
 required = true
 
 [[network_rule]]
@@ -88,7 +88,7 @@ required = true
 [[tool.parameter]]
 name = "url"
 param_type = "string"
-description = "Pełny URL endpointu MCP, np. https://host.ibm.com/mcp."
+description = "Pełny adres URL serwera MCP, np. https://host.ibm.com/mcp."
 required = true
 
 [[tool.parameter]]

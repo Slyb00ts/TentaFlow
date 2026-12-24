@@ -149,7 +149,7 @@ risk = "high"
 [[permission]]
 id = "robot.control"
 display_name = "Sterowanie robotem przez mesh"
-description = "Routowanie akcji sterujących (ruch, pozy, e-stop) do węzła, który fizycznie posiada robota, gdy robot nie jest lokalnie online."
+description = "Kierowanie poleceń sterujących (ruch, pozy, zatrzymanie awaryjne) do węzła, do którego robot jest podłączony, gdy nie ma go w sieci lokalnej."
 risk = "high"
 
 [[permission]]
@@ -172,38 +172,38 @@ risk = "low"
 
 [[permission]]
 id = "flow_blocks"
-display_name = "Bloczki Flow"
-description = "Udostępnianie bloczków sterowania robotem (ruch, pozy, akcje, e-stop) w Flow Builderze."
+display_name = "Bloki przepływów"
+description = "Udostępnianie bloków sterowania robotem (ruch, pozy, akcje, zatrzymanie awaryjne) w edytorze przepływów."
 risk = "high"
 
 [[permission]]
 id = "events"
 display_name = "Zdarzenia"
-description = "Publikacja/odbiór zdarzeń robota (online/offline, alarm, dotarł do celu)."
+description = "Publikacja i odbiór zdarzeń robota (połączony, rozłączony, alarm, dotarł do celu)."
 risk = "low"
 
 [[permission]]
 id = "sql.read"
 display_name = "Odczyt SQL"
-description = "Odczyt konfiguracji robota z per-addon bazy."
+description = "Odczyt konfiguracji robota z osobnej bazy dodatku."
 risk = "medium"
 
 [[permission]]
 id = "sql.write"
 display_name = "Zapis SQL"
-description = "Zapis konfiguracji/stanu robota w per-addon bazie."
+description = "Zapis konfiguracji i stanu robota w osobnej bazie dodatku."
 risk = "medium"
 
 [[permission]]
 id = "state.read"
 display_name = "Odczyt stanu współdzielonego"
-description = "Odczyt szybkiego, współdzielonego między instancjami stanu live (telemetria, status LiDAR, mirror statusu połączenia)."
+description = "Odczyt bieżącego stanu, wspólnego dla wszystkich instancji (telemetria, stan LiDAR, kopia stanu połączenia)."
 risk = "low"
 
 [[permission]]
 id = "state.write"
 display_name = "Zapis stanu współdzielonego"
-description = "Zapis stanu live (telemetria, status LiDAR, intencja LiDAR, mirror statusu) do współdzielonego magazynu stanu, widocznego dla wszystkich instancji addonu."
+description = "Zapis bieżącego stanu (telemetria, stan LiDAR, zamiar LiDAR, kopia stanu) we wspólnym magazynie stanu, widocznym dla wszystkich instancji dodatku."
 risk = "low"
 
 [visibility]

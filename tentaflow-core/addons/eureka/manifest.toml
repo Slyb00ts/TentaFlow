@@ -2,7 +2,7 @@
 id = "eureka"
 name = "Eureka MF"
 version = "1.0.3"
-description = "Crawler publicznych informacji z systemu Eureka MF z lokalnym SQLite, wznowieniem zrzutu i narzędziami dla LLM."
+description = "Pobiera publiczne informacje z systemu Eureka MF do lokalnej bazy SQLite, wznawia przerwany zrzut i daje narzędzia modelom językowym."
 category = "legal"
 keywords = ["eureka", "mf", "podatki", "interpretacje", "crawler"]
 author = "TentaFlow"
@@ -22,13 +22,13 @@ risk = "high"
 [[permission]]
 id = "sql.read"
 display_name = "Odczyt indeksu Eureka"
-description = "Czyta pozycje i status synchronizacji z per-addon SQLite."
+description = "Czyta pozycje i stan synchronizacji z osobnej bazy SQLite dodatku."
 risk = "medium"
 
 [[permission]]
 id = "sql.write"
 display_name = "Zapis indeksu Eureka"
-description = "Zapisuje pozycje i checkpointy synchronizacji do per-addon SQLite."
+description = "Zapisuje pozycje i punkty wznowienia synchronizacji w osobnej bazie SQLite dodatku."
 risk = "medium"
 
 [[network_rule]]
@@ -160,7 +160,7 @@ required = false
 [[tool.parameter]]
 name = "reset"
 param_type = "boolean"
-description = "Resetuje checkpoint pełnego zrzutu."
+description = "Zeruje punkt wznowienia pełnego zrzutu."
 required = false
 
 [[tool.parameter]]
@@ -208,5 +208,5 @@ required = false
 [[tool]]
 id = "stats"
 display_name = "Statystyki Eureka"
-description = "Zwraca liczbę pobranych wpisów i checkpointy synchronizacji."
+description = "Zwraca liczbę pobranych wpisów i punkty wznowienia synchronizacji."
 keywords = ["eureka", "stats"]

@@ -3,7 +3,7 @@
     "type": "contacts.search_contacts",
     "title": "Szukaj kontaktów",
     "category": "Contacts",
-    "description": "Wyszukuje firmy i osoby w bazie Contacts.",
+    "description": "Wyszukuje firmy i osoby w bazie kontaktów.",
     "inputs": [
       { "name": "query", "type": "json", "required": false },
       { "name": "kind", "type": "json", "required": false },
@@ -17,7 +17,7 @@
     "type": "contacts.find_or_create_company",
     "title": "Znajdź lub utwórz firmę",
     "category": "Contacts",
-    "description": "Znajduje firmę po NIP/REGON/nazwie albo tworzy ją, opcjonalnie z lookup online.",
+    "description": "Znajduje firmę po NIP, REGON albo nazwie lub ją tworzy, w razie potrzeby z danymi z Wykazu VAT.",
     "inputs": [
       { "name": "name", "type": "json", "required": false },
       { "name": "nip", "type": "json", "required": false },
@@ -45,9 +45,9 @@
   },
   {
     "type": "contacts.lookup_company_online",
-    "title": "Pobierz firmę online",
+    "title": "Pobierz firmę z Wykazu VAT",
     "category": "Contacts",
-    "description": "Pobiera aktualne dane firmy z Wykazu VAT MF bez cache.",
+    "description": "Pobiera aktualne dane firmy z Wykazu VAT MF, za każdym razem na nowo.",
     "inputs": [
       { "name": "nip", "type": "json", "required": false },
       { "name": "regon", "type": "json", "required": false }

@@ -2,7 +2,7 @@
 id = "rag"
 name = "RAG"
 version = "0.1.17"
-description = "Niezależne instancje RAG - kolekcje, ingest dokumentów (parse + chunk + embedding), wyszukiwanie wektorowe i graf wiedzy."
+description = "Niezależne instancje RAG: kolekcje, wczytywanie dokumentów (odczyt, podział na fragmenty, wektory), wyszukiwanie wektorowe i graf wiedzy."
 category = "AI"
 keywords = ["rag", "retrieval", "embeddings", "vector", "graph", "ingest", "dokumenty"]
 author = "TentaFlow"
@@ -21,13 +21,13 @@ wasm_file = "addon.wasm"
 [[permission]]
 id = "sql.read"
 display_name = "Odczyt metadanych RAG"
-description = "Czyta kolekcje, dokumenty, chunki i joby ingestu z bazy instancji RAG."
+description = "Czyta kolekcje, dokumenty, fragmenty i zadania wczytywania z bazy instancji RAG."
 risk = "low"
 
 [[permission]]
 id = "sql.write"
 display_name = "Zapis metadanych RAG"
-description = "Tworzy i aktualizuje kolekcje, dokumenty, chunki i joby ingestu."
+description = "Tworzy i aktualizuje kolekcje, dokumenty, fragmenty i zadania wczytywania."
 risk = "medium"
 
 [[permission]]
@@ -39,7 +39,7 @@ risk = "low"
 [[permission]]
 id = "vector.write"
 display_name = "Zapis wektorów"
-description = "Upsert/delete wektorów chunków w przestrzeni 'passages'."
+description = "Zapis i usuwanie wektorów fragmentów w przestrzeni 'passages'."
 risk = "medium"
 
 [[permission]]
@@ -57,37 +57,37 @@ risk = "medium"
 [[permission]]
 id = "document.parse"
 display_name = "Parsowanie dokumentów"
-description = "Parsuje obrazy stron dokumentów na markdown przez alias rag-parse."
+description = "Zamienia obrazy stron dokumentów na tekst markdown przez alias rag-parse."
 risk = "medium"
 
 [[permission]]
 id = "llm.generate"
-display_name = "Generowanie embeddingów / LLM"
-description = "Woła modele embeddingów (rag-embeddings) i LLM (rag-llm) przez host."
+display_name = "Wektory i model językowy"
+description = "Woła model wektorów (rag-embeddings) i model językowy (rag-llm) przez serwer."
 risk = "medium"
 
 [[permission]]
 id = "flow.invoke"
-display_name = "Uruchamianie flow zapytań"
-description = "Wyzwala flow zapytania RAG (retrieval -> rerank -> llm) - Etap 1."
+display_name = "Uruchamianie przepływu zapytań"
+description = "Uruchamia przepływ zapytania RAG (wyszukanie -> uporządkowanie -> model językowy), etap 1."
 risk = "medium"
 
 [[permission]]
 id = "ui"
 display_name = "Interfejs RAG"
-description = "Renderuje panel RAG (kolekcje, status ingestu) w launcherze."
+description = "Pokazuje panel RAG (kolekcje, stan wczytywania) na stronie aplikacji."
 risk = "low"
 
 [[permission]]
 id = "state.read"
 display_name = "Odczyt stanu instancji"
-description = "Czyta instancyjny stan KV (m.in. nazwę published query-flow z install)."
+description = "Czyta stan instancji w magazynie klucz-wartość (m.in. nazwę przepływu zapytań opublikowanego przy instalacji)."
 risk = "low"
 
 [[permission]]
 id = "state.write"
 display_name = "Zapis stanu instancji"
-description = "Zapis instancyjnego stanu KV (rezerwa pod cache zapytań RAG)."
+description = "Zapis stanu instancji w magazynie klucz-wartość (miejsce na zapamiętane zapytania RAG)."
 risk = "low"
 
 # --- Aliasy modeli: WLASNOSC PLATFORMY, nie addona ---
@@ -232,7 +232,7 @@ show_in_catalog = true
 entry_panel = "main"
 title = "RAG"
 icon = "rag-db"
-description = "Kolekcje, ingest dokumentów i wyszukiwanie semantyczne."
+description = "Kolekcje, wczytywanie dokumentów i wyszukiwanie po znaczeniu."
 sort_order = 30
 
 [storage]
@@ -275,7 +275,7 @@ keywords = ["rag", "collection", "list"]
 [[tool]]
 id = "ask"
 display_name = "Zapytanie RAG"
-description = "Retrieval + LLM: zadaje pytanie do kolekcji i zwraca odpowiedź z cytatami."
+description = "Wyszukanie i model językowy: zadaje pytanie do kolekcji i zwraca odpowiedź z cytatami."
 keywords = ["rag", "ask", "query", "pytanie", "retrieval", "answer"]
 
 [[tool.parameter]]
@@ -298,8 +298,8 @@ required = false
 
 [[tool]]
 id = "ingest_document"
-display_name = "Ingest dokumentu"
-description = "Pełny pipeline ingestu: parse -> chunking -> embedding -> upsert wektorów + zapis chunków."
+display_name = "Wczytanie dokumentu"
+description = "Pełne wczytanie: odczyt -> podział na fragmenty -> wektory -> zapis wektorów i fragmentów."
 keywords = ["rag", "ingest", "document", "parse", "embed"]
 
 [[tool.parameter]]
@@ -328,14 +328,14 @@ required = true
 
 [[tool]]
 id = "ingest_drain"
-display_name = "Worker kolejki ingestu"
-description = "Przetwarza jeden najstarszy job ingestu w kolejce (parse -> chunk -> embed). Wołany przez scheduled job core w tle, żeby upload nie blokował połączenia."
+display_name = "Obsługa kolejki wczytywania"
+description = "Przetwarza najstarsze zadanie wczytywania w kolejce (odczyt -> fragmenty -> wektory). Woła go zaplanowane zadanie serwera w tle, żeby wysyłanie pliku nie blokowało połączenia."
 keywords = ["rag", "ingest", "queue", "worker", "drain", "background"]
 
 [[tool]]
 id = "list_documents"
 display_name = "Lista dokumentów"
-description = "Zwraca dokumenty w kolekcji wraz ze statusem ingestu."
+description = "Zwraca dokumenty w kolekcji wraz ze stanem wczytywania."
 keywords = ["rag", "documents", "list"]
 
 [[tool.parameter]]
@@ -346,14 +346,14 @@ required = true
 
 [[tool]]
 id = "ingest_status"
-display_name = "Status ingestu"
-description = "Zwraca status, postęp i ewentualny błąd joba ingestu."
+display_name = "Stan wczytywania"
+description = "Zwraca stan, postęp i ewentualny błąd zadania wczytywania."
 keywords = ["rag", "ingest", "status", "job"]
 
 [[tool.parameter]]
 name = "job_id"
 param_type = "string"
-description = "Identyfikator joba ingestu."
+description = "Identyfikator zadania wczytywania."
 required = true
 
 # --- Read-side tooly GUI (kolekcje/dokumenty/konflikty/graf) ---
@@ -363,7 +363,7 @@ required = true
 [[tool]]
 id = "delete_collection"
 display_name = "Usuń kolekcję"
-description = "Usuwa kolekcję kaskadowo (dokumenty, chunki, wektory, artefakty grafu)."
+description = "Usuwa kolekcję razem z zawartością (dokumenty, fragmenty, wektory, elementy grafu)."
 keywords = ["rag", "collection", "delete", "usun"]
 
 [[tool.parameter]]
@@ -375,7 +375,7 @@ required = true
 [[tool]]
 id = "delete_document"
 display_name = "Usuń dokument"
-description = "Usuwa pojedynczy dokument: chunki, wektory 'passages' i jego wkład do grafu."
+description = "Usuwa pojedynczy dokument: fragmenty, wektory 'passages' i jego wkład do grafu."
 keywords = ["rag", "document", "delete", "usun"]
 
 [[tool.parameter]]
@@ -386,8 +386,8 @@ required = true
 
 [[tool]]
 id = "collection_ingest_status"
-display_name = "Status ingestu kolekcji"
-description = "Zagregowany status ingestu kolekcji: liczniki dokumentów per status + ile ma graph_partial."
+display_name = "Stan wczytywania kolekcji"
+description = "Zbiorczy stan wczytywania kolekcji: liczba dokumentów w każdym stanie i ile ma graf częściowy (graph_partial)."
 keywords = ["rag", "ingest", "status", "collection"]
 
 [[tool.parameter]]
@@ -486,7 +486,7 @@ required = false
 [[tool]]
 id = "entity_merge_scan"
 display_name = "Skan scalania encji"
-description = "A_uni (0 LLM w detekcji): wykrywa kandydatów merge encji (type-based: ten sam typ + podobna nazwa; similarity-based: embedding nazwy, k-NN). Powyżej progu twardego auto-scala aliasy w kanoniczny węzeł (odwracalnie), w szarej strefie tworzy konflikt 'entity_merge' (open) dla A_res. Konsumuje też 'resolved_merge_pending' z A_res."
+description = "A_uni (wykrywanie bez modelu językowego): szuka encji do scalenia (ten sam typ i podobna nazwa albo podobny wektor nazwy, k-NN). Powyżej twardego progu sam scala aliasy w jeden węzeł (odwracalnie), w szarej strefie tworzy konflikt 'entity_merge' (open) dla A_res. Obsługuje też 'resolved_merge_pending' z A_res."
 keywords = ["rag", "entity", "merge", "unification", "alias", "dedup"]
 
 [[tool.parameter]]
