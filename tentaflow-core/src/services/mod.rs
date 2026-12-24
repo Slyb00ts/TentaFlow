@@ -52,6 +52,7 @@ pub mod knowledge;
 pub mod legal;
 pub mod limiter;
 pub mod local_bearer;
+pub mod local_model;
 pub mod lidar_hub;
 pub mod lidar_push;
 pub mod lidar_relay;

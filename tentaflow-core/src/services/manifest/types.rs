@@ -130,6 +130,11 @@ pub struct Engine {
     /// request to the service carry it (`services::local_bearer`).
     #[serde(default)]
     pub local_bearer: bool,
+    /// What the engine loads from a path on the disk instead of a hub's repository.
+    /// The deploy wizard then also takes a model the person uploads or points at
+    /// (`services::local_model`). `None` = the engine only fetches by itself.
+    #[serde(default)]
+    pub model_from_disk: Option<DiskModel>,
     /// The request fields the engine accepts, for an engine that refuses a
     /// request carrying a field it does not act on instead of ignoring it.
     /// The client drops every other top-level field before sending. `None`
@@ -192,6 +197,20 @@ pub struct Engine {
     /// ever satisfy and leave an orphaned container behind.
     #[serde(default)]
     pub lifecycle: Option<EngineLifecycle>,
+}
+
+/// Value of `[engine].model_from_disk`.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum DiskModel {
+    /// A Hugging Face model folder: `config.json` beside safetensors or PyTorch weights.
+    Folder,
+    /// The same folder with safetensors alone, for the MLX runtimes.
+    SafetensorsFolder,
+    /// One GGUF model: a file, or the parts it was split into.
+    Gguf,
+    /// One GGML file of whisper.cpp.
+    Ggml,
 }
 
 /// Value of `[engine].lifecycle`.

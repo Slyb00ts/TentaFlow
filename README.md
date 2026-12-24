@@ -136,8 +136,9 @@ managed services:
 
 Services deploy as **Docker containers, native bundles (Python venv / prebuilt binaries) or external
 endpoints** - the 4-step wizard detects your hardware (CUDA / Metal / Vulkan / XPU / CPU),
-searches HuggingFace Hub, estimates VRAM and lets you pick GPUs per deployment. GPU acceleration is
-available for llama.cpp and Whisper via CUDA, Vulkan and Metal. A built-in **vector database**
+searches HuggingFace Hub, takes a model of your own (uploaded from your computer or a folder already
+on the server), estimates VRAM and lets you pick GPUs per deployment. GPU acceleration is available
+for llama.cpp and Whisper via CUDA, Vulkan and Metal. A built-in **vector database**
 (`tentaflow-zvec`, embedded on every platform) powers semantic search, RAG and long-term memory;
 external **Milvus** is supported for hybrid dense+sparse retrieval.
 

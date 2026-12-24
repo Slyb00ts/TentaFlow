@@ -19,6 +19,7 @@ description_en = "jina-reranker-v3 on Apple Silicon (MLX). Serves /v1/rerank on 
 homepage = "https://huggingface.co/jinaai/jina-reranker-v3-mlx"
 license = "cc-by-nc-4.0"
 icon = "mlx"
+model_from_disk = "safetensors-folder"
 default_port = 8000
 api = "openai-compatible"
 version = "v3"

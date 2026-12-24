@@ -2915,6 +2915,41 @@ export const encode = {
   },
 
   // -------------------------------------------------------------------------
+  // A model of one's own in the deploy wizard
+  // -------------------------------------------------------------------------
+
+  /** LocalModelBody::CheckRequest - whether the engine can load what lies at a path of the server. */
+  localModelCheckRequest(correlationId, { engineId, path }, sequence = 1) {
+    assertReady();
+    return bodyFrame(correlationId, sequence, requests.encodeLocalModelCheckRequest(engineId, path));
+  },
+
+  /** LocalModelBody::UploadStartRequest - `files` as `{path, size}`, paths inside the model's folder. */
+  localModelUploadStartRequest(correlationId, { engineId, name, files }, sequence = 1) {
+    assertReady();
+    const sent = files.map(({ path, size }) => ({ path, size_bytes: size }));
+    return bodyFrame(correlationId, sequence, requests.encodeLocalModelUploadStartRequest(engineId, name, sent));
+  },
+
+  /** LocalModelBody::UploadChunkRequest - `file` is the file's number in the list of the start. */
+  localModelUploadChunkRequest(correlationId, { uploadId, file, offset, bytes }, sequence = 1) {
+    assertReady();
+    return bodyFrame(correlationId, sequence, requests.encodeLocalModelUploadChunkRequest(uploadId, file, offset, bytes));
+  },
+
+  /** LocalModelBody::UploadFinishRequest */
+  localModelUploadFinishRequest(correlationId, { uploadId }, sequence = 1) {
+    assertReady();
+    return bodyFrame(correlationId, sequence, requests.encodeLocalModelUploadFinishRequest(uploadId));
+  },
+
+  /** LocalModelBody::UploadCancelRequest */
+  localModelUploadCancelRequest(correlationId, { uploadId }, sequence = 1) {
+    assertReady();
+    return bodyFrame(correlationId, sequence, requests.encodeLocalModelUploadCancelRequest(uploadId));
+  },
+
+  // -------------------------------------------------------------------------
   // Prompts
   // -------------------------------------------------------------------------
 

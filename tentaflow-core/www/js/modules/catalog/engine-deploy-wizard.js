@@ -2,7 +2,8 @@
 // File: modules/catalog/engine-deploy-wizard.js
 // Purpose: 4-step engine deploy wizard driven by service manifest.
 //   (1) method: docker | native | external (tiles from availableDeployMethods)
-//   (2) model:  preset from manifest or HuggingFace Hub search
+//   (2) model:  preset from manifest, HuggingFace Hub search, or a model of one's
+//       own (local-model.js: files of this computer or a folder of the server)
 //   (3) gpu:    pick GPUs on the selected node (all | specific | none)
 //   (4) runtime: port and deploy target name for docker, with compose-stack
 //       manifests using a stack/project name instead of a single container name
@@ -12,11 +13,13 @@
 import { escapeHtml, escapeAttr, toast } from '/js/utils.js';
 import { ApiBinary } from '/js/protocol/api-binary-shim.js';
 import { I18n } from '/js/i18n.js';
+import { confirmDialog } from '/js/lib/confirm-dialog.js';
 import { withoutIds } from '/js/lib/protection-stop.js';
 import * as Manifest from '/js/modules/catalog/manifest-store.js';
 import { deployIcon, render as renderIcon } from '/js/modules/catalog/catalog-icons.js';
 import { weightsFormat } from '/js/modules/catalog/deploy-labels.js';
 import { isCameraCvEngineId } from '/js/modules/catalog/camera-cv-bundles.js';
+import { LocalModels } from '/js/modules/catalog/local-model.js';
 import { computeGpuGroups, gpuPairChipHtml, gpuTopologyLegendHtml, pcieLinkHtml, selectionLinkHintHtml, shortPciBusId } from '/js/modules/gpu-topology-view.js';
 import '/js/components/tf-progress-bar.js';
 import '/js/components/tf-disclosure.js';
@@ -36,6 +39,9 @@ let hfGgufFilesRepo = '';
 let hfGgufFilesLoading = false;
 let hfGgufFilesError = '';
 
+// The tabs for a model of one's own; null for an engine that takes none from a disk.
+let localModels = null;
+
 // Custom-bundle (unpaired instance) manifest preview state.
 let customBundlePreview = null;
 let customBundlePreviewLoading = false;
@@ -47,6 +53,7 @@ let selection = {
   modelPresetId: null,
   modelRepo: null,
   modelFile: null,
+  localModel: null,       // where the model lies on the node; modelRepo is then its name
   port: null,
   containerName: null,
   gpuSelectMode: 'all',   // 'all' | 'specific' | 'none'
@@ -119,6 +126,7 @@ export async function openDeployWizard(engineId, opts = {}) {
     modelPresetId: null,
     modelRepo: null,
     modelFile: null,
+    localModel: null,
     port: null,
     containerName: null,
     gpuSelectMode: 'all',
@@ -229,6 +237,20 @@ export async function openDeployWizard(engineId, opts = {}) {
     return;
   }
 
+  // A cluster loads the model on each of its nodes, a folder lies on one.
+  if (engineEntry.engine?.model_from_disk && !selection.isCluster) {
+    localModels = new LocalModels({
+      engine: engineEntry.engine,
+      node: () => ({
+        id: selection.nodeId,
+        name: nodeDisplayName(selection.nodeId),
+        isLocal: nodes.find((n) => n?.nodeId === selection.nodeId)?.isLocal === true,
+      }),
+      changed: updateNext,
+      alive: () => !!document.getElementById('engine-deploy-wizard'),
+    });
+  }
+
   nodes = await fetchNodes();
   if (nodes.length === 0) {
     renderShell(`<div class="form-hint">${escapeHtml(I18n.t('wizard.noNodesAvailable'))}</div>`);
@@ -328,6 +350,8 @@ function applySpeculatorPreset(preset) {
 }
 
 export function close() {
+  localModels?.stop();
+  localModels = null;
   const el = document.getElementById('engine-deploy-wizard');
   if (el) {
     if (typeof el.close === 'function') el.close(true);
@@ -338,6 +362,17 @@ export function close() {
   const cb = onCloseCallback;
   onCloseCallback = null;
   if (cb) { try { cb(); } catch (_) { /* refresh best-effort */ } }
+}
+
+/// Closes for the person: an upload that is still going on would be lost.
+async function closeAsked() {
+  if (localModels?.uploading && !await confirmDialog({
+    title: I18n.t('wizard.localModel.close_title'),
+    lead: I18n.t('wizard.localModel.close_lead'),
+    confirmLabel: I18n.t('wizard.localModel.close_confirm'),
+    cancelLabel: I18n.t('wizard.localModel.close_cancel'),
+  })) return;
+  close();
 }
 
 // ---- Data -----------------------------------------------------------------
@@ -449,10 +484,15 @@ function renderShell(bodyHtml) {
   `;
   document.body.appendChild(win);
 
-  win.addEventListener('close-request', () => {
+  win.addEventListener('close-request', (e) => {
+    if (localModels?.uploading) {
+      e.preventDefault();
+      closeAsked();
+      return;
+    }
     backdrop.remove();
   });
-  backdrop.addEventListener('click', () => close());
+  backdrop.addEventListener('click', closeAsked);
 }
 
 function refreshModal() {
@@ -659,10 +699,16 @@ function renderStepModel() {
   } else {
     tabs += `<tf-tab id="hf">${escapeHtml(I18n.t('wizard.searchHuggingface'))}</tf-tab>`;
   }
+  if (localModels) {
+    tabs += `<tf-tab id="upload">${escapeHtml(I18n.t('wizard.uploadModel'))}</tf-tab>`;
+    tabs += `<tf-tab id="path">${escapeHtml(I18n.t('wizard.modelPath'))}</tf-tab>`;
+  }
   tabs += '</tf-tabs>';
 
   let content;
-  if (modelSourceMode === 'preset' && hasPresets) {
+  if (localModels?.handles(modelSourceMode)) {
+    content = localModels.html();
+  } else if (modelSourceMode === 'preset' && hasPresets) {
     content = renderPresetSelector(presets);
   } else if (cameraCv) {
     content = renderCustomBundleSource();
@@ -1114,6 +1160,10 @@ async function fetchVllmRecommendation(overrides = {}) {
     gpus,
     ...overrides,
   };
+  // The folder is read by the node it lies on.
+  if (selection.localModel) body.local_model = selection.localModel;
+  const node = nodes.find((n) => n?.nodeId === selection.nodeId);
+  const options = selection.localModel && node && !node.isLocal ? { targetNodeId: node.nodeId } : undefined;
   // Cluster deploy is tensor-parallel across the whole cluster. The backend
   // computes weights-per-GPU as model/TP, so lock TP = members × gpusPerNode
   // (the full device count sent above). This mirrors the deploy-time TP exactly,
@@ -1140,7 +1190,7 @@ async function fetchVllmRecommendation(overrides = {}) {
     else body.quantization_override = Manifest.modelPresets(engineEntry).find((p) => p?.id === selection.modelPresetId)?.quantization;
   }
   try {
-    const resp = await ApiBinary.action('deployVllmRecommendRequest', body);
+    const resp = await ApiBinary.action('deployVllmRecommendRequest', body, options);
     if (resp && resp.modelSpec && !cachedModelSpec) {
       // Cache pomocniczy: dtype wag do readoutow. Pamiec KV liczy backend.
       const ms = resp.modelSpec;
@@ -2493,7 +2543,15 @@ function renderStepRuntime() {
   const composeMode = selection.deployMethod === 'docker' && usesDockerCompose();
 
   let summary = '';
-  if (selection.modelRepo) {
+  if (selection.localModel) {
+    summary = `
+      <div class="form-group">
+        <label>${escapeHtml(I18n.t('wizard.modelLabel'))}</label>
+        <div><code>${escapeHtml(selection.modelRepo)}</code></div>
+        <div class="form-hint" style="overflow-wrap:anywhere">${escapeHtml(selection.localModel)}</div>
+      </div>
+    `;
+  } else if (selection.modelRepo) {
     const fileHtml = selection.modelFile
       ? `<div><code>${escapeHtml(selection.modelFile)}</code> <span class="form-hint inline">GGUF</span></div>`
       : '';
@@ -2954,6 +3012,8 @@ function bindStepMethodInputs() {
   if (nodeSel) {
     nodeSel.addEventListener('change', (e) => {
       selection.nodeId = e.detail?.value ?? nodeSel.value;
+      localModels?.forget();
+      if (selection.localModel) Object.assign(selection, { localModel: null, modelRepo: null });
       hostOs = pickHostOs(selection.nodeId);
       availableMethods = Manifest.availableDeployMethods(engineEntry, hostOs, pickHostCaps(selection.nodeId));
       if (!availableMethods.includes(selection.deployMethod)) {
@@ -2968,7 +3028,21 @@ function bindStepMethodInputs() {
   }
 }
 
+/// Takes the model of the open own-model tab, when "Next" is pressed there.
+function takeLocalModel() {
+  const model = localModels?.model(modelSourceMode);
+  if (!model || (selection.localModel === model.path && selection.modelRepo === model.name)) return;
+  Object.assign(selection, {
+    localModel: model.path, modelRepo: model.name, modelPresetId: null, modelFile: null, quantVariant: null,
+  });
+  applySpeculatorPreset(null);
+  if (isLlamaCppEngine()) selection.advanced.quantization = detectGgufQuantization(model.path.split(/[\\/]/).pop()) || null;
+  advancedRecommendation = null;
+  cachedModelSpec = null;
+}
+
 function bindStepModelInputs() {
+  if (localModels?.handles(modelSourceMode)) localModels.show(modelSourceMode);
   const modelTabs = document.getElementById('edw-model-tabs');
   if (modelTabs) {
     modelTabs.addEventListener('change', (e) => {
@@ -2981,6 +3055,7 @@ function bindStepModelInputs() {
     it.addEventListener('click', () => {
       selection.modelPresetId = it.dataset.presetId;
       selection.modelFile = null;
+      selection.localModel = null;
       const preset = Manifest.modelPresets(engineEntry).find((p) => p?.id === selection.modelPresetId);
       if (preset) applySpeculatorPreset(preset);
       // Wariant kwantyzacji: domyslny (dopasowany do quantization presetu). Repo
@@ -3055,6 +3130,7 @@ function bindHfResultClicks() {
       selection.modelRepo = it.dataset.repo;
       selection.modelPresetId = null;
       selection.modelFile = null;
+      selection.localModel = null;
       document.querySelectorAll('.model-item[data-repo]').forEach((x) => x.classList.remove('selected'));
       it.classList.add('selected');
       // Free-form HF model nie ma sparowanego speculatora w manifescie -
@@ -3222,7 +3298,7 @@ function pollOauth(flowId) {
 }
 
 function bindFooter() {
-  document.getElementById('edw-cancel')?.addEventListener('click', close);
+  document.getElementById('edw-cancel')?.addEventListener('click', closeAsked);
   document.getElementById('edw-back')?.addEventListener('click', () => {
     if (currentStep > 1) {
       currentStep--;
@@ -3231,10 +3307,18 @@ function bindFooter() {
   });
   document.getElementById('edw-next')?.addEventListener('click', () => {
     if (!canAdvance()) return;
+    if (currentStepId() === 'model') takeLocalModel();
     currentStep++;
     refreshModal();
   });
+  updateNext();
   document.getElementById('edw-deploy')?.addEventListener('click', startDeploy);
+}
+
+/// "Next" waits for the files of a model that is being sent or looked at.
+function updateNext() {
+  const waits = currentStepId() === 'model' && localModels?.busy(modelSourceMode) === true;
+  document.getElementById('edw-next')?.toggleAttribute('disabled', waits);
 }
 
 function canAdvance() {
@@ -3253,7 +3337,12 @@ function canAdvance() {
         }
         return true;
       }
-      if (!selection.modelPresetId && !selection.modelRepo) {
+      if (localModels?.handles(modelSourceMode)) {
+        if (localModels.model(modelSourceMode)) return true;
+        toast(localModels.missing(modelSourceMode), 'error');
+        return false;
+      }
+      if (selection.localModel || (!selection.modelPresetId && !selection.modelRepo)) {
         toast(I18n.t('wizard.selectModel'), 'error');
         return false;
       }
@@ -3561,6 +3650,7 @@ async function startDeploy() {
     model_preset_id: selection.modelPresetId || null,
     model_repo: selection.modelRepo || null,
     model_file: selection.modelFile || null,
+    local_model: selection.localModel || undefined,
     // Native (python-bundle / binary / embedded) zawsze dostaje port z
     // PortAllocatora - wartosc z formularza jest ignorowana po stronie
     // backendu, wiec wysylamy null. Docker honoruje user-provided host port:

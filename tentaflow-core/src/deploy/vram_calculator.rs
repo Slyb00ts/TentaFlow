@@ -2317,11 +2317,7 @@ pub async fn fetch_chat_template(
     model_name: &str,
     hf_token: Option<&str>,
 ) -> Option<String> {
-    for file in [
-        "chat_template.jinja",
-        "tokenizer_config.json",
-        "chat_template.json",
-    ] {
+    for file in CHAT_TEMPLATE_FILES {
         let mut req = client.get(format!(
             "https://huggingface.co/{model_name}/resolve/main/{file}"
         ));
@@ -2334,20 +2330,34 @@ pub async fn fetch_chat_template(
         let Ok(text) = resp.text().await else {
             continue;
         };
-        if file.ends_with(".jinja") {
-            return Some(text);
-        }
-        // One template, or a list of named ones ("default", "tool_use").
-        match serde_json::from_str::<serde_json::Value>(&text)
-            .ok()
-            .and_then(|mut json| json.get_mut("chat_template").map(|t| t.take()))
-        {
-            None | Some(serde_json::Value::Null) => continue,
-            Some(serde_json::Value::String(template)) => return Some(template),
-            Some(named) => return Some(named.to_string()),
+        if let Some(template) = chat_template_in(file, &text) {
+            return Some(template);
         }
     }
     None
+}
+
+/// The files of a model that may hold its chat template, in the order they win.
+pub const CHAT_TEMPLATE_FILES: [&str; 3] = [
+    "chat_template.jinja",
+    "tokenizer_config.json",
+    "chat_template.json",
+];
+
+pub fn chat_template_in(file: &str, text: &str) -> Option<String> {
+    if file.ends_with(".jinja") {
+        return Some(text.to_string());
+    }
+    // One template, or a list of named ones ("default", "tool_use").
+    match serde_json::from_str::<serde_json::Value>(text)
+        .ok()?
+        .get_mut("chat_template")?
+        .take()
+    {
+        serde_json::Value::Null => None,
+        serde_json::Value::String(template) => Some(template),
+        named => Some(named.to_string()),
+    }
 }
 
 /// Wyciaga `metadata.total_size` z `model.safetensors.index.json`. To suma

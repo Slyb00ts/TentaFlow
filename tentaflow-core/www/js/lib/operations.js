@@ -12,7 +12,7 @@ const PLACES = [
   [/^Iam\w*Organization/, 'nav.organizations'],
   [/^(Iam|Sso|UsersList)/, 'nav.users'],
   [/^(Settings|Network|Tls|Environment|Storage|Takeout|Alerts)/, 'nav.settings'],
-  [/^(Service|Container|Deploy|SuggestService)/, 'nav.services'],
+  [/^(Service|Container|Deploy|SuggestService|LocalModel)/, 'nav.services'],
   [/^(Catalog|Hub|Nim|Ngc|Engine)/, 'nav.catalog'],
   [/^Cluster/, 'nav.clusters'],
   [/^(Mesh|Sync|Baseline)/, 'nav.mesh'],

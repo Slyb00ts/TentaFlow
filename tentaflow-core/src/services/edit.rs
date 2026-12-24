@@ -109,6 +109,12 @@ pub fn apply_edit(
             .ok_or_else(|| EditError::Invalid("service config_json is not an object".into()))?;
         let config_before = comparable(cfg_obj);
 
+        // Another model than the one of the node's own disk: its place goes with it.
+        let model_stays = edit.model_preset_id.is_none()
+            && edit.model_repo.as_deref().is_none_or(|repo| cfg_obj.get("model_repo").and_then(Value::as_str) == Some(repo));
+        if !model_stays {
+            cfg_obj.remove(crate::services::local_model::CONFIG_KEY);
+        }
         if let Some(repo) = edit.model_repo.as_ref() {
             cfg_obj.insert("model_repo".into(), Value::String(repo.clone()));
             cfg_obj.insert("model_preset_id".into(), Value::Null);

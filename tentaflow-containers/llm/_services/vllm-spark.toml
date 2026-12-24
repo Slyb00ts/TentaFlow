@@ -17,6 +17,7 @@ description_en = "vLLM 0.34.0 built from source for DGX Spark (GB10, sm_121a). S
 homepage = "https://github.com/vllm-project/vllm"
 license = "Apache-2.0"
 icon = "vllm"
+model_from_disk = "folder"
 default_port = 8000
 api = "openai-compatible"
 version = "0.34.0"

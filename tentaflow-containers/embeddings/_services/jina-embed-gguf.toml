@@ -16,6 +16,7 @@ description_en = "Light Jina v5 embeddings via llama.cpp (GGUF, last pooling). C
 homepage = "https://huggingface.co/jinaai/jina-embeddings-v5-text-small-retrieval-GGUF"
 license = "cc-by-nc-4.0"
 icon = "llama-cpp"
+model_from_disk = "gguf"
 default_port = 8080
 api = "openai-compatible"
 version = "v5"

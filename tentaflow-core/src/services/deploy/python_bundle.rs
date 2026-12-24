@@ -229,7 +229,7 @@ impl DeployStrategy for PythonBundleDeploy {
         // `when = "native_python_bundle"`.
         let mut env: HashMap<String, String> = param_app.env;
         env.insert("PORT".into(), port.to_string());
-        if let Some(model) = model_repo {
+        if let Some(model) = super::resolve_model_source(&self.manifest, &self.user_config) {
             env.insert("MODEL".into(), model);
         }
         // OpenAI-compatible backends serve the model under `--served-model-name`

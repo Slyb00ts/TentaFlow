@@ -389,15 +389,23 @@ impl EmbeddedDeploy {
         let shared = crate::stt::shared_stt_manager();
         let info = {
             let mut mgr = shared.write().await;
-            mgr.ensure_and_load(
-                &engine_id,
-                &model_repo,
-                model_file.as_deref(),
-                None,
-                self.log_sink.as_ref(),
-                deploy_params,
-            )
-            .await
+            match crate::services::local_model::of_config(&self.user_config) {
+                Some(local) => {
+                    mgr.load_model(&local, None, Some(&engine_id), deploy_params)
+                        .await
+                }
+                None => {
+                    mgr.ensure_and_load(
+                        &engine_id,
+                        &model_repo,
+                        model_file.as_deref(),
+                        None,
+                        self.log_sink.as_ref(),
+                        deploy_params,
+                    )
+                    .await
+                }
+            }
         }
         .map_err(|e| DeployError::Other(format!("load embedded STT '{engine_id}': {e}")))?;
         if let Some(s) = &self.log_sink {
@@ -547,51 +555,57 @@ impl EmbeddedDeploy {
         }
         #[cfg(not(test))]
         {
-            if self.user_config.get("model_path").is_none() {
-                if repo.starts_with("http://") || repo.starts_with("https://") {
-                    return Err(DeployError::Manifest(format!(
-                        "embedded embeddings repo '{repo}' must be a HuggingFace repo id"
-                    )));
-                }
-            }
+            let load_path = match crate::services::local_model::of_config(&self.user_config) {
+                Some(local) => local,
+                None => {
+                    if self.user_config.get("model_path").is_none() {
+                        if repo.starts_with("http://") || repo.starts_with("https://") {
+                            return Err(DeployError::Manifest(format!(
+                                "embedded embeddings repo '{repo}' must be a HuggingFace repo id"
+                            )));
+                        }
+                    }
 
-            if let Some(s) = &self.log_sink {
-                s.phase(
-                    "download-model",
-                    &format!("[embeddings] downloading {repo}"),
-                );
-            }
-            let store = crate::hub::model_store::ModelStore::shared();
-            let (progress_tx, mut progress_rx) =
-                tokio::sync::mpsc::channel::<crate::hub::model_store::DownloadProgress>(128);
-            let progress_sink = self.log_sink.clone();
-            let progress_task = tokio::spawn(async move {
-                while let Some(p) = progress_rx.recv().await {
-                    if let Some(sink) = &progress_sink {
-                        sink.progress(
+                    if let Some(s) = &self.log_sink {
+                        s.phase(
                             "download-model",
-                            p.percent.round().clamp(0.0, 100.0) as u8,
-                            &format!(
-                                "[embeddings] {} {:.1}% ({}/{})",
-                                p.file_name, p.percent, p.bytes_downloaded, p.bytes_total
-                            ),
+                            &format!("[embeddings] downloading {repo}"),
                         );
                     }
+                    let store = crate::hub::model_store::ModelStore::shared();
+                    let (progress_tx, mut progress_rx) =
+                        tokio::sync::mpsc::channel::<crate::hub::model_store::DownloadProgress>(128);
+                    let progress_sink = self.log_sink.clone();
+                    let progress_task = tokio::spawn(async move {
+                        while let Some(p) = progress_rx.recv().await {
+                            if let Some(sink) = &progress_sink {
+                                sink.progress(
+                                    "download-model",
+                                    p.percent.round().clamp(0.0, 100.0) as u8,
+                                    &format!(
+                                        "[embeddings] {} {:.1}% ({}/{})",
+                                        p.file_name, p.percent, p.bytes_downloaded, p.bytes_total
+                                    ),
+                                );
+                            }
+                        }
+                    });
+                    // Pelny katalog sentence-transformers (config.json, tokenizer,
+                    // 1_Pooling, modules.json, *.safetensors) - embedder MLX potrzebuje
+                    // calej struktury, nie pojedynczego pliku wag.
+                    let path = store
+                        .download_model_selection(
+                            &repo,
+                            None,
+                            progress_tx,
+                            crate::hub::model_store::ModelDownloadSelection::All,
+                        )
+                        .await
+                        .map_err(|e| DeployError::Other(format!("download embeddings {repo}: {e}")))?;
+                    let _ = progress_task.await;
+                    path
                 }
-            });
-            // Pelny katalog sentence-transformers (config.json, tokenizer,
-            // 1_Pooling, modules.json, *.safetensors) - embedder MLX potrzebuje
-            // calej struktury, nie pojedynczego pliku wag.
-            let load_path = store
-                .download_model_selection(
-                    &repo,
-                    None,
-                    progress_tx,
-                    crate::hub::model_store::ModelDownloadSelection::All,
-                )
-                .await
-                .map_err(|e| DeployError::Other(format!("download embeddings {repo}: {e}")))?;
-            let _ = progress_task.await;
+            };
 
             if let Some(s) = &self.log_sink {
                 s.phase(
@@ -745,12 +759,11 @@ impl EmbeddedDeploy {
             // ścieżkę WPROST, więc gdy jest absolutna pomijamy ModelStore i
             // ładujemy plik bez sieci. Relatywna ścieżka = nazwa pliku w repo HF
             // (istniejąca ścieżka download poniżej).
-            let local_gguf = selection
-                .model_file
-                .as_deref()
-                .map(Path::new)
-                .filter(|p| p.is_absolute());
-            if let Some(local) = local_gguf {
+            // The wizard's own-model tabs name the place in `local_model`.
+            let local_gguf = crate::services::local_model::of_config(&self.user_config).or_else(|| {
+                selection.model_file.as_deref().map(PathBuf::from).filter(|p| p.is_absolute())
+            });
+            if let Some(local) = local_gguf.as_deref() {
                 if !local.exists() {
                     return Err(DeployError::Other(format!(
                         "lokalny model nie istnieje: {}",
@@ -803,7 +816,7 @@ impl EmbeddedDeploy {
                 }
             }
             let model_path = if let Some(local) = local_gguf {
-                local.to_path_buf()
+                local
             } else if let Some(path) = persisted {
                 path
             } else {

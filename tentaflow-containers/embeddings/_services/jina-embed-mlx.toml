@@ -15,6 +15,7 @@ description_en = "Jina v5 text embeddings (Qwen3-0.6B, 1024d) on Apple Silicon v
 homepage = "https://huggingface.co/jinaai/jina-embeddings-v5-text-small-retrieval-mlx"
 license = "cc-by-nc-4.0"
 icon = "mlx"
+model_from_disk = "safetensors-folder"
 default_port = 8080
 api = "openai-compatible"
 version = "v5"

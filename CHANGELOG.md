@@ -330,6 +330,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
 - Gotowy zestaw llama.cpp („Qwen 3.5 0.8B Q4_K_M”) nie kończy się już w kreatorze
   błędem o brakującym pliku `.gguf`: program sam znajduje plik wybranej
   kwantyzacji i liczy pamięć z rozmiaru wszystkich jego części.
+- Kreator wdrożenia przyjmuje własny model, także bez dostępu do Hugging Face.
+  W kroku „Wybierz model” są dwie nowe zakładki: „Wgraj model” wysyła folder albo
+  plik z komputera na serwer, a „Ścieżka na serwerze” uruchamia model z folderu,
+  który już na nim leży, bez kopiowania. Program od razu mówi, czego w folderze
+  brakuje i czy wybrany silnik wczyta ten model. Zakładki mają vLLM, SGLang, MLX,
+  llama.cpp (GGUF), Whisper i silniki do wyszukiwania; nie ma ich przy wdrożeniu
+  na klaster.
 - Model GPTQ zapisany w 8 bitach jest w kreatorze wdrożenia opisany jako „int8”,
   a potrzebna pamięć liczona z prawdziwej liczby bitów.
 

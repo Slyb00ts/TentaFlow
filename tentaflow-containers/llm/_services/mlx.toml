@@ -9,6 +9,7 @@ description_en = "Apple's ML framework for Apple Silicon. Fastest on M1/M2/M3/M4
 homepage = "https://github.com/ml-explore/mlx"
 license = "MIT"
 icon = "mlx"
+model_from_disk = "safetensors-folder"
 default_port = 8080
 api = "openai-compatible"
 version = "0.20.0"

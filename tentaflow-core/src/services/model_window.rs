@@ -227,13 +227,16 @@ pub fn from_listed_model(model: &serde_json::Value) -> Option<u32> {
     .filter(|n| *n > 0)
 }
 
-/// Where the weights of a local service live: `model_path` (an embedded
-/// engine's GGUF file or MLX directory), else the Hugging Face snapshot of the
-/// repo it was deployed from.
+/// Where the weights of a local service live: the place a person named for them,
+/// `model_path` (an embedded engine's GGUF file or MLX directory), else the
+/// Hugging Face snapshot of the repo it was deployed from.
 pub fn local_model_location(
     engine_id: &str,
     config: &serde_json::Value,
 ) -> Option<std::path::PathBuf> {
+    if let Some(path) = crate::services::local_model::of_config(config) {
+        return Some(path);
+    }
     if let Some(path) = config
         .get("model_path")
         .and_then(|v| v.as_str())
