@@ -816,7 +816,11 @@ mod tests {
     #[test]
     fn a_job_has_a_directory_of_its_own_that_goes_with_it() {
         let dir = tempfile::tempdir().unwrap();
-        let stack = stack(dir.path());
+        let mut stack = stack(dir.path());
+        // Root in a namespace of one user can give nobody else anything, so
+        // what the job gets stays with whoever runs the test.
+        // SAFETY: both only read the identity of the process.
+        stack.user = unsafe { (libc::geteuid(), libc::getegid()) };
         let incoming = dir.path().join("data/incoming");
         let staged = stack.stage("j1").unwrap();
         assert_eq!(staged.dir, incoming.join("j1"));
