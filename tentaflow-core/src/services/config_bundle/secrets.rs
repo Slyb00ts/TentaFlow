@@ -103,7 +103,7 @@ const SCOPE: [&str; 9] = [
 ];
 
 /// `X-Api-Key`, `api_key` and `apiKey` are the same words.
-fn words(name: &str) -> Vec<String> {
+pub(crate) fn words(name: &str) -> Vec<String> {
     let mut spaced = String::new();
     let mut after_small = false;
     for letter in name.chars() {
@@ -120,7 +120,7 @@ fn words(name: &str) -> Vec<String> {
         .collect()
 }
 
-fn names_a_secret(name: &str) -> bool {
+pub(crate) fn names_a_secret(name: &str) -> bool {
     let words = words(name);
     let any = |of: &[&str]| words.iter().any(|word| of.contains(&word.as_str()));
     any(&NAMES) || (any(&["key"]) && any(&KEYS))

@@ -16,6 +16,7 @@ import { mountRights } from './users/rights.js';
 import { mountSignIn } from './users/signin.js';
 import { lockForReaders, readsOnly } from '/js/lib/read-only.js';
 import { holds } from '/js/lib/session-rights.js';
+import { confirmDialog } from '/js/lib/confirm-dialog.js';
 import { PREVIOUS_ACCESS, ROLES, groupName, groupSays, isBuiltIn, isRoleGroup, previousAccessNote, roleName, roleSays } from '/js/lib/ready-roles.js';
 
 let me = null;
@@ -53,7 +54,12 @@ const UsersScreen = {
     await loadData();
     if (params.group) openGroupDetail(params.group);
     else if (params.user) openUserDetail(params.user);
-    else renderActive();
+    // The menu leads to the list, also from the page of a person.
+    else {
+      view = 'list';
+      activeTab = 'users';
+      renderActive();
+    }
   },
   unmount() {
     me = null; users = []; groups = [];
@@ -245,7 +251,9 @@ function formatRelative(value) {
   // timestamp string, so Number(value) would be NaN and render "NaN … temu".
   let epochSeconds = Number(value);
   if (!Number.isFinite(epochSeconds)) {
-    const parsed = Date.parse(String(value).replace(' ', 'T'));
+    // The database writes UTC without saying so: `2026-12-24 00:25:11`.
+    const text = String(value);
+    const parsed = Date.parse(text.includes('T') ? text : `${text.replace(' ', 'T')}Z`);
     if (!Number.isFinite(parsed)) return '-';
     epochSeconds = Math.floor(parsed / 1000);
   }
@@ -326,7 +334,7 @@ function renderGroupRow(g) {
           </div>
         </div>
       </td>
-      <td><span class="group-tag">${escapeHtml(I18n.t('users.members_count', { n: g.memberCount || 0 }))}</span></td>
+      <td><span class="group-tag">${escapeHtml(I18n.t('users.members_count', { count: g.memberCount || 0 }))}</span></td>
       <td style="color:var(--text-2); font-size:12px;">${escapeHtml(groupSays(g) || '-')}</td>
       <td class="actions-col">
         <div class="row-actions">
@@ -405,6 +413,7 @@ function renderUserDetailScreen(root, u) {
   const badges = chip(u.readyRole ? 'info' : 'neutral', roleName(u.readyRole))
     + chip(u.isActive ? 'ok' : 'neutral', I18n.t(u.isActive ? 'users.status_active' : 'users.status_inactive'))
     + chip(u.ssoProvider ? 'info' : 'neutral', sourceLabel(u))
+    + (u.secondFactor ? chip('ok', I18n.t('users.second_factor_on')) : '')
     + chip('neutral', userGroups.length ? I18n.t('users.count_groups', { n: userGroups.length }) : I18n.t('users.no_groups'));
 
   root.innerHTML = `
@@ -424,6 +433,7 @@ function renderUserDetailScreen(root, u) {
           </div>
           <div class="d-actions">
             <tf-button data-write variant="outline" icon="key" data-action="reset-pw">${escapeHtml(I18n.t('users.reset_password'))}</tf-button>
+            ${u.secondFactor ? `<tf-button data-write variant="outline" data-action="clear-second-factor">${escapeHtml(I18n.t('users.second_factor_clear'))}</tf-button>` : ''}
             <tf-button data-write variant="danger" data-action="delete-user">${escapeHtml(I18n.t('users.delete_account'))}</tf-button>
           </div>
         </div>
@@ -568,8 +578,23 @@ function wireUserDetail(host, u) {
       const newPw = prompt(I18n.t('users.reset_prompt'));
       if (!newPw) return;
       try {
-        await ApiBinary.action('iamResetUserPasswordRequest', { userId: u.id, newPassword: newPw });
+        await ApiBinary.action('iamResetUserPasswordRequest', { userId: u.id, newPassword: newPw, mustChangePassword: true });
         toast(I18n.t('users.password_reset'), 'success');
+      } catch (err) { toast(err.message, 'error'); }
+      return;
+    }
+    if (action === 'clear-second-factor') {
+      const sure = await confirmDialog({
+        title: I18n.t('users.second_factor_clear_title', { name: u.username }),
+        lead: I18n.t('users.second_factor_clear_lead'),
+        confirmLabel: I18n.t('users.second_factor_clear'),
+      });
+      if (!sure) return;
+      try {
+        await ApiBinary.action('iamSecondFactorClearRequest', { userId: u.id });
+        toast(I18n.t('users.second_factor_cleared'), 'success');
+        await loadData();
+        renderActive();
       } catch (err) { toast(err.message, 'error'); }
       return;
     }
@@ -612,7 +637,7 @@ function renderGroupDetailScreen(root, g) {
   const subLine = groupSays(g);
   const chev = '<svg viewBox="0 0 24 24"><polyline points="9 18 15 12 9 6"/></svg>';
   const groupIco = '<svg viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/></svg>';
-  const membersChip = `<tf-chip variant="accent">${escapeHtml(I18n.t('users.members_count', { n: membersCount }))}</tf-chip>`;
+  const membersChip = `<tf-chip variant="accent">${escapeHtml(I18n.t('users.members_count', { count: membersCount }))}</tf-chip>`;
 
   root.innerHTML = `
     <tf-screen>
@@ -808,6 +833,8 @@ function openCreateUserModal() {
         password: body.querySelector('#u-password').value,
         role: roleField.value || '',
         groupIds: Array.from(selectedGroupIds),
+        // Whoever makes the account knows this password.
+        mustChangePassword: true,
       };
       const missing = !payload.username || !payload.password ? 'users.err_required'
         : !payload.role ? 'ready_roles.required' : null;

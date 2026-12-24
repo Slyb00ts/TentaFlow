@@ -49,6 +49,7 @@ pub mod sla;
 pub mod s3;
 pub mod storage;
 pub mod stream;
+pub mod takeout;
 pub mod tentanas;
 pub mod tentavm;
 pub mod documents;
@@ -312,6 +313,8 @@ pub use message_body::{
     ApiSite,
     AppEntryWire,
     BusConsumerStatus,
+    SecondFactor,
+    SecondFactorSetup,
     ServiceAccountFlowUsage,
     ServiceAccountOption,
     AuditEvent,

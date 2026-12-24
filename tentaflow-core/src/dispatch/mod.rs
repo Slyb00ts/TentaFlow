@@ -74,6 +74,7 @@ pub mod role_catalog;
 pub mod run_events;
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
 pub mod s3;
+pub mod second_factor;
 pub mod sla;
 pub mod state;
 pub mod storage_admin;
@@ -82,6 +83,7 @@ pub mod stream_handlers;
 mod subject_rights;
 pub mod subscription;
 pub mod system_event_broadcast;
+pub mod takeout;
 pub mod tentanas;
 pub mod tentaquant;
 pub mod tentavm;
@@ -538,6 +540,21 @@ fn is_sensitive_variant(body: &MessageBody) -> bool {
                 | tentaflow_protocol::s3::S3Payload::KeyBundleImportResponse { .. }
                 | tentaflow_protocol::s3::S3Payload::RemovedInstanceKeysExportRequest { .. }
                 | tentaflow_protocol::s3::S3Payload::RemovedInstanceKeysExportResponse { .. }
+        )
+    ) {
+        return true;
+    }
+    // Passwords typed again, codes from a phone, its secret and the recovery codes.
+    if matches!(
+        body,
+        MessageBody::IamBody(
+            tentaflow_protocol::IamPayload::ResSecondFactorNeeded { .. }
+                | tentaflow_protocol::IamPayload::ReqSecondFactorStart { .. }
+                | tentaflow_protocol::IamPayload::ResSecondFactorSetup { .. }
+                | tentaflow_protocol::IamPayload::ReqSecondFactorConfirm { .. }
+                | tentaflow_protocol::IamPayload::ReqSecondFactorCodes { .. }
+                | tentaflow_protocol::IamPayload::ResSecondFactorCodes { .. }
+                | tentaflow_protocol::IamPayload::ReqSecondFactorOff { .. }
         )
     ) {
         return true;
@@ -1873,6 +1890,32 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
                 "IamApiAddressRemoveRequest"
             }
             tentaflow_protocol::IamPayload::ResApiAddresses { .. } => "IamApiAddressesResponse",
+            tentaflow_protocol::IamPayload::ResSecondFactorNeeded { .. } => {
+                "IamSecondFactorNeededResponse"
+            }
+            tentaflow_protocol::IamPayload::ReqSecondFactor => "IamSecondFactorRequest",
+            tentaflow_protocol::IamPayload::ResSecondFactor { .. } => "IamSecondFactorResponse",
+            tentaflow_protocol::IamPayload::ReqSecondFactorStart { .. } => {
+                "IamSecondFactorStartRequest"
+            }
+            tentaflow_protocol::IamPayload::ResSecondFactorSetup { .. } => {
+                "IamSecondFactorSetupResponse"
+            }
+            tentaflow_protocol::IamPayload::ReqSecondFactorConfirm { .. } => {
+                "IamSecondFactorConfirmRequest"
+            }
+            tentaflow_protocol::IamPayload::ReqSecondFactorCodes { .. } => {
+                "IamSecondFactorCodesRequest"
+            }
+            tentaflow_protocol::IamPayload::ResSecondFactorCodes { .. } => {
+                "IamSecondFactorCodesResponse"
+            }
+            tentaflow_protocol::IamPayload::ReqSecondFactorOff { .. } => {
+                "IamSecondFactorOffRequest"
+            }
+            tentaflow_protocol::IamPayload::ReqSecondFactorClear { .. } => {
+                "IamSecondFactorClearRequest"
+            }
         },
         MessageBody::AuditLogListRequestBody(_) => "AuditLogListRequest",
         MessageBody::AuditLogListResponseBody(_) => "AuditLogListResponse",
@@ -3568,6 +3611,22 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
             tentaflow_protocol::FlowTrialPayload::Request { .. } => "FlowTrialRequest",
             tentaflow_protocol::FlowTrialPayload::Response {} => "FlowTrialResponse",
         },
+        MessageBody::TakeoutBody(p) => {
+            use tentaflow_protocol::takeout::TakeoutPayload as T;
+            match p {
+                T::StatusRequest {} => "TakeoutStatusRequest",
+                T::StatusResponse { .. } => "TakeoutStatusResponse",
+                T::SurveyRequest { .. } => "TakeoutSurveyRequest",
+                T::SurveyResponse { .. } => "TakeoutSurveyResponse",
+                T::PlaceRequest { .. } => "TakeoutPlaceRequest",
+                T::PlaceResponse { .. } => "TakeoutPlaceResponse",
+                T::StartRequest { .. } => "TakeoutStartRequest",
+                T::PauseRequest {} => "TakeoutPauseRequest",
+                T::ResumeRequest {} => "TakeoutResumeRequest",
+                T::MissedRequest {} => "TakeoutMissedRequest",
+                T::MissedResponse { .. } => "TakeoutMissedResponse",
+            }
+        }
         MessageBody::RequestLogBody(p) => {
             use tentaflow_protocol::request_log::RequestLogPayload as R;
             match p {

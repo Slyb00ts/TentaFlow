@@ -82,6 +82,7 @@ const navOwners = {
   'profile-compare': 'profiling-sessions',
   'profile-permissions': 'profiling-sessions',
   'roles-catalog': 'org-structure',
+  takeout: 'settings',
 };
 
 export const Router = {

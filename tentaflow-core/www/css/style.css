@@ -6117,3 +6117,16 @@ tf-screen {
   min-width: 110px;
   max-width: 120px;
 }
+
+/* The code from a phone after the password (lib/second-factor.js), at the sign-in and in the profile. */
+.second-step { display: flex; flex-direction: column; gap: 14px; }
+.second-step h2 { margin: 0; font-size: 17px; }
+.second-step p, .second-factor-body p { margin: 0; line-height: 1.5; }
+.second-step-error { color: var(--danger); font-size: 12px; }
+.phone-steps { display: flex; flex-direction: column; gap: 14px; margin: 0; padding-left: 20px; line-height: 1.5; }
+.phone-qr { width: fit-content; margin: 10px 0; line-height: 0; border-radius: var(--radius-sm); overflow: hidden; }
+.phone-key { display: block; margin-top: 8px; overflow-wrap: anywhere; user-select: all; }
+.recovery-codes { display: grid; grid-template-columns: repeat(2, max-content); gap: 8px 28px; margin: 14px 0; padding: 0; list-style: none; font-size: 15px; }
+.recovery-keep { display: flex; flex-wrap: wrap; gap: 10px; }
+.second-factor-card { max-width: 640px; margin-top: 14px; }
+.second-factor-on { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }

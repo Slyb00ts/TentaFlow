@@ -16001,6 +16001,7 @@ dependencies = [
  "crossbeam-channel",
  "csv",
  "dashmap 6.2.1",
+ "data-encoding",
  "dhat",
  "dirs 6.0.0",
  "ed25519-dalek 2.2.0",

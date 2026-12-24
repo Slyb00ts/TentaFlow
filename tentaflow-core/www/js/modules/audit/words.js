@@ -2,14 +2,14 @@
 // File: modules/audit/words.js
 // Purpose: What an audit entry says, in words. The log keeps action codes and
 //          JSON; the screen shows what happened, to whom, from what to what and
-//          why. An action this file does not know is shown by its code.
+//          why. An action without words of its own gets them from operations.js.
 // Example: whatHappened(entry) -> 'Nieudane logowanie'
 //          whatAbout(entry)    -> 'anna · złe hasło · 12 razy'
 // =============================================================================
 
 import { I18n } from '/js/i18n.js';
 import { ROLES, roleName } from '/js/lib/ready-roles.js';
-import { operationName } from '/js/modules/audit/operations.js';
+import { eventName, operationName } from '/js/modules/audit/operations.js';
 
 const t = (key, vars) => I18n.t(`audit.${key}`, vars);
 
@@ -20,6 +20,10 @@ const WHAT = {
   'user.logout_idle': 'idle_end',
   'user.login_failed': 'login_failed',
   'user.password_change': 'password_change',
+  'user.second_factor_on': 'second_factor_on',
+  'user.second_factor_off': 'second_factor_off',
+  'user.second_factor_codes': 'second_factor_codes',
+  'user.recovery_code_used': 'recovery_code_used',
   'sso.login': 'sso_login',
   'sso.login_refused': 'sso_refused',
   'sso.user_created': 'user_create',
@@ -41,6 +45,7 @@ const WHAT = {
   'iam.user.delete': 'user_delete',
   'iam.user.password_reset': 'password_reset',
   'iam.user.groups': 'user_groups',
+  'iam.user.second_factor_clear': 'second_factor_clear',
   'iam.group.create': 'group_create',
   'iam.group.update': 'group_update',
   'iam.group.delete': 'group_delete',
@@ -101,6 +106,11 @@ const WHAT = {
   'ai.completion': 'model_answer',
   'flow_run.request_started': 'flow_start',
   'mesh.network_config.update': 'network_change',
+  'takeout.start': 'takeout_start',
+  'takeout.pause': 'takeout_pause',
+  'takeout.resume': 'takeout_resume',
+  'takeout.stop': 'takeout_stop',
+  'takeout.end': 'takeout_end',
 };
 
 /** Actions this file knows whose details are a sentence of the server that belongs under the name. */
@@ -111,7 +121,7 @@ const REASONS = new Set([
   'wrong_password', 'wrong_current_password', 'unknown_login', 'account_off', 'too_many_attempts',
   'too_many_from_address', 'no_account', 'invalid_answer', 'unknown_key', 'no_key', 'key_off', 'address',
   'owner_off', 'check_failed', 'wrong_secret', 'expired', 'no_right', 'not_signed_in',
-  'many_different',
+  'many_different', 'wrong_code', 'used_code', 'too_many_codes',
 ]);
 
 /** Values of a right that have words under `audit.level`. */
@@ -130,7 +140,7 @@ export function detailsOf(entry) {
 
 export function whatHappened(entry) {
   const key = WHAT[entry.action];
-  return key ? t(`what.${key}`) : entry.action;
+  return key ? t(`what.${key}`) : eventName(entry.action) || entry.action;
 }
 
 export function reasonOf(details) {
@@ -163,6 +173,7 @@ export function subjectOf(entry, details) {
   const [kind, ...rest] = String(entry.resource ?? '').split(':');
   const id = rest.join(':');
   if (kind === 'operation') return operationName(id);
+  if (kind === 'takeout') return String(details.folder ?? '');
   if (kind === 'api_requests') return details.keep_days ? t('requests.days', { count: details.keep_days }) : t('tab_requests');
   if (['auth', 'login', 'many', 'user', 'apikey', 's3_key'].includes(kind) && !id) return '';
   return id || kind;
@@ -205,9 +216,11 @@ export function whatAbout(entry) {
     whichRight(details),
     change ? `${change.from} → ${change.to}` : '',
     details.previous_access_ended ? t('previous_access_ended') : '',
+    details.left === undefined ? '' : t('codes_left', { count: details.left }),
     reasonOf(details),
     count > 1 ? t('times', { count }) : '',
-    details.text && (!WHAT[entry.action] || TELLING.has(entry.action)) ? details.text : '',
+    // Written for the program, so it stands here only where nothing else says what happened.
+    details.text && (TELLING.has(entry.action) || !(WHAT[entry.action] || eventName(entry.action))) ? details.text : '',
   ].filter(Boolean).join(' · ');
 }
 

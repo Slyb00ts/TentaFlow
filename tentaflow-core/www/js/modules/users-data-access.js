@@ -3,6 +3,7 @@
 import { ApiBinary } from '/js/protocol/api-binary-shim.js';
 import { escapeHtml, escapeAttr, toast } from '/js/utils.js';
 import { I18n } from '/js/i18n.js';
+import { ROLES as READY_ROLES, roleName as readyRoleName } from '/js/lib/ready-roles.js';
 
 const t = (key, vars) => I18n.t(`member_access.${key}`, vars);
 
@@ -98,7 +99,7 @@ function edit(host, user, orgId, access, notice) {
   const changed = () => RIGHTS.filter((right) => chosen.has(right) !== current.has(right)).length;
   const dirty = () => changed() > 0 || apart() !== Boolean(own);
   const usable = (right) => access.editable && [right, ...needs(right)].every((r) => allowed.has(r));
-  const role = ROLES.includes(roleName) ? t(`role_${roleName}`) : roleName;
+  const role = ROLES.includes(roleName) ? t(`role_${roleName}`) : READY_ROLES.includes(roleName) ? readyRoleName(roleName) : roleName;
   const sections = SECTIONS.map(({ id, sensitive, areas }) => `
     <section class="ma-section">
       <header>

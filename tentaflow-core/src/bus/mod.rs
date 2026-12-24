@@ -101,6 +101,7 @@ pub mod reactor;
 pub mod replication;
 pub mod retention;
 pub mod schema_registry;
+pub mod takeout;
 pub mod topics;
 
 use std::collections::{HashMap, HashSet};

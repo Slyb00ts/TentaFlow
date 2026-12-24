@@ -176,6 +176,7 @@ fn new_person(name: &str, role: &str, groups: &[&str]) -> P {
         email: String::new(),
         role: role.into(),
         group_ids: groups.iter().map(|id| id.to_string()).collect(),
+        must_change_password: false,
     }
 }
 
