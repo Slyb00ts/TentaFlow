@@ -115,7 +115,7 @@ pub(super) fn prepare(job: &ServiceJob<'_>, config: &Value) -> Result<Option<Ext
     }
     let held = services
         .holds
-        .hold(&claimed.request_id, Hold::new(callback_url));
+        .hold(&claimed.request_id, Hold::new(callback_url, None));
     Ok(Some(ExternalStep { settings, held }))
 }
 

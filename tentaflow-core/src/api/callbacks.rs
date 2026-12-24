@@ -86,10 +86,18 @@ where
     let Some(services) = services else {
         return unavailable();
     };
+    // A service that answers in SOAP takes nothing but an envelope or an empty
+    // answer, which says that the message was taken.
+    let speaks_xml = content_type.to_ascii_lowercase().contains("xml");
     let accepted =
         tokio::task::spawn_blocking(move || services.accept_callback(&token, &body, &content_type))
             .await;
     match accepted {
+        Ok(Ok(true)) if speaks_xml => {
+            let mut answer = json_response(StatusCode::ACCEPTED, Vec::new());
+            answer.headers_mut().remove(hyper::header::CONTENT_TYPE);
+            answer
+        }
         Ok(Ok(true)) => json_response(StatusCode::OK, br#"{"status":"accepted"}"#.to_vec()),
         Ok(Ok(false)) => throttled(limits.misses, &peer).unwrap_or_else(|| {
             error_response(

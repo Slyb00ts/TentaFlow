@@ -110,6 +110,9 @@ tentaflow-sdk-spec = { workspace = true, features = ["json"] }
 # Unified SLAM core: server-side shared scene map + GlobalPose from robot poses.
 tentaflow-slam = { workspace = true }
 
+# SOAP services an administrator lets the flows call: WSDL and messages.
+tentaflow-soap = { workspace = true }
+
 # Collaborative editing rooms (Notes N4): the note converter and the Yjs
 # document it writes. yrs is pinned in the root manifest.
 tentaflow-richdoc = { workspace = true }

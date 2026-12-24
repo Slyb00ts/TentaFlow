@@ -18,6 +18,7 @@ use rusqlite::{Connection, OpenFlags};
 use super::clean;
 use super::tables::{sounds_secret, Table};
 use crate::code_studio::redact::REDACTED;
+use crate::external_services::soap::files_without_keys;
 use crate::services::org_structure::import::export::guard_formula;
 
 /// One database as it was when it was opened.
@@ -174,6 +175,7 @@ impl Snapshot {
             .keyed
             .and_then(|(key, value)| Some((place(key)?, place(value)?)));
         let flag = if flagged { place("is_secret") } else { None };
+        let packed = table.packed.and_then(place);
 
         let list: Vec<String> = taken.iter().map(|c| quoted(&c.name)).collect();
         let rows = match table.only {
@@ -216,7 +218,11 @@ impl Snapshot {
                 line.extend_from_slice(names[i].as_bytes());
                 line.push(b':');
                 let held = row.get_ref(i)?;
-                let cell = Cell::of(held, secret == Some(i))?;
+                let cell = if packed == Some(i) {
+                    Cell::packed(held.as_str()?)?
+                } else {
+                    Cell::of(held, secret == Some(i))?
+                };
                 if cell.cleaned {
                     *written.cleaned.entry(column.name.clone()).or_default() += 1;
                 }
@@ -323,6 +329,16 @@ impl Cell {
                 Err(_) => Self::binary(bytes),
             },
             ValueRef::Blob(bytes) => Self::binary(bytes),
+        })
+    }
+
+    fn packed(text: &str) -> Result<Self> {
+        let clean = files_without_keys(text);
+        let clean = clean.as_deref().unwrap_or(REDACTED);
+        Ok(Self {
+            json: serde_json::to_string(clean)?,
+            sheet: clean.to_string(),
+            cleaned: clean != text,
         })
     }
 

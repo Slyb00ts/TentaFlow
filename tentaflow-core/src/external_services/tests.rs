@@ -494,14 +494,14 @@ async fn the_calls_of_a_service_come_from_its_description() {
 
 // ----- the block in a flow -----
 
-struct Flows {
+pub(super) struct Flows {
     router: Arc<Router>,
-    services: Arc<ExternalServices>,
-    author: String,
+    pub services: Arc<ExternalServices>,
+    pub author: String,
 }
 
 impl Flows {
-    fn new() -> Self {
+    pub fn new() -> Self {
         let db = db::init(std::path::Path::new(":memory:")).unwrap();
         let author =
             repository::create_user_account(&db, "anna", "x", "Anna", "a@example.test").unwrap();
@@ -522,7 +522,7 @@ impl Flows {
         self.router.flow_dispatcher().unwrap()
     }
 
-    fn save(&self, name: &str, graph: Value) -> String {
+    pub fn save(&self, name: &str, graph: Value) -> String {
         repository::create_flow(
             self.services.db(),
             &FlowParams {
@@ -539,7 +539,7 @@ impl Flows {
         .unwrap()
     }
 
-    async fn run(&self, flow_id: &str, message: Value) -> FlowExecutionOutcome {
+    pub async fn run(&self, flow_id: &str, message: Value) -> FlowExecutionOutcome {
         let initial = FlowEnvelope::with_payload(FlowValue::Json(message));
         self.run_with(flow_id.into(), initial).await.unwrap()
     }
@@ -571,7 +571,7 @@ impl Flows {
 }
 
 /// A flow of one block. `error_branch` gives its second output an end of its own.
-fn flow_of(settings: Value, error_branch: bool) -> Value {
+pub(super) fn flow_of(settings: Value, error_branch: bool) -> Value {
     let mut graph = json!({"nodes": [
         {"id": "t", "type": "trigger", "config": {}},
         {"id": "s", "type": "external_service", "config": settings},
@@ -594,7 +594,7 @@ fn flow_of(settings: Value, error_branch: bool) -> Value {
     graph
 }
 
-fn answer(outcome: &FlowExecutionOutcome) -> Value {
+pub(super) fn answer(outcome: &FlowExecutionOutcome) -> Value {
     match &outcome.final_envelope.payload {
         FlowValue::Json(value) => value.clone(),
         other => panic!("not JSON: {other:?}"),
@@ -664,6 +664,63 @@ async fn a_call_is_filled_from_the_message_and_a_failure_has_its_own_way_out() {
     assert!(
         unhandled.error.unwrap().contains("404"),
         "without a branch the run fails and says why"
+    );
+}
+
+/// The console writes this for a field the author lets a message go without.
+const WARD: &str = "has(payload.oddzial) ? payload.oddzial : null";
+
+#[tokio::test]
+async fn a_field_a_message_may_go_without_is_left_out_of_the_call() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+        .mount(&server)
+        .await;
+    let flows = Flows::new();
+    let id = add(
+        &flows.services,
+        form(&server.uri()),
+        None,
+        Some(&flows.author),
+    );
+    let ask = |name: &str, skip_empty: Value| {
+        let settings = json!({
+            "service_id": id, "method": "POST", "path": "/patients", "query": {"w": WARD},
+            "body_mode": "fields", "skip_empty": skip_empty,
+            "body_fields": {"pesel": "payload.pesel", "miejsce.oddzial": WARD},
+        });
+        flows.save(name, flow_of(settings, false))
+    };
+    let skips = ask("skips", json!(["miejsce.oddzial"]));
+    let clears = ask("clears", json!([]));
+    let with = json!({"pesel": "1", "oddzial": "SOR"});
+    for (flow, message) in [
+        (&skips, with),
+        (&skips, json!({"pesel": "1"})),
+        (&clears, json!({"pesel": "1"})),
+    ] {
+        assert_eq!(flows.run(flow, message).await.error, None);
+    }
+    let requests = server.received_requests().await.unwrap();
+    let sent: Vec<_> = requests
+        .iter()
+        .map(|request| {
+            let body: Value = serde_json::from_slice(&request.body).unwrap();
+            (request.url.query(), body)
+        })
+        .collect();
+    let without = json!({"pesel": "1", "miejsce": {"oddzial": null}});
+    assert_eq!(
+        sent,
+        [
+            (
+                Some("w=SOR"),
+                json!({"pesel": "1", "miejsce": {"oddzial": "SOR"}})
+            ),
+            (None, json!({"pesel": "1"})),
+            (None, without),
+        ]
     );
 }
 

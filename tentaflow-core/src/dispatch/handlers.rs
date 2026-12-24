@@ -274,6 +274,22 @@ fn require_external_services(
             Err(OpenError::Disabled | OpenError::SecretMissing) => continue,
             Err(error) => return Err(refused("unavailable", "", &error.to_string())),
         };
+        match (service.form.soap.is_some(), settings.calls_operation()) {
+            (true, true) => {
+                let operation = settings.soap_operation.trim();
+                if services.has_operation(&service, operation) == Some(false) {
+                    let detail = format!("the service has no operation {operation}");
+                    return Err(refused("operation", operation, &detail));
+                }
+            }
+            (true, false) => {
+                return Err(refused("operation_missing", "", "choose an operation of the service"));
+            }
+            (false, true) => {
+                return Err(refused("operation_rest", "", "the service has no operations, only addresses"));
+            }
+            (false, false) => {}
+        }
         for name in settings.header_names() {
             crate::external_services::client::message_header(&service.form.login, name, "x")
                 .map_err(|reason| refused("header", name, &format!("header {name}: {reason}")))?;

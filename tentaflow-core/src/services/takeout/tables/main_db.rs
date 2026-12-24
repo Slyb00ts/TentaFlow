@@ -95,6 +95,14 @@ pub(super) const MAIN: Database = Database {
                     "external_services",
                     "Connections to outside services, without passwords",
                 ),
+                take(
+                    "external_service_files",
+                    "The WSDL and XSD files of SOAP services. The column `files` is Base64 of raw DEFLATE \
+                     (RFC 1951, no zlib or gzip header) of a JSON list of [address, text] pairs, first the file \
+                     the description starts with. To open it without the program, in Python: \
+                     json.loads(zlib.decompress(base64.b64decode(files), -15))",
+                )
+                .packed("files"),
                 take("vm_hosts", "Virtual machines: hosts"),
                 take("vm_host_gpus", "Virtual machines: graphics cards of hosts"),
                 take("vm_host_grants", "Virtual machines: rights to hosts"),

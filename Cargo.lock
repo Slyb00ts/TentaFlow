@@ -16101,6 +16101,7 @@ dependencies = [
  "tentaflow-s3",
  "tentaflow-sdk-spec",
  "tentaflow-slam",
+ "tentaflow-soap",
  "tentaflow-transport",
  "tentaflow-ui-validate-wasm",
  "tentaflow-wrappers",

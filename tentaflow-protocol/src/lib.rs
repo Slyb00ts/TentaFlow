@@ -118,8 +118,9 @@ pub use events::{
     EventsRunRequest, EventsRunResponse, EventsStepIoRequest, EventsStepIoResponse,
 };
 pub use external_services::{
-    ExternalServiceCheck, ExternalServiceDetail, ExternalServiceField, ExternalServiceForm,
-    ExternalServiceLogin, ExternalServiceOperation, ExternalServicePayload, ExternalServiceSecret,
+    ExternalServiceCheck, ExternalServiceDescription, ExternalServiceDetail, ExternalServiceField,
+    ExternalServiceFile, ExternalServiceForm, ExternalServiceLogin, ExternalServiceOperation,
+    ExternalServicePayload, ExternalServicePort, ExternalServiceSecret, ExternalServiceSoap,
     ExternalServiceSubject, ExternalServiceSummary,
 };
 pub use legal::{

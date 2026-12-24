@@ -3605,6 +3605,8 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
                 P::SubjectSearchResponse { .. } => "ExternalServiceSubjectSearchResponse",
                 P::OperationsRequest { .. } => "ExternalServiceOperationsRequest",
                 P::OperationsResponse { .. } => "ExternalServiceOperationsResponse",
+                P::LoadRequest { .. } => "ExternalServiceLoadRequest",
+                P::LoadResponse { .. } => "ExternalServiceLoadResponse",
             }
         }
         MessageBody::FlowTrialBody(p) => match p {

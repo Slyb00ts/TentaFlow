@@ -309,6 +309,7 @@ tentaflow-richdoc = {path = "tentaflow-richdoc"}
 tentaflow-s3 = {path = "tentaflow-s3"}
 tentaflow-sdk-spec = {path = "tentaflow-sdk-spec"}
 tentaflow-slam = {path = "tentaflow-slam"}
+tentaflow-soap = {path = "tentaflow-soap"}
 tentaflow-transport = {path = "tentaflow-transport"}
 tentaflow-ui = {path = "tentaflow-ui"}
 tentaflow-ui-validate-wasm = {path = "tentaflow-ui-validate-wasm"}
