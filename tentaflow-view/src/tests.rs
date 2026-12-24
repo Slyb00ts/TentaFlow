@@ -6,8 +6,10 @@
 
 use std::rc::Rc;
 
+use crate::apps::Apps;
 use crate::data::{Can, Change, Choice, Facets, Field, FieldKind, Memory, Page, Query, Record, Reply, Right, Source, Ticket, Tone, Value};
 use crate::form::{Form, FormMsg};
+use crate::frame::{Entry, Frame, FrameMsg, Part};
 use crate::node::{Event, Node, On, Str};
 use crate::paper::Desk;
 use crate::run::{Control, Cx};
@@ -257,4 +259,91 @@ fn two_controls_of_one_kind_keep_their_names_apart() {
     let mut found = Vec::new();
     keys(&node, &mut found);
     assert!(!found.is_empty() && found.iter().all(|key| key.contains("left/form-")), "{found:?}");
+}
+
+fn frame() -> Desk<Frame> {
+    let parts = vec![
+        Part::new("Moje aplikacje", vec![Entry::new("home", "Wszystkie aplikacje", "apps"), Entry::new("work", "Moja praca", "inbox").count(3)]),
+        Part::new("Zarządzanie", vec![Entry::new("users", "Użytkownicy", "users"), Entry::new("events", "Zdarzenia", "list").count(120), Entry::new("legal", "Dokumenty RODO", "file-text").off("Brak uprawnień")]).closed(),
+    ];
+    let mut frame = Frame::new("logo.png", parts, "Anna Kowalska", "Administrator", locale()).languages(&[("pl", "Polski"), ("en", "English")], "pl");
+    frame.go("home");
+    Desk::new(frame)
+}
+
+#[test]
+fn the_menu_shows_where_the_person_is_and_what_waits() {
+    let mut desk = frame();
+    assert_eq!(desk.words("tv-side__one"), ["Wszystkie aplikacje", "Moja praca 3"]);
+    assert_eq!(desk.words("is-on"), ["Wszystkie aplikacje"]);
+    // A closed part says how much waits in it.
+    assert_eq!(desk.words("is-closed"), ["Zarządzanie 99+"]);
+    desk.press(desk.says("tv-side__one", "Moja praca"));
+    assert_eq!(desk.words("is-on"), ["Moja praca 3"]);
+    assert_eq!(desk.told, ["go"]);
+    // Going there from another place opens the part it is in.
+    desk.control.go("users");
+    desk.send(FrameMsg::Drawer(false));
+    assert_eq!(desk.words("is-on"), ["Użytkownicy"]);
+    let off = desk.says("tv-side__one", "RODO");
+    assert!(!desk.event(off, On::Press, Event::default()));
+}
+
+#[test]
+fn on_a_phone_the_menu_comes_over_the_screen_and_goes_away_by_itself() {
+    let mut desk = frame();
+    desk.send(FrameMsg::Sized(390.0));
+    assert!(desk.paper.having("tv-side").is_empty());
+    desk.press(desk.paper.having("tv-btn")[0]);
+    let menu = desk.paper.having("tv-side")[0];
+    // A press on the menu itself is not a press beside it.
+    assert!(!desk.event(menu, On::Press, Event::default()));
+    desk.press(desk.says("tv-side__one", "Moja praca"));
+    assert!(desk.paper.having("tv-drawer").is_empty());
+    assert_eq!(desk.told, ["go"]);
+    desk.send(FrameMsg::Drawer(true));
+    desk.press(desk.paper.having("tv-drawer")[0]);
+    assert!(desk.paper.having("tv-drawer").is_empty());
+}
+
+#[test]
+fn a_small_menu_keeps_the_names_for_those_who_do_not_see_the_pictures() {
+    let mut desk = frame();
+    desk.send(FrameMsg::Small(true));
+    let all = desk.paper.having("tv-side__one");
+    // Every part is open: there is no name to open it by.
+    assert_eq!(all.len(), 5);
+    assert_eq!(desk.paper.attr(all[2], "aria-label"), "Użytkownicy");
+    desk.press(desk.paper.having("tv-side__who")[0]);
+    desk.press(desk.says("tv-item", "Język"));
+    desk.press(desk.says("tv-item", "English"));
+    assert!(desk.paper.having("tv-pop").is_empty());
+    assert_eq!(desk.told, ["small", "language"]);
+}
+
+#[test]
+fn an_application_is_found_by_its_name_or_by_what_it_does() {
+    let parts = vec![
+        Part::new("Na co dzień", vec![Entry::new("chat", "Chat", "chat").about("Rozmowa z modelem"), Entry::new("quant", "TentaQuant", "atom").off("Wymaga karty graficznej")]),
+        Part::new("Dane", vec![Entry::new("s3", "Magazyn danych", "database").about("Pliki i obrazy"), Entry::new("new", "Nowa aplikacja", "plus").makes()]),
+    ];
+    let mut desk = Desk::new(Apps::new("logo.png", "Anna", parts, locale()));
+    let field = desk.paper.having("tv-field__input")[0];
+    let enter = || Event { text: "Enter".into(), ..Event::default() };
+    // Enter with nothing written opens nothing.
+    desk.event(field, On::Key, enter());
+    assert!(desk.told.is_empty());
+    assert_eq!(desk.words("tv-app").len(), 4);
+    desk.type_in(field, "OBRAZY");
+    assert_eq!(desk.words("tv-app"), ["Magazyn danych Pliki i obrazy"]);
+    assert_eq!(desk.words("tv-apps__title"), ["Dane"]);
+    desk.type_in(field, "quant");
+    desk.event(field, On::Key, enter());
+    assert!(desk.told.is_empty(), "what is off does not open");
+    desk.type_in(field, "nie ma takiej");
+    assert_eq!(desk.paper.having("tv-nothing").len(), 1);
+    desk.type_in(field, "maga");
+    desk.event(field, On::Key, enter());
+    assert_eq!(desk.told, ["go"]);
+    assert_eq!(desk.words("tv-app").len(), 4);
 }

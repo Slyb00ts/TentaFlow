@@ -49,6 +49,7 @@ impl Grid {
                         None => t("search").to_owned(),
                     })
                     .icon("search")
+                    .shortcut("/")
                     .node(None, |words| Msg::Search(words.into()), Some(Msg::Search("".into())))
                     .key("search"),
             );

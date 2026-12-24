@@ -16,6 +16,7 @@ use wasm_bindgen::JsCast;
 use web_sys::Element;
 
 use crate::host::{mount, Mounted};
+use crate::program::Program;
 use crate::shelf::{self, Shelf};
 use crate::stage::stage;
 
@@ -475,6 +476,28 @@ impl ShownShelf {
     pub fn on_tell(&self, tell: Option<Function>) {
         self.shelf.on_tell(tell);
     }
+}
+
+#[wasm_bindgen]
+pub struct ShownProgram {
+    program: Mounted<Program>,
+}
+
+#[wasm_bindgen]
+impl ShownProgram {
+    #[wasm_bindgen(js_name = onTell)]
+    pub fn on_tell(&self, tell: Option<Function>) {
+        self.program.on_tell(tell);
+    }
+}
+
+/// The menu and the screens in it; `here` is the screen to begin with.
+#[wasm_bindgen(js_name = showProgram)]
+pub fn show_program(host: Element, logo: &str, here: &str, language: &str) -> Result<ShownProgram, JsValue> {
+    let root = stage(&host)?;
+    let locale = Locale::new(language).clock(minutes).now(|| NOW);
+    let program = Program::new(logo, here, language, bucket_grid(locale.clone()), event_grid(locale.clone()), locale);
+    Ok(ShownProgram { program: mount(program, root) })
 }
 
 /// `what`: `buttons`, `fields`, `windows`, `steps` or `rights`.

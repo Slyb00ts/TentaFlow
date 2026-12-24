@@ -47,6 +47,8 @@ pub enum Kind {
     Area,
     /// A picture of the icon set, by name.
     Icon(&'static str),
+    /// A picture from an address (attribute `src`).
+    Picture,
     /// Lies above everything, next to the node its `anchor` attribute names.
     /// On a phone it is a sheet that comes from the bottom.
     Overlay,

@@ -21,6 +21,11 @@
   /* The grid scrolls by itself; other controls are as high as they are. */
   body.is-long { height: auto; min-height: 100dvh; }
   body.is-long #grid { flex: none; }
+  /* The program takes the whole window, as it does for a person. */
+  body.is-whole { padding: 0; }
+  body.is-whole header { display: none; }
+  body.is-whole nav { position: fixed; right: 14px; bottom: 14px; z-index: 2; margin: 0; padding: 0; border: 1px solid #2f3668; border-radius: 9px; background: #0f1333; }
+  body.is-whole nav a { padding: 5px 11px 6px; border: 0; font-size: 12px; }
   #tell { position: fixed; right: 28px; bottom: 18px; max-width: 60vw; padding: 8px 12px; border: 1px solid #2f3668; border-radius: 9px; background: #0f1333; color: #a9b0cf; font-size: 12px; transition: opacity 240ms; pointer-events: none; }
   #tell:empty { opacity: 0; }
   @media (max-width: 640px) {
@@ -36,10 +41,12 @@
 <nav id="links" aria-label="Kontrolki"></nav>
 <div id="grid"></div>
 <div id="tell" role="status"></div>
+<img id="logo" src="./logo.png" alt="" hidden>
 <script type="module">
-import init, { showControls, showGrid } from './view/view.js';
+import init, { showControls, showGrid, showProgram } from './view/view.js';
 
 const KINDS = [
+  ['program', 'Menu i aplikacje', 'cały program: menu z lewej, ekran aplikacji i dwa ekrany z gridem'],
   ['buttons', 'Przyciski i znaki', 'przyciski, stany, etykiety, wiadomości'],
   ['fields', 'Pola', 'jedno pole na każdy rodzaj danych'],
   ['windows', 'Okna', 'pytania, okna i panel z boku'],
@@ -53,18 +60,20 @@ const KINDS = [
   ['plain', 'Najprostszy', 'bez paska, filtrów i zmian, sama tabela', 40],
 ];
 const asked = new URLSearchParams(location.search);
-const [what, , about, rows] = KINDS.find(([id]) => id === asked.get('co')) || KINDS[0];
+const [what, , about, rows] = KINDS.find(([id]) => id === asked.get('co')) || KINDS[1];
 document.getElementById('about').textContent = about;
-document.getElementById('links').innerHTML = KINDS.map(([id, name]) => `<a href="?co=${id}"${id === what ? ' aria-current="page"' : ''}>${name}</a>`).join('');
+document.getElementById('links').innerHTML = what === 'program' ? '<a href="?co=buttons">Pozostałe kontrolki</a>' : KINDS.map(([id, name]) => `<a href="?co=${id}"${id === what ? ' aria-current="page"' : ''}>${name}</a>`).join('');
 
 await init();
 const host = document.getElementById('grid');
 if (asked.get('widok')) host.dataset.view = asked.get('widok');
 const began = performance.now();
 const language = asked.get('jezyk') || 'pl';
-const long = rows === undefined;
+const whole = what === 'program';
+const long = rows === undefined && !whole;
+document.body.classList.toggle('is-whole', whole);
 document.body.classList.toggle('is-long', long);
-const grid = long ? showControls(host, what, language) : showGrid(host, what, language, Number(asked.get('wiersze')) || rows);
+const grid = whole ? showProgram(host, document.getElementById('logo').src, asked.get('ekran') || '', language) : long ? showControls(host, what, language) : showGrid(host, what, language, Number(asked.get('wiersze')) || rows);
 window.tookMs = Math.round(performance.now() - began);
 const tell = document.getElementById('tell');
 let hide;

@@ -1,0 +1,387 @@
+// =============================================================================
+// File: tentaflow-view/src/frame.rs
+// Purpose: What is around every screen: the menu on the left with all places of
+//          the program and the person who is signed in; on a phone a bar, and the
+//          same menu coming from the left edge.
+// =============================================================================
+
+use crate::data::{Tone, Value};
+use crate::locale::Locale;
+use crate::node::{boxed, icon, text, Kind, Node, On, Str};
+use crate::parts::{self, Button, Weight};
+use crate::run::{Control, Cx, Nested};
+
+/// Narrower than this the menu goes behind a button.
+const PHONE: f64 = 768.0;
+
+/// What a place is for; it gives the colour of its picture.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Family {
+    #[default]
+    Work,
+    Thinking,
+    Data,
+    Flows,
+}
+
+impl Family {
+    pub fn name(self) -> &'static str {
+        match self {
+            Family::Work => "work",
+            Family::Thinking => "thinking",
+            Family::Data => "data",
+            Family::Flows => "flows",
+        }
+    }
+}
+
+/// A place in the program: a screen or an application.
+#[derive(Clone, Debug)]
+pub struct Entry {
+    pub id: Str,
+    pub label: Str,
+    pub about: Str,
+    pub icon: &'static str,
+    pub family: Family,
+    /// How much waits there for the person.
+    pub count: u32,
+    /// Why it cannot be opened now.
+    pub off: Option<Str>,
+    /// Not a place yet: makes a new one.
+    pub makes: bool,
+}
+
+impl Entry {
+    pub fn new(id: &str, label: &str, icon: &'static str) -> Entry {
+        Entry { id: id.into(), label: label.into(), about: "".into(), icon, family: Family::Work, count: 0, off: None, makes: false }
+    }
+
+    pub fn about(mut self, about: &str) -> Entry {
+        self.about = about.into();
+        self
+    }
+
+    pub fn family(mut self, family: Family) -> Entry {
+        self.family = family;
+        self
+    }
+
+    pub fn count(mut self, count: u32) -> Entry {
+        self.count = count;
+        self
+    }
+
+    pub fn off(mut self, why: &str) -> Entry {
+        self.off = Some(why.into());
+        self
+    }
+
+    pub fn makes(mut self) -> Entry {
+        self.makes = true;
+        self
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Part {
+    pub label: Str,
+    pub entries: Vec<Entry>,
+    /// Only its name is shown, with the number of what is inside.
+    pub closed: bool,
+}
+
+impl Part {
+    pub fn new(label: &str, entries: Vec<Entry>) -> Part {
+        Part { label: label.into(), entries, closed: false }
+    }
+
+    pub fn closed(mut self) -> Part {
+        self.closed = true;
+        self
+    }
+}
+
+/// Numbers over this are not counted, only said to be many.
+pub(crate) fn count_says(count: u32) -> String {
+    if count > 99 { "99+".into() } else { count.to_string() }
+}
+
+#[derive(Clone, Debug)]
+pub enum FrameMsg {
+    Sized(f64),
+    Go(Str),
+    Fold(usize),
+    /// The menu on a phone.
+    Drawer(bool),
+    /// Only the pictures of the menu stay.
+    Small(bool),
+    Account(bool),
+    Languages(bool),
+    Language(Str),
+    Act(Str),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Open {
+    Account,
+    Languages,
+}
+
+pub struct Frame {
+    locale: Locale,
+    /// Address of the picture of the program.
+    logo: Str,
+    parts: Vec<Part>,
+    here: Str,
+    who: Str,
+    role: Str,
+    /// Which installation it is, when it matters: `Produkcja`.
+    mark: Option<(Str, Tone)>,
+    languages: Vec<(Str, Str)>,
+    language: Str,
+    width: f64,
+    drawer: bool,
+    small: bool,
+    open: Option<Open>,
+}
+
+impl Frame {
+    pub fn new(logo: &str, parts: Vec<Part>, who: &str, role: &str, locale: Locale) -> Frame {
+        Frame {
+            locale,
+            logo: logo.into(),
+            parts,
+            here: "".into(),
+            who: who.into(),
+            role: role.into(),
+            mark: None,
+            languages: Vec::new(),
+            language: "".into(),
+            width: 1280.0,
+            drawer: false,
+            small: false,
+            open: None,
+        }
+    }
+
+    pub fn mark(mut self, says: &str, tone: Tone) -> Frame {
+        self.mark = Some((says.into(), tone));
+        self
+    }
+
+    /// Codes and names of the languages, and the one that is on.
+    pub fn languages(mut self, all: &[(&str, &str)], now: &str) -> Frame {
+        self.languages = all.iter().map(|(code, name)| ((*code).into(), (*name).into())).collect();
+        self.language = now.into();
+        self
+    }
+
+    pub fn small(mut self, small: bool) -> Frame {
+        self.small = small;
+        self
+    }
+
+    pub fn is_phone(&self) -> bool {
+        self.width < PHONE
+    }
+
+    pub fn here(&self) -> &str {
+        &self.here
+    }
+
+    /// The part with the place is opened, so the person sees where they are.
+    pub fn go(&mut self, id: &str) {
+        self.here = id.into();
+        if let Some(part) = self.parts.iter_mut().find(|part| part.entries.iter().any(|entry| *entry.id == *id)) {
+            part.closed = false;
+        }
+    }
+
+    pub fn count(&mut self, id: &str, count: u32) {
+        for entry in self.parts.iter_mut().flat_map(|part| &mut part.entries).filter(|entry| *entry.id == *id) {
+            entry.count = count;
+        }
+    }
+
+    fn shell(&self) -> Node<FrameMsg> {
+        let phone = self.is_phone();
+        let class = match (phone, self.small) {
+            (true, _) => "tv-program is-phone",
+            (_, true) => "tv-program is-small",
+            _ => "tv-program",
+        };
+        let frame = boxed(class).on(On::Resize, |event| Some(FrameMsg::Sized(event.width)));
+        if !phone {
+            return frame.child(self.side(self.small));
+        }
+        let menu = Button::new(self.locale.t("menu.open")).icon("list").bare().weight(Weight::Quiet).sends(FrameMsg::Drawer(true));
+        frame
+            .child(
+                boxed("tv-topbar")
+                    .child(menu)
+                    .child(self.name())
+                    .child(boxed("tv-space"))
+                    .maybe(self.mark_sign())
+                    .child(self.person(true)),
+            )
+            .maybe(self.drawer.then(|| {
+                Node::new(Kind::Overlay, "tv-drawer")
+                    .key("drawer")
+                    .leaves(220)
+                    .attr("role", "dialog")
+                    .attr("aria-modal", "true")
+                    .attr("aria-label", self.locale.t("menu"))
+                    .sends(On::Dismiss, FrameMsg::Drawer(false))
+                    .on(On::Press, |event| event.own.then_some(FrameMsg::Drawer(false)))
+                    .child(self.side(false))
+            }))
+            .maybe((!self.drawer).then(|| self.popup()).flatten())
+    }
+
+    fn name(&self) -> Node<FrameMsg> {
+        boxed("tv-brand").child(Node::new(Kind::Picture, "tv-brand__logo").attr("src", self.logo.clone()).attr("alt", "")).child(text("tv-brand__name", "TentaFlow"))
+    }
+
+    fn mark_sign(&self) -> Option<Node<FrameMsg>> {
+        self.mark.clone().map(|(says, tone)| text("tv-brand__mark", says).attr("data-tone", tone.name()))
+    }
+
+    fn side(&self, small: bool) -> Node<FrameMsg> {
+        let t = |key| self.locale.t(key);
+        let phone = self.is_phone();
+        let fold = Button::new(t(if small { "menu.wide" } else { "menu.small" })).icon(if small { "chevron-right" } else { "chevron-left" }).bare().small().weight(Weight::Quiet);
+        Node::new(Kind::Box, "tv-side")
+            .attr("role", "navigation")
+            .attr("aria-label", t("menu"))
+            .child(boxed("tv-side__head").child(self.name()).maybe((!small).then(|| self.mark_sign()).flatten()).maybe((!phone).then(|| fold.sends(FrameMsg::Small(!small)))))
+            .child(boxed("tv-side__list").all(self.parts.iter().enumerate().map(|(at, part)| self.part(at, part, small))))
+            .child(
+                boxed("tv-side__foot").child(self.person(small)).maybe((!small).then(|| {
+                    boxed("tv-words").child(text("tv-name", self.who.clone())).child(text("tv-note", self.role.clone()))
+                })).maybe((!small).then(|| Button::new(t("account")).icon("more").bare().small().weight(Weight::Quiet).on(self.open.is_some()).sends(FrameMsg::Account(self.open.is_none())))),
+            )
+            .maybe(if phone && !self.drawer { None } else { self.popup() })
+    }
+
+    fn part(&self, at: usize, part: &Part, small: bool) -> Node<FrameMsg> {
+        let closed = part.closed && !small;
+        let waits: u32 = part.entries.iter().map(|entry| entry.count).sum();
+        let head = (!small).then(|| {
+            Node::new(Kind::Button, if closed { "tv-side__part is-closed" } else { "tv-side__part" })
+                .attr("aria-expanded", if closed { "false" } else { "true" })
+                .child(text("", part.label.clone()))
+                .maybe(closed.then(|| if waits > 0 { text("tv-count", count_says(waits)) } else { text("tv-side__many", part.entries.len().to_string()) }))
+                .child(icon("chevron-down"))
+                .sends(On::Press, FrameMsg::Fold(at))
+        });
+        let entries = part.entries.iter().filter(|_| !closed).map(|entry| {
+            let on = entry.id == self.here;
+            let node = Node::new(Kind::Button, if on { "tv-side__one is-on" } else { "tv-side__one" })
+                .key(format!("side:{}", entry.id).as_str())
+                .attr_if(on, "aria-current", "page")
+                .attr_if(small, "title", entry.label.clone())
+                .attr_if(small, "aria-label", entry.label.clone())
+                .child(icon(entry.icon))
+                .maybe((!small).then(|| text("tv-side__label", entry.label.clone())))
+                .maybe((entry.count > 0).then(|| text("tv-count", if small { String::new() } else { count_says(entry.count) })));
+            match &entry.off {
+                Some(why) => node.attr("disabled", "").attr("title", why.clone()),
+                None => node.sends(On::Press, FrameMsg::Go(entry.id.clone())),
+            }
+        });
+        boxed("tv-side__group").key(at as u64).maybe(head).all(entries)
+    }
+
+    /// The first letters of the person; where nothing else opens the menu of the
+    /// account, a press on them does.
+    fn person(&self, opens: bool) -> Node<FrameMsg> {
+        let face = parts::face(&self.who);
+        if opens {
+            Node::new(Kind::Button, "tv-side__who").key("account").attr("aria-label", format!("{}: {}", self.locale.t("account"), self.who)).child(face).sends(On::Press, FrameMsg::Account(self.open.is_none()))
+        } else {
+            boxed("tv-side__who").key("account").child(face)
+        }
+    }
+
+    fn popup(&self) -> Option<Node<FrameMsg>> {
+        let open = self.open?;
+        let t = |key| self.locale.t(key);
+        let pop = Node::new(Kind::Overlay, "tv-pop tv-pop--menu").key("account-menu").leaves(120).attr("anchor", "account").attr("role", "menu").attr("aria-label", t("account")).sends(On::Dismiss, FrameMsg::Account(false));
+        let act = |glyph, key: &'static str, id: &str| parts::item(Some(glyph), t(key), "").sends(On::Press, FrameMsg::Act(id.into()));
+        Some(match open {
+            Open::Account => {
+                let now = self.languages.iter().find(|(code, _)| *code == self.language).map(|(_, name)| name.clone());
+                pop.child(act("user", "account.profile", "profile"))
+                    .child(act("settings", "account.settings", "settings"))
+                    .maybe(now.map(|name| parts::item(Some("globe"), t("account.language"), "").child(text("tv-item__says", name)).child(icon("chevron-right")).sends(On::Press, FrameMsg::Languages(true))))
+                    .child(boxed("tv-pop__line"))
+                    .child(act("logout", "account.leave", "leave"))
+            }
+            Open::Languages => pop.child(
+                boxed("tv-pop__head")
+                    .child(Button::new(t("back")).icon("chevron-left").bare().small().weight(Weight::Quiet).sends(FrameMsg::Languages(false)))
+                    .child(text("tv-pop__title", t("account.language"))),
+            ).all(self.languages.iter().map(|(code, name)| {
+                let on = *code == self.language;
+                parts::item(None, name.clone(), if on { "is-on" } else { "" }).maybe(on.then(|| icon("check"))).sends(On::Press, FrameMsg::Language(code.clone()))
+            })),
+        })
+    }
+}
+
+impl Nested<Frame> {
+    /// The frame with a screen inside.
+    pub fn around<M: 'static>(&self, wrap: impl Fn(FrameMsg) -> M + 'static, screen: Node<M>) -> Node<M> {
+        self.control.shell().named(self.name).map(wrap).child(screen)
+    }
+}
+
+impl Control for Frame {
+    type Msg = FrameMsg;
+
+    /// Without a screen of its own the owner fills the slot `screen`.
+    fn view(&self) -> Node<FrameMsg> {
+        self.shell().child(Node::new(Kind::Host, "tv-screen").key("screen").attr("slot", "screen"))
+    }
+
+    fn update(&mut self, message: FrameMsg, cx: &mut Cx<FrameMsg>) {
+        let say = |name: &str, value: Value| vec![(Str::from(name), value)];
+        match message {
+            FrameMsg::Sized(width) => {
+                let was = self.is_phone();
+                self.width = width;
+                cx.draw = was != self.is_phone();
+                if cx.draw {
+                    (self.drawer, self.open) = (false, None);
+                }
+            }
+            FrameMsg::Go(id) => {
+                self.go(&id);
+                self.drawer = false;
+                cx.emit("go", say("id", Value::Text(id)));
+            }
+            FrameMsg::Fold(at) => {
+                if let Some(part) = self.parts.get_mut(at) {
+                    part.closed = !part.closed;
+                    cx.emit("fold", vec![("part".into(), Value::Text(part.label.clone())), ("closed".into(), Value::Bool(part.closed))]);
+                }
+            }
+            FrameMsg::Drawer(open) => (self.drawer, self.open) = (open, None),
+            FrameMsg::Small(small) => {
+                self.small = small;
+                cx.emit("small", say("on", Value::Bool(small)));
+            }
+            FrameMsg::Account(open) => self.open = open.then_some(Open::Account),
+            FrameMsg::Languages(open) => self.open = Some(if open { Open::Languages } else { Open::Account }),
+            FrameMsg::Language(code) => {
+                self.open = None;
+                self.language = code.clone();
+                cx.emit("language", say("code", Value::Text(code)));
+            }
+            FrameMsg::Act(id) => {
+                (self.open, self.drawer) = (None, false);
+                cx.emit("act", say("id", Value::Text(id)));
+            }
+        }
+    }
+}

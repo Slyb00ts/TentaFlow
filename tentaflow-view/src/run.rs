@@ -28,7 +28,7 @@ pub enum Effect<M> {
 /// A control that lives inside another one, under a name of its own.
 pub struct Nested<C> {
     pub control: C,
-    name: &'static str,
+    pub(crate) name: &'static str,
 }
 
 /// What a control told its owner: the name and the data.

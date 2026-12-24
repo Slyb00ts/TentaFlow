@@ -94,8 +94,9 @@ impl Screen {
     }
 
     /// Puts an overlay next to its anchor and inside the window. On a phone the
-    /// stylesheet makes a sheet of it.
-    pub fn stand(&self, id: u32, anchor: Option<&Element>) {
+    /// stylesheet makes a sheet of it. With `stay` an overlay that has grown or
+    /// shrunk does not jump to the other side of its anchor.
+    pub fn stand(&self, id: u32, anchor: Option<&Element>, stay: bool) {
         let Some(window) = web_sys::window() else { return };
         let size = |value: Result<JsValue, JsValue>| value.ok().and_then(|value| value.as_f64()).unwrap_or(0.0);
         let (wide, high) = (size(window.inner_width()), size(window.inner_height()));
@@ -113,7 +114,10 @@ impl Screen {
             (None, Some(rect)) => (if spot.side_end { rect.right() - own.width() } else { rect.left() }, rect.top() - 6.0, rect.bottom() + 6.0),
             _ => return,
         };
-        let below = bottom + own.height() + EDGE <= high || top < high - bottom;
+        let below = match spot.element.get_attribute("data-stands").filter(|_| stay) {
+            Some(side) => side == "below",
+            None => bottom + own.height() + EDGE <= high || top < high - bottom,
+        };
         let y = if below { bottom } else { top - own.height() };
         self.style(id, "left", &format!("{}px", left.min(wide - own.width() - EDGE).max(EDGE).round()));
         self.style(id, "top", &format!("{}px", y.min(high - own.height() - EDGE).max(EDGE).round()));
@@ -138,6 +142,7 @@ impl Surface for Screen {
             Kind::Field => "input",
             Kind::Area => "textarea",
             Kind::Icon(_) => "svg",
+            Kind::Picture => "img",
         };
         let made = if tag == "svg" { self.document.create_element_ns(Some(SVG), tag) } else { self.document.create_element(tag) };
         let element = made.expect("a known tag");
@@ -161,6 +166,9 @@ impl Surface for Screen {
                 self.opened.push(id);
             }
             Kind::Host => self.hosts.push(id),
+            Kind::Picture => {
+                let _ = element.set_attribute("draggable", "false");
+            }
             _ => {}
         }
         let _ = Reflect::set(&element, &NUMBER.into(), &JsValue::from_f64(f64::from(id)));

@@ -32,7 +32,9 @@ const put = (was, now) => {
   page = page.replace(was, () => now);
 };
 put('<link rel="stylesheet" href="/fonts/fonts.css">', `<style>${fonts}</style>`);
-put("import init, { showGrid } from './view/view.js';", `const { init, showGrid } = (() => {\n${script}\nreturn { init: __wbg_init, showGrid };\n})();`);
+const [, names] = page.match(/import init, \{ ([\w, ]+) \} from '\.\/view\/view\.js';/);
+put(`import init, { ${names} } from './view/view.js';`, `const { init, ${names} } = (() => {\n${script}\nreturn { init: __wbg_init, ${names} };\n})();`);
+put('src="./logo.png"', `src="data:image/png;base64,${await read('mockups_unified/logo.png', 'base64')}"`);
 put('await init();', `await init({ module_or_path: Uint8Array.from(atob(document.getElementById('wasm').textContent), (c) => c.charCodeAt(0)) });`);
 put('<script type="module">', `<script type="text/plain" id="wasm">${wasm}</script>\n<script type="module">`);
 await writeFile(out, page);

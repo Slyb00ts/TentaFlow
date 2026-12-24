@@ -150,7 +150,8 @@ impl<C: Control + 'static> Running<C> {
         }
         let document: web_sys::EventTarget = document.into();
         self.catch(document.clone(), "pointerdown", true);
-        self.catch(document, "click", true);
+        self.catch(document.clone(), "click", true);
+        self.catch(document, "keydown", false);
         if let Some(window) = web_sys::window() {
             self.catch(window.into(), "resize", false);
         }
@@ -163,13 +164,14 @@ impl<C: Control + 'static> Running<C> {
             if let Some(running) = running.upgrade() {
                 match (name, outside) {
                     ("pointerdown", true) => running.pressed_outside(&event),
+                    ("keydown", true) => running.typed_anywhere(&event),
                     ("click", true) => {
                         if running.spent.take() {
                             event.prevent_default();
                             event.stop_propagation();
                         }
                     }
-                    ("resize", _) => running.stand(),
+                    ("resize", _) => running.stand(false),
                     _ => running.caught(name, &event),
                 }
             }
@@ -399,6 +401,24 @@ impl<C: Control + 'static> Running<C> {
         }
     }
 
+    /// A key that belongs to one place of the screen, such as `/` for searching,
+    /// brings the keyboard there when nothing is being written.
+    fn typed_anywhere(&self, event: &web_sys::Event) {
+        let Some(event) = event.dyn_ref::<KeyboardEvent>() else { return };
+        let writes = event.composed_path().get(0).dyn_ref::<HtmlElement>().is_some_and(|element| matches!(&*element.tag_name(), "INPUT" | "TEXTAREA" | "SELECT") || element.is_content_editable());
+        if event.default_prevented() || writes || event.ctrl_key() || event.meta_key() || event.alt_key() || event.key().chars().count() != 1 {
+            return;
+        }
+        if self.ended.get() || self.busy() || !self.inside.borrow().screen.overlays().is_empty() {
+            return;
+        }
+        let place = self.root.query_selector(&format!("[aria-keyshortcuts={:?}]", event.key())).ok().flatten();
+        if let Some(place) = place.and_then(|place| place.dyn_into::<HtmlElement>().ok()) {
+            event.prevent_default();
+            let _ = place.focus();
+        }
+    }
+
     fn sized(self: &Rc<Self>, element: &Element) {
         if self.busy() || self.ended.get() {
             return;
@@ -439,6 +459,9 @@ impl<C: Control + 'static> Running<C> {
             live.show(control.view(), screen);
             std::mem::take(&mut screen.opened)
         };
+        if opened.is_empty() {
+            self.stand(true);
+        }
         for id in opened {
             let had = self.focused();
             {
@@ -446,7 +469,7 @@ impl<C: Control + 'static> Running<C> {
                 inside.screen.open(id);
                 inside.screen.back.push((id, had));
             }
-            self.stand();
+            self.stand(true);
             let _guard = self.inside.borrow_mut();
             if let Some(first) = _guard.screen.element(id).and_then(first_focus) {
                 let _ = first.focus();
@@ -479,11 +502,11 @@ impl<C: Control + 'static> Running<C> {
         }
     }
 
-    fn stand(&self) {
+    fn stand(&self, stay: bool) {
         let Ok(inside) = self.inside.try_borrow() else { return };
         for id in inside.screen.overlays() {
             let anchor = inside.screen.anchor(id).and_then(|key| inside.live.find(&Key::from(key)));
-            inside.screen.stand(id, anchor.and_then(|anchor| inside.screen.element(anchor)));
+            inside.screen.stand(id, anchor.and_then(|anchor| inside.screen.element(anchor)), stay);
         }
     }
 

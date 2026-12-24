@@ -7,9 +7,11 @@
 //          text in the tests, wgpu one day).
 // =============================================================================
 
+pub mod apps;
 pub mod data;
 pub mod days;
 pub mod form;
+pub mod frame;
 pub mod grid;
 pub mod icons;
 pub mod live;
@@ -31,4 +33,4 @@ pub use node::{Event, Key, Kind, Node, On, Phase, Place, Str};
 pub use run::{Control, Cx, Effect, Nested, Told};
 
 /// Looks of everything in this crate, for a surface that understands CSS.
-pub const STYLE: &str = concat!(include_str!("../style/tokens.css"), include_str!("../style/parts.css"), include_str!("../style/grid.css"));
+pub const STYLE: &str = concat!(include_str!("../style/tokens.css"), include_str!("../style/parts.css"), include_str!("../style/grid.css"), include_str!("../style/frame.css"));

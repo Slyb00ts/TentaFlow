@@ -110,6 +110,10 @@
 .tv-field.is-wrong:focus-within { box-shadow: var(--tf-glow-danger); }
 .tv-field__input { flex: 1 1 0; width: 0; min-width: 0; height: 100%; font-size: var(--tf-field-font); }
 .tv-field__input::placeholder { color: var(--tf-text-3); opacity: 1; }
+/* A key of the keyboard; where there is none, nobody is told about it. */
+.tv-key { flex: none; min-width: 18px; padding: 0 5px; border: 1px solid var(--tf-border-control); border-radius: 5px; color: var(--tf-text-3); font: 600 11px/16px Manrope, system-ui, sans-serif; text-align: center; }
+.tv-field:focus-within > .tv-key { display: none; }
+@media (hover: none) { .tv-key { display: none; } }
 .tv-field__unit { flex: none; color: var(--tf-text-3); font: var(--tf-font-small); }
 .tv-field__clear { display: grid; flex: none; place-items: center; width: 20px; height: 20px; margin-right: -4px; border-radius: 5px; color: var(--tf-text-3); }
 .tv-field__clear .tv-icon { width: 13px; height: 13px; }

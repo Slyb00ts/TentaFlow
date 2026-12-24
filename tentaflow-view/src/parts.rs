@@ -278,11 +278,13 @@ pub struct Field {
     pub icon: Option<&'static str>,
     pub wrong: bool,
     pub numeric: bool,
+    /// The key that brings the keyboard here from anywhere on the screen.
+    pub shortcut: Option<&'static str>,
 }
 
 impl Field {
     pub fn new(label: impl Into<Str>, value: impl Into<Str>) -> Field {
-        Field { value: value.into(), hint: "".into(), label: label.into(), icon: None, wrong: false, numeric: false }
+        Field { value: value.into(), hint: "".into(), label: label.into(), icon: None, wrong: false, numeric: false, shortcut: None }
     }
 
     pub fn hint(mut self, hint: impl Into<Str>) -> Field {
@@ -292,6 +294,11 @@ impl Field {
 
     pub fn icon(mut self, icon: &'static str) -> Field {
         self.icon = Some(icon);
+        self
+    }
+
+    pub fn shortcut(mut self, key: &'static str) -> Field {
+        self.shortcut = Some(key);
         self
     }
 
@@ -321,9 +328,13 @@ impl Field {
         if let Some(key) = key {
             input = input.key(key);
         }
+        if let Some(key) = self.shortcut {
+            input = input.attr("aria-keyshortcuts", key);
+        }
         boxed(if self.wrong { "tv-field is-wrong" } else { "tv-field" })
             .maybe(self.icon.map(icon))
             .child(input)
+            .maybe(self.shortcut.filter(|_| !filled).map(|key| text("tv-key", key).attr("aria-hidden", "true")))
             .maybe(clear.filter(|_| filled).map(|message| Node::new(Kind::Button, "tv-field__clear").attr("aria-label", "×").child(icon("x")).sends(On::Press, message)))
     }
 }

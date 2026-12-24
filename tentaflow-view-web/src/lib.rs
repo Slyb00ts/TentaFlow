@@ -6,6 +6,7 @@
 
 mod demo;
 mod host;
+mod program;
 mod screen;
 mod shelf;
 mod stage;
