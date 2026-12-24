@@ -166,6 +166,18 @@ pub enum TablesPayload {
     LimitsSetRequest {
         limits: TablesLimits,
     },
+
+    // ---- people to give rights to ----
+    /// People and groups of the organization whose name or login has
+    /// `text`, for whoever may give rights to some collection.
+    WhoFindRequest {
+        text: String,
+    },
+    WhoFindResponse {
+        found: Vec<TablesWho>,
+        /// More would match: the person types more.
+        more: bool,
+    },
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -283,6 +295,16 @@ pub struct TablesGrant {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TablesWho {
+    /// `user` | `group`.
+    pub subject_type: String,
+    pub subject_id: String,
+    pub name: String,
+    /// Of a person; empty for a group.
+    pub login: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TablesTable {
     pub name: String,
     pub description: Option<String>,
@@ -370,8 +392,9 @@ pub struct TablesPart {
 pub struct TablesEnded {
     /// `whole` | `more_rows`: there are more than the limit | `stopped` |
     /// `left` | `signed_out` | `rights_lost` | `no_right` | `time` |
-    /// `memory` | `wrong`: the query itself, see `said` | `broken`: the
-    /// programs stopped answering | `failed`.
+    /// `memory` | `not_written`: the store took no more, the table is as it
+    /// was | `wrong`: the query itself, see `said` | `broken`: the programs
+    /// stopped answering | `failed`.
     pub code: String,
     /// The words of Trino about a mistake in the query.
     pub said: Option<String>,

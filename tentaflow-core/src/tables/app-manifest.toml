@@ -23,6 +23,8 @@ entry_panel = "main"
 title = "Tabele i zapytania"
 icon = "table"
 description = "Tabele i zapytania na plikach z magazynu danych"
+title_key = "apps.tables.name"
+description_key = "apps.tables.desc"
 sort_order = 76
 
 [native]

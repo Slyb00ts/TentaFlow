@@ -113,6 +113,7 @@ pub struct Status {
 
 enum Order {
     Copy(oneshot::Sender<Result<Copy, Trouble>>),
+    Words(oneshot::Sender<Result<(), Trouble>>),
     Restore(String, oneshot::Sender<Result<(), Trouble>>),
     Take(String, String, oneshot::Sender<Result<(), Trouble>>),
     Leave(oneshot::Sender<Result<(), Trouble>>),
@@ -207,6 +208,12 @@ impl Service {
 
     pub async fn copy_now(&self) -> Result<Copy, Trouble> {
         self.order(Order::Copy).await
+    }
+
+    /// Writes the list of tables in words as the catalog has it now. A copy
+    /// writes it too, once a day; a table made since then is not in it.
+    pub async fn write_words(&self) -> Result<(), Trouble> {
+        self.order(Order::Words).await
     }
 
     /// The copies of the list, the newest first; also while the programs do
@@ -557,10 +564,23 @@ impl Keeper {
         Trouble::new(code, format!("{service} ({exit_code}): {last}"))
     }
 
+    /// Until the database takes questions. On its first start the image runs
+    /// a server of its own on the socket alone, makes the database `tables`
+    /// in it and stops it: a question in that time made the same database and
+    /// the start failed. The server that stays is the one on 127.0.0.1.
     async fn until_database(&self, up: &Up) -> Result<(), Trouble> {
+        let ready = ["pg_isready", "-q", "-h", "127.0.0.1", "-U", "tables"];
         let end = Instant::now() + ANSWERS_WITHIN;
         loop {
-            match self.sql(up, "SELECT 1;").await {
+            let mut c = self.database((&up.images, &up.settings), &ready);
+            c.stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::piped())
+                .kill_on_drop(true);
+            let answer = match c.output().await.because("docker") {
+                Ok(out) => said(&out).map(|_| ()),
+                Err(t) => Err(t),
+            };
+            match answer {
                 Ok(()) => return Ok(()),
                 Err(t) if Instant::now() > end => return Err(t),
                 Err(_) => tokio::time::sleep(Duration::from_millis(500)).await,
@@ -721,6 +741,9 @@ impl Keeper {
                     .await;
                 let _ = reply.send(made);
             }
+            Order::Words(reply) => {
+                let _ = reply.send(self.words(&up.bucket).await);
+            }
             Order::Restore(id, reply) => {
                 let _ = reply.send(self.restore(up, &id).await);
             }
@@ -812,10 +835,15 @@ impl Keeper {
         settings: &str,
     ) -> Result<Copy, Trouble> {
         let copy = self.copy(bucket, images, settings).await?;
+        self.words(bucket).await?;
+        Ok(copy)
+    }
+
+    /// The list in words, as the catalog has it now.
+    async fn words(&self, bucket: &Bucket) -> Result<(), Trouble> {
         let tables = self.catalog.tables().await.because("catalog")?;
         let dropped = self.catalog.dropped().await.because("catalog")?;
-        bucket.write_words(&tables, &dropped).await?;
-        Ok(copy)
+        bucket.write_words(&tables, &dropped).await
     }
 
     async fn restore(&self, up: &Up, id: &str) -> Result<(), Trouble> {

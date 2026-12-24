@@ -21,6 +21,10 @@
 //       `scroll-arrows` on tf-table: while columns are out of sight, a row above
 //       the table holds an arrow for either side (one press brings the next whole
 //       columns) and the edge they are behind is lit.
+//       `remote-sort` on tf-table: a header click only marks the column and
+//       emits "sort"; the host asks for the rows in that order (a server sorts
+//       a whole table, and its numbers and dates are not text) and sets the
+//       mark itself through `.sort = { key, dir }`.
 //       Properties .rows (array;
 //       a row's optional `_class` adds modifier classes to its <tr>) +
 //       .columns (computed z dzieci). Emituje "row-click", "row-dblclick",
@@ -139,6 +143,14 @@ class TfTable extends HTMLElement {
   get rows() { return this._rows; }
   set rows(arr) {
     this._rows = Array.isArray(arr) ? arr.slice() : [];
+    this._render();
+  }
+
+  /** The column the rows are in order of, `{ key, dir }`, for a host that keeps the order itself (`remote-sort`). */
+  get sort() { return this._sortKey ? { key: this._sortKey, dir: this._sortDir } : null; }
+  set sort(value) {
+    this._sortKey = value?.key || null;
+    this._sortDir = value?.dir === 'desc' ? 'desc' : 'asc';
     this._render();
   }
 
@@ -1183,7 +1195,7 @@ class TfTable extends HTMLElement {
   }
 
   _sortedRows() {
-    if (!this._sortKey) return this._rows;
+    if (!this._sortKey || this.hasAttribute('remote-sort')) return this._rows;
     const key = this._sortKey;
     const dir = this._sortDir === 'asc' ? 1 : -1;
     return this._rows.slice().sort((a, b) => {

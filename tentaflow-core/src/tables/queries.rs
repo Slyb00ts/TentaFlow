@@ -220,6 +220,8 @@ fn failure(e: &trino::Failure) -> &'static str {
         ("PERMISSION_DENIED", _) => "no_right",
         ("EXCEEDED_TIME_LIMIT", _) => "time",
         (name, _) if name.contains("MEMORY") => "memory",
+        // The store is full or gone; the table is as before the query.
+        (name, _) if name.contains("WRITER") => "not_written",
         ("SERVER_STARTING_UP" | "SERVER_SHUTTING_DOWN", _) => "broken",
         (_, "USER_ERROR") => "wrong",
         _ => "failed",

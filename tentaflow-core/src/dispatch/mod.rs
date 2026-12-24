@@ -3774,6 +3774,8 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
                 T::LimitsRequest {} => "TablesLimitsRequest",
                 T::LimitsResponse { .. } => "TablesLimitsResponse",
                 T::LimitsSetRequest { .. } => "TablesLimitsSetRequest",
+                T::WhoFindRequest { .. } => "TablesWhoFindRequest",
+                T::WhoFindResponse { .. } => "TablesWhoFindResponse",
             }
         }
         MessageBody::S3Body(p) => {

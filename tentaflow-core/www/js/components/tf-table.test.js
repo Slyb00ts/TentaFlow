@@ -1131,3 +1131,28 @@ test('a ticked row keeps its tick through a render that happens before the host 
   assert.ok(boxOf('sdb').hasAttribute('checked'), 'sdb is still ticked after the render');
   assert.ok(!boxOf('sda').hasAttribute('checked'), 'and the tick did not move to sda');
 });
+
+test('a table its host sorts keeps the rows in the order they came and only marks the column', () => {
+  // A server sorts a whole table: "9" comes before "10" there, and sorting the
+  // page again as text would put "10" first.
+  document.body.innerHTML = '';
+  const table = document.createElement('tf-table');
+  table.setAttribute('sortable', '');
+  table.setAttribute('remote-sort', '');
+  table.innerHTML = '<tf-column key="n" label="Liczba" sortable></tf-column>';
+  document.body.appendChild(table);
+  table.rows = [{ n: '9' }, { n: '10' }, { n: '100' }];
+  const asked = [];
+  table.addEventListener('sort', (e) => asked.push(e.detail));
+  const cells = () => [...table.shadowRoot.querySelectorAll('tbody td')].map((td) => td.textContent);
+
+  table.shadowRoot.querySelector('th.sortable').dispatchEvent(new window.MouseEvent('click', { bubbles: true, composed: true }));
+  assert.deepEqual(asked, [{ key: 'n', dir: 'asc' }], 'the host is asked for the rows in that order');
+  assert.deepEqual(cells(), ['9', '10', '100'], 'and the rows stay as they came');
+
+  table.sort = { key: 'n', dir: 'desc' };
+  assert.ok(table.shadowRoot.querySelector('th.sortable').classList.contains('sorted-desc'), 'the host sets the mark of the order it asked for');
+  assert.deepEqual(table.sort, { key: 'n', dir: 'desc' });
+  table.sort = null;
+  assert.equal(table.sort, null);
+});

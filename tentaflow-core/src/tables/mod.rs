@@ -47,8 +47,9 @@ const BUCKET: &str = "tabele-i-zapytania";
 const KEEP_COPIES: usize = 14;
 /// The journal, in the directory of the app.
 const QUERIES: &str = "queries.db";
-/// Parts of uploads a program never finished go after so many days.
-const UNFINISHED_DAYS: u32 = 7;
+/// Parts of uploads a program never finished go after so many days. A write cut
+/// short leaves up to a few hundred MB, and no query may run longer than a day.
+const UNFINISHED_DAYS: u32 = 2;
 
 /// The programs of this node: the ones working, or the last ones, which may
 /// still be on their way down.
