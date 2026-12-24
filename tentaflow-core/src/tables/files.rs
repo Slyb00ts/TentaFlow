@@ -800,9 +800,7 @@ mod tests {
                 "catalogName":"dane","schemaName":"onkologia","tableName":"badania",
                 "columns":[{columns}]}}}}}}}}"#
             );
-            serde_json::from_str::<tentaflow_tables::decide::Question>(&text)
-                .unwrap()
-                .input
+            serde_json::from_str::<Input>(&text).unwrap()
         };
         let columns = ["skan".to_string()];
         let (reading, asker) = Reading::new("onkologia", "badania", &columns).unwrap();
