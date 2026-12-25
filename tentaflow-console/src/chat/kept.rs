@@ -2,8 +2,8 @@
 // File: tentaflow-console/src/chat/kept.rs
 // Purpose: The conversations of one person in one organization, as they are kept
 //          in the place the program runs in, and what an answer in them is. The
-//          form is the one of the chat in `www/js/lib/chat-history.js`, so both
-//          read what the other has written.
+//          form is the one of the chat before this one, so what people wrote
+//          there is still here.
 // =============================================================================
 
 use serde::{Deserialize, Serialize};
