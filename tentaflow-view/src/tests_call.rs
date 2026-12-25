@@ -340,6 +340,36 @@ fn a_face_that_left_is_not_there_until_it_comes_back() {
     assert!(paints(&*face, 4.0, 0.5, false, WHOLE).strength > 0.1);
 }
 
+/// Lines over the screen that comes out of the eye, which is this much of the whole.
+struct Crosses(f32, usize);
+
+impl Pen for Crosses {
+    fn lines(&mut self, _: [u8; 3], _: f64, _: f64, all: &[[f32; 4]]) {
+        let (wide, high) = (WHOLE.wide as f32, WHOLE.high as f32);
+        let is_over = |x: f32, y: f32| (x - wide / 2.0).abs() < wide * self.0 / 2.0 && (y - high / 2.0).abs() < high * self.0 / 2.0;
+        let crosses = |own: &&[f32; 4]| (0..=200).map(|at| at as f32 / 200.0).any(|at| is_over(own[0] + (own[2] - own[0]) * at, own[1] + (own[3] - own[1]) * at));
+        self.1 += all.iter().filter(crosses).count();
+    }
+}
+
+#[test]
+fn no_eyelid_shuts_over_the_screen_behind() {
+    for seed in 0..40u32 {
+        let face = Face::new(seed.into());
+        // It would blink somewhere on the way in, or has just begun to.
+        let begins = 2.0 + f64::from(seed) * 0.1;
+        paints(&*face, 0.0, begins, false, WHOLE);
+        face.leaves();
+        for frame in 1..96 {
+            let gone = f64::from(frame) / 96.0;
+            let way = if gone < 0.5 { 4.0 * gone.powi(3) } else { 1.0 - (-2.0 * gone + 2.0).powi(3) / 2.0 };
+            let mut pen = Crosses((0.0223 + 0.9777 * way) as f32 * 0.9, 0);
+            face.paint(begins + f64::from(frame) / 60.0, false, WHOLE, &mut pen);
+            assert!(gone < 0.15 || pen.1 == 0, "{seed}: {} lines over the screen after {gone:.2}", pen.1);
+        }
+    }
+}
+
 #[test]
 fn a_file_that_is_broken_is_no_portrait() {
     let whole = include_bytes!("../data/portrait.mesh");

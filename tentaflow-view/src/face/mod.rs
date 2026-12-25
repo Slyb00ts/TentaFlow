@@ -462,7 +462,11 @@ impl State {
         for (at, own) in self.moods.iter_mut().enumerate() {
             follows(own, if at == at_of(self.mood) { 1.0 } else { 0.0 }, dt, 0.22);
         }
-        if self.blink.is_none() && t >= self.next_blink {
+        // One goes in through the open eye: a lid that shuts now would draw its
+        // lines over the screen behind it.
+        if self.leaves.is_some() {
+            self.blink = None;
+        } else if self.blink.is_none() && t >= self.next_blink {
             self.blink = Some([t, 0.055 + self.dice.roll() * 0.025, 0.015 + self.dice.roll() * 0.02, 0.12 + self.dice.roll() * 0.05]);
         }
         if let Some([began, shuts, stays, opens]) = self.blink {
