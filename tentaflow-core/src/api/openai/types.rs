@@ -764,6 +764,11 @@ pub struct SttRequestOptions {
     /// `speakers`; pozostale formaty pomijaja oba pola.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub response_format: Option<String>,
+
+    /// `language` is what the user prefers, not what the caller asked for: a
+    /// model that only detects the language itself is asked again without it.
+    #[serde(default)]
+    pub language_preferred: bool,
 }
 
 /// Request do /v1/audio/transcriptions

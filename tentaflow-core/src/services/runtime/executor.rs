@@ -4589,6 +4589,8 @@ pub(crate) async fn stt_request_to_initial_envelope(
     if let Some(lang) = &request.language {
         env.meta
             .insert("language".into(), serde_json::Value::String(lang.clone()));
+        env.meta
+            .insert("language_preferred".into(), request.options.language_preferred.into());
     }
     if let Some(prompt) = &request.prompt {
         env.meta

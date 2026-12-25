@@ -60,7 +60,10 @@ impl SttDispatcher for SttDispatcherImpl {
             no_speech_threshold: None,
             avg_logprob_threshold: None,
             compression_ratio_threshold: None,
-            options: SttRequestOptions::default(),
+            options: SttRequestOptions {
+                language_preferred: req.language_preferred,
+                ..Default::default()
+            },
         };
 
         // §2.5 - the calling flow's stamp travels with the request; a fresh

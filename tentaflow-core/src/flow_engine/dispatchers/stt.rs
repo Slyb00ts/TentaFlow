@@ -41,6 +41,8 @@ pub struct SttRequest {
     /// `RunSettle::heard`, which only Core fills.
     pub recognized: Option<Recognition>,
     pub language: Option<String>,
+    /// See `SttRequestOptions::language_preferred`.
+    pub language_preferred: bool,
     /// Stage 3d-0b-4-fix: prompt/temperature/response_format propagacja z
     /// API request przez flow envelope do backendu (whisper.cpp).
     pub prompt: Option<String>,

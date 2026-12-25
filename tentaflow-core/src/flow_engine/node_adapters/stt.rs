@@ -128,15 +128,22 @@ impl NodeAdapter for SttNodeAdapter {
         // A block set to "auto" states no language: the caller's (dictation
         // always sends the user's) wins, and only without one does the
         // engine choose.
-        let language = match node.config.get("language").and_then(|v| v.as_str()) {
-            Some("auto") => envelope
-                .meta
-                .get("language")
-                .and_then(|v| v.as_str())
-                .filter(|s| !s.is_empty() && *s != "auto")
-                .map(str::to_string),
-            _ => Self::pick_optional_str(node, envelope, "language"),
-        };
+        let pinned = node
+            .config
+            .get("language")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty() && *s != "auto");
+        let language = pinned
+            .or_else(|| {
+                envelope
+                    .meta
+                    .get("language")
+                    .and_then(|v| v.as_str())
+                    .filter(|s| !s.is_empty() && *s != "auto")
+            })
+            .map(str::to_string);
+        let language_preferred = pinned.is_none()
+            && envelope.meta.get("language_preferred") == Some(&serde_json::Value::Bool(true));
         let prompt = Self::pick_optional_str(node, envelope, "prompt");
         let temperature = Self::pick_optional_f32(node, envelope, "temperature");
         let response_format = Self::pick_optional_str(node, envelope, "response_format");
@@ -150,7 +157,8 @@ impl NodeAdapter for SttNodeAdapter {
                 .get()
                 .filter(|heard| heard.audio_sha256 == blob_ref.sha256)
                 .map(|heard| heard.recognition.clone()),
-            language: language.clone(),
+            language,
+            language_preferred,
             prompt,
             temperature,
             response_format,
@@ -235,12 +243,12 @@ mod tests {
     use std::sync::Arc;
 
     #[derive(Default)]
-    struct Recorder(parking_lot::Mutex<Vec<Option<Recognition>>>);
+    struct Recorder(parking_lot::Mutex<Vec<SttRequest>>);
 
     #[async_trait]
     impl SttDispatcher for Recorder {
         async fn transcribe(&self, req: SttRequest) -> Result<SttResponse> {
-            self.0.lock().push(req.recognized);
+            self.0.lock().push(req);
             Ok(SttResponse::default())
         }
     }
@@ -292,6 +300,59 @@ mod tests {
                 .await
                 .unwrap();
         }
-        assert_eq!(*recorder.0.lock(), [Some(heard), None]);
+        let asked: Vec<_> = recorder.0.lock().drain(..).map(|req| req.recognized).collect();
+        assert_eq!(asked, [Some(heard), None]);
+    }
+
+    /// The language a block names is the operator's demand; the one that rides
+    /// with the run is as strong as whoever put it there said.
+    #[tokio::test]
+    async fn only_the_language_of_the_users_settings_is_a_preference() {
+        let recorder = Arc::new(Recorder::default());
+        let mut ctx = stub_ctx();
+        ctx.stt = recorder.clone();
+        for (block, preferred) in [("", true), ("auto", true), ("de", true), ("", false)] {
+            let node = FlowNode {
+                id: "stt".into(),
+                node_type: NODE_TYPE.into(),
+                config: serde_json::json!({"model": "alias", "language": block}),
+                position: None,
+                label: None,
+                region: None,
+            };
+            let mut envelope = FlowEnvelope::with_payload(FlowValue::Audio {
+                blob_ref: BlobRef::default(),
+                mime: "audio/wav".into(),
+                sample_rate: None,
+            });
+            envelope.meta.insert("language".into(), "pl".into());
+            envelope
+                .meta
+                .insert("language_preferred".into(), preferred.into());
+            let input = NodeInput {
+                from_node_id: "trigger".into(),
+                from_port: "full".into(),
+                envelope: Arc::new(envelope),
+            };
+            SttNodeAdapter::new()
+                .execute(&node, &[input], &ctx)
+                .await
+                .unwrap();
+        }
+        let asked: Vec<_> = recorder
+            .0
+            .lock()
+            .drain(..)
+            .map(|req| (req.language.unwrap(), req.language_preferred))
+            .collect();
+        assert_eq!(
+            asked,
+            [
+                ("pl".to_string(), true),
+                ("pl".to_string(), true),
+                ("de".to_string(), false),
+                ("pl".to_string(), false),
+            ]
+        );
     }
 }

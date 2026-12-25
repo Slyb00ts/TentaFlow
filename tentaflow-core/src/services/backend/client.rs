@@ -234,6 +234,13 @@ fn refuses_tools(error: &str) -> bool {
         .any(|said| error.contains(said))
 }
 
+/// Whether an engine refused only the language it was named: Parakeet v3 answers
+/// in the language it hears and cannot be held to one.
+async fn detects_language_itself(refusal: reqwest::Response) -> bool {
+    let body: serde_json::Value = refusal.json().await.unwrap_or_default();
+    body["error"]["code"] == "language_not_enforceable"
+}
+
 /// Konwersja liczby JSON na f32 z domyślnym 0.0 (brakujące/nie-liczbowe pole).
 fn json_f32(v: Option<&serde_json::Value>) -> f32 {
     v.and_then(|v| v.as_f64()).unwrap_or(0.0) as f32
@@ -1073,90 +1080,38 @@ impl BackendClient {
         let _probe = self.check_circuit_breaker()?;
         self.apply_model_override(&mut request.model);
 
-        let url = &self.audio_transcriptions_url;
-
-        debug!(
-            "Wysylanie audio transcription request do: {} (plik: {}, rozmiar: {} bajtow)",
-            url,
-            request.filename,
-            request.file.len()
-        );
-
+        let wav;
         let (audio, filename, mime) = if self.transcription_wav {
-            let wav = crate::stt::audio::to_wav_16k_mono(request.file.as_ref()).map_err(|e| {
+            wav = crate::stt::audio::to_wav_16k_mono(request.file.as_ref()).map_err(|e| {
                 CoreError::InternalError {
                     message: "the upload could not be decoded to WAV".to_string(),
                     source: Some(e.into()),
                 }
             })?;
-            (wav, "audio.wav".to_string(), "audio/wav")
+            (wav.as_slice(), "audio.wav", "audio/wav")
         } else {
             (
-                request.file.as_ref().to_vec(),
-                request.filename.clone(),
+                request.file.as_ref(),
+                request.filename.as_str(),
                 "audio/mpeg",
             )
         };
 
-        // Utworz multipart/form-data request
-        let file_part = reqwest::multipart::Part::bytes(audio)
-            .file_name(filename)
-            .mime_str(mime)
-            .map_err(|e| CoreError::InternalError {
-                message: "Nie można utworzyć file part".to_string(),
-                source: Some(e.into()),
-            })?;
-
-        let mut form = reqwest::multipart::Form::new()
-            .part("file", file_part)
-            .text("model", request.model.clone());
-
-        // Dodaj opcjonalne parametry
-        debug!(
-            "Audio transcription params: model={}, language={:?}",
-            request.model, request.language
-        );
-        if let Some(language) = request.language {
-            debug!("Adding language to form: {}", language);
-            form = form.text("language", language);
-        }
-        if let Some(prompt) = request.prompt {
-            form = form.text("prompt", prompt);
-        }
-        if let Some(response_format) = request.response_format {
-            form = form.text("response_format", response_format);
-        }
-        if let Some(temperature) = request.temperature {
-            form = form.text("temperature", temperature.to_string());
-        }
-        // timestamp_granularities - tylko dla verbose_json
-        // Whisper API przyjmuje "timestamp_granularities[]" jako array
-        if let Some(granularities) = &request.timestamp_granularities {
-            for g in granularities {
-                form = form.text("timestamp_granularities[]", g.clone());
+        let mut response = self
+            .send_transcription(&request, audio, filename, mime)
+            .await?;
+        if request.options.language_preferred
+            && request.language.is_some()
+            && response.status() == StatusCode::BAD_REQUEST
+        {
+            if !detects_language_itself(response).await {
+                return Err(self.status_error(StatusCode::BAD_REQUEST).into());
             }
+            request.language = None;
+            response = self
+                .send_transcription(&request, audio, filename, mime)
+                .await?;
         }
-
-        // Typed request-time overrides z LiveHandlesCache (python_request).
-        // Wrappery Python (qwen-asr, parakeet) parsuja pole `data` jako
-        // JSON i applikuja wartosci po deserializacji.
-        if let Some(data_json) = self.audio_overrides_data_field() {
-            form = form.text("data", data_json);
-        }
-
-        // Wyslij POST request
-        let response = self
-            .client
-            .post(url)
-            .header("Authorization", self.auth_header_value.as_str())
-            .multipart(form)
-            .send()
-            .await
-            .map_err(|e| {
-                let error = self.map_reqwest_error(e);
-                self.circuit_breaker.record_failure();
-                error
-            })?;
 
         let status = response.status();
         debug!("Audio transcription response status: {}", status);
@@ -1188,6 +1143,73 @@ impl BackendClient {
         self.circuit_breaker.record_success();
 
         Ok(transcription_response)
+    }
+
+    /// One attempt of `audio_transcription`, in the language the request names.
+    async fn send_transcription(
+        &self,
+        request: &TranscriptionRequest,
+        audio: &[u8],
+        filename: &str,
+        mime: &str,
+    ) -> Result<reqwest::Response> {
+        // Utworz multipart/form-data request
+        let file_part = reqwest::multipart::Part::bytes(audio.to_vec())
+            .file_name(filename.to_owned())
+            .mime_str(mime)
+            .map_err(|e| CoreError::InternalError {
+                message: "Nie można utworzyć file part".to_string(),
+                source: Some(e.into()),
+            })?;
+
+        let mut form = reqwest::multipart::Form::new()
+            .part("file", file_part)
+            .text("model", request.model.clone());
+
+        // Dodaj opcjonalne parametry
+        debug!(
+            "Audio transcription params: model={}, language={:?}",
+            request.model, request.language
+        );
+        if let Some(language) = &request.language {
+            form = form.text("language", language.clone());
+        }
+        if let Some(prompt) = &request.prompt {
+            form = form.text("prompt", prompt.clone());
+        }
+        if let Some(response_format) = &request.response_format {
+            form = form.text("response_format", response_format.clone());
+        }
+        if let Some(temperature) = request.temperature {
+            form = form.text("temperature", temperature.to_string());
+        }
+        // timestamp_granularities - tylko dla verbose_json
+        // Whisper API przyjmuje "timestamp_granularities[]" jako array
+        if let Some(granularities) = &request.timestamp_granularities {
+            for g in granularities {
+                form = form.text("timestamp_granularities[]", g.clone());
+            }
+        }
+
+        // Typed request-time overrides z LiveHandlesCache (python_request).
+        // Wrappery Python (qwen-asr, parakeet) parsuja pole `data` jako
+        // JSON i applikuja wartosci po deserializacji.
+        if let Some(data_json) = self.audio_overrides_data_field() {
+            form = form.text("data", data_json);
+        }
+
+        // Wyslij POST request
+        self.client
+            .post(&self.audio_transcriptions_url)
+            .header("Authorization", self.auth_header_value.as_str())
+            .multipart(form)
+            .send()
+            .await
+            .map_err(|e| {
+                let error = self.map_reqwest_error(e);
+                self.circuit_breaker.record_failure();
+                error.into()
+            })
     }
 
     /// Wysyla TTS request do backendu HTTP (OpenAI-compatible /audio/speech).
@@ -1807,6 +1829,76 @@ mod tests {
                 panic!("a damaged frame is an error");
             };
             assert!(!format!("{error:?} {error}").contains("Smørrebrød"));
+        }
+    }
+
+    /// The language of the user's settings must not cost them the transcript; a
+    /// language that was asked for is still refused, and so is a model that
+    /// knows only another one.
+    #[tokio::test]
+    async fn a_preferred_language_is_given_up_when_the_model_detects_it_itself() {
+        use crate::api::openai::types::{SttRequestOptions, TranscriptionRequest};
+        use wiremock::{matchers::method, Mock, MockServer, Request, ResponseTemplate};
+
+        for (code, preferred, asked) in [
+            ("language_not_enforceable", true, 2),
+            ("language_not_enforceable", false, 1),
+            ("unsupported_language", true, 1),
+        ] {
+            let engine = MockServer::start().await;
+            Mock::given(method("POST"))
+                .respond_with(move |request: &Request| {
+                    if String::from_utf8_lossy(&request.body).contains("name=\"language\"") {
+                        ResponseTemplate::new(400)
+                            .set_body_json(serde_json::json!({"error": {"code": code}}))
+                    } else {
+                        ResponseTemplate::new(200)
+                            .set_body_json(serde_json::json!({"text": "Dzień dobry"}))
+                    }
+                })
+                .mount(&engine)
+                .await;
+            let client = super::BackendClient::new(
+                crate::config::ServiceBackend {
+                    connection: crate::config::ConnectionType::OpenAIApi {
+                        url: engine.uri(),
+                        api_key: Some("test".into()),
+                        api_key_env: None,
+                        extra_headers: Vec::new(),
+                        custom_endpoint: None,
+                        request_format: None,
+                        tts_config: None,
+                    },
+                    max_concurrent: 1,
+                    timeout_ms: 30_000,
+                    weight: 1,
+                    model_name_override: None,
+                    health_check_path: None,
+                },
+                None,
+            )
+            .unwrap();
+            let answer = client
+                .audio_transcription(TranscriptionRequest {
+                    file: vec![1, 2, 3].into(),
+                    filename: "question.webm".into(),
+                    model: "parakeet".into(),
+                    language: Some("pl".into()),
+                    prompt: None,
+                    response_format: None,
+                    temperature: None,
+                    timestamp_granularities: None,
+                    no_speech_threshold: None,
+                    avg_logprob_threshold: None,
+                    compression_ratio_threshold: None,
+                    options: SttRequestOptions {
+                        language_preferred: preferred,
+                        ..Default::default()
+                    },
+                })
+                .await;
+            assert_eq!(answer.is_ok(), asked == 2, "{code} {preferred}");
+            assert_eq!(engine.received_requests().await.unwrap().len(), asked);
         }
     }
 }

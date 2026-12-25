@@ -605,6 +605,7 @@ fn flow_invoke_handler(req: MessageBody, ctx: HandlerContext, sub: Arc<Subscript
     //  4. fallback po stronie silnika TTS.
     // Kroki 1-2 rozstrzygamy tutaj. Gdy oba sa puste zostawiamy `None`, by nie
     // nadpisac jezyka wykrytego przez STT (krok 3) sztywnym fallbackiem.
+    let language_preferred = invoke.language.is_none();
     let resolved_language = match invoke.language.clone() {
         Some(lang) => Some(lang),
         None => match &ctx.session {
@@ -662,6 +663,10 @@ fn flow_invoke_handler(req: MessageBody, ctx: HandlerContext, sub: Arc<Subscript
                 return;
             }
         };
+
+        envelope
+            .meta
+            .insert("language_preferred".into(), language_preferred.into());
 
         // Cancel wiązany z subskrypcją: rozłączenie klienta / barge-in anuluje flow.
         let cancel = sub.cancelled.child_token();
