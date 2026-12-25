@@ -4551,8 +4551,8 @@ pub fn settings_list(
     let entries: Vec<SettingEntry> = settings
         .into_iter()
         .filter(|s| platform_admin || s.key != crate::tentanas::forward::ALLOWLIST_SETTING)
-        // Of the accounts, not of the server: `auth::second_factor`.
-        .filter(|s| repository::second_factor_account(&s.key).is_none())
+        // Nobody may write them here, so there is nothing to show either.
+        .filter(|s| !repository::is_system_managed_setting_key(&s.key))
         // A web address in it is often a secret; `dispatch::alerts` shows the rest.
         .filter(|s| s.key != crate::services::alerts::recipients::KEY)
         .map(|s| {
@@ -15001,6 +15001,22 @@ mod system_managed_settings_tests {
                 .unwrap_err();
         assert_eq!(refused.code, ProtocolErrorCode::BadRequest);
         assert!(refuse_system_managed_settings(&[entry("theme")]).is_ok());
+    }
+
+    /// The General tab offered them with a field and a button that saved it.
+    #[test]
+    fn secrets_the_program_made_for_itself_are_not_written_by_hand() {
+        for key in [
+            "api_key_pepper",
+            "jwt_secret",
+            "encryption_master_key",
+            "node_private_key",
+            "node_x25519_private_key",
+        ] {
+            let refused = refuse_system_managed_settings(&[entry(key)]).unwrap_err();
+            assert_eq!(refused.code, ProtocolErrorCode::BadRequest, "{key}");
+        }
+        assert!(refuse_system_managed_settings(&[entry("hf_token")]).is_ok());
     }
 
     /// The General tab of the settings offered the stored environment as a

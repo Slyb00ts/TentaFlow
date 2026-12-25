@@ -328,8 +328,19 @@ const API_KEY_PEPPER_KEY: &str = "api_key_pepper";
 /// secret that merges by union instead of by version.
 const API_KEY_PEPPER_RETIRED_KEY: &str = "api_key_pepper_retired";
 
+/// Keys and secrets the program makes for itself. Typed by hand they would end
+/// every sign-in and every API key, or leave the node a stranger to its peers
+/// and to what it has encrypted.
+const OWN_SECRET_KEYS: [&str; 5] = [
+    API_KEY_PEPPER_KEY,
+    "jwt_secret",
+    "encryption_master_key",
+    "node_private_key",
+    "node_x25519_private_key",
+];
+
 /// Whether a setting is kept by the system itself and refused when written
-/// through the settings API: the retired peppers are collected when a pepper is
+/// through the settings API: its own secrets (`OWN_SECRET_KEYS`); the retired peppers are collected when a pepper is
 /// replaced, and an operator's value would replace the list the keys issued
 /// under earlier peppers depend on. The node's environment changes only by its
 /// own switch (`EnvironmentSetKindRequest`), which confirms Prod and moves the
@@ -338,6 +349,7 @@ const API_KEY_PEPPER_RETIRED_KEY: &str = "api_key_pepper_retired";
 /// account is changed by its owner alone (`auth::second_factor`).
 pub fn is_system_managed_setting_key(key: &str) -> bool {
     key == API_KEY_PEPPER_RETIRED_KEY
+        || OWN_SECRET_KEYS.contains(&key)
         || second_factor_account(key).is_some()
         || key == crate::services::environment::NODE_ENVIRONMENT_SETTING_KEY
 }
