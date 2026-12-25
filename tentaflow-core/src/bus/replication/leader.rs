@@ -2577,7 +2577,15 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(outcome.acked_nodes, 2, "{outcome:?}");
-        assert_eq!(leader.committed_offset(), 4);
+        // The wait may see the ack between its two steps: the copy counted, the mark not yet moved.
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while leader.committed_offset() < 4 {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "a counted ack never moved the committed offset"
+            );
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
         assert_eq!(leader.transfer_progress("f1").map(|p| p.0), Some(4));
 
         drop(foll_r);

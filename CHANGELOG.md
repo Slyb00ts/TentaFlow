@@ -8,8 +8,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
 
 ### Uwagi do aktualizacji
 
-- Migracja v276 (`soap_logins`, numer roboczy): loginy usług SOAP i jednorazowe
+- Migracja v273 (`soap_logins`): loginy usług SOAP i jednorazowe
   wartości ich skrótów. Bez zmian w istniejących danych.
+- Kto buduje program poza `cargo` w tym repozytorium, powinien przenieść
+  `LIBSQLITE3_FLAGS` z `.cargo/config.toml`. Bez tego SQLite liczy pamięć pod jedną
+  blokadą i zapytania z wielu wątków czekają na siebie (12 wątków: 1,21 s zamiast
+  0,13 s).
 - Trzeba zaktualizować wszystkie węzły. Węzeł z inną wersją protokołu
   jest teraz odrzucany przy każdym połączeniu między węzłami, także przy
   parowaniu (`SCHEMA_VERSION` 38). Zmiany dla niego czekają w kolejce do jego
@@ -265,6 +269,16 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   - tabele w odpowiedzi są tabelami, a kod ma kolory;
   - „Kopiuj” bierze samą odpowiedź, bez toku myślenia;
   - po zerwaniu połączenia wraca podgląd pracy agentów.
+- Odpowiedź w czacie i w `/v1/chat/completions` z `stream: true` pojawia się znowu
+  słowo po słowie. Wcześniej program zbierał ją w całości, sprawdzał dane osobowe
+  i dopiero wtedy pokazywał.
+- Szukanie danych osobowych jest wyborem. Domyślnie program sam nie sprawdza treści
+  rozmów. Robi to blok „Filtr PII” wstawiony do przepływu albo jeden z ostrzejszych
+  trybów w „Ochrona danych”, który wtedy wydaje odpowiedź akapitami.
+- Blok „Filtr PII” ukrywa też nazwiska, adresy i inne dane, które znajdzie lokalny
+  detektor, a nie tylko to, co pasuje do własnych wzorców. Za modelem nie wstrzymuje
+  odpowiedzi: trzyma ostatnie kilka słów, żeby dana nie wyszła w dwóch kawałkach.
+  Ustawienie `max_buffer_chars` tego bloku nie jest już używane.
 - Do pytania w „Chat” można dołączyć zdjęcie (PNG, JPG, WebP, do 20 MB). Model
   dostaje dokładnie wybrany plik. Gdy model rozmowy nie czyta zdjęć, czat mówi
   to przed wysłaniem i proponuje inny, do którego osoba ma prawo. Zdjęcie trafia

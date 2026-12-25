@@ -1,7 +1,4 @@
 // ===== File: dispatch/picture_tests.rs - a question with a picture, from the upload to a stand-in engine =====
-//
-// No text reaches a model before the classifier has read it, so the tests that ask
-// a question need the real one, as `flow_engine/node_adapters/llm_tools_tests.rs` does.
 
 use super::*;
 
@@ -25,7 +22,6 @@ use crate::dispatch::subscription::{
     find_stream_handler, SubscriptionEvent, SubscriptionKey, SubscriptionRegistry,
 };
 use crate::dispatch::{dispatch, test_handler_context};
-use crate::flow_engine::blob_store::BlobRef;
 use crate::services::mesh_registry::MeshServicesRegistry;
 use crate::services::org::DEFAULT_ORG_ID;
 use crate::services_repo::services::{DeployMethod, NewService, ServiceStatus};
@@ -149,16 +145,7 @@ fn deploy(state: &AppState, engine: &str, models: &[Model<'_>]) {
 }
 
 fn policy(state: &AppState, mode: &str) {
-    state
-        .db
-        .write()
-        .unwrap()
-        .execute(
-            "INSERT INTO compliance_data_policy(org_id,enforcement,revision,actor_id,changed_at)
-             VALUES(?1,?2,1,'admin','2026-01-01T00:00:00Z')",
-            [DEFAULT_ORG_ID, mode],
-        )
-        .unwrap();
+    crate::compliance::governance::policy::choose(&state.db, mode);
 }
 
 /// Somebody who may use the chat and `models`.
@@ -285,13 +272,6 @@ async fn answer(ctx: &HandlerContext, asked: Asked<'_>) -> String {
     }
 }
 
-async fn classifier() {
-    tokio::task::spawn_blocking(crate::compliance::privacy::installed_detector)
-        .await
-        .unwrap()
-        .expect("the pinned classifier and ONNX Runtime are installed");
-}
-
 /// The messages of the last request the engine got.
 async fn last_messages(engine: &MockServer) -> Vec<serde_json::Value> {
     let requests = engine.received_requests().await.unwrap();
@@ -344,26 +324,17 @@ fn contains(stored: &[u8], piece: &[u8]) -> bool {
     stored.windows(piece.len()).any(|window| window == piece)
 }
 
-/// The names of pictures held in memory for a run, as the log of the run knows them.
-fn temporary_names(stored: &[u8]) -> Vec<String> {
-    let stored = String::from_utf8_lossy(stored);
-    let mut names: Vec<String> = stored
-        .match_indices("temporary-")
-        .filter_map(|(at, _)| stored.get(at..at + "temporary-".len() + 36))
-        .map(str::to_owned)
-        .collect();
-    names.sort();
-    names.dedup();
-    names
-}
-
-async fn is_held(state: &AppState, name: &str) -> bool {
-    let blobs = state.router.flow_dispatcher().unwrap().frame_blobs();
-    let picture = BlobRef {
-        id: name.into(),
-        ..Default::default()
-    };
-    blobs.get(&picture).await.is_ok()
+/// Waits until no picture of a run is in memory any more.
+async fn freed(state: &AppState) {
+    let pictures = state.router.flow_dispatcher().unwrap().frame_blobs();
+    let until = tokio::time::Instant::now() + Duration::from_secs(20);
+    while pictures.held() > 0 {
+        assert!(
+            tokio::time::Instant::now() < until,
+            "a picture stays in memory"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
 }
 
 fn assert_no_trace_of(state: &AppState, picture: &[u8]) -> Vec<u8> {
@@ -380,7 +351,6 @@ fn assert_no_trace_of(state: &AppState, picture: &[u8]) -> Vec<u8> {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_model_gets_the_picture_with_the_question_and_nothing_keeps_it() {
-    classifier().await;
     let state = server();
     let engine = engine(200, Duration::ZERO).await;
     deploy(&state, &engine.uri(), &[LOCAL]);
@@ -412,9 +382,7 @@ async fn the_model_gets_the_picture_with_the_question_and_nothing_keeps_it() {
     let stored = assert_no_trace_of(&state, &picture);
     // The words for the model are not a part of what the person wrote.
     assert!(!contains(&stored, b"you cannot see it any more"));
-    for name in temporary_names(&stored) {
-        assert!(!is_held(&state, &name).await, "{name} stays in memory");
-    }
+    freed(&state).await;
 
     // The next question carries no picture, and the model is told it sees none.
     let said = answer(
@@ -455,7 +423,6 @@ async fn the_model_gets_the_picture_with_the_question_and_nothing_keeps_it() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_model_asked_without_a_flow_leaves_no_picture_in_the_log() {
-    classifier().await;
     let state = AppState::for_test();
     let engine = engine(200, Duration::ZERO).await;
     deploy(&state, &engine.uri(), &[LOCAL]);
@@ -475,7 +442,6 @@ async fn a_model_asked_without_a_flow_leaves_no_picture_in_the_log() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_published_application_asks_what_its_author_tried_out() {
-    classifier().await;
     let state = AppState::for_test();
     let engine = engine(200, Duration::ZERO).await;
     deploy(&state, &engine.uri(), &[LOCAL]);
@@ -523,10 +489,8 @@ async fn a_published_application_asks_what_its_author_tried_out() {
     };
     assert_eq!(answer(&ola, asked).await, ANSWER);
     assert_eq!(last_messages(&engine).await, tried);
-    let stored = assert_no_trace_of(&state, &picture);
-    for name in temporary_names(&stored) {
-        assert!(!is_held(&state, &name).await, "{name} stays in memory");
-    }
+    assert_no_trace_of(&state, &picture);
+    freed(&state).await;
 
     // The application lends its model only to its own question.
     let calls = engine.received_requests().await.unwrap().len();
@@ -544,7 +508,6 @@ async fn a_published_application_asks_what_its_author_tried_out() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_failed_and_a_stopped_answer_free_the_picture_too() {
-    classifier().await;
     for (status, delay) in [(500, 0), (200, 30)] {
         let state = server();
         let engine = engine(status, Duration::from_secs(delay)).await;
@@ -572,21 +535,7 @@ async fn a_failed_and_a_stopped_answer_free_the_picture_too() {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
         subscriptions.cancel(key);
-        loop {
-            let names = temporary_names(&everything_stored(&state));
-            let mut held = false;
-            for name in &names {
-                held |= is_held(&state, name).await;
-            }
-            if !names.is_empty() && !held {
-                break;
-            }
-            assert!(
-                tokio::time::Instant::now() < until,
-                "status {status}: {names:?} stay in memory"
-            );
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
+        freed(&state).await;
         assert_no_trace_of(&state, &picture);
     }
 }

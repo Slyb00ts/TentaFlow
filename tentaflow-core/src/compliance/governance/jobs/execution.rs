@@ -385,6 +385,8 @@ pub(crate) struct Attempt {
     task: String,
     attempt: String,
     receipt_from: Option<String>,
+    /// How the work ended if nobody says it any more.
+    presumed: &'static str,
     closed: bool,
 }
 
@@ -420,6 +422,7 @@ impl Attempt {
             task: trace.task_id.clone(),
             attempt: attempt.to_owned(),
             receipt_from: Some(trace.node.clone()),
+            presumed: "cancelled",
             closed: false,
         })
     }
@@ -460,6 +463,7 @@ impl Attempt {
             task: trace.task_id.clone(),
             attempt,
             receipt_from: None,
+            presumed: "cancelled",
             closed: false,
         })
     }
@@ -467,6 +471,11 @@ impl Attempt {
     // The durable ML Studio run now owns the outcome, including remote polling and cancellation.
     pub(in crate::compliance::governance) fn hand_to_trainer(mut self) {
         self.closed = true;
+    }
+
+    /// Has all of the work been done, whoever took it may leave without waiting for the end.
+    pub(crate) fn done(&mut self) {
+        self.presumed = "completed";
     }
 
     pub(crate) fn finish(mut self, status: &str) -> Result<()> {
@@ -514,7 +523,7 @@ impl Attempt {
 
 impl Drop for Attempt {
     fn drop(&mut self) {
-        if !self.closed && self.close("cancelled", None, &[]).is_err() {
+        if !self.closed && self.close(self.presumed, None, &[]).is_err() {
             tracing::error!("failed to account for a dropped model attempt");
         }
     }

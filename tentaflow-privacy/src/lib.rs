@@ -3,7 +3,8 @@
 pub mod structured;
 mod transform;
 pub use transform::{
-    exact_markers, markers, restore_visible, MarkerScope, Mode, ProtectedText, Replacement, MASK,
+    exact_markers, markers, restore_visible, restore_visible_from, MarkerScope, Mode,
+    ProtectedText, Replacement, MASK,
 };
 mod scan;
 mod turns;

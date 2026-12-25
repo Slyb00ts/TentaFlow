@@ -24,6 +24,7 @@ use crate::services::document::READING;
 use crate::services::handles_cache::BackendHandle;
 use rusqlite::{params, OptionalExtension};
 use std::borrow::Cow;
+use tentaflow_privacy::markers;
 use tentaflow_protocol::compliance::{ModelPin, TaskInput};
 
 pub(crate) trait Payload: Send + 'static {
@@ -208,6 +209,8 @@ async fn loaded_model(target: &ResolvedExecutionTarget, kind: &str) -> Option<Ve
 }
 
 struct Invocation {
+    /// The request was checked for personal data, and so is the answer.
+    examined: bool,
     db: DbPool,
     trace: Trace,
     operation: String,
@@ -217,9 +220,6 @@ struct Invocation {
     vault: Vault,
     /// See `Payload::forces_form`.
     forced_form: bool,
-    /// Core had a model read a picture of a page. No picture leaves this node, so the model runs
-    /// here, and the text it returns is the document's and not an answer.
-    page: bool,
     attempt: Attempt,
     remote: Option<forward::Target>,
 }
@@ -304,6 +304,15 @@ impl Order {
                 "local_only"
             }));
         }
+        // The node that sent a call has checked it, and checks the answer. A marker that an earlier
+        // check of the run left in the request says that its answer has to be read as well.
+        let examined = T::TEXT
+            && ctx.forwarded.is_none()
+            && (policy::examines(&mode, dest.local)
+                || payload
+                    .texts()
+                    .iter()
+                    .any(|text| markers(text).next().is_some()));
         let mut vault = Vault::new(&trace)?;
         if let Some(permit) = &ctx.forwarded {
             if let Err(error) = permit.bind(dest, &trace.org, &evidence.version, &mut vault) {
@@ -337,7 +346,7 @@ impl Order {
         evidence.inputs.clone_from(&inputs);
         vault.accept(&dest.model, ctx.lineage.grants);
         vault.quote_from(&trace, ctx.lineage.excerpts);
-        if T::TEXT {
+        if examined {
             let mut found = Default::default();
             let inspection = inspect(
                 &db,
@@ -372,6 +381,7 @@ impl Order {
             }
         }
         let active = Invocation {
+            examined,
             db: db.clone(),
             trace: trace.clone(),
             operation,
@@ -380,7 +390,6 @@ impl Order {
             revision,
             vault,
             forced_form: payload.forces_form(),
-            page: binary && ctx.task_kind == Some(READING),
             remote: dest.remote_service.map(|service_id| forward::Target {
                 node: dest.node.clone(),
                 service_id,

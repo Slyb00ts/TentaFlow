@@ -434,21 +434,12 @@ mod tests {
     /// One successful call through the whole stack is booked exactly once, as
     /// embedding tokens: no chat tokens (which quotas count toward
     /// `total_tokens`) and no second booking from the routing edge.
-    ///
-    /// No text reaches a model before the classifier has read it, so this path
-    /// cannot be served without the real one.
     #[tokio::test]
-    #[ignore = "requires the pinned local classifier and ONNX Runtime"]
     async fn a_served_call_books_embedding_tokens_exactly_once() {
         use crate::project_studio::ingest::access_test_support::{
             advertise_model, DelayedModel, ModelReply,
         };
         const MODEL: &str = "booking-once-embed";
-        // Loading the classifier takes longer than the model server waits for a request.
-        tokio::task::spawn_blocking(crate::compliance::privacy::installed_detector)
-            .await
-            .expect("classifier task")
-            .expect("the pinned classifier and ONNX Runtime are installed");
         let state = crate::dispatch::state::AppState::for_test();
         let mut backend = DelayedModel::new(MODEL, ModelReply::Embedding);
         advertise_model(&state, "embeddings", MODEL, &backend.endpoint);

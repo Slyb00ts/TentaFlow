@@ -6,7 +6,7 @@ Dokument opisuje kod rozwijany lokalnie od rewizji `4fc30a658`. Podane kontrole 
 
 - Po aktualizacji każde wywołanie modelu wymaga znanej wersji modelu. Usługi w kontenerach, przez HTTP i u zewnętrznych dostawców będą zablokowane do czasu przypisania wersji.
 - Domyślny tryb to „Tylko lokalnie”. Model na innym węźle mesh też jest wtedy traktowany jako zdalny i zostanie odrzucony.
-- Bez działającego detektora stają wszystkie wywołania, które wymagają kontroli tekstu, również lokalne.
+- W trybie domyślnym program sam nie sprawdza treści rozmów. Dane osobowe ukrywa blok „Filtr PII” albo „Ochrona danych” wstawiony do przepływu, albo jeden z dwóch ostrzejszych [trybów](#tryby-przetwarzania). Tam bez działającego detektora stają wszystkie wywołania, które wymagają kontroli tekstu.
 - Baza nie ma migracji wstecz. Powrót do starszej wersji wymaga pełnej kopii sprzed aktualizacji.
 - Próbki mowy zawierają głos i tekst bez ukrywania danych. Przeczytaj [warunki ich użycia](#próbki-mowy-i-rozpoznawanie-na-spotkaniach), zanim ktoś włączy zbieranie lub trening.
 - Celu 99,5% w pełni chronionych wiadomości przy zerze zbędnych zmian nie potwierdzono dla żadnego detektora. [Badanie](research-pii.md) używało tekstów syntetycznych. Własny wynik uzyskasz przez [pomiar na własnym zbiorze](#pomiar-na-własnym-zbiorze).
@@ -207,19 +207,21 @@ Pobranie modelu nie wymaga płatnego konta. Kosztem są procesor, pamięć, dysk
 
 ## Tryby przetwarzania
 
-We wszystkich trybach tekst przechodzi kontrolę, a wykryte dane są zamieniane na znaczniki. Dotyczy to także modeli na tym samym węźle.
+Tryb mówi, dokąd wolno wysłać tekst i czy program sam go wcześniej sprawdza. Sprawdzanie zamienia wykryte dane na znaczniki. Niezależnie od trybu każde zadanie ma swój zapis w ewidencji.
 
-| Tryb | Dokąd trafia sprawdzony tekst | Pliki, obrazy, dźwięk | Kiedy wybrać |
-| --- | --- | --- | --- |
-| **Tylko lokalnie** | Modele na tym węźle | Modele na tym węźle | Ustawienie początkowe |
-| **Lokalnie i chroniony tekst poza węzłem** | Również inny węzeł lub dostawca | Modele na tym węźle | Po akceptacji ryzyka przeoczeń |
-| **Tylko lokalny tekst** | Modele na tym węźle | Zablokowane | Najwęższy zakres |
+| Tryb | Dokąd trafia tekst | Czy program go sprawdza | Pliki, obrazy, dźwięk | Kiedy wybrać |
+| --- | --- | --- | --- | --- |
+| **Tylko lokalnie** | Modele na tym węźle | Nie, tylko bloki we flow | Modele na tym węźle | Ustawienie początkowe |
+| **Lokalnie i chroniony tekst poza węzłem** | Również inny węzeł lub dostawca | Tak, gdy opuszcza węzeł | Modele na tym węźle | Po akceptacji ryzyka przeoczeń |
+| **Tylko lokalny tekst** | Modele na tym węźle | Tak, zawsze | Zablokowane | Najwęższy zakres |
 
-Tryb określa miejsce przetwarzania. Żaden z nich, także „Tylko lokalnie”, nie gwarantuje wykrycia wszystkich danych osobowych. Dane przeoczone trafiają do modelu bez zmian.
+Żaden tryb ani blok nie gwarantuje wykrycia wszystkich danych osobowych. Dane przeoczone trafiają do modelu bez zmian. Tekst, w którym blok „Ochrona danych” zostawił znaczniki, jest sprawdzany w każdym trybie, bo dane muszą do niego wrócić.
 
 W trzecim trybie trening wymaga zatwierdzonej kopii. Zmiana trybu w trakcie wywołania zatrzyma to wywołanie.
 
 ### Granice izolacji
+
+Punkty o znacznikach i kontroli dotyczą tekstu, który jest sprawdzany.
 
 - Lokalny detektor czyta pełny tekst, bo musi znaleźć w nim dane osobowe. Pracuje na węźle.
 - Model tekstowy, lokalny lub zdalny, dostaje tekst ze znacznikami. Dane przeoczone przez detektor trafiają do niego bez zmian.
@@ -227,7 +229,7 @@ W trzecim trybie trening wymaga zatwierdzonej kopii. Zmiana trybu w trakcie wywo
 - Dane wykryte w wiadomościach rozmowy można przywrócić w odpowiedzi. W poleceniach systemowych, opisach i odpowiedziach narzędzi oraz w argumentach ich wywołań maska jest trwała.
 - Wyjątkiem są fragmenty projektów i źródeł wiedzy, które rdzeń sam odczytał dla pytającej osoby. Model widzi w nich znaczniki, a osoba dostaje w odpowiedzi oryginał, jeśli w chwili jej pokazania nadal ma prawo do wszystkich źródeł użytych w zadaniu. Bez tego prawa cała odpowiedź kończy się kodem `access_denied`.
 - Model może wpisać znacznik tylko do treści pytania w `core.knowledge_search` i `flow.knowledge_ask`. Prawdziwą wartość czyta wyłącznie wyszukiwanie po słowach na tym samym węźle. Wywołanie narzędzia, historia, zdarzenia i zapis przebiegu zawierają znacznik.
-- Odpowiedź jest zbierana w całości, sprawdzana i dopiero wtedy pokazywana, także w trybie strumieniowym. Dane wracają tylko w zwykłym tekście. W kodzie, JSON, znacznikach HTML, linkach, wywołaniach narzędzi i odpowiedziach o wymuszonym formacie zostaje `[ukryto]`. Znacznik w odwrotnych apostrofach wraca tylko wtedy, gdy jest jedyny w swoim wierszu.
+- Sprawdzana odpowiedź jest w trybie strumieniowym wydawana akapitami, a wywołania narzędzi na końcu. Odpowiedź, której nic nie sprawdza, przechodzi od razu. Dane wracają tylko w zwykłym tekście. W kodzie, JSON, znacznikach HTML, linkach, wywołaniach narzędzi i odpowiedziach o wymuszonym formacie zostaje `[ukryto]`. Znacznik w odwrotnych apostrofach wraca tylko wtedy, gdy jest jedyny w swoim wierszu.
 - Wyjątkiem jest strona dokumentu odczytana z obrazu przez model na tym samym węźle. Jej tekst trafia do indeksu w oryginalnym brzmieniu, a ewidencja zapisuje wykryte rodzaje danych. Model tekstowy, który później dostanie ten tekst, zobaczy znaczniki.
 - Konto, członkostwo i ustawienia ochrony są sprawdzane przed wysłaniem i jeszcze raz przed wydaniem odpowiedzi. Zmiana w trakcie zatrzymuje wywołanie.
 - Wywołanie modelu na innym węźle może zawierać tylko tekst rozmowy, teksty do wyszukiwania i oceny trafności oraz tekst do syntezy mowy.

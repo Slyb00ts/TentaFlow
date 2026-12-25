@@ -2987,6 +2987,12 @@ fn main() {
     // The same arena cap as the server binary, so the soak measures what
     // production runs.
     tentaflow_core::malloc_arenas::cap_malloc_arenas();
+    // The soak reads SQLite's count of its memory, which a build leaves out
+    // (.cargo/config.toml).
+    // SAFETY: no database was opened yet.
+    unsafe {
+        rusqlite::ffi::sqlite3_config(rusqlite::ffi::SQLITE_CONFIG_MEMSTATUS, 1);
+    }
     // `TENTAFLOW_BRIDGE_LOG=warn` shows the engine's own warnings (a retention
     // sweep that fails is only ever logged).
     if let Ok(level) = std::env::var("TENTAFLOW_BRIDGE_LOG") {

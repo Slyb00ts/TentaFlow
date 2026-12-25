@@ -1,13 +1,15 @@
-// ============ File: reply.rs - Check complete answers before disclosing them, including markers split across transport frames. ============
+// ============ File: reply.rs - Check answers before disclosing them, a streamed one paragraph by paragraph, including markers split across transport frames. ============
 
 use super::super::executor::{ExecutorChunkStream, ExecutorError};
 use super::{
     content::{arguments, questions, symbol, texts_in},
-    deny, inspect, Access, Error, Inspection, Invocation, Result, Vault,
+    deny, inspect, Access, Attempt, Error, Inspection, Invocation, Result, Vault,
 };
 use crate::api::openai::types::{
-    ChatCompletionChunk, ChatCompletionResponse, ContentPart, MessageContent,
+    ChatCompletionChunk, ChatCompletionResponse, ContentPart, FunctionCallDelta, MessageContent,
+    ToolCallDelta,
 };
+use crate::compliance::privacy::aside::{Aside, Parts};
 use crate::flow_engine::dispatchers_impl::protection_reason;
 use crate::services::document::{whole_page, READING};
 use futures::StreamExt;
@@ -37,22 +39,13 @@ impl Invocation {
         check: impl FnOnce(&mut T, &mut Inspection, Option<&Vault>) -> Result<()> + Send + 'static,
     ) -> Dispatch<T> {
         tokio::task::spawn_blocking(move || {
-            let result = self.authorize().and_then(|_| {
-                inspect(
-                    &self.db,
-                    &self.trace,
-                    Some(&self.operation),
-                    "privacy.output",
-                    &self.inputs,
-                    |batch| {
-                        batch.issued = self.vault.issued_markers();
-                        batch.fragments = self.vault.fragments();
-                        let vault = (!self.forced_form).then_some(&self.vault);
-                        check(&mut value, batch, vault)
-                    },
-                )?;
-                self.authorize()
-            });
+            let mut result = self.authorize();
+            if self.examined {
+                result = result.and_then(|_| {
+                    self.inspected(|batch, vault| check(&mut value, batch, vault))?;
+                    self.authorize()
+                });
+            }
             self.attempt
                 .finish(if result.is_ok() {
                     "completed"
@@ -66,6 +59,103 @@ impl Invocation {
         .await
         .map_err(|_| ExecutorError::Protection("answer_unavailable"))?
     }
+
+    fn inspected(
+        &self,
+        check: impl FnOnce(&mut Inspection, Option<&Vault>) -> Result<()>,
+    ) -> Result<()> {
+        inspect(
+            &self.db,
+            &self.trace,
+            Some(&self.operation),
+            "privacy.output",
+            &self.inputs,
+            |batch| {
+                batch.issued = self.vault.issued_markers();
+                batch.fragments = self.vault.fragments();
+                check(batch, (!self.forced_form).then_some(&self.vault))
+            },
+        )
+        .map(drop)
+    }
+
+    /// Checks an answer while it is being written. A stream that broke off is a part too, with
+    /// the word its evidence ends with.
+    fn read_along(self, parts: &mut Parts<Said, ChatCompletionChunk>) -> Result<()> {
+        let mut replies = BTreeMap::<u32, Answer>::new();
+        let mut broken = None;
+        // What is handed out cannot be taken back, so whoever leaves after it has had the answer.
+        let mut ended = false;
+        let result = self.inspected(|batch, vault| {
+            parts.each(|said| match said {
+                Ok(mut frame) => {
+                    if frames(&mut replies, &mut frame, batch, vault)? {
+                        self.authorize()?;
+                    }
+                    ended |= finishes(&frame);
+                    Ok(frame)
+                }
+                Err(status) => {
+                    broken = Some(status);
+                    Err(Error::Unavailable)
+                }
+            })
+        });
+        match (broken, &result) {
+            (Some(status), _) => self.attempt.finish(status)?,
+            (None, Err(_)) => self.attempt.finish("failed")?,
+            (None, Ok(())) if ended => self.attempt.finish("completed")?,
+            // Dropped before its end, by whoever was reading it.
+            (None, Ok(())) => {}
+        }
+        result
+    }
+}
+
+/// A frame of a stream, or the word that its evidence ends with when it broke off.
+type Said = std::result::Result<ChatCompletionChunk, &'static str>;
+
+/// What an answer passes on its way out.
+enum Along {
+    /// Only its end is taken down.
+    Open(Attempt),
+    Examined(Aside<Said, ChatCompletionChunk>),
+}
+
+impl Along {
+    async fn read(&mut self, frame: ChatCompletionChunk) -> Result<ChatCompletionChunk> {
+        match self {
+            Self::Open(attempt) => {
+                if finishes(&frame) {
+                    attempt.done();
+                }
+                Ok(frame)
+            }
+            Self::Examined(check) => check.read(Ok(frame)).await,
+        }
+    }
+
+    async fn end(self, status: &'static str) -> Result<()> {
+        match self {
+            Self::Open(attempt) => tokio::task::spawn_blocking(move || attempt.finish(status))
+                .await
+                .map_err(|_| Error::Unavailable)?,
+            Self::Examined(mut check) => {
+                if status != "completed" {
+                    // It ends with this word, and has nothing to say to it.
+                    let _ = check.read(Err(status)).await;
+                }
+                check.end().await
+            }
+        }
+    }
+}
+
+fn finishes(frame: &ChatCompletionChunk) -> bool {
+    frame
+        .choices
+        .iter()
+        .any(|choice| choice.finish_reason.is_some())
 }
 
 /// Checks what the model hands to a tool. A tool never receives the data behind a marker, so a
@@ -103,13 +193,11 @@ fn handed_to_tool(
     Ok(())
 }
 
-/// Checks a whole answer. `page` says that a picture was read (see `Invocation::page`). That holds
-/// for the text of the page only: not for the reasoning about it, and not for a call of a tool.
+/// Checks a whole answer.
 fn message(
     result: &mut ChatCompletionResponse,
     batch: &mut Inspection,
     vault: Option<&Vault>,
-    page: bool,
 ) -> Result<()> {
     result.transcribed_text = None;
     result.speaker_name = None;
@@ -130,19 +218,14 @@ fn message(
         }
         let said = message.role == "assistant" && message.tool_calls.is_none();
         let visible = vault.filter(|_| said);
-        let check = if page && said {
-            Inspection::page
-        } else {
-            Inspection::answer
-        };
         match &mut message.content {
-            Some(MessageContent::Text(text)) => check(batch, text, visible)?,
+            Some(MessageContent::Text(text)) => batch.answer(text, visible)?,
             Some(MessageContent::Parts(parts)) => {
                 // One of several parts does not show a structure that began in another.
                 let visible = visible.filter(|_| parts.len() == 1);
                 for part in parts {
                     match part {
-                        ContentPart::Text { text } => check(batch, text, visible)?,
+                        ContentPart::Text { text } => batch.answer(text, visible)?,
                         _ => return Err(Error::Review("unsupported_answer")),
                     }
                 }
@@ -160,92 +243,116 @@ fn message(
     Ok(())
 }
 
+/// A text that comes in pieces and leaves in whole paragraphs.
+#[derive(Default)]
+struct Paragraphs {
+    waiting: String,
+    /// What has left, as it was checked.
+    so_far: String,
+}
+
+impl Paragraphs {
+    /// The paragraphs that are complete, or with the end of the answer all that is left.
+    fn release(
+        &mut self,
+        last: bool,
+        batch: &mut Inspection,
+        vault: Option<&Vault>,
+    ) -> Result<Option<String>> {
+        let whole = |end: &str| self.waiting.rfind(end).map_or(0, |at| at + end.len());
+        let ready = match last {
+            true => self.waiting.len(),
+            false => whole("\n\n").max(whole("\n\r\n")),
+        };
+        if self.waiting.len() > 32 * 1024 * 1024 {
+            return Err(Error::Review("text_size_limit"));
+        }
+        if ready == 0 {
+            return Ok(None);
+        }
+        let rest = self.waiting.split_off(ready);
+        let mut text = std::mem::replace(&mut self.waiting, rest);
+        batch.goes_on(&mut self.so_far, &mut text, vault)?;
+        Ok(Some(text))
+    }
+}
+
+/// What came so far of one answer.
 #[derive(Default)]
 struct Answer {
-    content: String,
-    reasoning: String,
+    content: Paragraphs,
+    reasoning: Paragraphs,
     tools: BTreeMap<u32, (String, String)>,
     hidden: bool,
 }
 
+/// Leaves in `frame` what may be shown now, and says whether that is any text. A call of a tool
+/// is judged as a whole, so what it is given goes out with the end of the answer.
 fn frames(
-    chunks: &mut Vec<ChatCompletionChunk>,
+    replies: &mut BTreeMap<u32, Answer>,
+    frame: &mut ChatCompletionChunk,
     batch: &mut Inspection,
     vault: Option<&Vault>,
-) -> Result<()> {
-    let mut replies = BTreeMap::<u32, Answer>::new();
-    for frame in chunks.iter_mut() {
-        frame.transcribed_text = None;
-        frame.speaker_name = None;
-        frame.speaker_id = None;
-        frame.detected_intent = None;
-        frame.detected_tools = None;
-        for choice in &mut frame.choices {
-            choice.logprobs = None;
-            let response = replies.entry(choice.index).or_default();
-            let delta = &mut choice.delta;
-            response.hidden |= delta.role.as_ref().is_some_and(|s| s != "assistant");
-            if let Some(text) = &mut delta.content {
-                response.content.push_str(&std::mem::take(text));
+) -> Result<bool> {
+    let mut told = false;
+    frame.transcribed_text = None;
+    frame.speaker_name = None;
+    frame.speaker_id = None;
+    frame.detected_intent = None;
+    frame.detected_tools = None;
+    for choice in &mut frame.choices {
+        choice.logprobs = None;
+        let last = choice.finish_reason.is_some();
+        let reply = replies.entry(choice.index).or_default();
+        let delta = &mut choice.delta;
+        reply.hidden |= delta.role.as_ref().is_some_and(|s| s != "assistant");
+        let content = delta.content.take().unwrap_or_default();
+        let reasoning = delta.reasoning_content.take().unwrap_or_default();
+        reply.content.waiting.push_str(&content);
+        reply.reasoning.waiting.push_str(&reasoning);
+        for call in delta.tool_calls.iter_mut().flatten() {
+            if let Some(id) = call.id.as_ref().filter(|id| !id.is_empty()) {
+                symbol(id)?;
             }
-            if let Some(text) = &mut delta.reasoning_content {
-                response.reasoning.push_str(&std::mem::take(text));
+            if let Some(kind) = &call.tool_type {
+                symbol(kind)?;
             }
-            for call in delta.tool_calls.iter_mut().flatten() {
-                if let Some(id) = &call.id {
-                    if !id.is_empty() {
-                        symbol(id)?;
-                    }
+            let (name, args) = reply.tools.entry(call.index).or_default();
+            if let Some(function) = &mut call.function {
+                if let Some(part) = function.name.as_ref().filter(|part| !part.is_empty()) {
+                    symbol(part)?;
+                    name.push_str(part);
                 }
-                if let Some(kind) = &call.tool_type {
-                    symbol(kind)?;
-                }
-                let (name, args) = response.tools.entry(call.index).or_default();
-                if let Some(function) = &mut call.function {
-                    if let Some(part) = &function.name {
-                        name.push_str(part);
-                    }
-                    if let Some(part) = &mut function.arguments {
-                        args.push_str(&std::mem::take(part));
-                    }
-                }
+                args.push_str(&function.arguments.take().unwrap_or_default());
             }
         }
-    }
-    for reply in replies.values_mut() {
+        // The thinking is over once the answer begins.
+        let thought = last || !content.is_empty();
         let visible = vault.filter(|_| !reply.hidden && reply.tools.is_empty());
-        batch.answer(&mut reply.content, visible)?;
-        batch.answer(&mut reply.reasoning, None)?;
-        for (name, args) in reply.tools.values_mut() {
-            symbol(name)?;
-            handed_to_tool(batch, name, args, vault)?;
+        delta.reasoning_content = reply.reasoning.release(thought, batch, None)?;
+        delta.content = reply.content.release(last, batch, visible)?;
+        told |= delta.content.is_some() || delta.reasoning_content.is_some();
+        if !last {
+            continue;
+        }
+        for (index, (name, mut args)) in std::mem::take(&mut reply.tools) {
+            handed_to_tool(batch, &name, &mut args, vault)?;
+            told = true;
+            delta
+                .tool_calls
+                .get_or_insert_default()
+                .push(ToolCallDelta {
+                    index,
+                    id: None,
+                    tool_type: None,
+                    function: Some(FunctionCallDelta {
+                        name: None,
+                        arguments: Some(args),
+                    }),
+                });
         }
     }
-    // Preserve each choice's position relative to tool/finish and usage frames.
-    for frame in chunks.iter_mut() {
-        for choice in &mut frame.choices {
-            let response = replies.get_mut(&choice.index).ok_or(Error::Unavailable)?;
-            let delta = &mut choice.delta;
-            if let Some(text) = &mut delta.content {
-                *text = std::mem::take(&mut response.content);
-            }
-            if let Some(text) = &mut delta.reasoning_content {
-                *text = std::mem::take(&mut response.reasoning);
-            }
-            for call in delta.tool_calls.iter_mut().flatten() {
-                if let Some(args) = call.function.as_mut().and_then(|f| f.arguments.as_mut()) {
-                    *args = std::mem::take(
-                        &mut response
-                            .tools
-                            .get_mut(&call.index)
-                            .ok_or(Error::Unavailable)?
-                            .1,
-                    );
-                }
-            }
-        }
-    }
-    Ok(())
+    Ok(told)
 }
 
 impl Access {
@@ -257,12 +364,15 @@ impl Access {
             active.attempt.finish("failed").map_err(deny)?;
             return Err(ExecutorError::Protection("service_failed"));
         };
+        let done = serde_json::from_str::<serde_json::Value>(&body)
+            .is_ok_and(|object| object["status"].as_str() == Some("ok"));
+        if !done {
+            active.attempt.finish("failed").map_err(deny)?;
+            return Err(ExecutorError::Protection("service_failed"));
+        }
         active
             .review(body, |body, batch, vault| {
                 let mut object: serde_json::Value = serde_json::from_str(body)?;
-                if object.get("status").and_then(serde_json::Value::as_str) != Some("ok") {
-                    return Err(Error::Review("service_failed"));
-                }
                 if let Some(text) = object.get_mut("text") {
                     let mut value = text
                         .as_str()
@@ -313,14 +423,7 @@ impl Access {
             _ => result,
         };
         match (self.0, result) {
-            (Some(invocation), Ok(value)) => {
-                let page = invocation.page;
-                invocation
-                    .review(value, move |value, batch, vault| {
-                        message(value, batch, vault, page)
-                    })
-                    .await
-            }
+            (Some(invocation), Ok(value)) => invocation.review(value, message).await,
             (access, other) => Self(access).finish(other),
         }
     }
@@ -333,35 +436,38 @@ impl Access {
             (Some(invocation), Ok(value)) => (invocation, value),
             (access, other) => return Self(access).finish(other),
         };
+        let mut along = match invocation.examined {
+            true => {
+                Along::Examined(Aside::start(|parts| invocation.read_along(parts)).map_err(deny)?)
+            }
+            false => Along::Open(invocation.attempt),
+        };
         let guarded = async_stream::try_stream! {
-            let mut chunks=Vec::new();
-            let mut bytes=0_usize;
-            let mut completed=false;
-            while let Some(item)=input.next().await{
-                let chunk=match item{
-                    Ok(chunk)=>chunk,
-                    Err(error)=>{
-                        invocation.attempt.finish("failed").map_err(refusal)?;
-                        Err(broken(&error))?;
-                        return;
+            let mut ended = false;
+            let mut stopped = None;
+            while let Some(item) = input.next().await {
+                match item {
+                    Ok(frame) => {
+                        ended |= finishes(&frame);
+                        yield along.read(frame).await.map_err(refusal)?;
                     }
-                };
-                bytes=bytes.saturating_add(serde_json::to_vec(&chunk)?.len());
-                if chunks.len()>=65_536 || bytes>32*1024*1024 {
-                    invocation.attempt.finish("failed").map_err(refusal)?;
-                    Err(refusal(Error::Review("text_size_limit")))?;
-                    return;
+                    Err(error) => {
+                        stopped = Some(broken(&error));
+                        break;
+                    }
                 }
-                completed|=chunk.choices.iter().any(|c|c.finish_reason.is_some());
-                chunks.push(chunk);
             }
-            if !completed {
-                invocation.attempt.finish("unknown").map_err(refusal)?;
-                Err(anyhow::anyhow!("incomplete model stream"))?;
-                return;
+            let status = match &stopped {
+                Some(_) => "failed",
+                None if ended => "completed",
+                None => "unknown",
+            };
+            along.end(status).await.map_err(refusal)?;
+            if !ended {
+                stopped.get_or_insert_with(|| anyhow::anyhow!("incomplete model stream"));
             }
-            for frame in invocation.review(chunks,frames).await.map_err(ExecutorError::into_anyhow)? {
-                yield frame;
+            if let Some(error) = stopped {
+                Err(error)?;
             }
         };
         Ok(Box::pin(guarded))
@@ -370,7 +476,7 @@ impl Access {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{Binding, Order, Payload};
+    use super::super::{policy, Binding, Order, Payload};
     use super::*;
     use crate::api::openai::types::ChatCompletionRequest;
     use crate::flow_engine::dispatcher::{FlowActor, FlowOrigin};
@@ -485,6 +591,7 @@ mod tests {
     }
 
     fn asked(db: &crate::db::DbPool, extra: Value, reply: &str) -> (Access, String) {
+        policy::choose(db, "strict");
         let order = order(db, None, true);
         let (sent, access) = tokio::task::block_in_place(|| order.open(request(extra)))
             .expect("the request may go out");
@@ -590,94 +697,47 @@ mod tests {
     /// this node had read, and so did the preview of the file and every answer from it.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     #[ignore = "requires the pinned local classifier and ONNX Runtime"]
-    async fn a_page_read_here_keeps_its_data_and_only_a_later_call_hides_it_from_the_model() {
+    async fn a_page_read_here_keeps_its_data_and_a_call_elsewhere_hides_it_from_the_model() {
         const PAGE: &str = "Nazywam się Søren Åström, adres soren@example.com.\n\n\
             Nazywam się Gamze Yıldız, adres gamze@example.com.\n";
         const DATA: [&str; 4] = [NAME, "soren@", "Gamze Yıldız", "gamze@"];
-        let hidden = |text: &str| DATA.iter().all(|data| !text.contains(data));
         let db = crate::db::init(std::path::Path::new(":memory:")).unwrap();
-        // The answer, and what the check of it recorded about personal data.
-        let read = |kind: Option<&'static str>, request: ChatCompletionRequest, message: Value| {
-            let order = order(&db, kind, true);
-            let operation = order.ctx.operation_id.clone();
-            let (_, access) = tokio::task::block_in_place(|| order.open(request)).unwrap();
-            let response = json!({
+        policy::choose(&db, "protected");
+        let answered = |content: &str| {
+            Ok(serde_json::from_value(json!({
                 "id": "a", "object": "chat.completion", "created": 1, "model": "reader",
-                "choices": [{"index": 0, "message": message, "finish_reason": "stop"}]
-            });
-            let response = serde_json::from_value(response).unwrap();
-            let db = &db;
-            async move {
-                let answer = access.chat(kind, Ok(response)).await?;
-                let personal: String = db
-                    .read()
-                    .unwrap()
-                    .query_row(
-                        "SELECT a.personal FROM ml_job_attempts a
-                         JOIN ml_job_operations o USING(org_id,task_id,operation_id)
-                         WHERE o.parent_operation_id=?1 AND o.kind='privacy.output'
-                           AND a.status='completed'",
-                        [&operation],
-                        |row| row.get(0),
-                    )
-                    .unwrap();
-                let message = answer.choices.into_iter().next().unwrap().message;
-                let text = match &message.content {
-                    Some(MessageContent::Text(text)) => text.clone(),
-                    _ => panic!("the answer stays text"),
-                };
-                Ok::<_, ExecutorError>((text, message, personal))
-            }
+                "choices": [{"index": 0, "finish_reason": "stop",
+                    "message": {"role": "assistant", "content": content}}]
+            }))
+            .unwrap())
         };
-        let said = |extra: Value| {
-            let mut message = json!({"role": "assistant", "content": PAGE});
-            let fields = message.as_object_mut().unwrap();
-            fields.extend(extra.as_object().unwrap().clone());
-            message
+        let text = |answer: ChatCompletionResponse| match answer
+            .choices
+            .into_iter()
+            .next()
+            .unwrap()
+            .message
+            .content
+        {
+            Some(MessageContent::Text(text)) => text,
+            _ => panic!("the answer stays text"),
         };
 
-        let page = read(Some(READING), scanned(), said(json!({}))).await;
-        let (page, _, personal) = page.unwrap();
-        assert_eq!((page.as_str(), personal.as_str()), (PAGE, "yes"));
-
-        // What the model says besides the page, and any call that is no reading of a picture.
-        let thought = said(json!({"reasoning_content": PAGE}));
-        let (_, message, _) = read(Some(READING), scanned(), thought).await.unwrap();
-        assert!(hidden(&message.reasoning_content.unwrap()));
-        let call = json!({"id": "c1", "type": "function", "function": {
-            "name": "send", "arguments": json!({"to": "soren@example.com"}).to_string()
-        }});
-        let call = said(json!({"tool_calls": [call]}));
-        let (text, message, _) = read(Some(READING), scanned(), call).await.unwrap();
-        assert!(hidden(&text) && hidden(&message.tool_calls.unwrap()[0].function.arguments));
-        for (kind, request) in [(None, scanned()), (Some(READING), request(json!({})))] {
-            let (text, _, _) = read(kind, request, said(json!({}))).await.unwrap();
-            assert!(hidden(&text), "{kind:?}");
-        }
-        let damaged = said(json!({"content": "Umowa TF_PERSON_NAME_0123456789abcdef01"}));
-        assert!(matches!(
-            read(Some(READING), scanned(), damaged).await,
-            Err(ExecutorError::Protection("malformed_marker"))
-        ));
+        let (_, access) = order(&db, Some(READING), true).open(scanned()).unwrap();
+        let page = text(access.chat(Some(READING), answered(PAGE)).await.unwrap());
+        assert_eq!(page, PAGE);
 
         // The page as it is stored goes to a model behind markers, and comes back whole.
-        let question = json!({"messages": [{"role": "user", "content": page}]});
-        let order = order(&db, None, true);
-        let (sent, access) = tokio::task::block_in_place(|| order.open(request(question))).unwrap();
+        let question = request(json!({"messages": [{"role": "user", "content": page}]}));
+        let there = order(&db, None, false);
+        let (sent, access) = tokio::task::block_in_place(|| there.open(question)).unwrap();
         let Some(MessageContent::Text(sent)) = &sent.messages[0].content else {
             panic!("the question stays text");
         };
-        assert!(hidden(sent) && tentaflow_privacy::markers(sent).count() == DATA.len());
-        let response = json!({
-            "id": "a", "object": "chat.completion", "created": 1, "model": "reader",
-            "choices": [{"index": 0, "message": {"role": "assistant", "content": sent}}]
-        });
-        let response = serde_json::from_value(response).unwrap();
-        let answer = access.chat(None, Ok(response)).await.unwrap();
-        assert!(matches!(
-            &answer.choices[0].message.content,
-            Some(MessageContent::Text(text)) if text == PAGE
-        ));
+        assert!(DATA.iter().all(|data| !sent.contains(data)));
+        assert_eq!(tentaflow_privacy::markers(sent).count(), DATA.len());
+        let answer = access.chat(None, answered(sent)).await.unwrap();
+        assert_eq!(text(answer), PAGE);
     }
 
     #[tokio::test]
@@ -714,6 +774,172 @@ mod tests {
         }
     }
 
+    fn piece(delta: Value, finish: Value) -> ChatCompletionChunk {
+        let choice = json!({"index": 0, "delta": delta, "finish_reason": finish});
+        serde_json::from_value(json!({"choices": [choice]})).unwrap()
+    }
+
+    /// An answer that a test writes frame by frame, and what comes out of it.
+    fn live(
+        access: Access,
+    ) -> (
+        futures::channel::mpsc::UnboundedSender<anyhow::Result<ChatCompletionChunk>>,
+        ExecutorChunkStream,
+    ) {
+        let (model, frames) = futures::channel::mpsc::unbounded();
+        (model, access.stream(Ok(Box::pin(frames))).unwrap())
+    }
+
+    /// The whole answer waited for a check that nobody had asked for, and the person looked at an
+    /// empty message until the model was done.
+    #[tokio::test]
+    async fn an_answer_nobody_asked_to_check_goes_out_as_it_is_written() {
+        let db = crate::db::init(std::path::Path::new(":memory:")).unwrap();
+        let ask = || {
+            let order = order(&db, None, true);
+            let operation = order.ctx.operation_id.clone();
+            let (sent, access) = order.open(request(json!({}))).unwrap();
+            assert!(sent.texts().join("").contains(NAME), "nothing is hidden");
+            (operation, access)
+        };
+        let ended = |operation: &str| -> (String, String) {
+            db.read()
+                .unwrap()
+                .query_row(
+                    "SELECT status,personal FROM ml_job_attempts WHERE operation_id=?1",
+                    [operation],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .unwrap()
+        };
+        let word = |text: &str| Ok(piece(json!({"content": text}), json!(null)));
+        let stop = || Ok(piece(json!({}), json!("stop")));
+
+        let (operation, access) = ask();
+        let (model, mut answer) = live(access);
+        for text in ["Dzień ", "dobry, ", NAME] {
+            model.unbounded_send(word(text)).unwrap();
+            let frame = answer.next().await.unwrap().unwrap();
+            assert_eq!(frame.choices[0].delta.content.as_deref(), Some(text));
+        }
+        assert_eq!(ended(&operation).0, "prepared");
+        model.unbounded_send(stop()).unwrap();
+        drop(model);
+        assert!(answer.next().await.unwrap().is_ok());
+        assert!(answer.next().await.is_none());
+        assert_eq!(ended(&operation), ("completed".into(), "unknown".into()));
+
+        // Whoever was given the last word may leave, and whoever leaves before it gave up.
+        for (frames, status) in [
+            (vec![word("Tak"), stop()], "completed"),
+            (vec![word("Tak")], "cancelled"),
+        ] {
+            let (operation, access) = ask();
+            let (model, mut answer) = live(access);
+            for frame in frames {
+                model.unbounded_send(frame).unwrap();
+                answer.next().await.unwrap().unwrap();
+            }
+            drop(answer);
+            assert_eq!(ended(&operation).0, status);
+        }
+        for (last, status) in [
+            (Err(anyhow::anyhow!("reset by {NAME}")), "failed"),
+            (word("i tyle"), "unknown"),
+        ] {
+            let (operation, access) = ask();
+            let (model, answer) = live(access);
+            model.unbounded_send(word("Tak")).unwrap();
+            model.unbounded_send(last).unwrap();
+            drop(model);
+            let mut frames: Vec<_> = answer.collect().await;
+            let error = frames.pop().unwrap().unwrap_err();
+            assert!(!format!("{error:?}").contains(NAME));
+            assert!(frames.iter().all(|frame| frame.is_ok()) && !frames.is_empty());
+            assert_eq!(ended(&operation).0, status);
+        }
+        let checks: i64 = db
+            .read()
+            .unwrap()
+            .query_row(
+                "SELECT count(*) FROM ml_job_operations WHERE kind LIKE 'privacy.%'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(checks, 0);
+    }
+
+    #[test]
+    fn a_policy_that_promises_a_check_sends_nothing_unchecked() {
+        let db = crate::db::init(std::path::Path::new(":memory:")).unwrap();
+        for (mode, local, examined) in [
+            ("local", true, false),
+            ("protected", true, false),
+            ("protected", false, true),
+            ("strict", true, true),
+        ] {
+            policy::choose(&db, mode);
+            let outcome = order(&db, None, local).open(request(json!({})));
+            let hidden = match &outcome {
+                Ok((sent, access)) => {
+                    assert_eq!(access.0.as_ref().unwrap().examined, examined);
+                    !sent.texts().join("").contains(NAME)
+                }
+                Err(Error::Review("classifier_unavailable")) => true,
+                Err(error) => panic!("{mode}: {error}"),
+            };
+            assert_eq!(hidden, examined, "{mode}");
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    #[ignore = "requires the pinned local classifier and ONNX Runtime"]
+    async fn a_checked_answer_goes_out_paragraph_by_paragraph() {
+        let db = crate::db::init(std::path::Path::new(":memory:")).unwrap();
+        let (access, reply) = asked(&db, json!({}), "Dzień dobry {M},\n\numowa jest gotowa");
+        let (model, mut answer) = live(access);
+        let mut read = String::new();
+        let letters: Vec<char> = reply.chars().collect();
+        for part in letters.chunks(3) {
+            let part: String = part.iter().collect();
+            model
+                .unbounded_send(Ok(piece(json!({"content": part}), json!(null))))
+                .unwrap();
+            let frame = answer.next().await.unwrap().unwrap();
+            read.push_str(frame.choices[0].delta.content.as_deref().unwrap_or(""));
+        }
+        assert_eq!(read, format!("Dzień dobry {NAME},\n\n"));
+
+        // A call of a tool is judged as a whole, and goes out in the frame that ends the answer.
+        let call = |arguments: &str| {
+            json!({"tool_calls": [{"index": 0, "id": "c1", "type": "function",
+                "function": {"name": "contacts.find", "arguments": arguments}}]})
+        };
+        for part in ["{\"who\":\"gam", "ze@example.com\"}"] {
+            model
+                .unbounded_send(Ok(piece(call(part), json!(null))))
+                .unwrap();
+            let frame = answer.next().await.unwrap().unwrap();
+            let calls = frame.choices[0].delta.tool_calls.as_ref().unwrap();
+            assert_eq!(calls[0].function.as_ref().unwrap().arguments, None);
+        }
+        model
+            .unbounded_send(Ok(piece(json!({}), json!("tool_calls"))))
+            .unwrap();
+        let last = answer.next().await.unwrap().unwrap();
+        let delta = &last.choices[0].delta;
+        assert_eq!(delta.content.as_deref(), Some("umowa jest gotowa"));
+        let arguments = delta.tool_calls.as_ref().unwrap()[0]
+            .function
+            .as_ref()
+            .unwrap();
+        assert_eq!(
+            arguments.arguments.as_deref(),
+            Some(r#"{"who":"[ukryto]"}"#)
+        );
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     #[ignore = "requires the pinned local classifier and ONNX Runtime"]
     async fn an_answer_cut_inside_a_marker_gives_only_the_code_of_the_refusal() {
@@ -740,13 +966,16 @@ mod tests {
     async fn data_returns_to_a_letter_and_never_to_a_structure_cut_into_frames() {
         const LETTER: &str = "Dzień dobry {M},\n\numowa z dnia 20/11/2026 jest gotowa.\n";
         const CLOSED: &str = "Dzień dobry {M},\n\n~~~\nkod\n~~~\n\nDziękuję, {M}.\n";
-        const HIDDEN: [&str; 6] = [
+        const HIDDEN: [&str; 9] = [
             "{\n\"osoby\": [\n{M}\n]\n}\n",
             "~~~\n{M}\n~~~\n",
             "\u{60}\u{60}\u{60}text\n{M}\n\u{60}\u{60}\u{60}\n",
             "[list\n{M}\ntutaj](https://example.invalid)\n",
             "<pre>\n{M}\n</pre>\n",
             "[adres](https://example.invalid/{M})\n",
+            "~~~\nkod\n\n{M}\n\nkod\n~~~\n",
+            "<pre>\n\n{M}\n\n</pre>\n",
+            "{\n\n\"osoby\": [\n\n{M}\n\n]\n}\n",
         ];
         let db = crate::db::init(std::path::Path::new(":memory:")).unwrap();
         let ends = ["\n", "\r\n", "\r"].map(|end| ["{M}", "{B}"].map(|form| (end, form)));
