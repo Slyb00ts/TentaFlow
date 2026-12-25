@@ -492,6 +492,9 @@
 /* An address to hand out, with its "Copy" in the same line. */
 .fb-address { display: flex; align-items: flex-end; gap: 8px; }
 .fb-address tf-input { flex: 1; min-width: 0; }
+/* The fields of a data description: the name opens the field, so does its row. */
+.fb-described-fields > tf-button { align-self: flex-start; }
+.fb-described-field { padding: 0; border: 0; background: none; font: inherit; font-weight: 600; color: var(--tf-text); text-align: left; overflow-wrap: anywhere; cursor: pointer; }
 /* A place of an HL7 message beside its name or its value. */
 .fb-hl7, .fb-hl7-rows, .fb-hl7-list { display: flex; flex-direction: column; gap: 12px; }
 .fb-hl7-rows { gap: 6px; }

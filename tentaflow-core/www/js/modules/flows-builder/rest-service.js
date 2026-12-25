@@ -3,11 +3,13 @@
 // A published flow may have an address of its own under /v1/flows (flow_json
 // `rest_service`, api/flow_service.rs). The name it is published under is the
 // last part of the address, so the service exists only while the name does.
+// With `soap` it is called by SOAP as well, under the same rights.
 
 import { I18n } from '/js/i18n.js';
 import { buildField } from '/js/lib/actions/fields.js';
 import { copyText } from '/js/lib/clipboard.js';
 import { serverText } from '/js/protocol/server-words.js';
+import { buildDescribedFields } from '/js/modules/flows-builder/described-fields.js';
 import { toast } from '/js/utils.js';
 import '/js/components/tf-button.js';
 import '/js/components/tf-disclosure.js';
@@ -83,9 +85,22 @@ function readonlyAddress(label, method, hint = '') {
     el,
     show(next) {
       address = next;
-      input.setAttribute('value', next ? `${method} ${next}` : '');
+      input.setAttribute('value', next ? `${method} ${next}`.trim() : '');
     },
   };
+}
+
+/** A switch with a line about it. */
+function buildSwitch(label, on) {
+  const toggle = document.createElement('tf-toggle');
+  toggle.setAttribute('label', label);
+  toggle.toggleAttribute('checked', !!on);
+  const note = document.createElement('div');
+  note.className = 'fb-field-hint';
+  const el = document.createElement('div');
+  el.className = 'tf-act__field tf-act__field--wide';
+  el.append(toggle, note);
+  return { el, toggle, note, on: () => toggle.hasAttribute('checked') };
 }
 
 /**
@@ -95,14 +110,9 @@ function readonlyAddress(label, method, hint = '') {
  * shows the refusal of the server.
  */
 export function buildRestServiceSection(current) {
-  const toggle = document.createElement('tf-toggle');
-  toggle.setAttribute('label', T('enabled'));
-  if (current) toggle.setAttribute('checked', '');
-  const note = document.createElement('div');
-  note.className = 'fb-field-hint';
-  const toggleField = document.createElement('div');
-  toggleField.className = 'tf-act__field tf-act__field--wide';
-  toggleField.append(toggle, note);
+  const rest = buildSwitch(T('enabled'), current);
+  const soap = buildSwitch(T('soap'), current?.soap);
+  soap.note.textContent = T('soap_hint');
 
   const call = readonlyAddress(T('address'), 'POST');
   const job = readonlyAddress(T('job'), 'POST', T('job_hint'));
@@ -112,6 +122,22 @@ export function buildRestServiceSection(current) {
     placeholder: '{ "type": "object", "required": ["pesel"], "properties": { "pesel": { "type": "string" } } }',
     value: current?.input_schema ? JSON.stringify(current.input_schema, null, 2) : '',
   });
+
+  const wsdl = readonlyAddress(T('wsdl'), '', T('wsdl_hint'));
+  const text = schema.el.querySelector('tf-textarea');
+  // The same description as the text for developers: whichever of the two changes, the other follows.
+  const takes = buildDescribedFields({ title: T('takes'), hint: T('takes_hint'), changed: (next) => { text.value = JSON.stringify(next, null, 2); schema.markError(''); } });
+  const gives = buildDescribedFields({ title: T('gives'), hint: T('gives_hint'), changed: () => {} });
+  takes.show(current?.input_schema ?? null);
+  gives.show(current?.output_schema ?? null);
+  text.addEventListener('input', () => {
+    const { value, problem } = readSchema(schema.read());
+    if (!problem) takes.show(value);
+  });
+  const refused = document.createElement('div');
+  refused.className = 'tf-act__field-error tf-act__field--wide';
+  refused.setAttribute('role', 'alert');
+  const bySoap = [wsdl.el, takes.el, gives.el, refused];
 
   // Only a developer needs these.
   const more = document.createElement('tf-disclosure');
@@ -123,22 +149,25 @@ export function buildRestServiceSection(current) {
   more.append(inside);
 
   let name = '';
-  const enabled = () => !!name && toggle.hasAttribute('checked');
+  const enabled = () => !!name && rest.on();
   const refresh = () => {
-    toggle.toggleAttribute('disabled', !name);
-    note.textContent = T(name ? 'access' : 'needs_name');
-    for (const el of [call.el, more]) el.hidden = !enabled();
+    rest.toggle.toggleAttribute('disabled', !name);
+    rest.note.textContent = T(name ? 'access' : 'needs_name');
+    for (const el of [call.el, soap.el, more]) el.hidden = !enabled();
+    for (const el of bySoap) el.hidden = !enabled() || !soap.on();
+    refused.textContent = '';
     call.show(name && serviceAddress(name));
     job.show(name && `${serviceAddress(name)}/jobs`);
     description.show(name && `${serviceAddress(name)}/openapi.json`);
+    wsdl.show(name && `${serviceAddress(name)}/soap?wsdl`);
   };
-  toggle.addEventListener('change', refresh);
+  for (const { toggle } of [rest, soap]) toggle.addEventListener('change', refresh);
   refresh();
 
   const el = document.createElement('div');
   el.className = 'tf-act__content';
   el.dataset.section = 'rest-service';
-  el.append(toggleField, call.el, more);
+  el.append(rest.el, call.el, soap.el, ...bySoap, more);
 
   const markSchema = (message) => {
     more.setAttribute('open', '');
@@ -155,15 +184,20 @@ export function buildRestServiceSection(current) {
     read() {
       if (!enabled()) return null;
       const { value } = readSchema(schema.read());
-      // What this window has no field for (the SOAP side, the description of the result) stays as it was.
-      const { input_schema: _, ...kept } = current ?? {};
-      return { ...(value ? { input_schema: value } : {}), ...kept };
+      const next = { ...current, input_schema: value ?? undefined, soap: undefined };
+      // SOAP has to know the fields of both sides; the description of the result stays without it as well.
+      if (soap.on()) Object.assign(next, { input_schema: value ?? takes.read(), output_schema: gives.read(), soap: true });
+      return Object.fromEntries(Object.entries(next).filter(([, said]) => said !== undefined));
     },
     validate() {
       if (!enabled() || !readSchema(schema.read()).problem) return true;
       markSchema(T('err_json'));
       return false;
     },
-    markSchema: (reason) => markSchema(T('err_schema', { reason })),
+    markSchema(reason) {
+      if (!soap.on()) { markSchema(T('err_schema', { reason })); return; }
+      refused.textContent = T('err_schema', { reason });
+      refused.scrollIntoView?.({ block: 'nearest' });
+    },
   };
 }
