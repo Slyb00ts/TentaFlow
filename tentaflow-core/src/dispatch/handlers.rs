@@ -790,13 +790,22 @@ fn place_uses(graph: &serde_json::Value) -> Vec<PlaceUse> {
 /// bucket, whatever the block says: only [`settle_file_places`] writes it back.
 fn forget_granted(graph: &mut serde_json::Value) {
     use crate::flow_engine::node_adapters::{fhir_resource, files};
-    for node in graph["nodes"].as_array_mut().into_iter().flatten() {
-        let configs: Vec<&mut serde_json::Value> = match node["type"].as_str() {
-            Some(files::NODE_TYPE) => vec![&mut node["config"]],
-            Some(fhir_resource::NODE_TYPE) => match node["config"]["dictionaries"].as_array_mut() {
-                Some(dictionaries) => dictionaries.iter_mut().collect(),
-                None => Vec::new(),
-            },
+    let nodes = graph.get_mut("nodes").and_then(|nodes| nodes.as_array_mut());
+    for node in nodes.into_iter().flatten() {
+        let kind = node["type"].as_str().map(str::to_string);
+        // `get_mut`, never an index: indexing a missing key writes a null under it, and
+        // the block would then be refused on its next save.
+        let Some(config) = node.get_mut("config") else {
+            continue;
+        };
+        let configs: Vec<&mut serde_json::Value> = match kind.as_deref() {
+            Some(files::NODE_TYPE) => vec![config],
+            Some(fhir_resource::NODE_TYPE) => config
+                .get_mut("dictionaries")
+                .and_then(|dictionaries| dictionaries.as_array_mut())
+                .into_iter()
+                .flatten()
+                .collect(),
             _ => Vec::new(),
         };
         for config in configs {
@@ -15600,6 +15609,35 @@ mod file_place_save_tests {
             .unwrap()
             .unwrap()
             .flow_json
+    }
+
+    /// The editor sends back the graph the server stored, so what the server writes into a
+    /// block must be something it takes on the next save.
+    #[tokio::test]
+    async fn a_block_without_dictionaries_is_stored_as_sent_and_saves_again() {
+        let state = AppState::for_test();
+        let admin = session(&state, ADMIN, "admin");
+        let sent = serde_json::json!({
+            "nodes": [
+                { "id": "t", "type": "trigger", "config": {} },
+                { "id": "z", "type": "fhir_resource", "label": "Zasób",
+                  "config": { "action": "check", "form": "same" } },
+            ],
+            "edges": [{ "from": "t", "to": "z", "from_port": "text", "to_port": "in" }]
+        })
+        .to_string();
+        let created = save(&admin, create(&sent)).await.unwrap();
+        let MessageBody::FlowCreateResponse { flow_id } = created else {
+            panic!("{created:?}")
+        };
+        let kept = stored(&state, &flow_id);
+        let config: serde_json::Value = serde_json::from_str(&kept).unwrap();
+        assert_eq!(
+            config["nodes"][1]["config"],
+            serde_json::json!({ "action": "check", "form": "same" })
+        );
+        save(&admin, update(&flow_id, &kept)).await.unwrap();
+        assert_eq!(stored(&state, &flow_id), kept);
     }
 
     #[tokio::test]
