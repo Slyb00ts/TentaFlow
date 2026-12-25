@@ -157,7 +157,7 @@ impl Grid {
         let table = self.view == View::Table;
         let says = if table { self.locale.bare(field, value) } else { self.locale.brief(field, value) };
         if value.is_missing() && !matches!(field.kind, FieldKind::Right(_)) {
-            return text("tv-none", self.locale.t("missing"));
+            return text("tv-none", if column.blank { "" } else { self.locale.t("missing") });
         }
         match (&column.look, &field.kind, value) {
             (Look::Own, ..) => Node::new(Kind::Host, "tv-own")
@@ -174,7 +174,9 @@ impl Grid {
                 let under = self.feed.field(note).map(|field| self.locale.brief(field, &self.value(record, note))).filter(|says| !says.is_empty());
                 boxed("tv-words").child(self.found_in(says, "tv-name")).maybe(under.map(|says| self.found_in(says, "tv-note")))
             }
-            (Look::Span { from }, _, _) => self.span(line, record, from, value, says),
+            (Look::Span { from, whole }, _, _) => self.span(line, record, from, *whole, value, says),
+            // The picture of the row has its colour already.
+            (_, FieldKind::Choice(_), _) if self.options.icon.as_ref() == Some(&field.id) => self.found_in(says, "tv-says-it"),
             (_, FieldKind::Choice(_), Value::Text(name)) => {
                 let tone = tone_of(field, name);
                 if says_state(tone) { parts::state(tone, says) } else { parts::mark(tone, says) }
@@ -228,22 +230,24 @@ impl Grid {
         }
     }
 
-    /// A bar that stands where the thing happened inside its top row.
-    fn span(&self, line: &Line, record: &Record, from: &str, value: &Value, says: Str) -> Node<Msg> {
+    /// A bar that stands where the thing happened inside its top row, or inside `whole`.
+    fn span(&self, line: &Line, record: &Record, from: &str, whole: Option<f64>, value: &Value, says: Str) -> Node<Msg> {
         let top = line.path.first().map_or(record, |top| &**top);
         let length = |record: &Record| {
             let column = self.columns.iter().find(|column| matches!(column.look, Look::Span { .. }));
             column.and_then(|column| self.value(record, &column.field).number()).unwrap_or(0.0)
         };
         let begin = |record: &Record| self.value(record, from).number().unwrap_or(0.0);
-        let whole = length(top).max(1.0);
-        let start = ((begin(record) - begin(top)) / whole).clamp(0.0, 1.0);
+        let class = if whole.is_none() && line.depth == 0 { "tv-span is-whole" } else { "tv-span" };
+        let zero = if whole.is_some() { 0.0 } else { begin(top) };
+        let whole = whole.unwrap_or_else(|| length(top)).max(1.0);
+        let start = ((begin(record) - zero) / whole).clamp(0.0, 1.0);
         let share = (value.number().unwrap_or(0.0) / whole).clamp(0.0, 1.0 - start);
         let tone = self.options.icon.as_ref().and_then(|name| {
             let value = self.value(record, name);
             Some(self.feed.field(name)?.choice(value.text()?)?.tone)
         });
-        boxed("tv-span")
+        boxed(class)
             .attr("data-tone", tone.unwrap_or(Tone::Data(1)).name())
             .child(text("tv-span__says", says))
             .child(boxed("tv-span__way").child(boxed("tv-span__fill").place(share_of("--from", start)).place(share_of("--share", share))))

@@ -58,9 +58,9 @@ pub enum Look {
     Bar,
     /// The same bar for a limit: `whole` names the field with what may be used.
     Of { whole: Str },
-    /// When it began and how long it took, inside the time of its top row.
-    /// `from` names the field with the beginning.
-    Span { from: Str },
+    /// When it began and how long it took, inside the time of its top row, or
+    /// inside `whole` counted from 0. `from` names the field with the beginning.
+    Span { from: Str, whole: Option<f64> },
     /// The value with another field, small, under it.
     Over { note: Str },
     /// The owner draws the cell.
@@ -91,11 +91,13 @@ pub struct Column {
     pub shown: bool,
     pub look: Look,
     pub role: Role,
+    /// Says nothing where there is no value.
+    pub blank: bool,
 }
 
 impl Column {
     pub fn new(field: &str, width: f64) -> Column {
-        Column { field: field.into(), width, least: 64.0, grow: 0.0, pinned: false, shown: true, look: Look::Auto, role: Role::Fact }
+        Column { field: field.into(), width, least: 64.0, grow: 0.0, pinned: false, shown: true, look: Look::Auto, role: Role::Fact, blank: false }
     }
 
     pub fn grow(mut self, share: f64) -> Column {
@@ -120,6 +122,11 @@ impl Column {
 
     pub fn role(mut self, role: Role) -> Column {
         self.role = role;
+        self
+    }
+
+    pub fn blank(mut self) -> Column {
+        self.blank = true;
         self
     }
 }
@@ -589,6 +596,11 @@ impl Grid {
     pub fn start_with(&mut self, view: View) {
         self.view = view;
         self.view_chosen = true;
+    }
+
+    pub fn choose(&mut self, id: &Id) {
+        self.picked = Picked::default();
+        self.picked.set(id, true);
     }
 
     pub fn picked(&self) -> &Picked {

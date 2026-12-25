@@ -22,10 +22,11 @@
   .is-tall > .tv-split-box > .tv-split > .tv-stack { overflow: hidden auto; scrollbar-width: thin; scrollbar-color: var(--tf-border) transparent; }
 }
 @media (max-width: 1108px) {
-  .tv-leaf__in.is-tall:has(> .tv-split-box) { height: auto; min-height: 0; }
-  .tv-leaf__in.is-tall > .tv-split-box { flex: none; }
+  .tv-leaf__in.is-tall:has(> .tv-split-box:not(.is-alone)) { height: auto; min-height: 0; }
+  .tv-leaf__in.is-tall > .tv-split-box:not(.is-alone) { flex: none; }
   .is-tall > .tv-split-box > .tv-split > :first-child { height: max(430px, 64dvh); }
 }
+.is-tall > .tv-split-box.is-alone > * { height: 100%; }
 /* A screen as high as the window; what is in it scrolls by itself. */
 .tv-page { display: flex; flex-direction: column; gap: 12px; height: 100%; padding: 18px 24px 20px; }
 .tv-page__title { flex: none; font: 700 20px/26px Manrope, system-ui, sans-serif; letter-spacing: -0.01em; }

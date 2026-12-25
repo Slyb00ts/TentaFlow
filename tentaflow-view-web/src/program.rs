@@ -1,7 +1,7 @@
 // =============================================================================
 // File: tentaflow-view-web/src/program.rs
 // Purpose: The whole program as the catalogue shows it: the menu, the first
-//          screen and two screens made of the grid, on made-up data.
+//          screen and the drafts of the others, on made-up data.
 // =============================================================================
 
 use tentaflow_view::apps::{Apps, AppsMsg};
@@ -15,6 +15,7 @@ use tentaflow_view::{Control, Cx, Locale, Nested, Node, Str, Told};
 use crate::drafts::account::{AccountMsg, Mine};
 use crate::drafts::addons::{Addons, AddonsMsg};
 use crate::drafts::analytics::{Analytics, AnalyticsMsg};
+use crate::drafts::events::{Events, EventsMsg};
 use crate::drafts::structure::{Structure, StructureMsg};
 
 const HOME: &str = "apps-home";
@@ -114,7 +115,7 @@ pub enum ProgramMsg {
     Frame(FrameMsg),
     Apps(AppsMsg),
     Files(grid::Msg),
-    Events(grid::Msg),
+    Events(EventsMsg),
     Mine(AccountMsg),
     Addons(AddonsMsg),
     Analytics(AnalyticsMsg),
@@ -125,7 +126,7 @@ pub struct Program {
     frame: Nested<Frame>,
     apps: Nested<Apps>,
     files: Nested<Grid>,
-    events: Nested<Grid>,
+    events: Nested<Events>,
     mine: Nested<Mine>,
     addons: Nested<Addons>,
     analytics: Nested<Analytics>,
@@ -133,13 +134,14 @@ pub struct Program {
 }
 
 impl Program {
-    pub fn new(logo: &str, here: &str, language: &str, files: Grid, events: Grid, locale: Locale, now: i64) -> Program {
+    pub fn new(logo: &str, here: &str, language: &str, files: Grid, locale: Locale, now: i64) -> Program {
         // A draft may be asked for in one of its rarer states: `my-account/links,consent`.
         let (here, state) = here.split_once('/').unwrap_or((here, ""));
         let own = vec![Entry::new(MINE, "Moje konto", "user")];
         let mut frame = Frame::new(logo, menu(), "Anna Kowalska", "Administrator", locale.clone()).mark("Produkcja", Tone::Bad).languages(&LANGUAGES, language).acts(own);
         frame.go(if here.is_empty() { HOME } else { here });
-        Program { frame: Nested::new("frame", frame), apps: Nested::new("apps", Apps::new(logo, "Anna", apps(), locale.clone())), mine: Nested::new("mine", Mine::new(locale.clone(), now, state)), addons: Nested::new("addons", Addons::new(locale.clone(), now, state)), analytics: Nested::new("analytics", Analytics::new(locale.clone(), now, state)), structure: Nested::new("structure", Structure::new(locale, now, state)), files: Nested::new("files", files), events: Nested::new("events", events) }
+        let events = Nested::new("events", Events::new(locale.clone(), now, state));
+        Program { frame: Nested::new("frame", frame), apps: Nested::new("apps", Apps::new(logo, "Anna", apps(), locale.clone())), mine: Nested::new("mine", Mine::new(locale.clone(), now, state)), addons: Nested::new("addons", Addons::new(locale.clone(), now, state)), analytics: Nested::new("analytics", Analytics::new(locale.clone(), now, state)), structure: Nested::new("structure", Structure::new(locale, now, state)), files: Nested::new("files", files), events }
     }
 
     fn screen(&self) -> Node<ProgramMsg> {
@@ -152,7 +154,7 @@ impl Program {
             "analytics" => self.analytics.view(ProgramMsg::Analytics),
             "org" => self.structure.view(ProgramMsg::Structure),
             "s3" => titled("Magazyn danych", self.files.view(ProgramMsg::Files)),
-            "events" => titled("Zdarzenia", self.events.view(ProgramMsg::Events)),
+            "events" => self.events.view(ProgramMsg::Events),
             _ => parts::nothing("workflow", "Tego ekranu nie ma w podglądzie".into(), "Są: Wszystkie aplikacje, Magazyn danych i Zdarzenia (w Zarządzaniu).".into(), None),
         };
         boxed("tv-screen").key(here).child(screen)

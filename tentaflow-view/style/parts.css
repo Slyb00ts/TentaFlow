@@ -58,6 +58,7 @@
 .tv-btn.is-bare > .tv-count { position: absolute; top: -5px; right: -5px; box-shadow: 0 0 0 2px var(--tf-bg); }
 
 .tv-space { flex: 1 1 0; min-width: 0; }
+.tv-peek { max-height: 224px; overflow: auto; scrollbar-width: thin; scrollbar-color: var(--tf-border-hover) transparent; }
 
 /* ---- a switch between a few ---- */
 
@@ -267,6 +268,8 @@
 .tv-window.is-small { width: min(400px, calc(100vw - 32px)); }
 .tv-window.is-wide { width: min(920px, calc(100vw - 32px)); max-height: min(860px, calc(100dvh - 48px)); }
 .tv-over.is-side { place-items: stretch end; background: rgba(3, 5, 16, 0.4); }
+/* What was chosen from a list, beside it. */
+.tv-window.is-beside { width: auto; max-height: none; min-width: 0; border-color: var(--tf-border); border-radius: var(--tf-radius-lg); background: var(--tf-surface); box-shadow: var(--tf-surface-edge); animation: none; }
 .tv-window.is-side { max-height: none; border-width: 0 0 0 1px; border-radius: 16px 0 0 16px; animation-name: tv-side; }
 @keyframes tv-side { from { transform: translateX(28px); opacity: 0; } }
 .tv-form { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }

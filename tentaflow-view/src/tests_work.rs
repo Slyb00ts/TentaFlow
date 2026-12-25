@@ -17,7 +17,7 @@ use crate::parts::{self, Button};
 use crate::run::{Control, Cx};
 use crate::things::{things, Thing};
 use crate::toasts::{Say, Toasts, ToastsMsg};
-use crate::windows::menu;
+use crate::windows::{beside, menu, Window};
 use crate::voice::{Dictation, Hears, VoiceMsg};
 use crate::Locale;
 
@@ -413,4 +413,61 @@ fn a_menu_goes_away_after_a_choice_and_after_a_press_beside_it() {
     desk.send("more".into());
     assert!(desk.event(desk.paper.having("tv-pop--menu")[0], On::Dismiss, Event::default()));
     assert!(desk.paper.having("tv-pop--menu").is_empty());
+}
+
+/// A list with the chosen one beside it.
+struct Two {
+    wide: f64,
+    chosen: bool,
+}
+
+#[derive(Clone, Debug)]
+enum TwoMsg {
+    Wide(f64),
+    Choose(bool),
+}
+
+impl Control for Two {
+    type Msg = TwoMsg;
+
+    fn view(&self) -> Node<TwoMsg> {
+        let list = parts::item(None, "Kolejka", "").sends(On::Press, TwoMsg::Choose(true));
+        let about = Window::new("one", if self.chosen { "Kolejka" } else { "Wszystkie" }).child(text("", "Szczegóły"));
+        let (body, over) = beside(&Locale::new("pl"), self.wide, list, about, self.chosen, TwoMsg::Wide, TwoMsg::Choose(false));
+        boxed("").child(body).maybe(over)
+    }
+
+    fn update(&mut self, message: TwoMsg, _: &mut Cx<TwoMsg>) {
+        match message {
+            TwoMsg::Wide(wide) => self.wide = wide,
+            TwoMsg::Choose(chosen) => self.chosen = chosen,
+        }
+    }
+}
+
+#[test]
+fn the_chosen_one_stands_beside_the_list_or_comes_over_it() {
+    let mut desk = Desk::new(Two { wide: 0.0, chosen: false });
+    let sized = |desk: &mut Desk<Two>, width| {
+        let place = desk.paper.having("tv-split-box")[0];
+        desk.event(place, On::Resize, Event { width, ..Event::default() });
+    };
+    sized(&mut desk, 1_100.0);
+    // About all of them, and nothing to close.
+    assert_eq!(desk.words("tv-window__title"), ["Wszystkie"]);
+    assert!(desk.paper.having("is-beside").len() == 1 && desk.paper.having("tv-btn").is_empty());
+    desk.press(desk.says("tv-item", "Kolejka"));
+    assert_eq!(desk.words("tv-window__title"), ["Kolejka"]);
+    desk.press(desk.paper.having("tv-btn")[0]);
+    assert_eq!(desk.words("tv-window__title"), ["Wszystkie"]);
+    // On a phone the list is alone until something is chosen.
+    sized(&mut desk, 366.0);
+    assert!(desk.paper.having("tv-window").is_empty());
+    desk.press(desk.says("tv-item", "Kolejka"));
+    desk.wait();
+    assert!(desk.paper.having("is-beside").is_empty());
+    assert_eq!(desk.words("tv-window__title"), ["Kolejka"]);
+    // Turned on its side, it goes back beside the list.
+    sized(&mut desk, 1_100.0);
+    assert_eq!(desk.paper.having("is-beside").len(), 1);
 }

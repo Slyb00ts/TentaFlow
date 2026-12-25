@@ -690,3 +690,51 @@ fn a_list_gives_its_title_room_before_its_facts() {
     };
     assert_eq!((facts(1100.0), facts(700.0)), (2, 1));
 }
+
+/// Steps of a run: what each took and when it began, one under another.
+fn steps(whole: Option<f64>, options: Options, width: f64) -> Desk<Grid> {
+    let states: Rc<[Choice]> = Rc::from([Choice::new("bad", "błąd", Tone::Bad)]);
+    let mut memory = Memory::new(vec![Field::new("name", "Krok", FieldKind::Text), Field::new("state", "Stan", FieldKind::Choice(states)), Field::new("at", "Od", FieldKind::Length), Field::new("took", "Kiedy i jak długo", FieldKind::Length)]).tree();
+    let row = |name: &str, state: Option<&str>, at: f64, took: f64| vec![Value::Text(name.into()), state.map_or(Value::Missing, |state| Value::Text(state.into())), Value::Number(at), Value::Number(took)];
+    memory.push(Id::Number(1), row("pierwszy", None, 0.0, 1_000.0));
+    memory.push(Id::Number(2), row("drugi", Some("bad"), 1_000.0, 3_000.0));
+    memory.push_under(&Id::Number(2), Id::Number(3), row("w środku", None, 2_500.0, 1_500.0));
+    let columns = vec![Column::new("name", 160.0).role(Role::Title), Column::new("state", 100.0).blank().role(Role::State), Column::new("took", 200.0).look(Look::Span { from: "at".into(), whole })];
+    let mut grid = Grid::new(Rc::new(memory), columns, options, Locale::new("pl"));
+    grid.feed().open_at_first([Id::Number(2)]);
+    let mut desk = Desk::new(grid);
+    desk.send(Msg::Sized { width, height: 400.0 });
+    desk
+}
+
+#[test]
+fn a_step_stands_where_it_happened_in_its_top_row_or_in_the_whole() {
+    let bars = |desk: &Desk<Grid>| desk.paper.having("tv-span__fill").iter().map(|id| (desk.paper.words_of_place(*id, "--from").to_owned(), desk.paper.words_of_place(*id, "--share").to_owned())).collect::<Vec<_>>();
+    let table = || Options { views: vec![View::Table], ..Options::default() };
+    let own = steps(None, table(), 900.0);
+    let shares = |all: &[(&str, &str)]| all.iter().map(|(from, share)| ((*from).to_owned(), (*share).to_owned())).collect::<Vec<_>>();
+    assert_eq!(bars(&own), shares(&[("0.00%", "100.00%"), ("0.00%", "100.00%"), ("50.00%", "50.00%")]));
+    assert_eq!(own.paper.having("is-whole").len(), 2);
+    let all = steps(Some(4_000.0), table(), 900.0);
+    assert_eq!(bars(&all), shares(&[("0.00%", "25.00%"), ("25.00%", "75.00%"), ("62.50%", "37.50%")]));
+    assert!(all.paper.having("is-whole").is_empty());
+    // A state that is not there says nothing, for this column asked for it.
+    assert_eq!(all.words("tv-none"), ["", ""]);
+    assert_eq!(all.words("tv-state"), ["błąd"]);
+}
+
+#[test]
+fn a_row_of_a_tree_says_how_long_without_the_name_of_the_column() {
+    let desk = steps(None, Options { on_phone: Some(View::Tree), ..Options::default() }, 360.0);
+    assert_eq!(desk.words("tv-quiet"), ["1 s", "3 s", "1,5 s"]);
+}
+
+#[test]
+fn a_row_chosen_from_outside_is_the_only_one() {
+    let mut desk = desk_of(patients(6), Options { select: Select::One, ..all_on() }, 1000.0);
+    desk.send(Msg::Press { line: 1, column: None, shift: false, command: false });
+    assert_eq!(desk.paper.having("is-picked").len(), 1);
+    desk.change(|grid| grid.choose(&Id::Number(4)));
+    let chosen: Vec<String> = desk.paper.having("is-picked").into_iter().map(|id| desk.paper.words(id)).collect();
+    assert!(chosen.len() == 1 && chosen[0].starts_with("P-004"), "{chosen:?}");
+}

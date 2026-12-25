@@ -239,7 +239,7 @@ fn event_grid(locale: Locale) -> Grid {
         Column::new("info", 190.0).role(Role::Note),
         Column::new("state", 104.0).role(Role::State),
         Column::new("began", 150.0),
-        Column::new("took", 210.0).look(Look::Span { from: "began".into() }),
+        Column::new("took", 210.0).look(Look::Span { from: "began".into(), whole: None }),
         Column::new("who", 168.0),
         Column::new("kind", 120.0).hidden().role(Role::Extra),
     ];
@@ -519,7 +519,7 @@ impl ShownProgram {
 pub fn show_program(host: Element, logo: &str, here: &str, language: &str) -> Result<ShownProgram, JsValue> {
     let root = stage(&host)?;
     let locale = Locale::new(language).clock(minutes).now(|| NOW);
-    let program = Program::new(logo, here, language, bucket_grid(locale.clone()), event_grid(locale.clone()), locale, NOW);
+    let program = Program::new(logo, here, language, bucket_grid(locale.clone()), locale, NOW);
     Ok(ShownProgram { program: mount(program, root) })
 }
 

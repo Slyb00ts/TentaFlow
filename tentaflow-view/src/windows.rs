@@ -1,12 +1,12 @@
 // =============================================================================
 // File: tentaflow-view/src/windows.rs
-// Purpose: A window over the screen and a question. On a phone both come from the
-//          bottom; the stylesheet does that, nothing here knows the width.
+// Purpose: A window over the screen, a question, and what was chosen from a list,
+//          beside it. On a phone they come from the bottom.
 // =============================================================================
 
 use crate::locale::Locale;
 use crate::node::{boxed, icon, text, Kind, Node, On, Str};
-use crate::parts::{Button, Weight};
+use crate::parts::{self, Button, Weight};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Size {
@@ -81,27 +81,47 @@ impl<M: Clone + 'static> Window<M> {
             Size::Wide => ("tv-window is-wide", "tv-over"),
             Size::Side => ("tv-window is-side", "tv-over is-side"),
         };
-        let (keeps, shut, enter) = (self.keeps, close.clone(), self.enter);
+        let (keeps, shut, enter) = (self.keeps, close.clone(), self.enter.clone());
         // The shade is a part of the window, so nothing under it can be pressed.
         let shade = Node::new(Kind::Overlay, over)
             .key(self.key)
             .leaves(160)
             .sends(On::Dismiss, close.clone())
             .on(On::Press, move |event| (event.own && !keeps).then(|| shut.clone()));
-        let node = boxed(class)
-            .attr("role", "dialog")
-            .attr("aria-modal", "true")
+        shade.child(self.frame(class, locale, Some(close)).attr("role", "dialog").attr("aria-modal", "true").on(On::Key, move |event| if event.text == "Enter" && !event.shift { enter.clone() } else { None }))
+    }
+
+    fn frame(self, class: &'static str, locale: &Locale, close: Option<M>) -> Node<M> {
+        boxed(class)
             .attr("aria-label", self.title.clone())
-            .on(On::Key, move |event| if event.text == "Enter" && !event.shift { enter.clone() } else { None })
             .child(
                 boxed("tv-window__head")
                     .maybe(self.icon.map(icon))
                     .child(text("tv-window__title", self.title))
-                    .child(Button::new(locale.t("close")).icon("x").bare().small().weight(Weight::Quiet).sends(close)),
+                    .maybe(close.map(|close| Button::new(locale.t("close")).icon("x").bare().small().weight(Weight::Quiet).sends(close))),
             )
-            .child(boxed("tv-window__body").all(self.body));
-        shade.child(if self.foot.is_empty() { node } else { node.child(boxed("tv-window__foot").all(self.foot)) })
+            .child(boxed("tv-window__body").all(self.body))
+            .maybe((!self.foot.is_empty()).then(|| boxed("tv-window__foot").all(self.foot)))
     }
+}
+
+/// Under this width there is no room for two parts; the same as `tv-split`.
+const TWO: f64 = 820.0;
+
+/// A list, and beside it what was chosen from it; `chosen` is about the whole list
+/// until something `is` chosen. Without room for both, the chosen one comes over
+/// the list as a window. `wide` is what `sized` told last. The second node goes
+/// after the page.
+pub fn beside<M: Clone + 'static>(locale: &Locale, wide: f64, list: Node<M>, chosen: Window<M>, is: bool, sized: impl Fn(f64) -> M + 'static, close: M) -> (Node<M>, Option<Node<M>>) {
+    let narrow = wide > 0.0 && wide <= TWO;
+    let (place, over) = if narrow {
+        (boxed("tv-split-box is-alone").child(list), is.then(|| chosen.size(Size::Side).node(locale, close)))
+    } else {
+        let key = chosen.key;
+        let shown = chosen.frame("tv-window is-beside", locale, is.then_some(close)).key(key).attr("role", "complementary");
+        (parts::split(false, list, shown), None)
+    };
+    (place.key("beside").on(On::Resize, move |event| Some(sized(event.width))), over)
 }
 
 /// Asks before something that cannot be taken back. `says` tells what will happen,

@@ -202,7 +202,12 @@ impl Grid {
     }
 
     fn leaf(&self, card: Node<Msg>, line: &Line, record: &Record) -> Node<Msg> {
-        let first = self.by_role(Role::Fact).next();
+        // One fact: how long or how big says by itself what it is.
+        let first = self.by_role(Role::Fact).next().and_then(|column| {
+            let field = self.feed.field(&column.field)?;
+            let plain = matches!(field.kind, FieldKind::Length | FieldKind::Bytes);
+            if plain { Some(self.locale.brief(field, &self.value(record, &column.field))).filter(|says| !says.is_empty()) } else { self.fact_of(record, column) }
+        });
         card.attr("aria-level", (line.depth + 1).to_string())
             .attr_if(record.has_children, "aria-expanded", if line.open { "true" } else { "false" })
             .all(self.branch(line, record))
@@ -210,7 +215,7 @@ impl Grid {
             .child(self.name(record))
             .child(boxed("tv-space"))
             .all(self.states(line, record))
-            .maybe(first.and_then(|column| self.fact_of(record, column)).map(|says| text("tv-quiet", says)))
+            .maybe(first.map(|says| text("tv-quiet", says)))
             .maybe(self.has_row_menu().then(|| self.row_menu_button(line.at)))
     }
 }

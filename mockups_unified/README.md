@@ -79,6 +79,8 @@ zakładki.
 | Kilka rzeczy jedna pod drugą, ze stanem i przyciskiem | `things` | `program` |
 | Przełącznik, część okna, opis osoby, wybór jednej z kart | `parts::{toggle, part, labelled, hero, pick}` | `program` |
 | Kilka dróg na początek (karta sama jest przyciskiem) | `parts::way` | `program` |
+| Lista, a obok to, co wybrane (na telefonie okno od dołu) | `windows::beside`, `Grid::choose` | `program`, `events` |
+| Początek długiego tekstu | `parts::peek` | `program`, `events` |
 | Pole na każdy rodzaj danych, cały formularz | `form` (rodzaj pola wybiera kontrolkę) | `fields` |
 | Okno, pytanie, panel z boku, menu przycisku | `windows` (`Window`, `question`, `menu`) | `windows` |
 | Wgrywanie plików i folderów | `files` | `files` |
@@ -113,6 +115,8 @@ Zwykła mała lista nie potrzebuje żadnej z nich.
 - `Look::Of { whole }` rysuje, jaka część limitu już poszła: żółto od 80%, czerwono od całości.
   Na telefonie ten pasek stoi pod nazwą wiersza.
 - `Action::new(..).on(Rows::Any)` albo `Rows::Just(2)` daje przycisk przy zaznaczonych wierszach.
+- `Look::Span { from, whole }` rysuje, kiedy coś trwało: w czasie wiersza najwyższego albo, gdy
+  podano `whole`, w czasie całości. `Column::blank()` zostawia pustą komórkę zamiast „brak”.
 - `Options::turns` stawia przed szukaniem przełącznik na inną tabelę tego samego rodzaju, na
   przykład osoby, grupy i konta techniczne.
 - Na telefonie liczba pod nazwą wiersza ma przed sobą nazwę kolumny, więc nazwij kolumnę tak,

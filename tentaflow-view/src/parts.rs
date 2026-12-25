@@ -202,6 +202,11 @@ pub fn sized<M: 'static>(face: Node<M>, size: u16) -> Node<M> {
     face.place(Place::Var("--size", format!("{size}px")))
 }
 
+/// The beginning of something long, which moves in its own place.
+pub fn peek<M: 'static>(inside: Node<M>) -> Node<M> {
+    boxed("tv-peek").child(inside)
+}
+
 /// The picture of a thing on a tile of its colour.
 pub fn tile<M: 'static>(name: &'static str, tone: Tone, class: &'static str) -> Node<M> {
     boxed(Cow::from(format!("tv-tile {class}"))).attr("data-tone", tone.name()).attr("aria-hidden", "true").child(icon(name))

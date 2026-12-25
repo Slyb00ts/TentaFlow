@@ -221,10 +221,10 @@
 .tv-bar, .tv-span { display: flex; flex: 1 1 0; align-items: center; gap: 10px; min-width: 0; }
 .tv-bar__says, .tv-span__says { flex: none; min-width: max(58px, var(--says, 0ch)); font-variant-numeric: tabular-nums; text-align: right; }
 .tv-bar__way, .tv-span__way { position: relative; flex: 1 1 0; min-width: 0; height: 6px; overflow: hidden; border-radius: 3px; background: var(--tf-fill-hover); }
-.tv-bar__fill, .tv-span__fill { position: absolute; top: 0; bottom: 0; left: var(--from, 0%); width: max(3px, var(--share)); border-radius: 3px; background: var(--tone, var(--tf-data-1)); }
+.tv-bar__fill, .tv-span__fill { position: absolute; top: 0; bottom: 0; left: min(var(--from, 0%), calc(100% - 3px)); width: max(3px, var(--share)); border-radius: 3px; background: var(--tone, var(--tf-data-1)); }
 .tv-span__says { min-width: 74px; color: var(--tf-text-2); }
 .tv-span__fill { max-width: calc(100% - var(--from, 0%)); min-width: 3px; }
-.is-top .tv-span__fill { background: color-mix(in srgb, var(--tone) 45%, transparent); }
+.tv-span.is-whole > .tv-span__way > .tv-span__fill { background: color-mix(in srgb, var(--tone) 45%, transparent); }
 
 .tv-more { opacity: 0; display: grid; flex: none; place-items: center; width: 26px; height: 26px; border-radius: 7px; color: var(--tf-text-3); transition: background var(--tf-quick), color var(--tf-quick), opacity var(--tf-quick); }
 .tv-body:not(.is-still) :is(.tv-row, .tv-card):hover .tv-more, .is-here .tv-more, .tv-more:focus-visible { opacity: 1; }
@@ -298,7 +298,8 @@
 .is-tree .tv-body { --gap: 5px; margin: 5px 0; }
 .is-tree .tv-card { left: 5px; width: calc(100% - 10px); border-radius: 8px; }
 .is-tree .tv-card > .tv-rail { margin-right: -8px; }
-.is-tree .tv-state { flex: none; font: var(--tf-font-small); }
+.is-tree .tv-state { flex: none; max-width: 45%; font: var(--tf-font-small); }
+.is-tree .tv-quiet { min-width: 48px; }
 /* On a phone what is well needs no words. */
 .is-tree.is-narrow .tv-state[data-tone="good"] > span { display: none; }
 .tv-quiet { flex: none; min-width: 70px; white-space: nowrap; color: var(--tf-text-3); font: var(--tf-font-small); font-variant-numeric: tabular-nums; text-align: right; }
