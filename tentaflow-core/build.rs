@@ -3522,6 +3522,8 @@ struct BrowserWasmBinding {
     /// `<out_name>_bg.wasm`.
     out_js_dir: &'static str,
     out_name: &'static str,
+    /// Files the module reads while it runs, from beside its glue.
+    beside: &'static [&'static str],
     /// Also emit the wasm2js twin. Off for the voxel renderer: it needs WebGL
     /// or WebGPU, which the environments without WebAssembly lack as well, and
     /// its twin would add ~29 MB to the binary for nothing.
@@ -3541,6 +3543,7 @@ const BROWSER_WASM_BINDINGS: &[BrowserWasmBinding] = &[
         artifact: "tentaflow_protocol_wasm",
         out_js_dir: "www/js/protocol",
         out_name: "wasm_glue",
+        beside: &[],
         js_twin: true,
     },
     // WebGPU/WebGL voxel point-cloud renderer of the robot LiDAR tab.
@@ -3552,6 +3555,7 @@ const BROWSER_WASM_BINDINGS: &[BrowserWasmBinding] = &[
         artifact: "tentaflow_voxel_wasm",
         out_js_dir: "www/js/voxel",
         out_name: "voxel_glue",
+        beside: &[],
         js_twin: false,
     },
     // TentaQuant tier T0: the OQ3 parser, the IR and the state-vector simulator
@@ -3564,6 +3568,7 @@ const BROWSER_WASM_BINDINGS: &[BrowserWasmBinding] = &[
         artifact: "tentaflow_quantum",
         out_js_dir: "www/js/quantum",
         out_name: "quantum_glue",
+        beside: &[],
         js_twin: true,
     },
     // Browser-side checks of what an addon client module asks the host to do
@@ -3578,7 +3583,28 @@ const BROWSER_WASM_BINDINGS: &[BrowserWasmBinding] = &[
         artifact: "tentaflow_ui_validate_wasm",
         out_js_dir: "www/js/sdk-runtime",
         out_name: "ui_validate_glue",
+        beside: &[],
         js_twin: false,
+    },
+    // The way in and the screens written in Rust (www/js/lib/rust-screen.js).
+    BrowserWasmBinding {
+        profile: build_client_wasm::UI_PROFILE,
+        crate_dir: "../tentaflow-console-web",
+        extra_sources: &[
+            "../tentaflow-console",
+            "../tentaflow-view",
+            "../tentaflow-view-web",
+            "../tentaflow-protocol",
+        ],
+        features: &[],
+        artifact: "tentaflow_console_web",
+        out_js_dir: "www/js/console",
+        out_name: "console_glue",
+        beside: &[
+            "../tentaflow-console-web/src/ear.js",
+            "../tentaflow-view/data/portrait.mesh",
+        ],
+        js_twin: true,
     },
 ];
 
@@ -3621,7 +3647,10 @@ fn build_browser_wasm_bindings(binding: &BrowserWasmBinding) {
     for source in binding.extra_sources {
         let source_dir = Path::new(source);
         println!("cargo:rerun-if-changed={}/Cargo.toml", source_dir.display());
-        rerun_if_changed_recursive(&source_dir.join("src"));
+        // What a crate takes into itself lies beside its code.
+        for part in ["src", "style", "words", "data"] {
+            rerun_if_changed_recursive(&source_dir.join(part));
+        }
     }
 
     if !check_wasm_browser_target() {
@@ -3738,6 +3767,10 @@ fn build_browser_wasm_bindings(binding: &BrowserWasmBinding) {
                 bindgen_version,
                 out_js_dir.display()
             );
+            for file in binding.beside {
+                let name = Path::new(file).file_name().unwrap();
+                write_if_changed(&out_js_dir.join(name), std::fs::read(file).unwrap());
+            }
             if binding.js_twin {
                 emit_js_twin(binding, label, &generated_dir, out_js_dir);
             }

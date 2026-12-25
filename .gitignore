@@ -31,6 +31,7 @@ tentaflow-core/www/js/voxel/voxel_glue*
 tentaflow-core/www/js/protocol/wasm_glue*
 tentaflow-core/www/js/quantum/quantum_glue*
 tentaflow-core/www/js/sdk-runtime/ui_validate_glue*
+tentaflow-core/www/js/console/
 
 # Swift Package Manager + xcodebuild (mlx-swift bridge build outputs)
 .build/

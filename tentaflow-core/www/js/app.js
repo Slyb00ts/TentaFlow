@@ -30,7 +30,7 @@ import { startOver } from '/js/lib/start-over.js';
 import { showIdleWarning } from '/js/lib/idle/warning.js';
 import { startIdleWatch } from '/js/lib/idle/watch.js';
 
-import LoginScreen from '/js/modules/login.js';
+import { openDoor, rustScreen } from '/js/lib/rust-screen.js';
 import DashboardScreen from '/js/modules/dashboard.js';
 import ServicesScreen from '/js/modules/services.js';
 import HubScreen from '/js/modules/hub.js';
@@ -40,7 +40,6 @@ import ClustersScreen from '/js/modules/clusters.js';
 import FlowsScreen from '/js/modules/flows.js';
 import MyWorkScreen from '/js/modules/my-work.js';
 import FlowBuilderScreen from '/js/modules/flows-builder.js';
-import ChatScreen from '/js/modules/chat.js';
 import PromptsScreen from '/js/modules/prompts.js';
 import ModelsScreen from '/js/modules/models.js';
 import ImageAppScreen from '/js/modules/image-app.js';
@@ -270,13 +269,12 @@ async function bootstrap() {
   ApiBinary.onLifecycle((ev) => {
     if (ev.type !== 'auth-rejected') return;
     if (Router.current()) startOver({ keepAddress: true });
-    else renderLogin();
+    else void renderLogin();
   });
 
   if (!(await resumeSession())) {
-    // The login screen is there already when the client gave the token up, and a page that starts over has no room
-    // for one.
-    if (byId('app-root') && !byId('login-form')) renderLogin();
+    // The way in is there already when the client gave the token up, and a page that starts over has no room for one.
+    if (byId('app-root')) await renderLogin();
     return;
   }
   renderApp();
@@ -363,24 +361,15 @@ async function handlePairDeepLink() {
   }
 }
 
-function renderLogin() {
-  const root = byId('app-root');
-  root.innerHTML = LoginScreen.render();
-  LoginScreen.mount({ onSuccess: () => renderApp() });
-  I18n.applyDataI18n();
+/** Signing in, and a new password when the one somebody has was only lent. */
+async function renderLogin() {
+  if (!byId('door')) await openDoor(renderApp);
 }
 
 async function renderApp() {
-  // Face-bg chowa się sam po zakończeniu `transitionOut`. Dla przypadku
-  // świeżego JWT (bez ekranu logowania) `hide()` i tak nie zostaje wywołany,
-  // bo kontener `.face-bg` nie istnieje - `hide()` robi wtedy no-op.
   const root = byId('app-root');
   let me = await ApiBinary.one('authMeRequest').catch(() => null);
-  if (me?.mustChangePassword) {
-    root.innerHTML = LoginScreen.render({ passwordRotation: true });
-    LoginScreen.mount({ onSuccess: () => renderApp(), passwordRotation: true, username: me.username });
-    return;
-  }
+  if (me?.mustChangePassword) return renderLogin();
   if (me) initializeServiceWorker();
   const role = (me?.role ?? 'user').toLowerCase();
   // The palette folds item text and the typed query with the spec's table, so
@@ -762,7 +751,7 @@ async function renderApp() {
   }
 
   Router.register('dashboard', DashboardScreen);
-  Router.register('chat', ChatScreen);
+  Router.register('chat', rustScreen('chat'));
   Router.register('services', ServicesScreen);
   Router.register('hub', HubScreen);
   Router.register('catalog', CatalogScreen);

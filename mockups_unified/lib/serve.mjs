@@ -6,11 +6,13 @@
 //          With the address of a running TentaFlow everything else, its socket
 //          included, comes from there. Then /mockups_unified/program.html is the
 //          program in Rust, and / the one in JavaScript, both of one server and
-//          with one session.
-// Usage:   bash mockups_unified/lib/view.sh && node mockups_unified/lib/serve.mjs [port] [https://127.0.0.1:8080]
+//          with one session. With --www the files of the program in JavaScript
+//          are those of tentaflow-core/www, not the ones the server has.
+// Usage:   bash mockups_unified/lib/view.sh && node mockups_unified/lib/serve.mjs [port] [https://127.0.0.1:8080 [--www]]
 // =============================================================================
 import { createServer, request as plain } from 'node:http';
 import { request as secure } from 'node:https';
+import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { extname, join, normalize, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -44,10 +46,12 @@ const spoken = ({ statusCode, statusMessage, rawHeaders }) => {
   return `${lines.join('\r\n')}\r\n\r\n`;
 };
 
-export function serve(port = 0, behind = '') {
+export function serve(port = 0, behind = '', www = false) {
   const server = createServer(async (req, res) => {
-    const { pathname } = new URL(req.url, 'http://127.0.0.1');
-    if (behind && !pathname.startsWith('/mockups_unified/')) {
+    const { pathname: asked } = new URL(req.url, 'http://127.0.0.1');
+    const pathname = www && asked === '/' ? '/index.html' : asked;
+    const isFile = () => existsSync(inside(WWW, pathname)) && extname(pathname) !== '';
+    if (behind && !pathname.startsWith('/mockups_unified/') && !(www && isFile())) {
       const asks = forward(behind, req);
       asks.on('response', (answer) => { res.writeHead(answer.statusCode, answer.headers); answer.pipe(res); });
       asks.on('error', () => { if (res.headersSent) res.destroy(); else res.writeHead(502).end('the program does not answer'); });
@@ -81,6 +85,6 @@ export function serve(port = 0, behind = '') {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const { url } = await serve(Number(process.argv[2] || 4173), process.argv[3]);
+  const { url } = await serve(Number(process.argv[2] || 4173), process.argv[3], process.argv[4] === '--www');
   console.log(`${url}/mockups_unified/rust.html`);
 }

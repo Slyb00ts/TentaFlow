@@ -10,6 +10,7 @@
 
 mod audio;
 mod browser;
+mod guest;
 mod socket;
 mod sounds;
 

@@ -11,6 +11,7 @@
 pub mod asks;
 pub mod chat;
 pub mod entry;
+pub mod guest;
 pub mod idle;
 pub mod link;
 pub mod lost;

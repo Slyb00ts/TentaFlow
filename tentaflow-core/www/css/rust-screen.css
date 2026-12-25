@@ -1,0 +1,11 @@
+/* =============================================================================
+   File: css/rust-screen.css
+   Purpose: The places in the page for what is written in Rust (tentaflow-console,
+            js/lib/rust-screen.js). It brings its own looks; here is only where it
+            stands: a screen fills the main area, the way in the whole window.
+   ============================================================================= */
+
+.main:has(> .rust-screen) { padding: 0; overflow: hidden; }
+.main > .rust-screen { height: 100%; }
+
+#door { position: fixed; inset: 0; z-index: 9000; }

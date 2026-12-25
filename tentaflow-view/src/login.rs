@@ -116,6 +116,10 @@ impl Login {
         self.goes == Goes::Here
     }
 
+    pub fn is_away(&self) -> bool {
+        self.goes == Goes::Away
+    }
+
     /// A code from the phone is what it waits for.
     pub fn wants_code(&self) -> bool {
         self.is_here() && self.fields() == [LoginField::Code]

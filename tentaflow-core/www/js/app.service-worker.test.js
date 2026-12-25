@@ -8,12 +8,12 @@ import { runInNewContext } from 'node:vm';
 const source = readFileSync(new URL('./app.js', import.meta.url), 'utf8');
 const bootstrap = source.slice(source.indexOf('async function bootstrap()'), source.indexOf('let serviceWorkerRegistration = null;'));
 const registration = source.slice(source.indexOf('let serviceWorkerRegistration = null;'), source.indexOf('// The SSO callback'));
-const login = source.slice(source.indexOf('function renderLogin()'), source.indexOf('async function renderApp()'));
+const login = source.slice(source.indexOf('async function renderLogin()'), source.indexOf('async function renderApp()'));
 // The shell after this boundary is independent of the authenticated registration lifecycle.
 const authenticatedEntry = `${source.slice(source.indexOf('async function renderApp()'), source.indexOf('  const role = (me?.role'))}\n}`;
 
 function client({ authenticated = false, secure = true, supported = true, registrationError = null } = {}) {
-  const state = { authenticated, me: { role: 'user' }, mount: null, calls: [], warnings: [] };
+  const state = { authenticated, me: { role: 'user' }, enter: null, calls: [], warnings: [] };
   const workerRegistration = { scope: 'https://localhost/' };
   const context = {
     ApiBinary: { onLifecycle: () => () => {}, hasJwt: () => state.authenticated, one: async () => state.me, clearSession: () => { state.authenticated = false; } },
@@ -25,11 +25,11 @@ function client({ authenticated = false, secure = true, supported = true, regist
     window: { isSecureContext: secure },
     console: { warn: (...args) => state.warnings.push(args) },
     codecReady: Promise.resolve(),
-    I18n: { init: async () => {}, applyDataI18n() {} },
+    I18n: { init: async () => {} },
     ConnectionOverlay: { init() {} }, UpdateOverlay: { init() {} }, SystemEvents: { init() {} },
     initTransport: async () => {}, takeSsoTokenFromFragment: () => null, handlePairDeepLink() {},
-    byId: () => ({ innerHTML: '' }),
-    LoginScreen: { render: () => '', mount: (options) => { state.mount = options; } },
+    byId: (id) => (id === 'door' ? null : {}),
+    openDoor: async (enter) => { state.enter = enter; },
   };
   runInNewContext(`${bootstrap}\n${registration}\n${login}\n${authenticatedEntry}`, context);
   return { state, context };
@@ -44,8 +44,8 @@ test('authenticated startup and completed password rotation use the same entry p
   rotation.state.me = { username: 'user', mustChangePassword: true };
   await rotation.context.renderApp();
   assert.equal(rotation.state.calls.length, 0);
-  assert.equal(rotation.state.mount.passwordRotation, true);
+  assert.ok(rotation.state.enter, 'the way in asks for the new password');
   rotation.state.me = { role: 'user' };
-  await rotation.state.mount.onSuccess();
+  await rotation.state.enter();
   assert.equal(rotation.state.calls.length, 1);
 });

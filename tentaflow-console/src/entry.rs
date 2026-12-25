@@ -71,6 +71,11 @@ impl Entry {
         self.me.as_ref()
     }
 
+    /// Nothing of the door is on the screen any more.
+    pub fn is_away(&self) -> bool {
+        self.login.is_away()
+    }
+
     /// Takes up the session that is kept, or waits at the door. Said once, when
     /// the screen is there.
     pub fn begin(&mut self, cx: &mut Cx<EntryMsg>) {
