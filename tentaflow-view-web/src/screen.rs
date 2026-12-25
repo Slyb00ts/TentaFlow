@@ -295,9 +295,12 @@ impl Surface for Screen {
                     let _ = element.set_attribute(name, value);
                 }
             }
-            // Empty fields are the business of the control, in the language of the person.
+            // Empty fields are the business of the control, in the language of the person. A form is sent by the
+            // control alone: outside a dialog this method sends nothing, so with the code gone a password stays out of the address.
             Kind::Form => {
-                let _ = element.set_attribute("novalidate", "");
+                for (name, value) in [("novalidate", ""), ("method", "dialog")] {
+                    let _ = element.set_attribute(name, value);
+                }
             }
             Kind::Host => self.hosts.push(id),
             Kind::Writing => {
