@@ -564,7 +564,7 @@ impl Chart {
         let empty = self.plot.at.is_empty() || self.shown().all(|(_, own)| own.values.iter().all(Option::is_none));
         let waits = self.reads.as_ref().is_some_and(|reads| reads.waits);
         let marks = scale.marks();
-        let labels = boxed("tv-chart__y").attr("aria-hidden", "true").place(Place::H(high)).all(marks.iter().enumerate().map(|(nth, value)| text("", scale::mark(&self.locale, &self.plot.measure, &scale, *value)).key(nth as u64).place(Place::Y(y(*value).round()))));
+        let labels = boxed("tv-chart__y").attr("aria-hidden", "true").place(Place::H(high)).all(marks.iter().enumerate().filter(|_| !empty).map(|(nth, value)| text("", scale::mark(&self.locale, &self.plot.measure, &scale, *value)).key(nth as u64).place(Place::Y(y(*value).round()))));
         let grid = boxed("tv-chart__lines").all(marks.iter().enumerate().map(|(nth, value)| boxed(if *value == 0.0 { "is-zero" } else { "" }).key(nth as u64).place(Place::Y(y(*value).round()))));
         let limits = self.plot.limits.iter().enumerate().map(|(nth, limit)| boxed("tv-chart__limit").key(nth as u64).place(Place::Y(y(limit.value).round())).child(text("", format!("{} {}", limit.name, self.says(Some(limit.value))))));
         let moves = |class: &'static str| {

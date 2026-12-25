@@ -355,6 +355,8 @@ fn a_chart_whose_rows_do_not_come_can_ask_again() {
 fn an_empty_chart_says_so() {
     let desk = desk(Plot::new(Shape::Line, Field::new("day", "", FieldKind::Text), number("", 0)));
     assert_eq!(desk.words("tv-chart__none"), ["brak danych"]);
+    // A scale without a number would only be made up.
+    assert_eq!(desk.words("tv-chart__y"), [""]);
 }
 
 // ---- the others -----------------------------------------------------------------
