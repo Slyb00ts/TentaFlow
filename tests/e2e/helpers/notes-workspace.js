@@ -22,6 +22,7 @@ const { createHash } = require('node:crypto');
 const { expect } = require('@playwright/test');
 const zlib = require('zlib');
 const { homeForPort, startBinary, waitForServer } = require('./spawn');
+const { addonRoute, openFromMenu } = require('./menu');
 
 const SHELL = '.addon-app-shell';
 // N4: the editor is a collaborative room (`collab`) whose images are addon
@@ -131,9 +132,7 @@ async function trashOpenNote(page) {
 }
 
 async function openNotes(page, addonId) {
-  const nav = page.locator(`.addon-app-nav-item[data-addon-id="${addonId}"]`);
-  await expect(nav).toBeVisible({ timeout: 15_000 });
-  await nav.click();
+  await openFromMenu(page, addonRoute(addonId));
   await waitNotes(page, addonId);
 }
 

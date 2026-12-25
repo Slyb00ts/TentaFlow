@@ -114,31 +114,6 @@
    go tez jako fullscreen overlay przez inline style.cssText = 'position: fixed;
    inset: 0; ...' w services modal deploy + confirm dialog. */
 
-/* --- Language switcher (sidebar footer) --------------------------------- */
-.lang-switcher {
-  padding: 8px 10px 4px;
-}
-.lang-select {
-  width: 100%;
-  padding: 6px 10px;
-  background: var(--bg-input);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  color: var(--text);
-  font-family: inherit;
-  font-size: 11px;
-  cursor: pointer;
-  appearance: none;
-  -webkit-appearance: none;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' stroke='%23a0a8c8' stroke-width='1.75' fill='none' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
-  background-repeat: no-repeat;
-  background-position: right 8px center;
-  background-size: 14px;
-  padding-right: 28px;
-}
-.lang-select:hover { border-color: var(--border-hover); }
-.lang-select:focus { outline: none; border-color: var(--accent-1); }
-
 @media (max-width: 767px) {
   .form-row { grid-template-columns: 1fr; gap: 4px; }
 }

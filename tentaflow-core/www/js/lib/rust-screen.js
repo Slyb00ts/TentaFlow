@@ -1,8 +1,8 @@
 // =============================================================================
 // File: lib/rust-screen.js
 // Purpose: Puts what is written in Rust (tentaflow-console) into this program:
-//          the way in, and screens the router shows like any other one. Another
-//          screen is one line in tentaflow-console-web/src/guest.rs and
+//          the way in, the menu, and screens the router shows like any other
+//          one. Another screen is one line in tentaflow-console-web/src/guest.rs and
 //          `Router.register('id', rustScreen('id'))` here.
 //          Such a screen lives until the page is left: what it does, such as an
 //          answer that still comes, goes on while another one is looked at.
@@ -40,7 +40,15 @@ export async function openDoor(onIn) {
     },
     language: ({ code }) => I18n.setLanguage(code),
   };
-  door = (await rust()).openDoor(host, '/tentaflow.png', (name, data) => hears[name]?.(data));
+  door = (await rust()).openDoor(host, (name, data) => hears[name]?.(data));
+}
+
+/** The menu around the page, which is the child of `host` with `slot="screen"`. It is there once this answers. */
+export async function openMenu(host, hears) {
+  const { openMenu: open } = await rust();
+  return new Promise((there) => {
+    const menu = open(host, (name, data) => (name === 'there' ? there(menu) : hears[name]?.(data)));
+  });
 }
 
 export function rustScreen(id) {
@@ -49,10 +57,7 @@ export function rustScreen(id) {
   let isSeen = false;
   let release = null;
   const hears = {
-    go({ address }) {
-      const [view, query] = address.split('?');
-      Router.navigate(view, query ? Object.fromEntries(new URLSearchParams(query)) : null);
-    },
+    go: ({ address }) => Router.open(address),
     holds({ on }) {
       release?.();
       release = on ? holdPresence() : null;

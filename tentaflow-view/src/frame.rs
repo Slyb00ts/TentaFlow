@@ -13,6 +13,8 @@ use crate::run::{Control, Cx, Nested};
 
 /// Narrower than this the menu goes behind a button.
 const PHONE: f64 = 768.0;
+/// How far a finger goes to pull the menu in or to push it away.
+const SWIPE: f64 = 60.0;
 
 /// What a place is for; it gives the colour of its picture.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -202,15 +204,22 @@ impl Frame {
     /// Other places: somebody got a right, or an application was added.
     pub fn fills(&mut self, parts: Vec<Part>) {
         self.parts = parts;
-        let here = self.here.clone();
-        self.go(&here);
     }
 
-    /// Another language. What the owner named is named again: the role, the places
-    /// of the account, and then all others with `fills`.
-    pub fn speaks(&mut self, locale: Locale, role: &str, acts: Vec<Entry>) {
+    /// Another language. What the owner named is named again, see `is` and `fills`.
+    pub fn speaks(&mut self, locale: Locale) {
         self.language = locale.language.into();
-        (self.locale, self.role, self.acts) = (locale, role.into(), acts);
+        self.locale = locale;
+    }
+
+    /// Who is signed in, and the places of their account.
+    pub fn is(&mut self, who: &str, role: &str, acts: Vec<Entry>) {
+        (self.who, self.role, self.acts) = (who.into(), role.into(), acts);
+    }
+
+    /// Only the pictures of the menu stay, or all of it is shown again.
+    pub fn shrinks(&mut self, small: bool) {
+        (self.small, self.open) = (small, None);
     }
 
     /// Which installation it is, found out later.
@@ -240,7 +249,8 @@ impl Frame {
         }
     }
 
-    fn shell(&self) -> Node<FrameMsg> {
+    /// All of it but the screen, which the owner puts in.
+    pub fn shell(&self) -> Node<FrameMsg> {
         let phone = self.is_phone();
         let class = match (phone, self.small) {
             (true, _) => "tv-program is-phone",
@@ -270,8 +280,9 @@ impl Frame {
                     .attr("aria-label", self.locale.t("menu"))
                     .sends(On::Dismiss, FrameMsg::Drawer(false))
                     .on(On::Press, |event| event.own.then_some(FrameMsg::Drawer(false)))
-                    .child(self.side(false))
+                    .child(self.side(false).attr("pans", "").on(On::Drag, |event| (event.touch && event.dx < -SWIPE).then_some(FrameMsg::Drawer(false))))
             }))
+            .maybe((!self.drawer).then(|| boxed("tv-edge").on(On::Drag, |event| (event.touch && event.dx > SWIPE).then_some(FrameMsg::Drawer(true)))))
             .maybe((!self.drawer).then(|| self.popup()).flatten())
     }
 
@@ -328,6 +339,7 @@ impl Frame {
             let on = entry.id == self.here;
             let node = Node::new(Kind::Button, if on { "tv-side__one is-on" } else { "tv-side__one" })
                 .key(format!("side:{}", entry.id).as_str())
+                .attr("data-to", entry.id.clone())
                 .attr_if(on, "aria-current", "page")
                 .attr_if(small && entry.off.is_none(), "title", entry.label.clone())
                 .attr_if(small, "aria-label", entry.label.clone())
@@ -364,7 +376,7 @@ impl Frame {
         if let Open::Part(at) = open {
             let part = self.parts.get(at)?;
             let entries = part.entries.iter().map(|entry| {
-                let node = parts::item(Some(entry.icon), entry.label.clone(), if entry.id == self.here { "is-on" } else { "" }).maybe((entry.count > 0).then(|| text("tv-count", count_says(entry.count))));
+                let node = parts::item(Some(entry.icon), entry.label.clone(), if entry.id == self.here { "is-on" } else { "" }).attr("data-to", entry.id.clone()).maybe((entry.count > 0).then(|| text("tv-count", count_says(entry.count))));
                 match &entry.off {
                     Some(why) => node.attr("disabled", "").attr("title", why.clone()),
                     None => node.sends(On::Press, FrameMsg::Go(entry.id.clone())),
@@ -434,7 +446,7 @@ impl Control for Frame {
             }
             FrameMsg::Drawer(open) => (self.drawer, self.open) = (open, None),
             FrameMsg::Small(small) => {
-                (self.small, self.open) = (small, None);
+                self.shrinks(small);
                 cx.emit("small", say("on", Value::Bool(small)));
             }
             FrameMsg::Account(open) => self.open = open.then_some(Open::Account),

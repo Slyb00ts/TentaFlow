@@ -7,9 +7,9 @@
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use tentaflow_protocol::message_body::{AppEntryWire, AuthMeResponse};
-use tentaflow_view::frame::{Entry, Part};
-use tentaflow_view::{icons, Locale};
+use tentaflow_protocol::message_body::{AppEntryWire, AppFamily, AppGroup, AuthMeResponse};
+use tentaflow_view::frame::{Entry, Family, Part};
+use tentaflow_view::{icons, Locale, Str};
 
 /// Whether the person has the right in their organization.
 pub fn holds(me: &AuthMeResponse, right: &str) -> bool {
@@ -42,54 +42,103 @@ const fn screen(id: &'static str, icon: &'static str, who: For) -> Screen {
     Screen { id, icon, who }
 }
 
-/// The word for the name of the part, and what is in it.
-type Section = (&'static str, &'static [Screen]);
+/// A part of the menu: the word for its name, its picture, and what is in it.
+struct Section {
+    name: &'static str,
+    /// The applications have none: they are always open.
+    icon: Option<&'static str>,
+    screens: &'static [Screen],
+}
 
 const APPS: &str = "menu.apps";
-const MANAGEMENT: &str = "menu.management";
 
 const SECTIONS: [Section; 5] = [
-    (APPS, &[
-        screen("apps-home", "apps", For::All),
-        screen("my-work", "inbox", For::All),
-        screen("chat", "chat", For::All),
-        screen("translate", "globe", For::All),
-    ]),
-    ("menu.core", &[
-        screen("mesh", "network", For::Readers("system.read")),
-        screen("clusters", "cluster", For::Administrators),
-    ]),
-    ("menu.workflows", &[
-        screen("flows", "workflow", For::All),
-        screen("prompts", "prompt", For::Builders("system.read")),
-        screen("scheduler", "clock", For::Readers("system.read")),
-        screen("rules", "rules", For::Administrators),
-        screen("documents", "file-text", For::Administrators),
-    ]),
-    ("menu.agents", &[
-        screen("agents", "brain", For::Administrators),
-        screen("skills", "sparkle", For::Administrators),
-        screen("robots", "cpu", For::Administrators),
-        screen("maps", "pin", For::All),
-    ]),
-    (MANAGEMENT, &[
-        screen("services", "services", For::Readers("system.read")),
-        screen("models", "model", For::Readers("models.registry.read")),
-        screen("catalog", "catalog", For::Administrators),
-        screen("settings", "settings", For::Readers("system.read")),
-        screen("addons", "puzzle", For::Administrators),
-        screen("users", "users", For::Readers("iam.read")),
-        screen("organizations", "globe", For::Administrators),
-        screen("access-keys", "key", For::Readers("iam.read")),
-        screen("audit", "audit", For::Readers("audit.read")),
-        screen("data-protection", "shield", For::Only(&["compliance.jobs.read", "compliance.activities.read", "compliance.breaches.read", "legal.read", "compliance.policy.manage"])),
-        screen("data-catalog", "database", For::Only(&["compliance.catalog.read"])),
-        screen("events", "clock-glance", For::All),
-        screen("org-structure", "sitemap", For::All),
-        screen("analytics", "trend", For::Administrators),
-        screen("profiling-sessions", "trend", For::Administrators),
-    ]),
+    Section {
+        name: APPS,
+        icon: None,
+        screens: &[
+            screen("apps-home", "apps", For::All),
+            screen("my-work", "inbox", For::All),
+            screen("chat", "chat", For::All),
+            screen("translate", "translate", For::All),
+        ],
+    },
+    // What does the work for people.
+    Section {
+        name: "menu.automation",
+        icon: Some("zap"),
+        screens: &[
+            screen("flows", "workflow", For::All),
+            screen("agents", "bot", For::Administrators),
+            screen("skills", "sparkle", For::Administrators),
+            screen("prompts", "prompt", For::Builders("system.read")),
+            screen("rules", "rules", For::Administrators),
+            screen("documents", "file-text", For::Administrators),
+            screen("scheduler", "clock", For::Readers("system.read")),
+        ],
+    },
+    // What it runs on.
+    Section {
+        name: "menu.infrastructure",
+        icon: Some("layers"),
+        screens: &[
+            screen("models", "brain", For::Readers("models.registry.read")),
+            screen("services", "services", For::Readers("system.read")),
+            screen("mesh", "network", For::Readers("system.read")),
+            screen("clusters", "cluster", For::Administrators),
+            screen("robots", "robot-arm", For::Administrators),
+            screen("maps", "map", For::All),
+        ],
+    },
+    // What happened, how much of it and on what data.
+    Section {
+        name: "menu.oversight",
+        icon: Some("eye"),
+        screens: &[
+            screen("events", "activity", For::All),
+            screen("analytics", "trend", For::Administrators),
+            screen("profiling-sessions", "gauge", For::Administrators),
+            screen("audit", "audit", For::Readers("audit.read")),
+            screen("data-protection", "shield", For::Only(&["compliance.jobs.read", "compliance.activities.read", "compliance.breaches.read", "legal.read", "compliance.policy.manage"])),
+            screen("data-catalog", "catalog", For::Only(&["compliance.catalog.read"])),
+        ],
+    },
+    // Who is here, what they may, and how the program is set.
+    Section {
+        name: "menu.administration",
+        icon: Some("sliders"),
+        screens: &[
+            screen("users", "users", For::Readers("iam.read")),
+            screen("org-structure", "sitemap", For::All),
+            screen("organizations", "building", For::Administrators),
+            screen("access-keys", "key", For::Readers("iam.read")),
+            screen("addons", "puzzle", For::Administrators),
+            screen("settings", "settings", For::Readers("system.read")),
+        ],
+    },
 ];
+
+/// Screens one gets to from another one: that other one is where the person is in
+/// the menu.
+const WITHIN: [(&str, &str); 11] = [
+    ("catalog", "services"),
+    ("config-import", "settings"),
+    ("flow-app", "apps-home"),
+    ("flow-builder", "flows"),
+    ("image-app", "apps-home"),
+    ("meeting-live", "meeting"),
+    ("profile-compare", "profiling-sessions"),
+    ("profile-permissions", "profiling-sessions"),
+    ("profile-report", "profiling-sessions"),
+    ("roles-catalog", "org-structure"),
+    ("takeout", "settings"),
+];
+
+/// Applications that are screens of the program, with what they are about and
+/// their place among those of their group.
+const OWN: [(&str, &str, Family, i32); 3] = [("my-work", "inbox", Family::Work, 1), ("chat", "chat", Family::Thinking, 2), ("translate", "translate", Family::Thinking, 35)];
+
+const GROUPS: [(AppGroup, &str); 3] = [(AppGroup::Daily, "apps.daily"), (AppGroup::Data, "apps.data"), (AppGroup::Models, "apps.models")];
 
 /// Places of the account, in its own menu.
 const ACCOUNT: [(&str, &str); 3] = [("profile", "user"), ("settings-user", "settings"), ("my-accounts", "key")];
@@ -102,14 +151,28 @@ pub struct Menu {
     apps: Vec<AppEntryWire>,
     counts: HashMap<&'static str, u32>,
     closed: HashSet<String>,
+    /// The part the person came to, open as long as they are in it.
+    within: Option<&'static str>,
+}
+
+/// One place of the program, to be found by its name.
+pub struct Found {
+    pub address: Str,
+    pub name: Str,
+    /// The part it is in.
+    pub part: Str,
+    pub icon: &'static str,
 }
 
 impl Menu {
     /// `closed` is what `Menu::folded` gave another time.
     pub fn new(me: Rc<AuthMeResponse>, closed: Option<&str>) -> Menu {
-        // The longest part, which few people need every day, begins closed.
-        let closed = closed.unwrap_or(MANAGEMENT).split(',').filter(|own| !own.is_empty()).map(str::to_owned).collect();
-        Menu { me, apps: Vec::new(), counts: HashMap::new(), closed }
+        let closed = match closed {
+            Some(own) => own.split(',').map(str::to_owned).collect(),
+            // Few people need the others every day.
+            None => SECTIONS.iter().map(|own| own.name.to_owned()).filter(|name| name != APPS).collect(),
+        };
+        Menu { me, apps: Vec::new(), counts: HashMap::new(), closed, within: None }
     }
 
     pub fn is(&mut self, me: Rc<AuthMeResponse>) {
@@ -138,11 +201,11 @@ impl Menu {
     }
 
     /// The parts that are not empty for this person, with what they see in them.
-    fn sections(&self) -> impl Iterator<Item = (&'static str, Vec<&'static Screen>)> + '_ {
+    fn sections(&self) -> impl Iterator<Item = (&'static Section, Vec<&'static Screen>)> + '_ {
         SECTIONS
             .iter()
-            .filter(|(name, _)| *name != APPS || self.is_admin() || !self.is_auditor())
-            .map(|(name, screens)| (*name, screens.iter().filter(|screen| self.may(screen.who)).collect::<Vec<_>>()))
+            .filter(|own| own.name != APPS || self.is_admin() || !self.is_auditor())
+            .map(|own| (own, own.screens.iter().filter(|screen| self.may(screen.who)).collect::<Vec<_>>()))
             .filter(|(_, screens)| !screens.is_empty())
     }
 
@@ -166,20 +229,40 @@ impl Menu {
 
     pub fn apps(&mut self, mut apps: Vec<AppEntryWire>) {
         apps.retain(|app| !app.addon_id.is_empty() && !app.target.is_empty());
-        apps.sort_by_key(|app| (app.sort_order, app.title.to_lowercase()));
         self.apps = apps;
     }
 
-    pub fn count(&mut self, id: &'static str, many: u32) {
-        self.counts.insert(id, many);
+    /// Which entry the address belongs to. An application is there once for every
+    /// installation of it: without the name of one, only a single one is certain.
+    /// The part with the entry is open from now on.
+    pub fn goes(&mut self, address: &str) -> String {
+        let (id, query) = address.split_once('?').unwrap_or((address, ""));
+        let owner = WITHIN.iter().find(|(own, _)| *own == id).map_or(id, |(_, owner)| owner);
+        let named = |name: &str| query.split('&').find_map(|one| one.strip_prefix(name)?.strip_prefix('='));
+        let app = |id: &str| {
+            let mut all = self.apps.iter().filter(|app| match app.kind.as_str() {
+                "native" => app.target == id && named("instance").is_none_or(|own| own == percent(&app.addon_id)),
+                _ => id == "addon-app" && named("addonId") == Some(percent(&app.addon_id).as_str()),
+            });
+            all.next().filter(|_| all.next().is_none()).map(address_of)
+        };
+        let app = app(id).or_else(|| app(owner));
+        self.within = if app.is_some() { Some(APPS) } else { self.sections().find(|(_, screens)| screens.iter().any(|screen| screen.id == owner)).map(|(own, _)| own.name) };
+        app.unwrap_or_else(|| owner.into())
+    }
+
+    /// Whether it is another number than before.
+    pub fn count(&mut self, id: &'static str, many: u32) -> bool {
+        self.counts.insert(id, many).unwrap_or(0) != many
     }
 
     /// Somebody opened or closed the part; what is to be kept is given back.
     pub fn folds(&mut self, at: usize, closed: bool) -> String {
-        let name = self.sections().nth(at).map(|(name, _)| name);
+        let name = self.sections().nth(at).map(|(own, _)| own.name);
         if let Some(name) = name {
             if closed {
                 self.closed.insert(name.into());
+                self.within = self.within.filter(|own| *own != name);
             } else {
                 self.closed.remove(name);
             }
@@ -190,16 +273,37 @@ impl Menu {
     }
 
     pub fn parts(&self, locale: &Locale) -> Vec<Part> {
-        let named = |id: &str| locale.find(&format!("nav.{id}")).unwrap_or_default();
-        let part = |(name, screens): (&'static str, Vec<&'static Screen>)| {
-            let mut entries: Vec<Entry> = screens.iter().map(|own| Entry::new(own.id, named(own.id), own.icon).count(self.counts.get(own.id).copied().unwrap_or(0))).collect();
-            if name == APPS {
+        let part = |(own, screens): (&'static Section, Vec<&'static Screen>)| {
+            let mut entries: Vec<Entry> = screens.iter().map(|own| self.entry(own.id, own.icon, locale)).collect();
+            if own.name == APPS {
                 entries.extend(self.apps.iter().map(|app| entry_of(app, locale)));
             }
-            let part = Part::new(locale.t(name), entries);
-            if self.closed.contains(name) { part.closed() } else { part }
+            Part { label: locale.t(own.name).into(), icon: own.icon, entries, closed: self.closed.contains(own.name) && self.within != Some(own.name) }
         };
         self.sections().map(part).collect()
+    }
+
+    fn entry(&self, id: &'static str, icon: &'static str, locale: &Locale) -> Entry {
+        Entry::new(id, locale.find(&format!("nav.{id}")).unwrap_or_default(), icon).count(self.counts.get(id).copied().unwrap_or(0))
+    }
+
+    /// Every place that can be opened now.
+    pub fn found(&self, locale: &Locale) -> Vec<Found> {
+        let of = |part: Part| part.entries.into_iter().filter(|own| own.off.is_none()).map(move |own| Found { address: own.id, name: own.label, part: part.label.clone(), icon: own.icon });
+        self.parts(locale).into_iter().flat_map(of).collect()
+    }
+
+    /// The applications by what they are for, each with what it does.
+    pub fn applications(&self, locale: &Locale) -> Vec<Part> {
+        let of = |(group, name): (AppGroup, &'static str)| {
+            let own = OWN.iter().filter(|_| group == AppGroup::Daily).map(|(id, icon, family, order)| (*order, self.entry(id, icon, locale).family(*family).about(locale.find(&format!("apps.{id}.desc")).unwrap_or_default())));
+            let given = self.apps.iter().filter(|app| app.group == group).map(|app| (app.sort_order, entry_of(app, locale)));
+            let mut all: Vec<(i32, Entry)> = own.chain(given).collect();
+            // Those of the same place stay as the server gave them: by name.
+            all.sort_by_key(|(order, _)| *order);
+            Part::new(locale.t(name), all.into_iter().map(|(_, entry)| entry).collect())
+        };
+        GROUPS.into_iter().map(of).filter(|part| !part.entries.is_empty()).collect()
     }
 
     pub fn account(locale: &Locale) -> Vec<Entry> {
@@ -208,9 +312,17 @@ impl Menu {
 }
 
 fn entry_of(app: &AppEntryWire, locale: &Locale) -> Entry {
-    let title = app.title_key.as_deref().and_then(|key| locale.find(key)).unwrap_or(&app.title);
+    fn says<'a>(locale: &Locale, key: &Option<String>, own: &'a str) -> &'a str {
+        key.as_deref().and_then(|key| locale.find(key)).unwrap_or(own)
+    }
+    let family = match app.family {
+        AppFamily::Work => Family::Work,
+        AppFamily::Thinking => Family::Thinking,
+        AppFamily::Data => Family::Data,
+        AppFamily::Flows => Family::Flows,
+    };
     let icon = icons::named(app.icon.trim().trim_start_matches("i-")).unwrap_or("apps");
-    let entry = Entry::new(&address_of(app), title, icon);
+    let entry = Entry::new(&address_of(app), says(locale, &app.title_key, &app.title), icon).about(says(locale, &app.description_key, &app.description)).family(family);
     if app.enabled { entry } else { entry.off(locale.t("menu.off")) }
 }
 

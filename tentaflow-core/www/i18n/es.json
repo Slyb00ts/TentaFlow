@@ -2286,10 +2286,8 @@
     "error_over": "Ha pasado demasiado tiempo. Escanee la nueva imagen."
   },
   "nav": {
-    "home": "Inicio",
     "dashboard": "Panel",
     "services": "Servicios",
-    "apikeys": "Claves API",
     "settings": "Ajustes",
     "mesh": "Malla",
     "clusters": "Clústeres",
@@ -2301,7 +2299,6 @@
     "skills": "Habilidades",
     "robots": "Robots",
     "maps": "Mapas",
-    "playground": "Sandbox",
     "chat": "Chat",
     "rules": "Reglas",
     "registries": "Registros",
@@ -2318,8 +2315,6 @@
     "logout_unsaved_discard": "Descartar y cerrar sesión",
     "logout_unsaved_copied": "Contenido copiado al portapapeles",
     "logout_unsaved_copy_failed": "No se pudo copiar el contenido",
-    "sidebar_collapse": "Contraer barra lateral",
-    "sidebar_expand": "Expandir barra lateral",
     "addons": "Addons",
     "users": "Usuarios",
     "access_keys": "Acceso y claves API",
@@ -2327,21 +2322,11 @@
     "events": "Eventos",
     "legal": "Documentos RGPD",
     "profiling_sessions": "Perfilado",
-    "section_core": "Núcleo",
-    "section_workflows": "Flujos de trabajo",
-    "section_ai_agents": "Agentes de IA",
-    "section_management": "Gestión",
-    "section_apps": "Mis aplicaciones",
-    "section_account": "Cuenta",
     "apps_home": "Todas las aplicaciones",
-    "tts": "Texto a voz",
     "translate": "Traductor",
-    "search_app": "Buscar",
     "flows_user": "Flujos",
-    "prompts_user": "Indicaciones",
     "profile": "Perfil",
     "my_accounts": "Mis cuentas",
-    "settings_user": "Ajustes de usuario",
     "analytics": "Analítica",
     "org_structure": "Estructura organizativa",
     "organizations": "Organizaciones",
@@ -5360,7 +5345,6 @@
     "new_name_taken": "Ese nombre ya existe.",
     "copy_title": "Copia de un flujo",
     "copy_name": "{name} (copia)",
-    "app_menu": "Menú de la aplicación",
     "panel_side": "Lista de la izquierda",
     "panel_details": "Ajustes",
     "panel_close": "Cerrar el panel",
@@ -8347,66 +8331,30 @@
     "refresh_failed": "No se pudieron renovar los tokens",
     "section_addons": "Complementos"
   },
-  "apps_home": {
-    "greeting": "¡Hola, {name}!",
-    "subtitle": "¿Qué quieres hacer hoy?"
-  },
   "apps": {
     "tables": {
-      "name": "Tablas y consultas",
-      "desc": "Tablas y consultas SQL sobre los archivos del almacén de datos"
+      "name": "Tablas y consultas"
     },
     "projekty": {
-      "name": "Proyectos",
-      "desc": "Base de conocimiento, chat y equipo del proyecto"
-    },
-    "chat": {
-      "name": "Chat",
-      "desc": "Habla con un modelo local"
+      "name": "Proyectos"
     },
     "ml-studio": {
-      "name": "ML Studio",
-      "desc": "Anota y entrena modelos de visión"
+      "name": "ML Studio"
     },
     "benchmark-studio": {
-      "name": "Benchmark Studio",
-      "desc": "Mide el rendimiento y la calidad de los modelos"
+      "name": "Benchmark Studio"
     },
     "tentanas": {
-      "name": "TentaNas",
-      "desc": "Discos, pools ZFS y recursos compartidos en los nodos de la flota"
+      "name": "TentaNas"
     },
     "meeting": {
-      "name": "Bot de reunión",
-      "desc": "Graba y resume reuniones"
-    },
-    "flows": {
-      "name": "Flujos",
-      "desc": "Ejecuta flujos automatizados"
-    },
-    "prompts": {
-      "name": "Prompts",
-      "desc": "Usa plantillas de prompts"
-    },
-    "tts": {
-      "name": "Texto a voz",
-      "desc": "Sintetiza voz desde texto"
-    },
-    "translate": {
-      "name": "Traducir",
-      "desc": "Traduce entre idiomas"
-    },
-    "search": {
-      "name": "Buscar",
-      "desc": "Busca en tus datos"
+      "name": "Bot de reunión"
     },
     "code-studio": {
-      "name": "Code Studio",
-      "desc": "Trabaja en el código junto a los agentes"
+      "name": "Code Studio"
     },
     "tentaquant": {
       "name": "TentaQuant",
-      "desc": "Laboratorio cuántico: cuadernos, circuitos, simulación y QPU reales",
       "install": {
         "bell_test": {
           "title": "Prueba de Bell",
@@ -8415,16 +8363,7 @@
       }
     },
     "tentabus": {
-      "name": "TentaBus",
-      "desc": "Bus de mensajes duradero: temas, particiones, grupos de consumidores, DLQ, registro de esquemas"
-    },
-    "my-work": {
-      "name": "Mi trabajo",
-      "desc": "Tareas de procesos que le esperan"
-    },
-    "image-app": {
-      "name": "Nueva aplicación",
-      "desc": "Una imagen, una instrucción y la respuesta de un modelo, sin programar"
+      "name": "TentaBus"
     }
   },
   "coming_soon": {
@@ -21857,7 +21796,6 @@
       },
       "paste_sample": "División Sistemas Médicos\n  Director de división: Marta Lara\n  Equipo de Implantación\n    Jefe de equipo: Inés Soto\n    Técnico\n    Técnico\n  Equipo de Soporte\n    Jefe de equipo\n    Especialista: Rafael Cano",
       "paste_placeholder": "División Sistemas Médicos\n  Director de división: Marta Lara\n  Equipo de Soporte\n    Jefe de equipo",
-      "app_menu": "Menú",
       "course_change_set_create": "borrador creado",
       "course_change_set_update": "modificado",
       "course_change_set_submit": "enviado para aprobación",

@@ -55,7 +55,7 @@ fn is_read<A: Reads>(body: &MessageBody) -> A {
 
 #[test]
 fn an_answer_of_the_server_is_read_and_another_is_not() {
-    let me = AuthMeResponse { user_id: [7; 16], username: "anna".into(), role: "user".into(), must_change_password: false, org_id: None, org_permissions: vec!["events.read".into()], ready_role: None };
+    let me = AuthMeResponse { user_id: [7; 16], username: "anna".into(), role: "user".into(), must_change_password: false, org_id: None, org_permissions: vec!["events.read".into()], ready_role: None, display_name: String::new() };
     assert_eq!(is_read::<AuthMeResponse>(&MessageBody::AuthMeResponseBody(me.clone())), me);
     let needs = MessageBody::IamBody(IamPayload::ResSecondFactorNeeded { setup: Some(SecondFactorSetup { secret: "ABC".into(), address: "otpauth://x".into() }) });
     assert!(matches!(is_read::<SignedIn>(&needs), SignedIn::Code(Some(setup)) if setup.secret == "ABC"));
@@ -88,7 +88,7 @@ fn what_is_asked_before_the_line_is_open_goes_out_once_it_is() {
     let answer = holds(&stage, server.ask(Me));
     let asked = stage.asked(&["AuthMeRequest"]);
     assert!(answer.borrow().is_none());
-    asked.back.answers(&["AuthMeResponseBody"], &AuthMeResponse { user_id: [1; 16], username: "anna".into(), role: "user".into(), must_change_password: false, org_id: None, org_permissions: Vec::new(), ready_role: None });
+    asked.back.answers(&["AuthMeResponseBody"], &AuthMeResponse { user_id: [1; 16], username: "anna".into(), role: "user".into(), must_change_password: false, org_id: None, org_permissions: Vec::new(), ready_role: None, display_name: String::new() });
     stage.run();
     assert_eq!(answer.borrow().as_ref().and_then(|answer| answer.as_ref().ok()).map(|me| me.username.as_str()), Some("anna"));
     // A refusal says why, and one that nobody answers is given up.

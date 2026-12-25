@@ -307,6 +307,16 @@ fn on_a_phone_the_menu_comes_over_the_screen_and_goes_away_by_itself() {
     desk.send(FrameMsg::Drawer(true));
     desk.press(desk.paper.having("tv-drawer")[0]);
     assert!(desk.paper.having("tv-drawer").is_empty());
+    // A finger pulls it in from the edge and pushes it away.
+    let drag = |desk: &mut Desk<Frame>, class: &str, dx: f64, touch: bool| {
+        let at = desk.paper.having(class)[0];
+        desk.event(at, On::Drag, Event { dx, touch, ..Event::default() });
+        desk.paper.having("tv-drawer").len()
+    };
+    assert_eq!([drag(&mut desk, "tv-edge", 40.0, true), drag(&mut desk, "tv-edge", 70.0, true)], [0, 1]);
+    let one = desk.says("tv-side__one", "Moja praca");
+    assert_eq!((desk.live.dragged(one), desk.live.under_finger(one).collect::<Vec<_>>()), (None, desk.paper.having("tv-side")), "a mouse presses an entry, a finger takes the menu with it");
+    assert_eq!([drag(&mut desk, "tv-side", -70.0, false), drag(&mut desk, "tv-side", -70.0, true)], [1, 0]);
 }
 
 #[test]

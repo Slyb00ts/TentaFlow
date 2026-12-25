@@ -168,7 +168,7 @@ class Frame {
 
   drawTools() {
     const { app, parts } = this;
-    parts.title.innerHTML = `${button('nav', et('app_menu'), { variant: 'ghost', icon: 'list', only: 'icon' })}${button('side-toggle', et('panel_side'), { variant: 'ghost', icon: 'panel-left', only: 'icon' })}`
+    parts.title.innerHTML = `${button('side-toggle', et('panel_side'), { variant: 'ghost', icon: 'panel-left', only: 'icon' })}`
       + `<span class="os-title-text">${icon(VIEWS[app.view]?.icon ?? 'eye')}<b>${escapeHtml(app.view === 'chart' ? et('screen_title') : et(this.handover ? 'view_handover' : `view_${app.view}`))}</b></span>`
       + `<span class="tf-toolbar-spacer"></span>${!app.structure.empty ? button('search', et('search'), { variant: 'ghost', icon: 'search', only: 'icon' }) : ''}${button('panel-toggle', et('panel_details'), { variant: 'ghost', icon: 'panel-right', only: 'icon', disabled: !app.selection })}`;
     if (app.view === 'chart') drawToolbar(parts.tools, app, this.roomy);

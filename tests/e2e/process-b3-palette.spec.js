@@ -12,6 +12,7 @@ const { test, expect } = require('@playwright/test');
 const { startBinary, stopBinary, waitForServer, binaryExists, renderConfig } = require('./helpers/spawn');
 const { loginAsAdmin } = require('./helpers/auth');
 const { installAddonInstance, collectConsoleErrors, diagnostics } = require('./helpers/addon-setup');
+const { addonRoute, menu, openFromMenu } = require('./helpers/menu');
 
 const BASE_PORT = 18461;
 const RUNTIME = path.join(__dirname, '../../.runtime/e2e-process-b3-palette');
@@ -51,9 +52,7 @@ test.beforeAll(async ({ browser }, testInfo) => {
   // navigation lists the instance only for a page loaded after the install.
   const panel = await browser.newPage({ ignoreHTTPSErrors: true });
   await loginAsAdmin(panel, { port: PORT });
-  const navItem = panel.locator(`.addon-app-nav-item[data-addon-id="${addonId}"]`);
-  await expect(navItem).toBeVisible({ timeout: 15000 });
-  await navItem.click();
+  await openFromMenu(panel, addonRoute(addonId));
   await expect(panel.locator(`.addon-app-shell[data-addon="${addonId}"]`)).toBeVisible({ timeout: 15000 });
   panelPage = panel;
 
@@ -148,7 +147,7 @@ test('a flow, a block and an addon tool dropped from the palette survive save an
   expect(tool.addonId).toMatch(/^notes-/);
 
   await page.reload();
-  await expect(page.locator('#sidebar, .sidebar, nav').first()).toBeVisible({ timeout: 15000 });
+  await expect(menu(page)).toBeVisible({ timeout: 15000 });
   await openDesigner(page, { login: false });
   for (const label of [FLOW_NAME, 'Language model (LLM)', 'Notes B3 › search_notes']) {
     await expect(page.locator('.fb-canvas').getByText(label, { exact: true }).first()).toBeVisible({ timeout: 10000 });

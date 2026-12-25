@@ -136,7 +136,7 @@ struct Seat {
 
 impl Seat {
     fn new(kept: &Value) -> Seat {
-        let me = AuthMeResponse { user_id: [7; 16], username: "anna".into(), role: "user".into(), must_change_password: false, org_id: Some("org".into()), org_permissions: Vec::new(), ready_role: None };
+        let me = AuthMeResponse { user_id: [7; 16], username: "anna".into(), role: "user".into(), must_change_password: false, org_id: Some("org".into()), org_permissions: Vec::new(), ready_role: None, display_name: String::new() };
         let stage = Stage::new();
         stage.keep(&key_of(&me), &kept.to_string());
         let chat = Chat::new(Server::new(stage.clone()), &me, Locale::new("pl").knows(&WORDS));

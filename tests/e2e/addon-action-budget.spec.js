@@ -38,6 +38,7 @@ const {
   userId, seedNotes, waitIndexed, syntheticNotes, syntheticNoteId, percentile,
   DOC_END,
 } = require('./helpers/notes-workspace');
+const { addonRoute, menuEntry } = require('./helpers/menu');
 
 // -----------------------------------------------------------------------------
 // Budgets - N3 plan A.11 tightened by N3a, and N4 plan C.8: a note switch
@@ -381,10 +382,10 @@ async function waitShows(page, note) {
   }
 }
 
-const navItem = (page) => page.locator(`.addon-app-nav-item[data-addon-id="${addonId}"]`);
+const navItem = (page) => menuEntry(page, addonRoute(addonId));
 const listRowLoc = (page, id) => page.locator(`${SHELL} [data-testid="ws-note-list"] .tf-list-item[data-key="${id}"]`);
 const tabLabel = (page, id) => page.locator(`${SHELL} [data-testid="ws-tab-strip"] .tf-list-item[data-key="${id}"] [data-testid="ws-tab-label"]`);
-const otherScreen = (page) => page.locator('.sidebar .nav-item[data-view="flows"]');
+const otherScreen = (page) => menuEntry(page, 'chat');
 
 // open_app: from the click on the app in the sidebar to the list counting
 // every note (the first interaction the user came for). The probe lives on

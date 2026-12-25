@@ -324,12 +324,6 @@ tf-screen.addon-workspace > .tf-screen-body {
   padding: 12px;
 }
 
-/* ---- Addon-app nav item w sidebarze ---- */
-.sidebar .nav-item.addon-app-nav-item.disabled {
-  opacity: 0.55;
-  cursor: not-allowed;
-}
-
 /* =============================================================================
    Chunk 4.4 - walidacja pol formularza (async Custom + built-in)
    ============================================================================= */

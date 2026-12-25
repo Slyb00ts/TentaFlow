@@ -28,7 +28,7 @@ export function frameHtml({ section, editor = false, side = '', tools = '', unde
     <aside class="os-side ${editor ? 'fb-library' : 'fb-side'}" id="fb-side" data-role="${editor ? 'palette' : 'side'}">${side}</aside>
     <div class="os-scrim" data-act="close-panels"></div>
     <section class="os-work">
-      <header class="os-title">${button('nav', I18n.t('flows.app_menu'), { variant: 'ghost', icon: 'list', only: 'icon' })}${button('side-toggle', I18n.t('flows.panel_side'), { variant: 'ghost', icon: 'panel-left', only: 'icon' })}
+      <header class="os-title">${button('side-toggle', I18n.t('flows.panel_side'), { variant: 'ghost', icon: 'panel-left', only: 'icon' })}
         <b class="fb-screen-name">${escapeHtml(I18n.t('flows.screen_title'))}</b>${sectionTabs(section)}<span class="tf-toolbar-spacer"></span>
         ${editor ? button('panel-toggle', I18n.t('flows.panel_details'), { variant: 'ghost', icon: 'panel-right', only: 'icon' }) : ''}</header>
       <div class="os-tools tf-toolbar" data-role="tools">${tools}</div>
@@ -50,7 +50,6 @@ export class BuilderFrame {
     this.onLayout = onLayout;
     this.editor = root.classList.contains('is-editor');
     this.acts = {
-      nav: () => document.getElementById('mobile-menu-btn')?.click(),
       'side-toggle': () => this.openSide(!this.sideOpen),
       'panel-toggle': () => this.openPanel(!this.panelOpen),
       'close-panels': () => this.openSide(false),

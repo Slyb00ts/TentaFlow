@@ -12,6 +12,7 @@ const { test, expect } = require('@playwright/test');
 const { startBinary, stopBinary, waitForServer, binaryExists } = require('./helpers/spawn');
 const { loginAsAdmin } = require('./helpers/auth');
 const { installAddonInstance, collectConsoleErrors, diagnostics } = require('./helpers/addon-setup');
+const { addonRoute, openFromMenu } = require('./helpers/menu');
 
 const BASE_PORT = 18431;
 const PERMISSIONS = ['ui', 'cameras.read', 'cameras.write', 'sql.read', 'sql.write'];
@@ -42,9 +43,7 @@ test.afterAll(async () => {
 });
 
 async function openSettings(page) {
-  const navItem = page.locator(`.addon-app-nav-item[data-addon-id="${addonId}"]`);
-  await expect(navItem).toBeVisible({ timeout: 10000 });
-  await navItem.click();
+  await openFromMenu(page, addonRoute(addonId));
   await expect(page.locator(`.addon-app-shell[data-addon="${addonId}"]`)).toBeVisible({ timeout: 10000 });
   const tab = page.locator('tf-tab#settings');
   await expect(tab).toBeVisible({ timeout: 10000 });

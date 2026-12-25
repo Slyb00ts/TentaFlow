@@ -25,6 +25,7 @@ const {
   SHELL, N2_PERMISSIONS, TAG, installWireTap, wireMark, sentSince, recvSince, uiPayloads, wireForget,
   openN2, waitN2, byTid, stats,
 } = require('./helpers/n2-panel');
+const { isSmall, toggleMenu } = require('./helpers/menu');
 
 const BASE_PORT = 18781;
 const CYCLES = 20;
@@ -137,7 +138,7 @@ async function startEventTiming(page) {
         if (!e.interactionId) continue;
         const prev = window.__et.get(e.interactionId);
         if (!prev || e.duration > prev.duration) {
-          const t = e.target && e.target.closest ? e.target.closest('[data-testid],[data-component-id],[data-tab-id],.tf-tree__row,.tf-split__divider,#sidebar-toggle,tf-button') : null;
+          const t = e.target && e.target.closest ? e.target.closest('[data-testid],[data-component-id],[data-tab-id],.tf-tree__row,.tf-split__divider,tf-button') : null;
           const target = t ? (t.dataset?.testid || t.dataset?.componentId || t.dataset?.tabId || t.id || t.className || t.tagName) : (e.target?.tagName ?? null);
           window.__et.set(e.interactionId, {
             name: e.name,
@@ -175,7 +176,6 @@ async function focusState(page) {
     const { sidebarShell } = await import('/js/lib/sidebar-shell.js');
     const { isFocusMode } = await import('/js/lib/addon-workspace.js');
     return JSON.stringify({
-      cls: document.querySelector('.app').className,
       override: sidebarShell.hasOverride(),
       preference: sidebarShell.isPreferenceCollapsed(),
       focus: isFocusMode(),
@@ -184,12 +184,10 @@ async function focusState(page) {
   });
 }
 
-// The dashboard's own sidebar counters (app.js refreshNavCounts, every 30 s,
-// whatever screen is open): exactly these five requests, sent together. They
-// are not caused by the panel and are reported apart from it.
-const NAV_COUNT_VARIANTS = new Set([
-  'ServiceBody.ReqList', 'MeshNodeListRequest', 'ClusterListRequest', 'AddonsListRequest', 'IamBody.ReqListUsers',
-]);
+// What the menu counts by itself (tentaflow-console/src/around.rs, every 30 s,
+// whatever screen is open): exactly these requests, sent together. They are not
+// caused by the panel and are reported apart from it.
+const NAV_COUNT_VARIANTS = new Set(['ProcessBody.TaskListRequest', 'MeshPendingListRequest']);
 
 function classify(frames) {
   const heartbeat = frames.filter((f) => /heartbeat/i.test(f.variant));
@@ -312,15 +310,15 @@ test.describe('Addon local UI (N2, C.1)', () => {
       await human();
 
       // Dashboard sidebar, then focus mode: on and off.
-      await page.locator('#sidebar-toggle').click();
+      await toggleMenu(page);
       await human();
-      await page.locator('#sidebar-toggle').click();
-      await human();
-      await byTid(page, 'n2-btn-focus').click();
-      await expect(page.locator('.app'), `cycle ${cycle}: focus on`).toHaveClass(/sidebar-collapsed/);
+      await toggleMenu(page);
       await human();
       await byTid(page, 'n2-btn-focus').click();
-      await expect(page.locator('.app'), `cycle ${cycle}: focus off ${await focusState(page)}`).not.toHaveClass(/sidebar-collapsed/);
+      await expect.poll(() => isSmall(page), { message: `cycle ${cycle}: focus on` }).toBe(true);
+      await human();
+      await byTid(page, 'n2-btn-focus').click();
+      await expect.poll(() => isSmall(page), { message: `cycle ${cycle}: focus off ${await focusState(page)}` }).toBe(false);
       await human();
     }
     // Anything an interaction might have sent would be out by now.
@@ -386,7 +384,7 @@ test.describe('Addon local UI (N2, C.1)', () => {
 
     expect(cls.addonUi, 'addon UI messages sent during local interaction').toEqual([]);
     expect(cls.other, `frames sent during local interaction: ${JSON.stringify(cls.other.slice(0, 5))}`).toEqual([]);
-    // A nav-count tick is five frames sent together, at most one per 30 s.
+    // A nav-count tick is all of them sent together, at most one per 30 s.
     expect(cls.navCounts.length % NAV_COUNT_VARIANTS.size, 'partial nav-count set').toBe(0);
     expect(cls.navCounts.length / NAV_COUNT_VARIANTS.size).toBeLessThanOrEqual(Math.ceil(elapsedS / 30));
     expect(ownRequests, 'HTTP requests to the node during local interaction').toEqual([]);

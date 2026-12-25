@@ -157,6 +157,7 @@ const AddonsScreen = {
             <div class="sub" id="addons-sub">${escapeHtml(I18n.t('common.loading'))}</div>
           </div>
           <div class="actions">
+            <tf-button variant="ghost" icon="plus" id="addons-make">${escapeHtml(I18n.t('image_app.new'))}</tf-button>
             <tf-button variant="secondary" icon="globe" id="addons-browse">${escapeHtml(I18n.t('addons.browse_registry'))}</tf-button>
             <tf-button variant="primary" icon="upload" id="addons-install">${escapeHtml(I18n.t('addons.install_zip'))}</tf-button>
           </div>
@@ -315,6 +316,7 @@ function attachListHandlers() {
   });
   byId('addons-install')?.addEventListener('click', onInstallZip);
   byId('addons-browse')?.addEventListener('click', showCatalog);
+  byId('addons-make')?.addEventListener('click', () => Router.navigate('image-app'));
 }
 
 // Switches to the package catalog and keeps the view chips on the same value.

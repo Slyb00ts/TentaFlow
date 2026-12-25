@@ -14,6 +14,7 @@
 // =============================================================================
 
 const { expect } = require('@playwright/test');
+const { addonRoute, openFromMenu } = require('./menu');
 
 const SHELL = '.addon-app-shell';
 
@@ -146,9 +147,7 @@ const TAG = {
 };
 
 async function openShowcase(page, addonId) {
-  const navItem = page.locator(`.addon-app-nav-item[data-addon-id="${addonId}"]`);
-  await expect(navItem).toBeVisible({ timeout: 15_000 });
-  await navItem.click();
+  await openFromMenu(page, addonRoute(addonId));
   await expect(page.locator(`${SHELL}[data-addon="${addonId}"]`)).toBeVisible({ timeout: 15_000 });
   await expect(page.locator(`${SHELL} [data-testid="open-n2-demo"]`)).toBeVisible({ timeout: 15_000 });
 }

@@ -30,6 +30,7 @@ const {
   NOTES_PERMISSIONS, waitKnowledgeMatches, saveBody, setTitle, replaceText, saveState, waitSaved, noteView, titleBox, contentBox, addonDb, cuttableLink,
   WWW_DIR, stopNode,
 } = require('./helpers/notes-workspace');
+const { addonRoute, openFromMenu } = require('./helpers/menu');
 
 // Same cap as addon-action-budget.spec.js: section 3 of the plan, "Handler na
 // torze szeregowym - twardy limit 2 s". A round over it is a broken panel.
@@ -166,9 +167,7 @@ const tid = (page, id) => page.locator(`${SHELL} [data-testid="${id}"]`).first()
 const PANE_CHIP = { search: 'ws-tab-search', graph: 'ws-tab-graph' };
 
 async function openNotes(page) {
-  const navItem = page.locator(`.addon-app-nav-item[data-addon-id="${addonId}"]`);
-  await expect(navItem).toBeVisible({ timeout: 15_000 });
-  await navItem.click();
+  await openFromMenu(page, addonRoute(addonId));
   await expect(page.locator(`${SHELL}[data-addon="${addonId}"]`)).toBeVisible({ timeout: 15_000 });
   await expect(tid(page, 'ws-new-note')).toBeVisible({ timeout: 15_000 });
   await installProbe(page);

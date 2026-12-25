@@ -29,6 +29,7 @@ const {
   collectConsoleErrors,
   diagnostics,
 } = require('./helpers/addon-setup');
+const { addonRoute, openFromMenu } = require('./helpers/menu');
 
 // Base port/db - offset per Playwright worker so --repeat-each (which may
 // schedule repeats on parallel workers) never collides on port or SQLite.
@@ -116,9 +117,7 @@ test.afterAll(async () => {
 // =============================================================================
 
 async function openPanelFromAppsMenu(page) {
-  const navItem = page.locator(`.addon-app-nav-item[data-addon-id="${addonId}"]`);
-  await expect(navItem).toBeVisible({ timeout: 10000 });
-  await navItem.click();
+  await openFromMenu(page, addonRoute(addonId));
 }
 
 async function waitForShell(page) {

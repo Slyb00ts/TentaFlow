@@ -2286,10 +2286,8 @@
     "error_over": "Trop de temps a passé. Scannez la nouvelle image."
   },
   "nav": {
-    "home": "Accueil",
     "dashboard": "Tableau de bord",
     "services": "Services",
-    "apikeys": "Clés API",
     "settings": "Paramètres",
     "mesh": "Mesh",
     "clusters": "Clusters",
@@ -2301,7 +2299,6 @@
     "skills": "Compétences",
     "robots": "Robots",
     "maps": "Cartes",
-    "playground": "Bac à sable",
     "chat": "Chat",
     "rules": "Règles",
     "registries": "Registres",
@@ -2318,8 +2315,6 @@
     "logout_unsaved_discard": "Abandonner et se déconnecter",
     "logout_unsaved_copied": "Contenu copié dans le presse-papiers",
     "logout_unsaved_copy_failed": "Impossible de copier le contenu",
-    "sidebar_collapse": "Réduire la barre latérale",
-    "sidebar_expand": "Développer la barre latérale",
     "addons": "Addons",
     "users": "Utilisateurs",
     "access_keys": "Accès et clés API",
@@ -2327,21 +2322,11 @@
     "events": "Événements",
     "legal": "Documents RGPD",
     "profiling_sessions": "Profilage",
-    "section_core": "Noyau",
-    "section_workflows": "Flux de travail",
-    "section_ai_agents": "Agents IA",
-    "section_management": "Gestion",
-    "section_apps": "Mes applications",
-    "section_account": "Compte",
     "apps_home": "Toutes les applications",
-    "tts": "Synthèse vocale",
     "translate": "Traducteur",
-    "search_app": "Rechercher",
     "flows_user": "Flux",
-    "prompts_user": "Invites",
     "profile": "Profil",
     "my_accounts": "Mes comptes",
-    "settings_user": "Paramètres utilisateur",
     "analytics": "Analytique",
     "org_structure": "Structure organisationnelle",
     "organizations": "Organisations",
@@ -5360,7 +5345,6 @@
     "new_name_taken": "Ce nom existe déjà.",
     "copy_title": "Copie d'un flux",
     "copy_name": "{name} (copie)",
-    "app_menu": "Menu de l'application",
     "panel_side": "Liste à gauche",
     "panel_details": "Réglages",
     "panel_close": "Fermer le panneau",
@@ -8347,66 +8331,30 @@
     "refresh_failed": "Impossible de renouveler les jetons",
     "section_addons": "Modules complémentaires"
   },
-  "apps_home": {
-    "greeting": "Bonjour, {name} !",
-    "subtitle": "Que veux-tu faire aujourd’hui ?"
-  },
   "apps": {
     "tables": {
-      "name": "Tables et requêtes",
-      "desc": "Tables et requêtes SQL sur les fichiers du magasin de données"
+      "name": "Tables et requêtes"
     },
     "projekty": {
-      "name": "Projets",
-      "desc": "Base de connaissances, chat et équipe du projet"
-    },
-    "chat": {
-      "name": "Chat",
-      "desc": "Discute avec un modèle local"
+      "name": "Projets"
     },
     "ml-studio": {
-      "name": "ML Studio",
-      "desc": "Annoter et entraîner des modèles de vision"
+      "name": "ML Studio"
     },
     "benchmark-studio": {
-      "name": "Benchmark Studio",
-      "desc": "Mesurer les performances et la qualité des modèles"
+      "name": "Benchmark Studio"
     },
     "tentanas": {
-      "name": "TentaNas",
-      "desc": "Disques, pools ZFS et partages sur les nœuds de la flotte"
+      "name": "TentaNas"
     },
     "meeting": {
-      "name": "Meeting Bot",
-      "desc": "Enregistre et résume les réunions"
-    },
-    "flows": {
-      "name": "Workflows",
-      "desc": "Exécute des workflows automatisés"
-    },
-    "prompts": {
-      "name": "Prompts",
-      "desc": "Utilise des modèles de prompts"
-    },
-    "tts": {
-      "name": "Synthèse vocale",
-      "desc": "Synthèse vocale à partir de texte"
-    },
-    "translate": {
-      "name": "Traduire",
-      "desc": "Traduction entre langues"
-    },
-    "search": {
-      "name": "Rechercher",
-      "desc": "Recherche dans tes données"
+      "name": "Meeting Bot"
     },
     "code-studio": {
-      "name": "Code Studio",
-      "desc": "Travailler sur le code avec les agents"
+      "name": "Code Studio"
     },
     "tentaquant": {
       "name": "TentaQuant",
-      "desc": "Laboratoire quantique : carnets, circuits, simulation et véritables QPU",
       "install": {
         "bell_test": {
           "title": "Test de Bell",
@@ -8415,16 +8363,7 @@
       }
     },
     "tentabus": {
-      "name": "TentaBus",
-      "desc": "Bus de messages durable : sujets, partitions, groupes de consommateurs, DLQ, registre de schémas"
-    },
-    "my-work": {
-      "name": "Mon travail",
-      "desc": "Tâches des processus qui vous attendent"
-    },
-    "image-app": {
-      "name": "Nouvelle application",
-      "desc": "Une image, une consigne et la réponse d’un modèle, sans programmer"
+      "name": "TentaBus"
     }
   },
   "coming_soon": {
@@ -21857,7 +21796,6 @@
       },
       "paste_sample": "Division Systèmes médicaux\n  Directeur de division : Marthe Lefèvre\n  Équipe Déploiement\n    Responsable d'équipe : Inès Simon\n    Technicien\n    Technicien\n  Équipe Support\n    Responsable d'équipe\n    Spécialiste : Raphaël Colin",
       "paste_placeholder": "Division Systèmes médicaux\n  Directeur de division : Marthe Lefèvre\n  Équipe Support\n    Responsable d'équipe",
-      "app_menu": "Menu",
       "course_change_set_create": "brouillon créé",
       "course_change_set_update": "modifié",
       "course_change_set_submit": "envoyé pour approbation",

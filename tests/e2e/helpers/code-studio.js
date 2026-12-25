@@ -9,6 +9,7 @@
 
 const { expect } = require('@playwright/test');
 const { baseUrl } = require('./spawn');
+const { openFromMenu } = require('./menu');
 
 /// Calls the binary protocol from page context through the shim the dashboard
 /// uses. Unit requests (no payload) go through `one()`; passing them an object
@@ -70,8 +71,7 @@ async function ensureNativeApp(page, packageId) {
   expect(toggled?.ok, `enabling the ${packageId} app failed: ${toggled?.message}`).toBe(true);
 }
 
-/// Opens Code Studio by its deep link, falling back to the All apps tile (a
-/// server-driven native tile: `data-target` = route id, not a `data-route` one).
+/// Opens Code Studio by its deep link, falling back to the All apps tile.
 async function gotoCodeStudio(page, port) {
   await page.goto(`${baseUrl(port)}/#/code-studio`);
   const direct = page.locator('#cs-new, #cs-empty-new, #cs-table-host').first();
@@ -79,8 +79,8 @@ async function gotoCodeStudio(page, port) {
     await direct.waitFor({ timeout: 30_000 });
   } catch {
     await page.goto(`${baseUrl(port)}/`);
-    await page.locator('[data-view="apps-home"]').first().click();
-    await page.locator('[data-target="code-studio"][data-kind="native"]').first().click();
+    await openFromMenu(page, 'apps-home');
+    await page.locator('.tv-app').filter({ hasText: 'Code Studio' }).first().click();
     await page.waitForSelector('#cs-new, #cs-empty-new, #cs-table-host', { timeout: 30_000 });
   }
 }

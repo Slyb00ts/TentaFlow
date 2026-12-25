@@ -21,6 +21,7 @@ const {
   collectConsoleErrors,
   diagnostics,
 } = require('./helpers/addon-setup');
+const { addonRoute, openFromMenu } = require('./helpers/menu');
 
 // Base port/db - offset per Playwright worker so --repeat-each (which may
 // schedule repeats on parallel workers) never collides on port or SQLite.
@@ -74,9 +75,7 @@ test.afterAll(async () => {
 
 /** Clicks the sidebar Apps entry for the installed instance. */
 async function openPanelFromAppsMenu(page) {
-  const navItem = page.locator(`.addon-app-nav-item[data-addon-id="${addonId}"]`);
-  await expect(navItem).toBeVisible({ timeout: 10000 });
-  await navItem.click();
+  await openFromMenu(page, addonRoute(addonId));
 }
 
 /** Waits until the Live tab content is fully rendered. */
@@ -146,7 +145,7 @@ test.describe('sdk-showcase - panel open & Live tab', () => {
     await expect(counter).toHaveText('1');
 
     // Navigate away (sends PanelClose) and back (fresh PanelOpen + epoch).
-    await page.locator('.sidebar .nav-item[data-view="apps-home"]').click();
+    await openFromMenu(page, 'apps-home');
     await expect(page.locator('.addon-app-shell')).toHaveCount(0);
     await openPanelFromAppsMenu(page);
     await waitForLiveTab(page);

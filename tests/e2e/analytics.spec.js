@@ -15,6 +15,7 @@ const os = require('os');
 const path = require('path');
 const { startBinary, stopBinary, waitForServer, binaryExists } = require('./helpers/spawn');
 const { loginAsAdmin } = require('./helpers/auth');
+const { menuEntry, openFromMenu } = require('./helpers/menu');
 
 // The harness serves a self-signed certificate; Chrome refuses to fetch /sw.js over it and
 // logs a console error that this spec's zero-errors assertion would count. The screen under
@@ -96,20 +97,9 @@ async function openAnalytics(page) {
     });
   });
   await loginAsAdmin(page, { port: PORT });
-  const nav = page.locator('.nav-item[data-view="analytics"]');
-  await expect(nav).toHaveCount(1);
-  await expect(page.locator('.nav-item[data-view="token-usage"]')).toHaveCount(0);
-  await expect(page.locator('.nav-item[data-view="model-metrics"]')).toHaveCount(0);
-  // Mobile: the sidebar is a drawer translated off-screen until the menu
-  // button opens it (the nav item reports "visible" even while off-screen).
-  const menuBtn = page.locator('#mobile-menu-btn');
-  if (await menuBtn.isVisible()) {
-    await menuBtn.click();
-    await expect(page.locator('body')).toHaveClass(/drawer-open/);
-    // The sidebar is long; the item may sit below the fold of the drawer.
-    await nav.scrollIntoViewIfNeeded();
-  }
-  await nav.click();
+  await openFromMenu(page, 'analytics');
+  await expect(menuEntry(page, 'token-usage')).toHaveCount(0);
+  await expect(menuEntry(page, 'model-metrics')).toHaveCount(0);
   await expect(page.locator('#an-root #an-tabs')).toBeVisible();
   await waitOverviewLoaded(page);
 }

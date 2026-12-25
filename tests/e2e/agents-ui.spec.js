@@ -21,6 +21,7 @@ const fs = require('fs');
 const path = require('path');
 const { signIn } = require('./helpers/auth');
 const { startBinary, stopBinary, waitForServer, binaryExists } = require('./helpers/spawn');
+const { openFromMenu } = require('./helpers/menu');
 
 const PORT = 18301;
 // NOT under os.tmpdir(): /tmp is a RAM tmpfs on the dev machines and a booting
@@ -105,7 +106,7 @@ async function openAgentsScreen(page) {
     adminJwt = await page.evaluate(() => localStorage.getItem('tentaflow_jwt'));
   }
   // `data-view` is the stable handle; the nav label is translated.
-  await page.locator('.sidebar .nav-item[data-view="agents"]').first().click();
+  await openFromMenu(page, 'agents');
   await page.waitForSelector('#agents-grid-host .agent-card', { timeout: 20000 });
 }
 

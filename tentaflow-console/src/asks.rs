@@ -242,29 +242,9 @@ pub struct TaskCount {
     pub total: u32,
 }
 
+/// Computers that wait to be joined to this one.
 #[derive(Serialize)]
-pub struct Services {
-    engine_id_filter: Option<String>,
-    category_filter: Option<String>,
-}
-
-impl Services {
-    pub fn all() -> Services {
-        Services { engine_id_filter: None, category_filter: None }
-    }
-}
-
-#[derive(Serialize)]
-pub struct Nodes;
-
-#[derive(Serialize)]
-pub struct Clusters;
-
-#[derive(Serialize)]
-pub struct Addons;
-
-#[derive(Serialize)]
-pub struct Users;
+pub struct Pairings;
 
 /// How many there are in the list that came. What they are is not read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -386,11 +366,7 @@ asks! {
     EnvironmentGetKindRequest: "EnvironmentPromotionBody"/"GetKindRequest" => EnvironmentGetKindResponse;
     Name: "MeshIdentityRequest" (bare) => Named;
     Tasks: "ProcessBody"/"TaskListRequest" => TaskCount;
-    Services: "ServiceBody"/"ReqList" => Many;
-    Nodes: "MeshNodeListRequest" (bare) => Many;
-    Clusters: "ClusterListRequest" (bare) => Many;
-    Addons: "AddonsListRequest" (bare) => Many;
-    Users: "IamBody"/"ReqListUsers" (bare) => Many;
+    Pairings: "MeshPendingListRequest" (bare) => Many;
 
     ChatStreamRequest: "ChatStreamRequestBody" => Piece;
     ChatTurnsRequest: "ChatTurnsRequestBody" => ChatTurnsResponse;

@@ -2286,10 +2286,8 @@
     "error_over": "It took too long. Scan the new picture."
   },
   "nav": {
-    "home": "Home",
     "dashboard": "Dashboard",
     "services": "Services",
-    "apikeys": "API Keys",
     "settings": "Settings",
     "mesh": "Mesh",
     "clusters": "Clusters",
@@ -2301,7 +2299,6 @@
     "skills": "Skills",
     "robots": "Robots",
     "maps": "Maps",
-    "playground": "Playground",
     "chat": "Chat",
     "rules": "Rules",
     "registries": "Registries",
@@ -2318,8 +2315,6 @@
     "logout_unsaved_discard": "Discard and log out",
     "logout_unsaved_copied": "Content copied to the clipboard",
     "logout_unsaved_copy_failed": "Could not copy the content",
-    "sidebar_collapse": "Collapse sidebar",
-    "sidebar_expand": "Expand sidebar",
     "addons": "Addons",
     "users": "Users",
     "access_keys": "Access & API keys",
@@ -2327,21 +2322,11 @@
     "events": "Events",
     "legal": "Legal Documents",
     "profiling_sessions": "Profiling",
-    "section_core": "Core",
-    "section_workflows": "Workflows",
-    "section_ai_agents": "AI Agents",
-    "section_management": "Management",
-    "section_apps": "My apps",
-    "section_account": "Account",
     "apps_home": "All apps",
-    "tts": "Text-to-Speech",
     "translate": "Translate",
-    "search_app": "Search",
     "flows_user": "Workflows",
-    "prompts_user": "Prompts",
     "profile": "Profile",
     "my_accounts": "My accounts",
-    "settings_user": "User settings",
     "analytics": "Analytics",
     "org_structure": "Organization structure",
     "organizations": "Organizations",
@@ -5393,7 +5378,6 @@
     "new_name_taken": "This name is already taken.",
     "copy_title": "Copy of a flow",
     "copy_name": "{name} (copy)",
-    "app_menu": "App menu",
     "panel_side": "List on the left",
     "panel_details": "Settings",
     "panel_close": "Close the panel",
@@ -8380,66 +8364,30 @@
     "refresh_failed": "Failed to refresh tokens",
     "section_addons": "Add-ons"
   },
-  "apps_home": {
-    "greeting": "Hi, {name}!",
-    "subtitle": "What would you like to do today?"
-  },
   "apps": {
     "tables": {
-      "name": "Tables and queries",
-      "desc": "Tables and SQL queries over the files of the data store"
+      "name": "Tables and queries"
     },
     "projekty": {
-      "name": "Projects",
-      "desc": "Project knowledge base, chat and team"
-    },
-    "chat": {
-      "name": "Chat",
-      "desc": "Talk with a local model"
+      "name": "Projects"
     },
     "ml-studio": {
-      "name": "ML Studio",
-      "desc": "Annotate and train vision models"
+      "name": "ML Studio"
     },
     "benchmark-studio": {
-      "name": "Benchmark Studio",
-      "desc": "Measure model performance and quality"
+      "name": "Benchmark Studio"
     },
     "tentanas": {
-      "name": "TentaNas",
-      "desc": "Disks, ZFS pools and shares on the fleet nodes"
+      "name": "TentaNas"
     },
     "meeting": {
-      "name": "Meeting Bot",
-      "desc": "Capture and summarize meetings"
-    },
-    "flows": {
-      "name": "Workflows",
-      "desc": "Run automated workflows"
-    },
-    "prompts": {
-      "name": "Prompts",
-      "desc": "Use prompt templates"
-    },
-    "tts": {
-      "name": "Text-to-Speech",
-      "desc": "Synthesize speech from text"
-    },
-    "translate": {
-      "name": "Translate",
-      "desc": "Translate between languages"
-    },
-    "search": {
-      "name": "Search",
-      "desc": "Search across your data"
+      "name": "Meeting Bot"
     },
     "code-studio": {
-      "name": "Code Studio",
-      "desc": "Work on code together with agents"
+      "name": "Code Studio"
     },
     "tentaquant": {
       "name": "TentaQuant",
-      "desc": "Quantum laboratory: notebooks, circuits, simulation and real QPUs",
       "install": {
         "bell_test": {
           "title": "Bell test",
@@ -8448,16 +8396,7 @@
       }
     },
     "tentabus": {
-      "name": "TentaBus",
-      "desc": "Durable message bus: topics, partitions, consumer groups, DLQ, schema registry"
-    },
-    "my-work": {
-      "name": "My work",
-      "desc": "Process tasks waiting for you"
-    },
-    "image-app": {
-      "name": "New application",
-      "desc": "A picture, an instruction and the answer of a model, without programming"
+      "name": "TentaBus"
     }
   },
   "coming_soon": {
@@ -21857,7 +21796,6 @@
       },
       "paste_sample": "Division Medical Systems\n  Division director: Mary Lane\n  Team Rollouts\n    Team leader: Ivy Stone\n    Rollout engineer\n    Rollout engineer\n  Team Support\n    Team leader\n    Specialist: Ralph Cole",
       "paste_placeholder": "Division Medical Systems\n  Division director: Mary Lane\n  Team Support\n    Team leader",
-      "app_menu": "Menu",
       "course_change_set_create": "draft created",
       "course_change_set_update": "changed",
       "course_change_set_submit": "sent for approval",

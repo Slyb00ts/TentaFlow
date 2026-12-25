@@ -118,6 +118,13 @@ impl<M: 'static> Live<M> {
         None
     }
 
+    /// The nodes a finger that begins here could move, though it began on a button.
+    pub fn under_finger(&self, id: u32) -> impl Iterator<Item = u32> + '_ {
+        let spot = |id: u32| self.spots.get(id as usize)?.as_ref();
+        let up = std::iter::successors(Some(id), move |now| spot(*now).filter(|spot| !matches!(spot.kind, Kind::Field | Kind::Area | Kind::Overlay))?.parent);
+        up.filter(move |now| spot(*now).is_some_and(|spot| spot.on.iter().any(|(kind, _)| *kind == On::Drag)))
+    }
+
     /// The one a drag goes to when this one gives it up.
     pub fn dragged_beyond(&self, id: u32) -> Option<u32> {
         self.dragged(self.spots.get(id as usize)?.as_ref()?.parent?)

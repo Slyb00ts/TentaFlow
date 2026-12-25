@@ -35,7 +35,7 @@ const SHARED = `
 
 // Screens the owner wants to keep under their English names, and the words that come from them.
 const SCREENS = `
-  addon addons builder clusters dashboard flow mesh playground scheduler skills
+  addon addons builder clusters dashboard flow mesh scheduler skills
 `.trim().split(/\s+/);
 
 function* flatten(node, path = '') {

@@ -17,6 +17,7 @@ const { startBinary, stopBinary, waitForServer, binaryExists } = require('./help
 const { loginAsAdmin } = require('./helpers/auth');
 const { installAddonInstance, collectConsoleErrors, diagnostics } = require('./helpers/addon-setup');
 const { SHELL, N2_PERMISSIONS, openShowcase, openN2, waitN2, byTid } = require('./helpers/n2-panel');
+const { addonRoute, isSmall, menu, menuWidth, openFromMenu, toggleMenu } = require('./helpers/menu');
 
 const BASE_PORT = 18741;
 const NOTES_PERMISSIONS = ['ui', 'sql.read', 'sql.write', 'state.read', 'state.write', 'directory.read', 'user_info'];
@@ -105,8 +106,6 @@ function expectFullScreen(g, label, vp) {
   expect(g.shellPaddingBottom, `${label}: shell bottom padding = safe-area inset`).toBe(g.safeArea);
 }
 
-const app = (page) => page.locator('.app');
-const sidebarWidth = async (page) => Math.round((await page.locator('#app-sidebar').boundingBox()).width);
 
 test.describe('Addon apps on the full screen (N2, C.3)', () => {
   for (const vp of VIEWPORTS) {
@@ -137,8 +136,7 @@ test.describe('Addon apps on the full screen (N2, C.3)', () => {
       if (vp.width < 768) {
         await page.goto(`https://127.0.0.1:${PORT}/#/addon-app?addonId=${encodeURIComponent(notesId)}&panelId=main`);
       } else {
-        const nav = page.locator(`.addon-app-nav-item[data-addon-id="${notesId}"]`);
-        await nav.click();
+        await openFromMenu(page, addonRoute(notesId));
       }
       // The phone layout has its own list head with its own button.
       const newNote = vp.width < 768 ? 'ws-phone-new' : 'ws-new-note';
@@ -161,18 +159,18 @@ test.describe('Addon apps on the full screen (N2, C.3)', () => {
       await loginAsAdmin(page, { port: PORT });
       const wantCollapsed = stored === 'collapsed';
       // The user's own choice, made the way a user makes it.
-      const isCollapsed = async () => (await app(page).getAttribute('class')).includes('sidebar-collapsed');
+      const isCollapsed = () => isSmall(page);
       const pref = wantCollapsed ? '1' : '0';
       // A fresh profile has no stored choice; the user makes one explicitly.
       for (let k = 0; k < 2 && (await page.evaluate((key) => localStorage.getItem(key), STORAGE_KEY)) !== pref; k += 1) {
-        await page.locator('#sidebar-toggle').click();
+        await toggleMenu(page);
       }
       await expect.poll(isCollapsed).toBe(wantCollapsed);
       expect(await page.evaluate((k) => localStorage.getItem(k), STORAGE_KEY)).toBe(pref);
       const ownWidth = wantCollapsed ? COLLAPSED_WIDTH : EXPANDED_WIDTH;
 
       await openN2(page, showcaseId);
-      await expect.poll(() => sidebarWidth(page)).toBe(ownWidth);
+      await expect.poll(() => menuWidth(page)).toBe(ownWidth);
 
       const focusOn = async (how) => {
         if (how === 'button') await byTid(page, 'n2-btn-focus').click();
@@ -185,33 +183,33 @@ test.describe('Addon apps on the full screen (N2, C.3)', () => {
 
       for (const how of ['button', 'shortcut']) {
         await focusOn(how);
-        await expect(app(page), `${how}: focus mode collapses the sidebar`).toHaveClass(/sidebar-collapsed/);
-        await expect.poll(() => sidebarWidth(page)).toBe(COLLAPSED_WIDTH);
+        await expect.poll(isCollapsed, { message: `${how}: focus mode collapses the sidebar` }).toBe(true);
+        await expect.poll(() => menuWidth(page)).toBe(COLLAPSED_WIDTH);
         expect(await page.evaluate((k) => localStorage.getItem(k), STORAGE_KEY), `${how}: focus wrote the stored choice`).toBe(pref);
         // Same control again ends focus: the user's own state comes back.
         await focusOn(how);
         await expect.poll(isCollapsed, { message: `${how}: own choice not restored` }).toBe(wantCollapsed);
-        await expect.poll(() => sidebarWidth(page)).toBe(ownWidth);
+        await expect.poll(() => menuWidth(page)).toBe(ownWidth);
         expect(await page.evaluate((k) => localStorage.getItem(k), STORAGE_KEY)).toBe(pref);
       }
 
       // Leaving the app while focus is on gives the user's choice back too.
       await focusOn('button');
-      await expect(app(page)).toHaveClass(/sidebar-collapsed/);
+      await expect.poll(isCollapsed).toBe(true);
       await byTid(page, 'n2-btn-back').click();
       await expect(byTid(page, 'open-n2-demo')).toBeVisible({ timeout: 15_000 });
       await expect.poll(isCollapsed, { message: 'leaving the panel kept focus mode' }).toBe(wantCollapsed);
       await byTid(page, 'open-n2-demo').click();
       await waitN2(page);
       await byTid(page, 'n2-btn-focus').click();
-      await expect(app(page)).toHaveClass(/sidebar-collapsed/);
-      await page.locator('.sidebar .nav-item[data-view="flows"]').click();
+      await expect.poll(isCollapsed).toBe(true);
+      await openFromMenu(page, 'flows');
       await expect(page).toHaveURL(/flows/);
       await expect.poll(isCollapsed, { message: 'another screen kept focus mode' }).toBe(wantCollapsed);
       expect(await page.evaluate((k) => localStorage.getItem(k), STORAGE_KEY)).toBe(pref);
       // A reload knows nothing about the old focus mode.
       await page.reload();
-      await expect(page.locator('#app-sidebar')).toBeVisible({ timeout: 30_000 });
+      await expect(menu(page)).toBeVisible({ timeout: 30_000 });
       await expect.poll(isCollapsed).toBe(wantCollapsed);
       expect(errors, diagnostics(errors, proc)).toEqual([]);
     });

@@ -79,7 +79,7 @@ struct FlowList {
 }
 
 fn who(byte: u8, rights: &[&str]) -> AuthMeResponse {
-    AuthMeResponse { user_id: [byte; 16], username: "anna".into(), role: "user".into(), must_change_password: false, org_id: Some("org".into()), org_permissions: rights.iter().map(|own| (*own).to_owned()).collect(), ready_role: None }
+    AuthMeResponse { user_id: [byte; 16], username: "anna".into(), role: "user".into(), must_change_password: false, org_id: Some("org".into()), org_permissions: rights.iter().map(|own| (*own).to_owned()).collect(), ready_role: None, display_name: String::new() }
 }
 
 fn stands(turn: &str, text: &str) -> Option<Knows> {

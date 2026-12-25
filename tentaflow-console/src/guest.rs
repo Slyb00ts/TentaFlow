@@ -101,8 +101,8 @@ pub enum RoomMsg<M> {
     Again,
 }
 
-/// One screen and what it says in the corner. It tells what the screen tells:
-/// `go` with an `address`, and `holds` with `on`, see `Screen::holds`.
+/// One screen and what it says in the corner. It tells `there` when the screen is
+/// on the page, `holds` with `on`, see `Screen::holds`, and all the screen tells.
 pub struct Room<S: Screen>
 where
     S::Msg: Clone,
@@ -157,12 +157,17 @@ where
         cx.draw = true;
     }
 
+    pub fn screen(&self) -> Option<&S> {
+        self.screen.as_deref()
+    }
+
     fn asks(&mut self, cx: &mut Cx<RoomMsg<S::Msg>>) {
         let me = self.server.ask(Me);
         self.asks = Some(cx.ask(async move { RoomMsg::Me(me.await) }));
     }
 
-    fn does(&mut self, cx: &mut Cx<RoomMsg<S::Msg>>, does: impl FnOnce(&mut S, &mut Cx<S::Msg>)) {
+    /// Tells the screen something of its own, once it is there.
+    pub fn does(&mut self, cx: &mut Cx<RoomMsg<S::Msg>>, does: impl FnOnce(&mut S, &mut Cx<S::Msg>)) {
         let Some(screen) = &mut self.screen else { return };
         for (name, data) in screen.change(cx, RoomMsg::Screen, does) {
             cx.emit(name, data);
@@ -180,9 +185,10 @@ where
                 }
             });
         }
-        let of = Of { server: self.server.clone(), me, locale: self.locale.clone(), address: "".into() };
+        let of = Of { server: self.server.clone(), me, locale: self.locale.clone(), address: self.server.place().address().into() };
         self.screen = Some(Nested::new("screen", (self.makes)(of)));
         self.does(cx, S::begin);
+        cx.emit("there", Vec::new());
         if !self.is_seen {
             self.does(cx, |screen, cx| screen.seen(false, cx));
         }

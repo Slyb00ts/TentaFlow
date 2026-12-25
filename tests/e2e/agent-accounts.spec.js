@@ -22,6 +22,7 @@ const path = require('path');
 const { execFileSync } = require('child_process');
 const { signIn } = require('./helpers/auth');
 const { startBinary, stopBinary, waitForServer, binaryExists } = require('./helpers/spawn');
+const { menu, menuEntry, openFromMenu } = require('./helpers/menu');
 
 const PORT = 18311;
 // NOT under os.tmpdir(): /tmp is a RAM tmpfs on the dev machines and a booting
@@ -172,7 +173,7 @@ async function accountAfterReload(page, accountId) {
 }
 
 async function openAccountsTab(page) {
-  await page.locator('.sidebar .nav-item[data-view="services"]').first().click();
+  await openFromMenu(page, 'services');
   await page.waitForSelector('#svc-tabs tf-tab', { timeout: 20000 });
   await page.locator('#svc-tabs tf-tab#accounts').click();
   await page.waitForSelector('#aa-accounts-table', { timeout: 20000 });
@@ -360,16 +361,15 @@ test.describe('Moje konta - użytkownik (U01)', () => {
 
     // Serwisy is not in a plain user's sidebar at all, so the route is typed by
     // hand - which is exactly the case the tab removal in services.js covers.
-    await expect(page.locator('.sidebar .nav-item[data-view="services"]')).toHaveCount(0);
+    await expect(menuEntry(page, 'services')).toHaveCount(0);
     await page.goto(`https://127.0.0.1:${PORT}/#/services`);
     await page.waitForTimeout(3000);
     await expect(page.locator('#svc-tabs tf-tab#accounts')).toHaveCount(0);
 
-    // Her own screen, reached the way the mockup points at it: the account
-    // block of the sidebar. Typing the hash would hide a missing entry point.
-    const myAccounts = page.locator('.sidebar .nav-item[data-view="my-accounts"]');
-    await expect(myAccounts).toContainText('Moje konta');
-    await myAccounts.click();
+    // Her own screen, reached the way a person does: the menu of the account.
+    // Typing the hash would hide a missing entry point.
+    await menu(page).locator('.tv-side__foot button').click();
+    await page.locator('.tv-item').filter({ hasText: 'Moje konta' }).click();
     await page.waitForSelector('#myacc-apps .myapp-card', { timeout: 20000 });
     // The org-wide grant from the access test reaches her as a company account.
     await expect(page.locator('#myacc-apps')).toContainText('konto firmowe');

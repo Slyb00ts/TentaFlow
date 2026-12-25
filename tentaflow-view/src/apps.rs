@@ -34,6 +34,20 @@ impl Apps {
         Apps { locale, logo: logo.into(), name: name.into(), parts, words: String::new() }
     }
 
+    /// The applications are known, or are others now.
+    pub fn fills(&mut self, parts: Vec<Part>) {
+        self.parts = parts;
+    }
+
+    pub fn is_filled(&self) -> bool {
+        !self.parts.is_empty()
+    }
+
+    /// Another language; the applications are named again with `fills`.
+    pub fn speaks(&mut self, locale: Locale) {
+        self.locale = locale;
+    }
+
     fn found<'a>(&'a self, part: &'a Part) -> impl Iterator<Item = &'a Entry> {
         let words = plain(self.words.trim());
         part.entries.iter().filter(move |entry| words.is_empty() || plain(&entry.label).contains(&words) || plain(&entry.about).contains(&words))
@@ -60,7 +74,7 @@ impl Control for Apps {
             .filter(|part| self.found(part).next().is_some())
             .map(|part| boxed("tv-apps__part").key(&*part.label).child(text("tv-apps__title", part.label.clone())).child(boxed("tv-apps__grid").all(self.found(part).map(|entry| self.tile(entry)))))
             .collect();
-        let nothing = parts.is_empty().then(|| parts::nothing("search", self.locale.with("choose.none", &[self.words.trim()]).into(), "".into(), None));
+        let nothing = (parts.is_empty() && !self.words.trim().is_empty()).then(|| parts::nothing("search", self.locale.with("choose.none", &[self.words.trim()]).into(), "".into(), None));
         boxed("tv-apps")
             .child(
                 boxed("tv-apps__hello")

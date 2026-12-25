@@ -19,7 +19,7 @@ fn locale() -> Locale {
 }
 
 fn who(byte: u8, org: &str) -> AuthMeResponse {
-    AuthMeResponse { user_id: [byte; 16], username: "anna".into(), role: "user".into(), must_change_password: false, org_id: Some(org.into()), org_permissions: Vec::new(), ready_role: None }
+    AuthMeResponse { user_id: [byte; 16], username: "anna".into(), role: "user".into(), must_change_password: false, org_id: Some(org.into()), org_permissions: Vec::new(), ready_role: None, display_name: String::new() }
 }
 
 const CALL: &str = r#"<tool_call> {"agent_name": "general", "task": {"description": "Find </b>", "sources": ["a.txt"]}}</tool_call>"#;

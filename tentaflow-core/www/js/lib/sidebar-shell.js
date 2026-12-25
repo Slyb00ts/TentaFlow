@@ -1,11 +1,12 @@
 // =============================================================================
 // File: sidebar-shell.js
-// Description: Collapsed/expanded state of the dashboard's left sidebar. The
-//              user's choice persists in localStorage; an addon's focus mode
-//              can force a visual state on top of it without storing anything.
+// Description: Whether the menu shows only its pictures. The user's choice
+//              persists in localStorage; an addon's focus mode can force a
+//              state on top of it without storing anything.
 // Example:
 //   import { sidebarShell } from '/js/lib/sidebar-shell.js';
-//   sidebarShell.attach(appEl, toggleEl, { labelFor: (c) => c ? 'Expand' : 'Collapse' });
+//   sidebarShell.attach((collapsed) => menu.small(collapsed));
+//   sidebarShell.setCollapsed(true);  // the user pressed the button in the menu
 //   sidebarShell.setOverride(true);  // focus: collapse, preference untouched
 //   sidebarShell.setOverride(null);  // back to whatever the user chose
 //
@@ -14,16 +15,13 @@
 //     it. Neither writes storage.
 //   - isCollapsed() is the VISUAL state (override when set, else preference);
 //     isPreferenceCollapsed() is the stored choice; hasOverride() tells which.
-//   - The toggle button while an override is active ends the override and
-//     stores the opposite of what the user SEES: a click on a sidebar collapsed
-//     by focus mode expands it and remembers "expanded". The user's explicit
-//     click always wins over an addon's request.
+//   - setCollapsed() while an override is active ends the override: the user's
+//     explicit click always wins over an addon's request.
 //   - subscribe(fn) reports every change as { collapsed, preference, override }
 //     so the focus-mode owner learns when a click ended its override.
 // =============================================================================
 
 export const SIDEBAR_COLLAPSED_KEY = 'tentaflow_sidebar_collapsed';
-export const SIDEBAR_COLLAPSED_CLASS = 'sidebar-collapsed';
 
 // Storage can be missing or throw (Safari private mode, a disabled storage
 // policy); the sidebar then still toggles, only without memory.
@@ -40,9 +38,7 @@ export function createSidebarShell(storage = defaultStorage()) {
   // null = no override; true/false = forced visual state (never persisted).
   let override = null;
   const listeners = new Set();
-  let app = null;
-  let toggle = null;
-  let labelFor = null;
+  let draw = () => {};
 
   function readPreference() {
     try {
@@ -84,21 +80,7 @@ export function createSidebarShell(storage = defaultStorage()) {
   }
 
   function apply() {
-    const collapsed = isCollapsed();
-    app?.classList.toggle(SIDEBAR_COLLAPSED_CLASS, collapsed);
-    if (toggle) {
-      toggle.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
-      toggle.setAttribute('icon', collapsed ? 'chevron-right' : 'chevron-left');
-      const label = labelFor ? labelFor(collapsed) : '';
-      if (label) {
-        toggle.setAttribute('aria-label', label);
-        toggle.setAttribute('title', label);
-      }
-    }
-  }
-
-  function onToggleClick() {
-    toggleCollapsed();
+    draw(isCollapsed());
   }
 
   // An explicit choice of the user: stored, and it ends any override so the
@@ -130,14 +112,9 @@ export function createSidebarShell(storage = defaultStorage()) {
     return () => listeners.delete(fn);
   }
 
-  // Called after every shell paint: the shell markup is rebuilt on a language
-  // switch, so the previous elements are gone and the new ones need the state.
-  function attach(appEl, toggleEl, options = {}) {
-    toggle?.removeEventListener('click', onToggleClick);
-    app = appEl ?? null;
-    toggle = toggleEl ?? null;
-    labelFor = typeof options.labelFor === 'function' ? options.labelFor : null;
-    toggle?.addEventListener('click', onToggleClick);
+  // `draws` puts the state into the menu, now and after every change.
+  function attach(draws) {
+    draw = draws;
     apply();
   }
 

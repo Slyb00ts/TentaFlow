@@ -63,8 +63,6 @@ export function createActions(app, screen) {
       screen.openSide(false, { drawerOnly: true });
       app.go(id);
     },
-    // On a phone the title of this screen takes the place of the platform's header.
-    nav: () => document.getElementById('mobile-menu-btn')?.click(),
     'side-toggle': () => screen.openSide(!screen.sideOpen),
     'panel-toggle': () => screen.openPanel(!screen.panelOpen),
     'panel-close': () => screen.openPanel(false),

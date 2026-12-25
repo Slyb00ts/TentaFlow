@@ -74,6 +74,7 @@ fn a_screen_goes_on_while_another_one_is_looked_at() {
     assert!(desk.words("page__title").is_empty(), "nobody knows yet who looks at it");
     is_anna(&stage, &mut desk);
     assert_eq!((desk.words("page__title"), diary()), (vec!["page pl".to_owned()], vec!["page begins".to_owned()]));
+    assert_eq!(std::mem::take(&mut desk.given), [("there", String::new())]);
     desk.does(|room, cx| room.speaks("en", cx));
     assert_eq!(desk.words("page__title"), ["page en"]);
     // Where it leads to, the program around it knows.
@@ -105,6 +106,7 @@ fn a_screen_waits_for_the_line_and_for_the_same_person() {
     desk.wait();
     goes(&stage, &mut desk);
     let back = is_anna(&stage, &mut desk);
+    assert_eq!(std::mem::take(&mut desk.told), ["there"]);
     HOLDS.with(|holds| holds.replace(true));
     let press = |desk: &mut Desk<Room<Page>>| assert!(desk.event(desk.paper.having("page")[0], On::Press, Event::default()));
     press(&mut desk);

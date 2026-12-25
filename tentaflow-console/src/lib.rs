@@ -8,10 +8,12 @@
 //              .screen("chat", |of| Chat::new(of.server, &of.me, of.locale))
 // =============================================================================
 
+pub mod around;
 pub mod asks;
 pub mod chat;
 pub mod entry;
 pub mod guest;
+pub mod home;
 pub mod idle;
 pub mod link;
 pub mod lost;
@@ -29,6 +31,8 @@ mod tests_chat;
 mod tests_entry;
 #[cfg(test)]
 mod tests_guest;
+#[cfg(test)]
+mod tests_home;
 #[cfg(test)]
 mod tests_link;
 #[cfg(test)]

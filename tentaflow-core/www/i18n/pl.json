@@ -2286,10 +2286,8 @@
     "error_over": "Minęło za dużo czasu. Zeskanuj nowy obrazek."
   },
   "nav": {
-    "home": "Strona główna",
     "dashboard": "Dashboard",
     "services": "Serwisy",
-    "apikeys": "Klucze API",
     "settings": "Ustawienia",
     "mesh": "Mesh",
     "clusters": "Clusters",
@@ -2301,7 +2299,6 @@
     "skills": "Skills",
     "robots": "Roboty",
     "maps": "Mapy",
-    "playground": "Playground",
     "chat": "Chat",
     "rules": "Reguły",
     "registries": "Rejestry",
@@ -2318,8 +2315,6 @@
     "logout_unsaved_discard": "Porzuć i wyloguj",
     "logout_unsaved_copied": "Treść skopiowana do schowka",
     "logout_unsaved_copy_failed": "Nie udało się skopiować treści",
-    "sidebar_collapse": "Zwiń pasek boczny",
-    "sidebar_expand": "Rozwiń pasek boczny",
     "addons": "Addons",
     "users": "Użytkownicy",
     "access_keys": "Dostęp i klucze API",
@@ -2327,21 +2322,11 @@
     "events": "Zdarzenia",
     "legal": "Dokumenty RODO",
     "profiling_sessions": "Profilowanie",
-    "section_core": "Rdzeń",
-    "section_workflows": "Przepływy",
-    "section_ai_agents": "Agenci AI",
-    "section_management": "Zarządzanie",
-    "section_apps": "Moje aplikacje",
-    "section_account": "Konto",
     "apps_home": "Wszystkie aplikacje",
-    "tts": "Synteza mowy",
     "translate": "Tłumacz",
-    "search_app": "Wyszukaj",
     "flows_user": "Przepływy",
-    "prompts_user": "Prompty",
     "profile": "Profil",
     "my_accounts": "Moje konta",
-    "settings_user": "Ustawienia użytkownika",
     "analytics": "Analityka",
     "org_structure": "Struktura organizacyjna",
     "organizations": "Organizacje",
@@ -5393,7 +5378,6 @@
     "new_name_taken": "Taka nazwa już jest.",
     "copy_title": "Kopia przepływu",
     "copy_name": "{name} (kopia)",
-    "app_menu": "Menu aplikacji",
     "panel_side": "Lista po lewej",
     "panel_details": "Ustawienia",
     "panel_close": "Zamknij panel",
@@ -8442,66 +8426,30 @@
     "refresh_failed": "Nie udało się odświeżyć tokenów",
     "section_addons": "Dodatki"
   },
-  "apps_home": {
-    "greeting": "Cześć, {name}!",
-    "subtitle": "Co chcesz dziś zrobić?"
-  },
   "apps": {
     "tables": {
-      "name": "Tabele i zapytania",
-      "desc": "Tabele i zapytania SQL na plikach z magazynu danych"
+      "name": "Tabele i zapytania"
     },
     "projekty": {
-      "name": "Projekty",
-      "desc": "Baza wiedzy, chat i zespół projektu"
-    },
-    "chat": {
-      "name": "Czat",
-      "desc": "Rozmowa z lokalnym modelem"
+      "name": "Projekty"
     },
     "ml-studio": {
-      "name": "ML Studio",
-      "desc": "Anotuj i trenuj modele wizyjne"
+      "name": "ML Studio"
     },
     "benchmark-studio": {
-      "name": "Benchmark Studio",
-      "desc": "Mierz wydajność i jakość modeli"
+      "name": "Benchmark Studio"
     },
     "tentanas": {
-      "name": "TentaNas",
-      "desc": "Dyski, pule ZFS i udostępnianie na węzłach floty"
+      "name": "TentaNas"
     },
     "meeting": {
-      "name": "Bot spotkań",
-      "desc": "Nagrywanie i streszczenia spotkań"
-    },
-    "flows": {
-      "name": "Przepływy",
-      "desc": "Uruchamiaj zautomatyzowane przepływy"
-    },
-    "prompts": {
-      "name": "Prompty",
-      "desc": "Korzystaj z szablonów promptów"
-    },
-    "tts": {
-      "name": "Synteza mowy",
-      "desc": "Synteza mowy z tekstu"
-    },
-    "translate": {
-      "name": "Tłumacz",
-      "desc": "Tłumacz między językami"
-    },
-    "search": {
-      "name": "Wyszukaj",
-      "desc": "Wyszukuj w swoich danych"
+      "name": "Bot spotkań"
     },
     "code-studio": {
-      "name": "Code Studio",
-      "desc": "Praca nad kodem razem z agentami"
+      "name": "Code Studio"
     },
     "tentaquant": {
       "name": "TentaQuant",
-      "desc": "Laboratorium kwantowe: notatniki, obwody, symulacja i prawdziwe QPU",
       "install": {
         "bell_test": {
           "title": "Test Bella",
@@ -8510,16 +8458,7 @@
       }
     },
     "tentabus": {
-      "name": "TentaBus",
-      "desc": "Trwała szyna komunikatów: topiki, partycje, grupy konsumentów, DLQ, rejestr schematów"
-    },
-    "my-work": {
-      "name": "Moja praca",
-      "desc": "Zadania z procesów, które czekają na Ciebie"
-    },
-    "image-app": {
-      "name": "Nowa aplikacja",
-      "desc": "Zdjęcie, polecenie i odpowiedź modelu, bez programowania"
+      "name": "TentaBus"
     }
   },
   "coming_soon": {
@@ -21857,7 +21796,6 @@
       },
       "paste_sample": "Pion Systemów Medycznych\n  Dyrektor pionu: Marta Lipska\n  Zespół Wdrożeń\n    Kierownik zespołu: Iga Sobczak\n    Wdrożeniowiec\n    Wdrożeniowiec\n  Zespół Wsparcia\n    Kierownik zespołu\n    Specjalista: Rafał Kowal",
       "paste_placeholder": "Pion Systemów Medycznych\n  Dyrektor pionu: Marta Lipska\n  Zespół Wsparcia\n    Kierownik zespołu",
-      "app_menu": "Menu",
       "course_change_set_create": "utworzono szkic",
       "course_change_set_update": "zmieniono",
       "course_change_set_submit": "wysłano do zatwierdzenia",

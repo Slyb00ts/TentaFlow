@@ -10,7 +10,7 @@ import '../sdk-runtime/_dom-test-harness.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { createSidebarShell, SIDEBAR_COLLAPSED_KEY, SIDEBAR_COLLAPSED_CLASS } = await import('./sidebar-shell.js');
+const { createSidebarShell, SIDEBAR_COLLAPSED_KEY } = await import('./sidebar-shell.js');
 const {
   createAddonWorkspace,
   WORKSPACE_SCREEN_CLASS,
@@ -30,20 +30,14 @@ function memoryStorage(initial = {}) {
 // The dashboard as addon-app.js leaves it: a shell as the only child of #main.
 function setup(stored = '0') {
   document.body.innerHTML = `
-    <div class="app">
-      <aside id="app-sidebar"></aside>
-      <main class="main" id="main"><div class="addon-app-shell" data-addon="notes" data-panel="main"></div></main>
-    </div>`;
+    <main class="main" id="main"><div class="addon-app-shell" data-addon="notes" data-panel="main"></div></main>`;
   const storage = memoryStorage({ [SIDEBAR_COLLAPSED_KEY]: stored });
   const sidebar = createSidebarShell(storage);
-  const app = document.querySelector('.app');
-  sidebar.attach(app, null);
   const ws = createAddonWorkspace({ sidebar, waitMs: 50 });
   return {
     ws,
     sidebar,
     storage,
-    app,
     main: document.getElementById('main'),
     shell: document.querySelector('.addon-app-shell'),
   };
@@ -75,39 +69,39 @@ test('workspace wraps the shell in a tf-screen body and release puts it back', (
 });
 
 test('focus mode collapses the sidebar without storing and release restores an expanded choice', () => {
-  const { ws, sidebar, storage, app, shell } = setup('0');
+  const { ws, sidebar, storage, shell } = setup('0');
   assert.equal(ws.setFocusMode(true), false, 'no applied shell: focus is refused');
-  assert.equal(app.classList.contains(SIDEBAR_COLLAPSED_CLASS), false);
+  assert.equal(sidebar.isCollapsed(), false);
 
   const release = ws.applyWorkspaceLayout(shell, 'workspace');
   assert.equal(ws.setFocusMode(true), true);
   assert.equal(ws.isFocusMode(), true);
-  assert.equal(app.classList.contains(SIDEBAR_COLLAPSED_CLASS), true);
+  assert.equal(sidebar.isCollapsed(), true);
   assert.equal(sidebar.isPreferenceCollapsed(), false);
 
   release();
   assert.equal(ws.isFocusMode(), false);
-  assert.equal(app.classList.contains(SIDEBAR_COLLAPSED_CLASS), false);
+  assert.equal(sidebar.isCollapsed(), false);
   assert.equal(sidebar.hasOverride(), false);
   assert.equal(storage.writes.length, 0);
 });
 
 test('another screen replacing #main releases the layout and the focus by itself', async () => {
-  const { ws, sidebar, app, main, shell } = setup('0');
+  const { ws, sidebar, main, shell } = setup('0');
   ws.applyWorkspaceLayout(shell, 'workspace');
   ws.setFocusMode(true);
-  assert.equal(app.classList.contains(SIDEBAR_COLLAPSED_CLASS), true);
+  assert.equal(sidebar.isCollapsed(), true);
 
   main.innerHTML = '<div class="flows-screen"></div>';
   await tick();
   assert.equal(ws.isFocusMode(), false);
   assert.equal(sidebar.hasOverride(), false);
-  assert.equal(app.classList.contains(SIDEBAR_COLLAPSED_CLASS), false);
+  assert.equal(sidebar.isCollapsed(), false);
   assert.equal(ws.setFocusMode(true), false, 'nothing applied any more');
 });
 
 test('applying a new shell releases the previous one, focus does not carry over', () => {
-  const { ws, app, main, shell } = setup('0');
+  const { ws, sidebar, main, shell } = setup('0');
   ws.applyWorkspaceLayout(shell, 'workspace');
   ws.setFocusMode(true);
 
@@ -115,12 +109,12 @@ test('applying a new shell releases the previous one, focus does not carry over'
   const next = main.querySelector('.addon-app-shell');
   ws.applyWorkspaceLayout(next, 'workspace');
   assert.equal(ws.isFocusMode(), false);
-  assert.equal(app.classList.contains(SIDEBAR_COLLAPSED_CLASS), false);
+  assert.equal(sidebar.isCollapsed(), false);
   assert.equal(main.querySelector('.addon-app-shell'), next);
 });
 
 test('a user click on the toggle ends focus and tells the panel', () => {
-  const { ws, sidebar, storage, app, shell } = setup('0');
+  const { ws, sidebar, storage, shell } = setup('0');
   const changes = [];
   ws.applyWorkspaceLayout(shell, 'workspace', { onFocusModeChange: (on) => changes.push(on) });
   ws.setFocusMode(true);
@@ -128,7 +122,7 @@ test('a user click on the toggle ends focus and tells the panel', () => {
   sidebar.toggle();
   assert.equal(ws.isFocusMode(), false);
   assert.deepEqual(changes, [false]);
-  assert.equal(app.classList.contains(SIDEBAR_COLLAPSED_CLASS), false);
+  assert.equal(sidebar.isCollapsed(), false);
   assert.deepEqual(storage.writes, [[SIDEBAR_COLLAPSED_KEY, '0']]);
 
   // The panel's own focus changes are not echoed back to it.

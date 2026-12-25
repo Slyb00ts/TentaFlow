@@ -102,11 +102,11 @@ const LIMIT_MS: u64 = 600_000;
 const MINUTE: f64 = 60_000.0;
 
 fn who(name: &str, role: &str, ready: Option<&str>, rights: &[&str]) -> AuthMeResponse {
-    AuthMeResponse { user_id: [name.as_bytes()[0]; 16], username: name.into(), role: role.into(), must_change_password: false, org_id: Some("org".into()), org_permissions: rights.iter().map(|own| (*own).to_owned()).collect(), ready_role: ready.map(str::to_owned) }
+    AuthMeResponse { user_id: [name.as_bytes()[0]; 16], username: name.into(), role: role.into(), must_change_password: false, org_id: Some("org".into()), org_permissions: rights.iter().map(|own| (*own).to_owned()).collect(), ready_role: ready.map(str::to_owned), display_name: String::new() }
 }
 
 fn app(id: &str, kind: &str, title: &str, order: i32, target: &str) -> Value {
-    json!({ "addon_id": id, "package_id": id, "kind": kind, "title": title, "title_key": null, "icon": "i-flask", "description": "", "description_key": null, "sort_order": order, "enabled": id != "off", "target": target, "permissions": [], "layout": "workspace" })
+    json!({ "addon_id": id, "package_id": id, "kind": kind, "title": title, "title_key": null, "group": if order > 2 { "models" } else { "daily" }, "family": "data", "icon": "i-flask", "description": "", "description_key": null, "sort_order": order, "enabled": id != "off", "target": target, "permissions": [], "layout": "workspace" })
 }
 
 impl House {
@@ -141,7 +141,6 @@ impl House {
     }
 
     fn serves(&mut self, one: Asked) {
-        let list = |name: &str, many: usize| json!({ name: vec![json!({}); many] });
         let back = &one.back;
         let name = match () {
             _ if one.is(&["AuthMeRequest"]) => {
@@ -154,7 +153,7 @@ impl House {
             }
             _ if one.is(&["IamBody", "ReqLogout"]) => "leave",
             _ if one.is(&["AddonUiBody", "ReqAppsList"]) => {
-                back.answers(&["AddonUiBody", "ResAppsList"], &json!({ "apps": [app("lab", "native", "Laboratorium", 2, "quant"), app("kontakty 1", "wasm", "Kontakty", 1, "main"), app("off", "native", "Wyłączona", 3, "x")] }));
+                back.answers(&["AddonUiBody", "ResAppsList"], &json!({ "apps": [app("kontakty 1", "wasm", "Kontakty", 1, "main"), app("lab", "native", "Laboratorium", 2, "quant"), app("off", "native", "Wyłączona", 3, "x")] }));
                 "apps"
             }
             _ if one.is(&["EnvironmentPromotionBody", "GetKindRequest"]) => {
@@ -170,17 +169,10 @@ impl House {
                 back.answers(&["ProcessBody", "TaskListResponse"], &json!({ "tasks": [], "total": 3, "has_more": false }));
                 "tasks"
             }
-            _ if one.is(&["ServiceBody", "ReqList"]) => {
-                back.answers(&["ServiceBody", "ResList"], &list("services", 5));
-                "services"
+            _ if one.is(&["MeshPendingListRequest"]) => {
+                back.answers(&["MeshPendingListResponseBody"], &json!({ "pending": vec![json!({}); 2] }));
+                "pairings"
             }
-            _ if one.is(&["MeshNodeListRequest"]) => {
-                back.answers(&["MeshNodeListResponseBody"], &list("nodes", 2));
-                "nodes"
-            }
-            _ if one.is(&["ClusterListRequest"]) => "clusters",
-            _ if one.is(&["AddonsListRequest"]) => "addons",
-            _ if one.is(&["IamBody", "ReqListUsers"]) => "users",
             _ if one.is(&["IamBody", "ReqSessionActivity"]) => {
                 let idle = one.reads::<Value>(&["IamBody", "ReqSessionActivity"]).and_then(|own| own["idle_ms"].as_u64()).expect("how long");
                 self.reported.push(idle);
@@ -244,10 +236,11 @@ fn an_administrator_sees_everything_and_how_much_waits() {
     let house = House::new(who("anna", "admin", Some("administrator"), &[]));
     let menu = house.menu();
     assert_eq!(menu[..7], ["Wszystkie aplikacje", "Moja praca 3", "Chat", "Tłumacz", "Kontakty", "Laboratorium", "Wyłączona"]);
-    assert!(menu.contains(&"Mesh 2".to_owned()) && menu.contains(&"Serwisy 5".to_owned()));
+    assert!(menu.contains(&"Mesh 2".to_owned()) && menu.contains(&"Serwisy".to_owned()), "only what waits for somebody is counted");
     // Rights in the organization open these, not the role.
     assert!(!menu.iter().any(|own| own.contains("Ochrona danych") || own.contains("Katalog danych")));
-    assert_eq!(house.desk.words("tv-side__part"), ["Moje aplikacje", "Rdzeń", "Przepływy", "Agenci AI", "Zarządzanie 5"]);
+    // What waits in a closed part is seen on its name.
+    assert_eq!(house.desk.words("tv-side__part"), ["Moje aplikacje", "Automatyzacja", "Infrastruktura 2", "Nadzór", "Administracja"]);
     assert_eq!(house.desk.words("tv-brand__mark"), ["Produkcja"]);
     assert_eq!(house.desk.words("tv-side__foot"), ["AN anna Administrator"]);
     // With nothing in the address the program begins with its first screen.
@@ -260,18 +253,16 @@ fn an_administrator_sees_everything_and_how_much_waits() {
 fn nobody_is_asked_about_what_the_person_may_not_see() {
     let house = House::new(who("jan", "user", Some("analyst"), &["compliance.catalog.read"]));
     let menu = house.menu();
-    assert_eq!(menu, ["Wszystkie aplikacje", "Moja praca 3", "Chat", "Tłumacz", "Kontakty", "Laboratorium", "Wyłączona", "Flow Builder", "Mapy", "Katalog danych", "Zdarzenia", "Struktura organizacyjna"]);
-    for name in ["services", "nodes", "clusters", "addons", "users"] {
-        assert!(!house.asked.contains(&name.to_owned()), "{name}");
-    }
+    assert_eq!(menu, ["Wszystkie aplikacje", "Moja praca 3", "Chat", "Tłumacz", "Kontakty", "Laboratorium", "Wyłączona", "Flow Builder", "Mapy", "Zdarzenia", "Katalog danych", "Struktura organizacyjna"]);
+    assert!(house.asked.contains(&"tasks".to_owned()) && !house.asked.contains(&"pairings".to_owned()), "{:?}", house.asked);
     let reads = House::new(who("ewa", "power_user", None, &["system.read"]));
     assert_eq!(reads.desk.words("tv-side__foot"), ["EW ewa Zaawansowany użytkownik"]);
     let menu = reads.menu();
-    assert!(["Prompty", "Scheduler", "Serwisy 5", "Ustawienia", "Mesh 2"].iter().all(|own| menu.contains(&(*own).to_owned())), "{menu:?}");
+    assert!(["Prompty", "Scheduler", "Serwisy", "Ustawienia", "Mesh 2"].iter().all(|own| menu.contains(&(*own).to_owned())), "{menu:?}");
     // An auditor changes nothing, so no application is theirs; the program before
     // this one has the screen they begin with.
     let audits = House::new(who("ola", "user", Some("auditor"), &["audit.read"]));
-    assert_eq!(audits.desk.words("tv-side__part")[0], "Przepływy");
+    assert_eq!(audits.desk.words("tv-side__part")[0], "Automatyzacja");
     assert_eq!(*audits.stage.out.borrow(), ["audit"]);
 }
 
@@ -316,20 +307,30 @@ fn an_address_nobody_has_a_screen_for_leaves_the_person_where_they_begin() {
 #[test]
 fn the_menu_is_kept_as_the_person_left_it() {
     let mut house = House::new(who("anna", "admin", None, &[]));
-    house.presses("tv-side__part", "Rdzeń");
-    house.presses("tv-side__part", "Zarządzanie");
-    assert_eq!(house.stage.kept(CLOSED).as_deref(), Some("menu.core"));
-    let small = house.desk.paper.having("tv-side__head")[0];
-    let small = house.desk.paper.inside(small).into_iter().find(|id| house.desk.paper.attr(*id, "aria-label") == "Zwiń menu").expect("a button");
-    house.desk.press(small);
+    let closed = |house: &House| house.desk.paper.having("tv-side__part").into_iter().filter(|id| house.desk.paper.has(*id, "is-closed")).map(|id| house.desk.paper.words(id)).collect::<Vec<_>>();
+    assert_eq!(closed(&house), ["Automatyzacja", "Infrastruktura 2", "Nadzór", "Administracja"], "the applications are what most people come for");
+    house.presses("tv-side__part", "Infrastruktura");
+    house.presses("tv-side__part", "Nadzór");
+    house.presses("tv-side__part", "Moje aplikacje");
+    assert_eq!(house.stage.kept(CLOSED).as_deref(), Some("menu.administration,menu.apps,menu.automation"));
+    let size = |house: &mut House, says: &str| {
+        let head = house.desk.paper.having("tv-side__head")[0];
+        let button = house.desk.paper.inside(head).into_iter().find(|id| house.desk.paper.attr(*id, "aria-label") == says).expect("a button");
+        house.desk.press(button);
+    };
+    size(&mut house, "Zwiń menu");
     assert_eq!(house.stage.kept("tentaflow_sidebar_collapsed").as_deref(), Some("1"));
     let House { stage, desk, me, .. } = house;
     drop(desk);
     stage.run();
     stage.asked.borrow_mut().clear();
-    let house = House::at(stage, me);
+    let mut house = House::at(stage, me);
     let program = house.desk.paper.having("tv-program")[0];
     assert!(house.desk.paper.has(program, "is-small"));
+    size(&mut house, "Rozwiń menu");
+    // The person is on a screen of the applications, so these are open now.
+    assert_eq!(closed(&house), ["Automatyzacja", "Administracja"]);
+    assert_eq!(house.stage.kept(CLOSED).as_deref(), Some("menu.administration,menu.apps,menu.automation"), "nobody chose that");
 }
 
 #[test]

@@ -35,6 +35,8 @@ struct Pointer {
     touch: bool,
     /// It is carried away from its place.
     lifts: bool,
+    /// How far it goes before it is a drag.
+    slack: f64,
     /// Where the pointer is now.
     now: (f64, f64),
 }
@@ -157,6 +159,19 @@ impl<C: Control + 'static> Mounted<C> {
     pub fn on_host(&self, fill: Option<Function>) {
         self.running.inside.borrow_mut().screen.filler = fill;
         self.running.fill();
+    }
+
+    /// The owner fills these elements with the children of the one the control
+    /// stands in: a child with `slot="screen"` is seen in the host of that name.
+    pub fn slots(&self) {
+        let fill = Closure::<dyn Fn(Element, JsValue)>::new(|place: Element, name: JsValue| {
+            let slot = place.owner_document().and_then(|page| page.create_element("slot").ok());
+            if let (Some(slot), Some(name)) = (slot, name.as_string()) {
+                let _ = slot.set_attribute("name", &name);
+                let _ = place.append_child(&slot);
+            }
+        });
+        self.on_host(Some(fill.into_js_value().unchecked_into()));
     }
 
     pub fn send(&self, message: C::Msg) {
@@ -292,7 +307,8 @@ impl<C: Control + 'static> Running<C> {
         if self.busy() || self.ended.get() {
             return;
         }
-        let Some(element) = Self::target(event) else { return };
+        // What the owner put in a slot of this control is not its own.
+        let Some(element) = Self::target(event).filter(|own| self.root.contains(Some(own))) else { return };
         if let Some(tip) = &self.tip {
             match name {
                 "pointerover" if event.dyn_ref::<PointerEvent>().is_some_and(|own| own.pointer_type() == "mouse" && own.buttons() == 0) => tip.at(Some(&element), false),
@@ -831,11 +847,16 @@ impl<C: Control + 'static> Running<C> {
             if pointer.button() != 0 {
                 return;
             }
-            let dragged = self.inside.borrow().live.dragged(node);
-            if let Some(node) = dragged {
-                let touch = pointer.pointer_type() == "touch";
+            let touch = pointer.pointer_type() == "touch";
+            let dragged = {
+                let inside = self.inside.borrow();
+                // A place that `pans` goes with the finger from a button too.
+                let pans = || touch.then(|| inside.live.under_finger(node).find(|own| inside.screen.element(*own).is_some_and(|own| own.has_attribute("pans"))))?;
+                inside.live.dragged(node).map(|own| (own, DRAG)).or_else(|| Some((pans()?, RESTS)))
+            };
+            if let Some((node, slack)) = dragged {
                 let lifts = self.inside.borrow().screen.lifts(node);
-                *self.pointer.borrow_mut() = Some(Pointer { node, id: pointer.pointer_id(), x, y, moved: false, touch, lifts, now: (x, y) });
+                *self.pointer.borrow_mut() = Some(Pointer { node, id: pointer.pointer_id(), x, y, moved: false, touch, lifts, slack, now: (x, y) });
                 if touch && lifts {
                     self.rests(pointer.pointer_id());
                 }
@@ -870,7 +891,7 @@ impl<C: Control + 'static> Running<C> {
             }
             return;
         }
-        let starts = !own.moved && dx.hypot(dy) >= DRAG && name == "pointermove";
+        let starts = !own.moved && dx.hypot(dy) >= own.slack && name == "pointermove";
         if starts {
             own.moved = true;
             let _ = element.set_pointer_capture(own.id);

@@ -15,6 +15,7 @@ mod socket;
 mod sounds;
 
 use tentaflow_console::chat::Chat;
+use tentaflow_console::home::Home;
 use tentaflow_console::{Program, Server};
 use tentaflow_view_web::{locale, mount, stage, Mounted};
 use wasm_bindgen::prelude::*;
@@ -25,7 +26,8 @@ pub use browser::Browser;
 /// The screens written in Rust so far. Another one is one line here.
 pub fn program(server: Server, logo: &str) -> Program {
     let locale = locale(&tentaflow_console::program::language(&**server.place()));
-    Program::new(server, logo, locale).screen("chat", |of| Chat::new(of.server, &of.me, of.locale))
+    let own = logo.to_owned();
+    Program::new(server, logo, locale).screen("apps-home", move |of| Home::new(of, &own)).screen("chat", |of| Chat::new(of.server, &of.me, of.locale))
 }
 
 /// Puts the program into the element and lets it begin.

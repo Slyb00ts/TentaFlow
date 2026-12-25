@@ -187,7 +187,6 @@ input, textarea, select {
   .mesh-card:hover,
   .target-card:hover,
   .catalog-card:hover,
-  .nav-item:hover,
   .btn:hover {
     transform: none !important;
     box-shadow: none !important;
@@ -272,166 +271,12 @@ input, textarea, select {
 }
 
 /* ============ APP SHELL ============ */
-/* `--tf-conn-bar-h` is the height of the connection bar while it is shown
+/* The menu around the page is written in Rust (js/lib/rust-screen.js); `.main` stands in it.
+   `--tf-conn-bar-h` is the height of the connection bar while it is shown
    (connection-overlay.js): the shell moves under it instead of being covered. */
-.app {
-  display: grid; grid-template-columns: 260px 1fr;
-  height: 100vh; height: calc(100dvh - var(--tf-conn-bar-h, 0px));
-  margin-top: var(--tf-conn-bar-h, 0px);
-  overflow: hidden;
-}
+.app { height: calc(100dvh - var(--tf-conn-bar-h, 0px)); margin-top: var(--tf-conn-bar-h, 0px); overflow: hidden; }
 
-/* Mobile header - widoczny tylko na ≤767px */
-.mobile-header {
-  display: none;
-  position: sticky; top: 0; z-index: 50;
-  background: var(--bg-2);
-  border-bottom: 1px solid var(--border);
-  padding: 8px 12px;
-  align-items: center; gap: 12px;
-  height: 52px;
-}
-.mobile-menu-btn {
-  width: 44px; height: 44px;
-  display: flex; align-items: center; justify-content: center;
-  background: transparent; border: 0; color: var(--text);
-  cursor: pointer; border-radius: var(--radius-sm);
-}
-.mobile-menu-btn:active { background: var(--bg-3); }
-.mobile-header-logo {
-  display: flex; align-items: center; gap: 8px;
-  font-weight: 800; font-size: 15px;
-  background: var(--gradient-logo);
-  -webkit-background-clip: text; background-clip: text;
-  -webkit-text-fill-color: transparent;
-}
-
-.sidebar-backdrop {
-  display: none;
-  position: fixed; inset: 0;
-  background: rgba(0,0,0,0.5);
-  backdrop-filter: blur(2px);
-  z-index: 90;
-  opacity: 0;
-  transition: opacity 0.2s;
-}
-
-.sidebar {
-  background: var(--bg-2);
-  border-right: 1px solid var(--border);
-  padding: 18px 0 12px;
-  display: flex; flex-direction: column;
-  height: 100%;
-  overflow: hidden;
-}
-.sidebar .logo {
-  display: flex; align-items: center; gap: 10px;
-  padding: 0 20px 20px;
-  flex-shrink: 0;
-}
-/* Srodkowa sekcja - jedyny scrollowalny obszar sidebaru.
-   min-height:0 konieczne, by flex child mogl byc krotszy niz content. */
-.sidebar-nav {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  overflow-x: hidden;
-}
-/* Spojny cienki scrollbar dla sidebar-nav i main - WebKit + Firefox. */
-.sidebar-nav,
-.main {
-  scrollbar-width: thin;
-  scrollbar-color: var(--border-hover) transparent;
-}
-.sidebar-nav::-webkit-scrollbar,
-.main::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
-}
-.sidebar-nav::-webkit-scrollbar-track,
-.main::-webkit-scrollbar-track {
-  background: transparent;
-}
-.sidebar-nav::-webkit-scrollbar-thumb,
-.main::-webkit-scrollbar-thumb {
-  background: var(--border);
-  border-radius: 10px;
-  border: 2px solid transparent;
-  background-clip: padding-box;
-  transition: background 0.15s;
-}
-.sidebar-nav::-webkit-scrollbar-thumb:hover,
-.main::-webkit-scrollbar-thumb:hover {
-  background: var(--border-hover);
-  background-clip: padding-box;
-}
-.sidebar-nav::-webkit-scrollbar-corner,
-.main::-webkit-scrollbar-corner {
-  background: transparent;
-}
-.sidebar .logo .octo { width: 30px; height: auto; }
-.sidebar .logo .name {
-  font-weight: 800; font-size: 17px;
-  background: var(--gradient-logo);
-  -webkit-background-clip: text; background-clip: text;
-  -webkit-text-fill-color: transparent;
-  letter-spacing: -0.02em;
-}
-
-.nav-section { padding: 0 12px; margin-bottom: 14px; }
-.nav-section .heading {
-  color: var(--accent-2);
-  font-size: 10px; font-weight: 700; text-transform: uppercase;
-  letter-spacing: 0.12em;
-  padding: 8px 10px 4px;
-  display: flex; align-items: center; gap: 8px;
-}
-.nav-section .heading .icon { width: 13px; height: 13px; stroke-width: 2; color: var(--accent-1); }
-
-.nav-item {
-  display: flex; align-items: center; gap: 10px;
-  padding: 8px 10px;
-  font-size: 13px; color: var(--text-2);
-  border-radius: var(--radius-sm);
-  cursor: pointer; transition: background-color 0.12s, border-color 0.12s, color 0.12s, box-shadow 0.12s, transform 0.12s, opacity 0.12s;
-  margin-bottom: 1px;
-  border-left: 3px solid transparent;
-  padding-left: 7px;
-}
-.nav-item:hover { background: var(--bg-3); color: var(--text); }
-.nav-item.active {
-  background: var(--accent-glow);
-  color: var(--text);
-  border-left-color: var(--accent-1);
-}
-.nav-item.active .icon { color: var(--accent-1); }
-.nav-item .badge {
-  margin-left: auto; font-size: 10px; font-weight: 700;
-  padding: 1px 6px; border-radius: 8px;
-  background: var(--accent-glow); color: var(--accent-2);
-}
-.nav-item .badge.soon {
-  background: rgba(245, 158, 11, 0.15); color: var(--warning);
-}
-.nav-item .nav-count {
-  margin-left: auto; font-size: 10px; font-weight: 700;
-  padding: 1px 7px; min-width: 20px; text-align: center;
-  border-radius: 10px;
-  background: var(--accent-glow); color: var(--accent-2);
-  line-height: 1.4;
-}
-.nav-item.active .nav-count {
-  background: rgba(255, 255, 255, 0.15); color: white;
-}
-
-.sidebar .footer {
-  margin-top: auto; padding: 12px 12px 0;
-  border-top: 1px solid var(--border);
-  flex-shrink: 0;
-}
-/* Node environment badge (ROADMAP Z12, D1 rozstrzygnięte: sidebar footer, nie
-   topbar). PROD w kolorze ostrzegawczym (danger), TEST bursztynowy (warning),
-   DEV neutralny - parytet w `.mobile-header` przez `.env-mobile-badge`. */
+/* The mark of an installation: what it is for. */
 .env-sidebar-badge {
   display: flex; align-items: center; justify-content: center; gap: 6px;
   margin-bottom: 8px; padding: 4px 10px; border-radius: var(--radius-sm);
@@ -449,90 +294,19 @@ input, textarea, select {
   color: var(--danger); background: color-mix(in srgb, var(--danger) 14%, transparent);
   border-color: color-mix(in srgb, var(--danger) 35%, transparent);
 }
-.env-mobile-badge {
-  padding: 3px 8px; border-radius: var(--radius-sm);
-  font-size: 10px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase;
-  margin-left: auto;
-}
-.env-mobile-badge.env-dev { color: var(--text-2); background: rgba(255, 255, 255, 0.06); }
-.env-mobile-badge.env-test { color: var(--warning); background: color-mix(in srgb, var(--warning) 14%, transparent); }
-.env-mobile-badge.env-prod { color: var(--danger); background: color-mix(in srgb, var(--danger) 14%, transparent); }
-.user-chip {
-  display: flex; align-items: center; gap: 10px;
-  padding: 8px 10px; border-radius: var(--radius-sm);
-}
-.user-chip .avatar {
-  width: 32px; height: 32px; border-radius: 50%;
-  background: var(--gradient-accent);
-  display: flex; align-items: center; justify-content: center;
-  font-weight: 700; color: white; font-size: 12px;
-  flex-shrink: 0;
-}
-.user-chip .info { flex: 1; min-width: 0; }
-.user-chip .name-t { font-size: 12px; font-weight: 600; color: var(--text); }
-.user-chip .role { font-size: 10px; color: var(--text-3); margin-top: 1px; }
-.user-chip.admin .role { color: var(--warning); }
-.user-chip.user .role { color: var(--info); }
-.sidebar .nav-item.logout {
-  margin: 8px 12px 0; padding: 8px 10px;
-  color: var(--text-3); border-top: 1px solid var(--border);
-  padding-top: 12px; border-left: none;
-}
-
-/* ============ COLLAPSIBLE SIDEBAR ============
-   `.sidebar-collapsed` on `.app` comes from js/lib/sidebar-shell.js (the user's
-   stored choice or an app's focus mode). It shrinks the column to icons only on
-   tablet and desktop; the mobile drawer keeps its full width and ignores it. */
-.sidebar .logo .sidebar-toggle { margin-left: auto; }
-.sidebar tf-tooltip.nav-tip { display: block; }
-.sidebar tf-tooltip.nav-tip[hidden] { display: none; }
-/* Every entry carries its name as a tooltip, needed only while the labels are hidden. */
-.app:not(.sidebar-collapsed) .nav-tip .tf-tooltip-bubble { display: none; }
-
-@media (min-width: 768px) {
-  .app { transition: grid-template-columns 0.2s ease; }
-  .app.sidebar-collapsed { grid-template-columns: 56px 1fr; }
-  .app.sidebar-collapsed .sidebar { padding-top: 12px; }
-  .app.sidebar-collapsed .sidebar .logo { flex-direction: column; gap: 8px; padding: 0 0 12px; }
-  .app.sidebar-collapsed .sidebar .logo .name { display: none; }
-  .app.sidebar-collapsed .sidebar .logo .sidebar-toggle { margin-left: 0; }
-  .app.sidebar-collapsed .nav-section { padding: 0 6px; margin-bottom: 8px; }
-  /* Section names have no room; a rule between sections keeps the grouping. */
-  .app.sidebar-collapsed .nav-section .heading { display: none; }
-  .app.sidebar-collapsed .nav-section + .nav-section { border-top: 1px solid var(--border); padding-top: 8px; }
-  /* The right padding matches the 3px active marker on the left, so the icon sits centred. */
-  .app.sidebar-collapsed .nav-item {
-    position: relative; justify-content: center; gap: 0;
-    padding: 9px 3px 9px 0;
-  }
-  .app.sidebar-collapsed .nav-item > span:not(.nav-count) { display: none; }
-  .app.sidebar-collapsed .nav-item .nav-count {
-    position: absolute; top: 1px; right: 1px;
-    margin: 0; min-width: 14px; padding: 0 4px; font-size: 9px;
-  }
-  .app.sidebar-collapsed .sidebar .footer { padding: 8px 6px 0; }
-  .app.sidebar-collapsed .lang-switcher { display: none; }
-  .app.sidebar-collapsed .env-sidebar-badge { padding: 3px 0; font-size: 9px; letter-spacing: 0; }
-  .app.sidebar-collapsed .user-chip { justify-content: center; padding: 8px 0; }
-  .app.sidebar-collapsed .user-chip .info { display: none; }
-  .app.sidebar-collapsed .sidebar .nav-item.logout { margin: 8px 0 0; padding: 12px 0 8px; }
-}
-@media (max-width: 767px) {
-  .sidebar .logo .sidebar-toggle,
-  .nav-tip .tf-tooltip-bubble { display: none; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .app { transition: none; }
-}
 
 .main {
   padding: 24px 32px;
   background: var(--bg);
   background-image: radial-gradient(circle at 90% 10%, rgba(99, 102, 241, 0.08) 0%, transparent 45%);
-  height: 100vh;
-  height: calc(100dvh - var(--tf-conn-bar-h, 0px));
+  height: 100%;
   overflow-y: auto;
   overflow-x: hidden;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-hover) transparent;
+}
+@media print {
+  .app, .main { height: auto; overflow: visible; }
 }
 .page-header {
   display: flex; justify-content: space-between; align-items: flex-start;
@@ -735,83 +509,6 @@ input, textarea, select {
 .stat-card .icon-corner {
   position: absolute; top: 14px; right: 14px;
   color: var(--text-3); stroke-width: 2;
-}
-
-/* ============ USER APPS GRID ============ */
-.apps-greeting {
-  text-align: center; margin: 20px 0 40px;
-}
-.apps-greeting .mascot {
-  width: 90px; margin: 0 auto 14px;
-  filter: drop-shadow(0 8px 20px rgba(99,102,241,0.4));
-}
-.apps-greeting h1 {
-  font-size: 28px; font-weight: 800;
-  background: var(--gradient-logo);
-  -webkit-background-clip: text; background-clip: text;
-  -webkit-text-fill-color: transparent;
-  margin-bottom: 6px;
-}
-.apps-greeting .hi { color: var(--text-2); font-size: 15px; }
-
-.apps-grid {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 16px;
-  max-width: 780px; margin: 0 auto;
-}
-.app-tile {
-  aspect-ratio: 1;
-  background: var(--bg-card);
-  border: 1px solid var(--border);
-  border-radius: 22px;
-  padding: 18px;
-  display: flex; flex-direction: column; align-items: center; justify-content: center;
-  gap: 10px;
-  cursor: pointer; transition: background-color 0.2s, border-color 0.2s, color 0.2s, box-shadow 0.2s, transform 0.2s, opacity 0.2s;
-  text-align: center;
-  position: relative;
-  overflow: hidden;
-}
-.app-tile::before {
-  content: ""; position: absolute; inset: 0;
-  background: radial-gradient(circle at center, rgba(99,102,241,0.15) 0%, transparent 70%);
-  opacity: 0; transition: opacity 0.2s;
-}
-.app-tile:hover {
-  transform: translateY(-4px);
-  border-color: var(--accent-1);
-  box-shadow: var(--shadow), 0 0 24px rgba(99,102,241,0.25);
-}
-.app-tile:hover::before { opacity: 1; }
-
-.app-tile .app-icon {
-  width: 60px; height: 60px; border-radius: 18px;
-  display: flex; align-items: center; justify-content: center;
-  position: relative;
-  box-shadow: 0 6px 16px rgba(0,0,0,0.4);
-}
-.app-tile .app-icon .icon { width: 28px; height: 28px; color: white; stroke-width: 2; }
-.app-tile.chat .app-icon { background: linear-gradient(135deg, #3b82f6, #06b6d4); }
-.app-tile.img .app-icon { background: linear-gradient(135deg, #6366f1, #a78bfa); }
-.app-tile.workflows .app-icon { background: linear-gradient(135deg, #22c55e, #10b981); }
-.app-tile.prompts .app-icon { background: linear-gradient(135deg, #8b5cf6, #6366f1); }
-.app-tile.tts .app-icon { background: linear-gradient(135deg, #06b6d4, #3b82f6); }
-.app-tile.translate .app-icon { background: linear-gradient(135deg, #60a5fa, #818cf8); }
-.app-tile.search .app-icon { background: linear-gradient(135deg, #facc15, #f59e0b); }
-.app-tile.meeting-app .app-icon { background: linear-gradient(135deg, #a78bfa, #6366f1); }
-.app-tile.dashboard-app .app-icon { background: linear-gradient(135deg, #22c55e, #06b6d4); }
-
-.app-tile .app-name { font-size: 13px; font-weight: 600; color: var(--text); position: relative; }
-.app-tile .app-desc { font-size: 10px; color: var(--text-3); position: relative; }
-.app-tile.coming-soon { opacity: 0.55; }
-.app-tile.coming-soon .app-icon { background: var(--bg-3); }
-.app-tile.coming-soon .app-icon .icon { color: var(--text-3); }
-.app-tile .badge-soon {
-  position: absolute; top: 10px; right: 10px;
-  font-size: 9px; padding: 2px 6px; border-radius: 8px;
-  background: var(--warning); color: #1a1a0a; font-weight: 700;
-  letter-spacing: 0.05em;
 }
 
 /* ============ IMAGE GEN APP ============ */
@@ -2330,17 +2027,13 @@ input, textarea, select {
 
 /* =============================================================================
  * RESPONSIVE BREAKPOINTS
- *   Mobile  : <= 767px  → drawer sidebar + fullscreen modale + tabele jako karty
- *   Tablet  : 768-1023  → wezsze sidebar (200px) + 2-col grids
- *   Desktop : >= 1024px → bez zmian (260px sidebar)
+ *   Mobile  : <= 767px  → fullscreen modale + tabele jako karty
+ *   Tablet  : 768-1023  → 2-col grids
+ *   Desktop : >= 1024px → bez zmian
  * ============================================================================= */
 
 /* Tablet */
 @media (max-width: 1023px) and (min-width: 768px) {
-  .app { grid-template-columns: 200px 1fr; }
-  .sidebar .logo .name { font-size: 14px; }
-  .nav-item { font-size: 12px; padding: 8px 6px; }
-  .nav-section { padding: 0 8px; }
   .mesh-grid { grid-template-columns: 1fr 1fr; }
   .gauges { grid-template-columns: repeat(4, 1fr); }
   .catalog-grid { grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); }
@@ -2349,34 +2042,6 @@ input, textarea, select {
 
 /* Mobile */
 @media (max-width: 767px) {
-  /* Layout: jedna kolumna + sticky mobile header. Mobile: flex column,
-     main zajmuje reszte, drawer jest poza flow (position:fixed). */
-  .app {
-    display: flex;
-    flex-direction: column;
-    grid-template-columns: 1fr;
-    height: 100vh; height: calc(100dvh - var(--tf-conn-bar-h, 0px));
-  }
-  .mobile-header { display: flex; flex-shrink: 0; }
-  .main {
-    flex: 1;
-    height: auto;
-    min-height: 0;
-  }
-
-  /* Sidebar staje sie off-canvas drawer */
-  .sidebar {
-    position: fixed; top: var(--tf-conn-bar-h, 0px); left: 0; bottom: 0;
-    width: 280px; max-width: 85vw;
-    z-index: 100;
-    transform: translateX(-100%);
-    transition: transform 0.25s ease-out;
-    box-shadow: 8px 0 32px rgba(0,0,0,0.5);
-  }
-  body.drawer-open .sidebar { transform: translateX(0); }
-  body.drawer-open .sidebar-backdrop { display: block; opacity: 1; }
-  .sidebar-backdrop { display: none; }
-
   /* Page content padding */
   .main { padding: 12px 14px; padding-bottom: env(safe-area-inset-bottom); }
   .mesh-shell, .catalog-shell { padding: 12px 14px; }
@@ -3545,111 +3210,6 @@ progress,
 meter,
 textarea {
   color-scheme: dark;
-}
-
-/* =============================================================================
-   User apps home - greeting banner + tiled grid.
-   ============================================================================= */
-.apps-greeting {
-  text-align: center;
-  padding: 48px 20px 16px;
-}
-.apps-greeting .mascot {
-  width: 72px;
-  height: auto;
-  margin: 0 auto 16px;
-  filter: drop-shadow(0 6px 18px rgba(99, 102, 241, 0.35));
-}
-.apps-greeting h1 {
-  font-size: 28px;
-  font-weight: 800;
-  margin: 0;
-  background: var(--gradient-logo);
-  -webkit-background-clip: text;
-  background-clip: text;
-  -webkit-text-fill-color: transparent;
-  color: transparent;
-}
-.apps-greeting .hi {
-  color: var(--text-2);
-  font-size: 14px;
-  margin-top: 8px;
-}
-
-.apps-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-  gap: 16px;
-  padding: 24px 20px 40px;
-  max-width: 1100px;
-  margin: 0 auto;
-}
-.app-tile {
-  position: relative;
-  background: var(--bg-card);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  padding: 24px 20px;
-  text-align: center;
-  cursor: pointer;
-  transition: transform 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
-}
-.app-tile:hover {
-  transform: translateY(-2px);
-  border-color: var(--accent-1);
-  box-shadow: var(--glow-indigo);
-}
-.app-tile.coming-soon {
-  opacity: 0.7;
-  cursor: pointer;
-}
-.app-tile.coming-soon:hover {
-  transform: none;
-  border-color: var(--border-hover);
-  box-shadow: none;
-}
-.app-tile .app-icon {
-  width: 56px;
-  height: 56px;
-  margin: 0 auto 12px;
-  background: var(--gradient-accent);
-  border-radius: 16px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-.app-tile .app-icon svg {
-  width: 28px;
-  height: 28px;
-  stroke: #fff;
-  stroke-width: 1.75;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  fill: none;
-}
-.app-tile .app-name {
-  font-size: 15px;
-  font-weight: 700;
-  margin-bottom: 4px;
-  color: var(--text);
-}
-.app-tile .app-desc {
-  font-size: 12px;
-  color: var(--text-3);
-  line-height: 1.4;
-}
-.app-tile .badge-soon {
-  position: absolute;
-  top: 10px;
-  right: 10px;
-  background: var(--warning);
-  color: #111;
-  font-size: 9px;
-  font-weight: 800;
-  padding: 2px 6px;
-  border-radius: 4px;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
 }
 
 /* Profile page header block. */

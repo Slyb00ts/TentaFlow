@@ -48,7 +48,7 @@ pub(crate) fn granted() -> AuthLoginResponse {
 }
 
 pub(crate) fn anna() -> AuthMeResponse {
-    AuthMeResponse { user_id: [7; 16], username: "anna".into(), role: "user".into(), must_change_password: false, org_id: None, org_permissions: Vec::new(), ready_role: None }
+    AuthMeResponse { user_id: [7; 16], username: "anna".into(), role: "user".into(), must_change_password: false, org_id: None, org_permissions: Vec::new(), ready_role: None, display_name: String::new() }
 }
 
 pub(crate) fn says_who<C: Control>(stage: &Rc<Stage>, desk: &mut Desk<C>, me: &AuthMeResponse) {

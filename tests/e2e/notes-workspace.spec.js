@@ -25,6 +25,7 @@ const {
   SHELL, WWW_DIR, NOTES_PERMISSIONS, saveBody, setTitle, waitSaved, trashOpenNote, noteView, text, tid, share, unshare, contentBox, listRow, openNotes,
   waitNotes, listView, tabsView, editorView, stopNode, addonDb, sqlite, stats,
 } = require('./helpers/notes-workspace');
+const { openFromMenu } = require('./helpers/menu');
 
 const BASE_PORT = 18861;
 const USER_B = { username: 'notesb', password: 'Notes-B-pass-w0rd-1', displayName: 'Notes B' };
@@ -206,7 +207,7 @@ test.describe('Notes N3 workspace', () => {
     // ----- reopen: only the missed deltas -----
     // B leaves the app for another screen; A changes two of the three shared
     // notes meanwhile; B comes back to the panel kept for the page lifetime.
-    await pageB.locator('.sidebar .nav-item[data-view="flows"]').click();
+    await openFromMenu(pageB, 'flows');
     await expect(pageB).toHaveURL(/flows/);
     const s2 = shared[1];
     const s3 = shared[2];
@@ -356,7 +357,7 @@ test.describe('Notes N3 workspace', () => {
     };
     // Dashboard screens other than the addon.
     for (const view of ['flows', 'services']) {
-      await page.locator(`.sidebar .nav-item[data-view="${view}"]`).click();
+      await openFromMenu(page, view);
       await expect(page).toHaveURL(new RegExp(view));
       await openPalette();
       await expect(page.locator('tf-command-palette .tf-cmd-item').first()).toBeVisible();

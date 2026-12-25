@@ -93,6 +93,7 @@ const { installAddonInstance } = require('./helpers/addon-setup');
 const {
   startScriptedModel, tool, say,
 } = require('./helpers/scripted-model');
+const { openFromMenu } = require('./helpers/menu');
 
 const PORT = 18312;
 const WORK_DIR = path.join(__dirname, '../../.runtime/e2e-aa-code-studio');
@@ -412,7 +413,7 @@ async function grantWorkspaceCreator(page) {
 /// hardcoded `data-route` tiles in the module.
 async function openStudio(page) {
   await page.goto(`${baseUrl(PORT)}/`);
-  await page.locator('[data-view="apps-home"]').first().click();
+  await openFromMenu(page, 'apps-home');
   await page.locator('[data-target="code-studio"][data-kind="native"]').first().click();
   await page.waitForSelector('#cs-new, #cs-empty-new, #cs-table-host', { timeout: 30_000 });
 }

@@ -1,7 +1,7 @@
 // =============================================================================
 // Plik: router.js
-// Opis: SPA router. Rejestruje screens, monteje aktywny w #content,
-//       aktualizuje sidebar active state.
+// Opis: SPA router. Rejestruje screens, montuje aktywny w #main i mowi menu,
+//       gdzie jest osoba.
 // =============================================================================
 
 import { escapeHtml } from '/js/utils.js';
@@ -45,46 +45,30 @@ function closeStrayOverlays() {
   });
 }
 
+/// `screen?a=b`: a route the way it stands in the address bar, and back.
+function addressOf(id, params) {
+  const query = new URLSearchParams(
+    Object.entries(params || {}).filter(([, value]) => value != null && value !== ''),
+  ).toString();
+  return query ? `${id}?${query}` : id;
+}
+function routeOf(address) {
+  const [id, query] = address.split('?');
+  return { id, params: query ? Object.fromEntries(new URLSearchParams(query)) : null };
+}
+
 /// Writes the route into the address bar (`replaceState` or `pushState`) and
 /// remembers its parameters as the current ones.
 function writeParams(params, method) {
   currentParams = params;
   try {
-    const query = new URLSearchParams(
-      Object.entries(params || {}).filter(([, value]) => value != null && value !== ''),
-    ).toString();
-    const next = `#/${currentId}${query ? `?${query}` : ''}`;
+    const next = `#/${addressOf(currentId, params)}`;
     if (window.location.hash !== next) window.history[method](null, '', next);
   } catch { /* a URL we cannot write is not worth failing navigation over */ }
 }
 
-/// Keeps the highlighted item inside the menu's own scroll area: after a move,
-/// and when the list loses height to the window or to the footer. The page is
-/// left alone: `scrollIntoView` would also drag a phone's closed drawer in.
-let navArea = null;
-function showActiveItem([{ target: list }]) {
-  const active = list.querySelector('.nav-item.active');
-  if (!active || !list.clientHeight) return;
-  const item = active.getBoundingClientRect();
-  const box = list.getBoundingClientRect();
-  if (item.top < box.top) list.scrollTop += item.top - box.top - 12;
-  else if (item.bottom > box.bottom) list.scrollTop += item.bottom - box.bottom + 12;
-}
-
-// Screens opened from another one. They have no menu item of their own, so a link
-// straight into one lights up the item it belongs to.
-const navOwners = {
-  'config-import': 'settings',
-  'image-app': 'apps-home',
-  'flow-app': 'apps-home',
-  'flow-builder': 'flows',
-  'meeting-live': 'meeting',
-  'profile-report': 'profiling-sessions',
-  'profile-compare': 'profiling-sessions',
-  'profile-permissions': 'profiling-sessions',
-  'roles-catalog': 'org-structure',
-  takeout: 'settings',
-};
+/// Hears the address of the screen after every move.
+let heard = () => {};
 
 export const Router = {
   register(id, screen) {
@@ -94,7 +78,8 @@ export const Router = {
   /// Mounts a screen. Answers whether the navigation HAPPENED: the screen being
   /// left may refuse it (see `canUnmount`), and a caller that moved something
   /// else - a tab strip, the address bar - has to put its own state back.
-  async navigate(id, params = null) {
+  /// `writes` is how the address bar is written, see `open`.
+  async navigate(id, params = null, writes = 'replaceState') {
     const screen = screens.get(id);
     if (!screen) {
       console.warn(`[router] unknown view: ${id}`);
@@ -149,10 +134,10 @@ export const Router = {
     // survive a reload. Without this the hash was decoration: `init()` always
     // opened the dashboard and nothing listened for a change, so refreshing
     // mid-task threw the user back to the start. `replaceState` keeps the back
-    // button meaningful - one entry per navigation, not per repaint.
-    this.replaceParams(params);
+    // button meaningful: a repaint leaves no entry of its own.
+    writeParams(params, writes);
 
-    this.highlightNav(id, params);
+    heard(this.address());
 
     const content = document.getElementById('main');
     if (!content) return true;
@@ -207,32 +192,25 @@ export const Router = {
 
   /// Reads `#/screen?a=b` into `{id, params}`; `null` when the hash names nothing.
   fromHash() {
-    const raw = String(window.location.hash || '').replace(/^#\/?/, '');
-    if (!raw) return null;
-    const [id, query] = raw.split('?');
-    if (!id || !screens.has(id)) return null;
-    const params = query ? Object.fromEntries(new URLSearchParams(query)) : null;
-    return { id, params };
+    const route = routeOf(String(window.location.hash || '').replace(/^#\/?/, ''));
+    return screens.has(route.id) ? route : null;
   },
 
-  /// Moves the sidebar highlight onto the item of route `id` / `params`.
-  /// A screen without an item of its own lights up its owner (`navOwners`), a WASM
-  /// app the item `addon-app:<addonId>`. A native app has one item per installed
-  /// instance: `params.instance` names it, and without it only a sole instance is
-  /// certain. When no single item answers, none is lit: the one left behind would
-  /// name a section the user is no longer in.
-  highlightNav(id, params) {
-    const items = [...document.querySelectorAll('.sidebar .nav-item[data-view]')];
-    const view = id === 'addon-app' && params?.addonId ? `addon-app:${params.addonId}` : navOwners[id] ?? id;
-    const found = items.filter((el) => el.dataset.view === view
-      && (!params?.instance || !el.dataset.instance || el.dataset.instance === params.instance));
-    const active = found.length === 1 ? found[0] : null;
-    for (const el of items) el.classList.toggle('active', el === active);
-    const list = document.querySelector('.sidebar-nav');
-    if (!list) return;
-    navArea ??= new ResizeObserver(showActiveItem);
-    navArea.disconnect();
-    navArea.observe(list);
+  /// Whoever shows where the person is, such as the menu.
+  onMove(fn) {
+    heard = fn;
+  },
+
+  /// The current screen with its parameters, as `open` takes it.
+  address() {
+    return addressOf(currentId, currentParams);
+  },
+
+  /// The same as `navigate`, by an address the person chose: the screen they
+  /// come from is one Back press away.
+  open(address) {
+    const { id, params } = routeOf(address);
+    return this.navigate(id, params, currentId ? 'pushState' : 'replaceState');
   },
 
   init(defaultId) {

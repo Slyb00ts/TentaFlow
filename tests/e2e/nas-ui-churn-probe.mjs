@@ -196,7 +196,7 @@ await pass.fill(password, { timeout: 15000 });
 await pass.press('Enter');
 await settle(5000);
 
-const entry = page.locator('#app-sidebar').getByText(/^TentaNas$/i).first();
+const entry = page.locator('.tv-side').getByText(/^TentaNas$/i).first();
 if (await entry.count()) { try { await entry.click({ timeout: 8000 }); } catch { /* tile fallback below */ } }
 await settle(5000);
 const card = page.locator('.node-card[data-node]').first();
