@@ -7,6 +7,7 @@
 use super::*;
 use crate::node::{boxed, icon, text, Kind, Node, On, Place};
 use crate::parts::{self, Button, Weight};
+use crate::windows::menu;
 
 const PROBE: usize = 40;
 
@@ -200,13 +201,7 @@ impl Output {
     fn menu(&self) -> Option<Node<OutputMsg>> {
         let does = |glyph: &'static str, key: &'static str, message: OutputMsg| parts::item(Some(glyph), self.t(key), "").sends(On::Press, message);
         self.more.then(|| {
-            Node::new(Kind::Overlay, "tv-pop tv-pop--menu")
-                .key("over")
-                .attr("anchor", "more")
-                .attr("side", "end")
-                .attr("role", "menu")
-                .leaves(120)
-                .sends(On::Dismiss, OutputMsg::Shut)
+            menu("more", self.t("code.more"), OutputMsg::Shut)
                 .child(does("clock", if self.clock { "out.numbers" } else { "out.times" }, OutputMsg::Clock))
                 .all((self.begun > 0).then(|| [does("collapse", "code.fold.all", OutputMsg::FoldAll(true)), does("maximize", "code.unfold.all", OutputMsg::FoldAll(false))]).into_iter().flatten())
                 .child(does("copy", "code.copy", OutputMsg::CopyAll))

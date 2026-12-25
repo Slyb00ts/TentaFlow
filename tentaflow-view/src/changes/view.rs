@@ -10,6 +10,7 @@ use crate::data::Tone;
 use crate::files;
 use crate::node::{boxed, icon, text, Key, Kind, Node, On, Place};
 use crate::parts::{self, Button, Weight};
+use crate::windows::menu;
 
 /// Fewer lines than this are shown instead of a button that would show them.
 const FEW: usize = 3;
@@ -264,13 +265,7 @@ impl Changes {
     fn menu(&self) -> Own {
         let does = |glyph: Option<&'static str>, key: &'static str, message: ChangesMsg| parts::item(glyph, self.t(key), "").sends(On::Press, message);
         let ways = [(Way::Under, "delta.under"), (Way::Beside, "delta.beside"), (Way::Within, "delta.within")];
-        Node::new(Kind::Overlay, "tv-pop tv-pop--menu")
-            .key("over")
-            .attr("anchor", "more")
-            .attr("side", "end")
-            .attr("role", "menu")
-            .leaves(120)
-            .sends(On::Dismiss, ChangesMsg::Shut)
+        menu("more", self.t("code.more"), ChangesMsg::Shut)
             .all(ways.into_iter().filter(|(way, _)| *way != Way::Beside || self.wide >= WIDE).map(|(way, key)| {
                 let on = self.way_now() == way;
                 parts::item(None, self.t(key), if on { "is-on" } else { "" }).maybe(on.then(|| icon("check"))).sends(On::Press, ChangesMsg::Way(way))

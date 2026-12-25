@@ -21,6 +21,10 @@ JavaScripcie, działają po staremu i są zastępowane po kolei.
 5. **Wszystko się rusza i nic nie miga.** Szczegóły w części [Ruch](#ruch).
 6. **Prosto i zwarcie.** Lista jest prosta, szczegóły są o krok dalej. Miejsce należy do pracy,
    nie do ozdób.
+7. **Nic zbędnego.** Nie ma przycisku „Odśwież” (ekran sam pokazuje, co nowe), pustych kart
+   ani pól, których nikt nie używa. Rzadkie działania są w menu „Więcej”.
+8. **Równo z siebie.** Wysokości, odstępy i wyrównanie robią kontrolki. Jeśli na ekranie coś
+   stoi krzywo, popraw kontrolkę, a nie ten jeden ekran.
 
 ## Jak otworzyć katalog
 
@@ -40,9 +44,11 @@ Strony mają adresy `rust.html?co=<nazwa>`. Dodatkowo: `&jezyk=en`, `&wiersze=50
 1. **Nazwij, co człowiek chce zrobić**, jednym zdaniem. Jeśli jest już ekran do podobnej rzeczy,
    rozbuduj go, zamiast robić nowy.
 2. **Wybierz rodzaj ekranu i kontrolki** z tabel niżej.
-3. **Zrób makietę** z kontrolek w `tentaflow-view-web` jako stronę katalogu, z danymi, które
-   wyglądają jak prawdziwe, ale są zmyślone. Pokaż stan zwykły, pusty, wczytywanie, błąd
-   i widok na telefonie.
+3. **Zrób makietę** z kontrolek w `tentaflow-view-web/src/drafts/`, z danymi, które wyglądają
+   jak prawdziwe, ale są zmyślone. Od razu cały ekran: wszystkie zakładki, każda opcja i jej
+   okno, stan zwykły, pusty i błąd, komputer i telefon. Szkic stoi w `Program`, więc każdy ma
+   to samo menu. Adres: `rust.html?co=program&ekran=<nazwa>/<stan>`, na przykład
+   `ekran=addons/office,rights`. Po „tak” szkic przechodzi do `tentaflow-console`.
 4. **Poczekaj na „tak”.** Uwagi popraw i pokaż jeszcze raz.
 5. **Napisz ekran** w Ruście. Dane przychodzą przez jedno [źródło](#dane).
 6. **Sprawdź** według [listy na końcu](#zanim-pokażesz).
@@ -56,7 +62,8 @@ zakładki.
 | Rodzaj | Kiedy | Z czego |
 |---|---|---|
 | Lista | szukam jednej z wielu rzeczy | `head` + `grid` |
-| Rzecz i jej szczegóły | wybrałem jedną | `head` z zakładkami, `cards`, `parts::split` |
+| Rzecz i jej szczegóły | wybrałem jedną | `head::page` z zakładkami, `parts::card`, `parts::beside` |
+| Kilka rzeczy | jest ich najwyżej kilkanaście | `things` w `parts::card` |
 | Przegląd | chcę wiedzieć, czy jest dobrze | liczby i alarmy z `cards`, `chart`, `agents` |
 | Ustawienia | zmieniam, jak coś działa | `form` w kartach `parts::named_card` |
 | Nowa rzecz | zakładam coś krok po kroku | `wizard` |
@@ -69,8 +76,10 @@ zakładki.
 |---|---|---|
 | Menu programu i ekran aplikacji | `frame`, `apps` | `program` |
 | Przycisk, stan, etykieta, licznik, wiadomość w treści | `parts` | `buttons` |
+| Kilka rzeczy jedna pod drugą, ze stanem i przyciskiem | `things` | `program` |
+| Przełącznik, część okna, opis osoby, wybór jednej z kart | `parts::{toggle, part, labelled, hero, pick}` | `program` |
 | Pole na każdy rodzaj danych, cały formularz | `form` (rodzaj pola wybiera kontrolkę) | `fields` |
-| Okno, pytanie, panel z boku | `windows` | `windows` |
+| Okno, pytanie, panel z boku, menu przycisku | `windows` (`Window`, `question`, `menu`) | `windows` |
 | Wgrywanie plików i folderów | `files` | `files` |
 | Dyktowanie | `voice` | `voice` |
 | Krótka wiadomość w rogu | `toasts` (`cx.say(..)`) | `news` |
@@ -78,7 +87,8 @@ zakładki.
 | Rozmowa z modelem, praca agentów | `talk`, `compose`, `agents` | `talk` |
 | Liczby, opis rzeczy, historia, alarmy | `cards` | `cards` |
 | Wybór osoby, grupy, agenta | `people` | `cards` |
-| Wczytywanie, postęp, błąd, kroki | `busy` | `states` |
+| Wczytywanie, postęp, błąd, kroki, czekanie na kogoś (`awaits`) | `busy` | `states` |
+| Gotowa wartość do skopiowania | `Field::given` w `form` | `program` |
 | Wykres | `chart` | `charts` |
 | Karty w kolumnach | `board` | `boards` |
 | Dzień, tydzień, miesiąc | `calendar` | `agenda` |
@@ -142,7 +152,9 @@ Czasy: 140 ms (`--tf-quick`) dla odpowiedzi na dotyk, 240 ms (`--tf-calm`) dla p
 ## Telefon
 
 - Okno, menu i lista wyboru wychodzą od dołu jako arkusz.
-- Droga w nagłówku skraca się do jednego kroku wstecz, zakładki przewijają się w bok.
+- Droga w nagłówku skraca się do jednego kroku wstecz. Zakładki przewijają się w bok, a wybrana
+  zawsze jest widoczna.
+- W `things` dwa przyciski schodzą pod opis, żeby go nie ściskać.
 - Kalendarz pokazuje dzień, schemat organizacji listę, a tabela listę, gdy właściciel wybrał
   ją w `Options::on_phone`. Wybiera się ją prawie zawsze.
 - Klawiatura ekranowa nie zasłania pola, w którym się pisze.

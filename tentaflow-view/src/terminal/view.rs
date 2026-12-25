@@ -9,6 +9,7 @@ use super::*;
 use crate::data::Tone;
 use crate::node::{boxed, icon, text, Kind, Node, On, Place};
 use crate::parts::{self, Button, Weight};
+use crate::windows::menu;
 
 const PROBE: usize = 40;
 /// Name of the key, and what stands on it.
@@ -162,13 +163,7 @@ impl Terminal {
     fn menu(&self) -> Option<Node<TerminalMsg>> {
         let does = |glyph: &'static str, key: &'static str, hint: &'static str, message: TerminalMsg| parts::item(Some(glyph), self.t(key), "").maybe((!hint.is_empty()).then(|| text("tv-key", hint).attr("aria-hidden", "true"))).sends(On::Press, message);
         self.more.then(|| {
-            Node::new(Kind::Overlay, "tv-pop tv-pop--menu")
-                .key("over")
-                .attr("anchor", "more")
-                .attr("side", "end")
-                .attr("role", "menu")
-                .leaves(120)
-                .sends(On::Dismiss, TerminalMsg::Shut)
+            menu("more", self.t("code.more"), TerminalMsg::Shut)
                 .child(does("copy", "code.copy", "", TerminalMsg::CopyAll))
                 .maybe(self.takes().then(|| does("delete", "term.clear", "Ctrl+L", TerminalMsg::Clear)))
                 .child(does("zoom-in", "term.bigger", "", TerminalMsg::Bigger(true)))

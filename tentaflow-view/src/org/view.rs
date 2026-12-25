@@ -11,6 +11,7 @@ use super::{Org, OrgMsg, HIGH, WIDE};
 use crate::node::{boxed, icon, text, Key, Kind, Node, On, Phase, Place, Str};
 use crate::parts::{self, Button, Weight};
 use crate::plane::PlaneMsg;
+use crate::windows::menu;
 
 /// Half of the button that folds a branch.
 const TURN: f64 = 9.0;
@@ -317,13 +318,7 @@ impl Org {
 
     fn menu(&self) -> Option<Node<OrgMsg>> {
         self.more.then(|| {
-            Node::new(Kind::Overlay, "tv-pop tv-pop--menu")
-                .key("over")
-                .attr("anchor", "more")
-                .attr("side", "end")
-                .attr("role", "menu")
-                .leaves(120)
-                .sends(On::Dismiss, OrgMsg::Shut)
+            menu("more", self.t("code.more"), OrgMsg::Shut)
                 .child(parts::item(Some("maximize"), self.t("code.unfold.all"), "").sends(On::Press, OrgMsg::TurnAll(false)))
                 .child(parts::item(Some("collapse"), self.t("code.fold.all"), "").sends(On::Press, OrgMsg::TurnAll(true)))
         })

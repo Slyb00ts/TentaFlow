@@ -11,10 +11,13 @@ use crate::data::{Field, FieldKind, Taken, Value, Wants};
 use crate::files::{Files, FilesMsg, Went};
 use crate::form::{Form, FormMsg};
 use crate::head::{tabs, Tab};
-use crate::node::{boxed, Event, Node, On, Phase, Str};
+use crate::node::{boxed, text, Event, Node, On, Phase, Str};
 use crate::paper::Desk;
+use crate::parts::{self, Button};
 use crate::run::{Control, Cx};
+use crate::things::{things, Thing};
 use crate::toasts::{Say, Toasts, ToastsMsg};
+use crate::windows::menu;
 use crate::voice::{Dictation, Hears, VoiceMsg};
 use crate::Locale;
 
@@ -190,6 +193,18 @@ fn a_form_has_one_file_and_lets_go_of_the_one_before() {
 }
 
 #[test]
+fn a_given_value_is_copied_and_is_no_answer_of_the_person() {
+    let address = "https://tentaflow.example/oauth/microsoft";
+    let fields = vec![Field::new("back", "Adres zwrotny", FieldKind::Text).given()];
+    let mut desk = Desk::new(Sheet { form: Form::new("form", fields.into(), Locale::new("pl")).with("back", Value::Text(address.into())), read: None });
+    let input = desk.paper.having("tv-field__input")[0];
+    assert!(desk.paper.has_attr(input, "readonly"));
+    desk.press(desk.paper.having("tv-field__do")[0]);
+    assert_eq!(desk.copied, [address]);
+    assert!(!desk.control.form.touched());
+}
+
+#[test]
 fn what_is_spoken_goes_to_the_end_of_the_field_and_can_be_taken_back() {
     let mut desk = sheet(Field::new("what", "Opis", FieldKind::Long).spoken());
     let area = desk.paper.having("tv-area")[0];
@@ -349,4 +364,53 @@ fn the_line_goes_under_the_tab_that_was_pressed() {
     assert_eq!(desk.live.beside(line, &"access".into()), Some(access));
     assert!(!desk.event(quality, On::Press, Event::default()));
     assert_eq!(desk.paper.attr(quality, "title"), "Włączy administrator");
+}
+
+// ---- things and the menu of a button -----------------------------------------
+
+/// What was done last, and whether the menu is open.
+struct Shelf(Str, bool);
+
+impl Control for Shelf {
+    type Msg = Str;
+
+    fn view(&self) -> Node<Str> {
+        let button = |says: &str| Button::new(says).small().sends(says.into());
+        boxed("")
+            .child(things("Dodatki", [
+                Thing::new("notes", boxed("tv-tile"), "Notatki", "Wspólne notatki").opens("open".into()).does([button("Aktualizuj")]),
+                Thing::new("host", boxed("tv-tile"), "Serwer", "").state(text("", "gotowy")),
+            ]))
+            .maybe(self.1.then(|| menu("more", "Więcej", "close".into()).child(parts::item(Some("copy"), "Zrób kopię", "").sends(On::Press, "copy".into()))))
+    }
+
+    fn update(&mut self, message: Str, _: &mut Cx<Str>) {
+        self.1 = &*message == "more";
+        self.0 = message;
+    }
+}
+
+#[test]
+fn a_thing_opens_by_its_name_and_its_button_does_something_else() {
+    let mut desk = Desk::new(Shelf("".into(), false));
+    let (notes, host) = (desk.says("tv-thing", "Notatki"), desk.says("tv-thing", "Serwer"));
+    desk.press(desk.says("tv-thing__name", "Notatki"));
+    assert_eq!(&*desk.control.0, "open");
+    desk.press(desk.says("tv-btn", "Aktualizuj"));
+    assert_eq!(&*desk.control.0, "Aktualizuj");
+    assert!(desk.paper.has(notes, "is-open") && !desk.paper.has(host, "is-open"));
+    assert!(!desk.event(desk.says("tv-thing__name", "Serwer"), On::Press, Event::default()), "nothing opens");
+    assert_eq!(desk.words("tv-thing__says"), ["Wspólne notatki"], "no empty line under a name");
+}
+
+#[test]
+fn a_menu_goes_away_after_a_choice_and_after_a_press_beside_it() {
+    let mut desk = Desk::new(Shelf("".into(), false));
+    desk.send("more".into());
+    assert_eq!(desk.paper.attr(desk.paper.having("tv-pop--menu")[0], "anchor"), "more");
+    desk.press(desk.says("tv-item", "Zrób kopię"));
+    assert_eq!((&*desk.control.0, desk.paper.having("tv-pop--menu").len()), ("copy", 0));
+    desk.send("more".into());
+    assert!(desk.event(desk.paper.having("tv-pop--menu")[0], On::Dismiss, Event::default()));
+    assert!(desk.paper.having("tv-pop--menu").is_empty());
 }

@@ -13,6 +13,7 @@ use super::{Line, Relations, RelationsMsg, Shape, NARROW};
 use crate::node::{boxed, icon, text, Key, Kind, Node, On, Place, Str};
 use crate::parts::{self, Button, Weight};
 use crate::plane::{Area, PlaneMsg};
+use crate::windows::menu;
 
 /// Names are cut at this width.
 const NAME: f64 = 132.0;
@@ -298,13 +299,7 @@ impl Relations {
             parts::item(Some(glyph), self.t(key), if on { "is-on" } else { "" }).attr("role", "menuitemradio").attr("aria-checked", if on { "true" } else { "false" }).maybe(on.then(|| icon("check"))).sends(On::Press, RelationsMsg::Shape(shape))
         };
         self.more.then(|| {
-            Node::new(Kind::Overlay, "tv-pop tv-pop--menu")
-                .key("over")
-                .attr("anchor", "more")
-                .attr("side", "end")
-                .attr("role", "menu")
-                .leaves(120)
-                .sends(On::Dismiss, RelationsMsg::Shut)
+            menu("more", self.t("code.more"), RelationsMsg::Shut)
                 .all((self.shape != Shape::Fixed).then(|| [way("share", "rel.free", Shape::Free), way("target", "rel.rings", Shape::Rings), way("sitemap", "rel.layers", Shape::Layers)]).into_iter().flatten())
                 .child(parts::item(Some("refresh"), self.t("rel.anew"), "").sends(On::Press, RelationsMsg::Anew))
         })
