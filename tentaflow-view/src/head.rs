@@ -8,6 +8,12 @@
 use crate::frame::{count_says, Family};
 use crate::node::{boxed, icon, text, Key, Kind, Node, On, Place, Str};
 
+/// A screen that scrolls as a whole: its head and what is under it, no wider than
+/// can be read. The distances between the parts are given here.
+pub fn page<M: 'static>(head: Head<M>, parts: impl IntoIterator<Item = Node<M>>) -> Node<M> {
+    boxed("tv-leaf").child(boxed("tv-leaf__in").child(head.node()).all(parts))
+}
+
 /// One tab. `id` is what the owner gets back.
 #[derive(Clone, Debug)]
 pub struct Tab {

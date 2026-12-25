@@ -15,7 +15,7 @@ use tentaflow_view::run::Given;
 use tentaflow_view::parts::{self, Button};
 use tentaflow_view::{Cx, Locale, Nested, Node, Str};
 
-const TICK_MS: u32 = 33;
+pub(crate) const TICK_MS: u32 = 33;
 
 const TALKS: [(&str, &str); 4] = [
     ("Ile badań tomografii zrobiliśmy w grudniu?", "W grudniu zrobiono **1284 badania**, o sześć procent więcej niż w listopadzie. Najwięcej było w środy. Pracownia trzecia stała przez dwa dni z powodu przeglądu."),
@@ -64,7 +64,7 @@ pub struct Calls {
 }
 
 /// How a letter sounds.
-fn sound(letter: char) -> Sound {
+pub(crate) fn sound(letter: char) -> Sound {
     let own = |level, round, wide, hiss| Sound { level, round, wide, hiss };
     match letter.to_lowercase().next().unwrap_or(' ') {
         'a' | 'ą' => own(0.95, 0.0, 0.0, 0.0),

@@ -32,6 +32,8 @@ mod consoles;
 #[cfg(feature = "gallery")]
 mod demo;
 #[cfg(feature = "gallery")]
+mod drafts;
+#[cfg(feature = "gallery")]
 mod entries;
 #[cfg(feature = "gallery")]
 mod gallery;

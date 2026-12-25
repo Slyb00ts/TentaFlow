@@ -323,13 +323,15 @@ pub struct Field {
     pub short: bool,
     /// It can be spoken instead of typed.
     pub spoken: bool,
+    /// It stands here only to be copied into another program.
+    pub given: bool,
     /// Numbers outside are refused before they are sent.
     pub range: Option<(f64, f64)>,
 }
 
 impl Field {
     pub fn new(id: &str, label: &str, kind: FieldKind) -> Field {
-        Field { id: id.into(), label: label.into(), kind, editable: true, required: false, about: "".into(), hint: "".into(), short: false, spoken: false, range: None }
+        Field { id: id.into(), label: label.into(), kind, editable: true, required: false, about: "".into(), hint: "".into(), short: false, spoken: false, given: false, range: None }
     }
 
     pub fn fixed(mut self) -> Field {
@@ -349,6 +351,11 @@ impl Field {
 
     pub fn short(mut self) -> Field {
         self.short = true;
+        self
+    }
+
+    pub fn given(mut self) -> Field {
+        self.given = true;
         self
     }
 

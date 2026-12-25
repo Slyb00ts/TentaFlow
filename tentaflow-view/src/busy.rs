@@ -40,6 +40,12 @@ pub fn bones<M: 'static>(locale: &Locale, shape: Bones) -> Node<M> {
     boxed("tv-waits").attr("role", "status").attr("aria-busy", "true").attr("aria-label", locale.t("busy")).child(boxed(class).attr("aria-hidden", "true").all(inside))
 }
 
+/// The person has something to do elsewhere and the program waits for it.
+pub fn awaits<M: 'static>(title: impl Into<Str>, says: impl Into<Str>) -> Node<M> {
+    let title = title.into();
+    boxed("tv-await").attr("role", "status").child(ring(34, title.clone())).child(text("tv-await__title", title)).child(text("tv-await__says", says))
+}
+
 /// A thing that is asked for: not here yet, here, or it will not come.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Load<T> {

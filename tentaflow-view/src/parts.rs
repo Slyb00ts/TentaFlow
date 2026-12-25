@@ -142,6 +142,11 @@ pub fn switch<M: 'static>(on: bool, label: impl Into<Str>) -> Node<M> {
         .child(boxed("tv-switch__knob"))
 }
 
+/// A switch that is pressed by itself: at the end of a line, in the head of a part.
+pub fn toggle<M: Clone + 'static>(on: bool, label: impl Into<Str>, message: M) -> Node<M> {
+    Node::new(Kind::Button, "tv-toggle").child(switch(on, label)).sends(On::Press, message)
+}
+
 /// State of a thing: a dot and quiet words.
 pub fn state<M: 'static>(tone: Tone, says: Str) -> Node<M> {
     boxed("tv-state").attr("data-tone", tone.name()).child(boxed("tv-dot")).child(text("", says))
@@ -423,6 +428,45 @@ pub fn split<M: 'static>(even: bool, first: Node<M>, second: Node<M>) -> Node<M>
 /// A framed part of a screen with its name.
 pub fn card<M: 'static>(title: Str, does: Option<Node<M>>) -> Node<M> {
     boxed("tv-card-frame").child(boxed("tv-card-frame__head").child(text("tv-card-frame__title", title)).maybe(does))
+}
+
+/// A part of a window with its name. `says` is a sentence under it, or nothing.
+pub fn part<M: 'static>(title: impl Into<Str>, says: impl Into<Str>, inside: Node<M>) -> Node<M> {
+    let says = says.into();
+    boxed("tv-part").child(boxed("tv-part__head").child(text("tv-part__title", title)).maybe((!says.is_empty()).then(|| text("tv-hint", says)))).child(inside)
+}
+
+/// A control of its own inside a form, with the name the fields have.
+pub fn labelled<M: 'static>(label: impl Into<Str>, says: impl Into<Str>, control: Node<M>) -> Node<M> {
+    let says = says.into();
+    boxed("tv-form-row is-wide").child(boxed("tv-label").child(text("", label))).child(control).maybe((!says.is_empty()).then(|| text("tv-hint", says)))
+}
+
+/// Who or what a screen is about: a picture, a name and a line under it.
+pub fn hero<M: 'static>(picture: Node<M>, name: impl Into<Str>, says: impl Into<Str>, state: Option<Node<M>>) -> Node<M> {
+    boxed("tv-hero").child(picture).child(boxed("tv-words").child(text("tv-hero__name", name)).child(text("tv-hero__says", says))).maybe(state)
+}
+
+/// One of a few, chosen by its picture. The buttons under it do not choose it.
+pub fn pick<M: Clone + 'static>(on: bool, picture: Node<M>, name: impl Into<Str>, says: impl Into<Str>, message: M, does: impl IntoIterator<Item = Node<M>>) -> Node<M> {
+    let name = name.into();
+    boxed(if on { "tv-persona is-on" } else { "tv-persona" })
+        .child(picture)
+        .child(
+            Node::new(Kind::Button, "tv-persona__name")
+                .attr("role", "radio")
+                .attr("aria-checked", if on { "true" } else { "false" })
+                .child(text("", name))
+                .sends(On::Press, message),
+        )
+        .child(text("tv-persona__says", says))
+        .child(boxed("tv-persona__does").all(does))
+        .child(boxed("tv-persona__sign").attr("aria-hidden", "true").maybe(on.then(|| icon("check"))))
+}
+
+/// The same frame without a name, for what says itself what it is.
+pub fn framed<M: 'static>(children: impl IntoIterator<Item = Node<M>>) -> Node<M> {
+    boxed("tv-card-frame").all(children)
 }
 
 /// The name of a part with its picture before it.

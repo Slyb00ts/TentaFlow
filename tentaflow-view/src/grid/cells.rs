@@ -263,7 +263,7 @@ impl Grid {
                 .attr("role", "listbox")
                 .attr("aria-label", field.label.clone())
                 .sends(On::Dismiss, Msg::EditEnd { save: false, step: None })
-                .all(right_items(&self.locale, *kind, value, move |value| Msg::Put { line: at, field: name.clone(), value }));
+                .all(right_items(&self.locale, *kind, value, true, move |value| Msg::Put { line: at, field: name.clone(), value }));
             return boxed("tv-edit is-right").key("edit-at").child(parts::right(*kind, value, "".into())).child(menu);
         }
         boxed(if edit.wrong.is_some() { "tv-edit is-wrong" } else { "tv-edit" })

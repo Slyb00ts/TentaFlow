@@ -85,14 +85,22 @@ impl Entry {
 #[derive(Clone, Debug)]
 pub struct Part {
     pub label: Str,
+    /// With a picture the part is a line like its entries, and in a small menu it
+    /// is only that picture: a press on it shows what is inside.
+    pub icon: Option<&'static str>,
     pub entries: Vec<Entry>,
-    /// Only its name is shown, with the number of what is inside.
+    /// Only its name is shown, with the number of what waits inside.
     pub closed: bool,
 }
 
 impl Part {
     pub fn new(label: &str, entries: Vec<Entry>) -> Part {
-        Part { label: label.into(), entries, closed: false }
+        Part { label: label.into(), icon: None, entries, closed: false }
+    }
+
+    pub fn icon(mut self, icon: &'static str) -> Part {
+        self.icon = Some(icon);
+        self
     }
 
     pub fn closed(mut self) -> Part {
@@ -125,6 +133,8 @@ pub enum FrameMsg {
 enum Open {
     Account,
     Languages,
+    /// What is inside a part, next to its picture in a small menu.
+    Part(usize),
 }
 
 pub struct Frame {
@@ -279,6 +289,7 @@ impl Frame {
     fn side(&self, small: bool) -> Node<FrameMsg> {
         let t = |key| self.locale.t(key);
         let phone = self.is_phone();
+        let account = matches!(self.open, Some(Open::Account | Open::Languages));
         let fold = Button::new(t(if small { "menu.wide" } else { "menu.small" })).icon(if small { "chevron-right" } else { "chevron-left" }).bare().small().weight(Weight::Quiet);
         Node::new(Kind::Box, "tv-side")
             .attr("role", "navigation")
@@ -289,7 +300,7 @@ impl Frame {
                 boxed("tv-side__foot")
                     .child(self.person(small))
                     .child(boxed("tv-words").attr_if(small, "inert", "").child(text("tv-name", self.who.clone())).child(text("tv-note", self.role.clone())))
-                    .maybe((!small).then(|| Button::new(t("account")).icon("more").bare().small().weight(Weight::Quiet).on(self.open.is_some()).sends(FrameMsg::Account(self.open.is_none())))),
+                    .maybe((!small).then(|| Button::new(t("account")).icon("more").bare().small().weight(Weight::Quiet).on(account).sends(FrameMsg::Account(!account)))),
             )
             .maybe(if phone && !self.drawer { None } else { self.popup() })
     }
@@ -297,16 +308,25 @@ impl Frame {
     /// The same nodes stand here whether the menu is wide, small or closed: only
     /// their size changes, so nothing jumps or blinks when it does.
     fn part(&self, at: usize, part: &Part, small: bool) -> Node<FrameMsg> {
-        // With no names there is nothing to open a part by.
-        let closed = part.closed && !small;
+        // With neither a name nor a picture there is nothing to open a part by.
+        let closed = if small { part.icon.is_some() } else { part.closed };
         let waits: u32 = part.entries.iter().map(|entry| entry.count).sum();
-        let head = Node::new(Kind::Button, if closed { "tv-side__part is-closed" } else { "tv-side__part" })
-                .attr("aria-expanded", if closed { "false" } else { "true" })
-                .attr_if(small, "inert", "")
-                .child(text("", part.label.clone()))
-                .maybe(closed.then(|| if waits > 0 { text("tv-count", count_says(waits)) } else { text("tv-side__many", part.entries.len().to_string()) }))
-                .child(icon("chevron-down"))
-                .sends(On::Press, FrameMsg::Fold(at));
+        let mut class = String::from("tv-side__part");
+        let within = closed && part.entries.iter().any(|entry| entry.id == self.here);
+        for (on, name) in [(part.icon.is_some(), " is-line"), (closed, " is-closed"), (within, " is-on")] {
+            class.push_str(if on { name } else { "" });
+        }
+        let named = small && part.icon.is_some();
+        let head = Node::new(Kind::Button, class)
+            .key(format!("part:{at}").as_str())
+            .attr("aria-expanded", if closed && self.open != Some(Open::Part(at)) { "false" } else { "true" })
+            .attr_if(small && !named, "inert", "")
+            .attr_if(named, "title", part.label.clone())
+            .maybe(part.icon.map(icon))
+            .child(text("tv-side__label", part.label.clone()))
+            .maybe((closed && waits > 0).then(|| text("tv-count", count_says(waits))))
+            .child(boxed("tv-side__turn").child(icon("chevron-down")))
+            .sends(On::Press, FrameMsg::Fold(at));
         let entries = part.entries.iter().map(|entry| {
             let on = entry.id == self.here;
             let node = Node::new(Kind::Button, if on { "tv-side__one is-on" } else { "tv-side__one" })
@@ -340,8 +360,24 @@ impl Frame {
     fn popup(&self) -> Option<Node<FrameMsg>> {
         let open = self.open?;
         let t = |key| self.locale.t(key);
-        let pop = Node::new(Kind::Overlay, "tv-pop tv-pop--menu").key("account-menu").leaves(120).attr("anchor", "account").attr("role", "menu").attr("aria-label", t("account")).sends(On::Dismiss, FrameMsg::Account(false));
+        let pop = |anchor: String, label: Str| {
+            let key = format!("{anchor}-menu");
+            Node::new(Kind::Overlay, "tv-pop tv-pop--menu").key(key.as_str()).leaves(120).attr("anchor", anchor).attr("role", "menu").attr("aria-label", label).sends(On::Dismiss, FrameMsg::Account(false))
+        };
+        if let Open::Part(at) = open {
+            let part = self.parts.get(at)?;
+            let entries = part.entries.iter().map(|entry| {
+                let node = parts::item(Some(entry.icon), entry.label.clone(), if entry.id == self.here { "is-on" } else { "" }).maybe((entry.count > 0).then(|| text("tv-count", count_says(entry.count))));
+                match &entry.off {
+                    Some(why) => node.attr("disabled", "").attr("title", why.clone()),
+                    None => node.sends(On::Press, FrameMsg::Go(entry.id.clone())),
+                }
+            });
+            return Some(pop(format!("part:{at}"), part.label.clone()).attr("side", "beside").child(boxed("tv-pop__head").child(text("tv-pop__title", part.label.clone()))).all(entries));
+        }
+        let pop = pop("account".into(), t("account").into());
         Some(match open {
+            Open::Part(_) => return None,
             Open::Account => {
                 let now = self.languages.iter().find(|(code, _)| *code == self.language).map(|(_, name)| name.clone());
                 pop.all(self.acts.iter().map(|own| parts::item(Some(own.icon), own.label.clone(), "").sends(On::Press, FrameMsg::Act(own.id.clone()))))
@@ -389,9 +425,10 @@ impl Control for Frame {
             }
             FrameMsg::Go(id) => {
                 self.go(&id);
-                self.drawer = false;
+                (self.drawer, self.open) = (false, None);
                 cx.emit("go", say("id", Value::Text(id)));
             }
+            FrameMsg::Fold(at) if self.small && !self.is_phone() => self.open = (self.open != Some(Open::Part(at))).then_some(Open::Part(at)),
             FrameMsg::Fold(at) => {
                 if let Some(part) = self.parts.get_mut(at) {
                     part.closed = !part.closed;
@@ -400,7 +437,7 @@ impl Control for Frame {
             }
             FrameMsg::Drawer(open) => (self.drawer, self.open) = (open, None),
             FrameMsg::Small(small) => {
-                self.small = small;
+                (self.small, self.open) = (small, None);
                 cx.emit("small", say("on", Value::Bool(small)));
             }
             FrameMsg::Account(open) => self.open = open.then_some(Open::Account),

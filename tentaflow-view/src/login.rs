@@ -82,6 +82,53 @@ pub enum LoginMsg {
     Gone(u32),
 }
 
+/// How an account gets into a phone. `turn` shows the letters for a person whose
+/// camera does not work.
+pub fn by_phone<M: Clone + 'static>(locale: &Locale, address: &str, secret: &str, by_hand: bool, turn: impl Fn(bool) -> M) -> Node<M> {
+    let t = |key| locale.t(key);
+    let picture = qr::picture(address, t("login.phone.picture"));
+    // Without a picture the letters are all there is.
+    let open = by_hand || picture.is_none();
+    let letters: Vec<char> = secret.chars().collect();
+    let letters: Vec<String> = letters.chunks(4).map(|part| part.iter().collect()).collect();
+    let by_hand = boxed(if open { "tv-login__hand is-open" } else { "tv-login__hand" })
+        .child(
+            Node::new(Kind::Button, "tv-login__fold")
+                .attr("aria-expanded", if open { "true" } else { "false" })
+                .child(icon("chevron-right"))
+                .child(text("", t("login.phone.hand")))
+                .sends(On::Press, turn(!open)),
+        )
+        .maybe(open.then(|| text("tv-login__secret", letters.join(" "))));
+    let step = |nth: &str, says: &'static str| boxed("tv-login__step").attr("role", "listitem").child(text("tv-login__nth", nth)).child(text("", t(says)));
+    boxed("tv-login__steps")
+        .attr("role", "list")
+        .child(step("1.", "login.phone.app"))
+        .child(step("2.", "login.phone.scan").child(boxed("tv-login__scan").maybe(picture).child(by_hand)))
+        .child(step("3.", "login.phone.code"))
+}
+
+/// The codes for a day without the phone, and the two ways to keep them.
+pub fn spare_codes<M: Clone + 'static>(locale: &Locale, codes: &[Str], save: M, copy: M) -> Node<M> {
+    boxed("tv-login__keep")
+        .child(boxed("tv-login__codes").attr("role", "list").all(codes.iter().map(|code| text("", code.clone()).attr("role", "listitem"))))
+        .child(
+            boxed("tv-login__does")
+                .child(Button::new(locale.t("login.keep.save")).icon("download").sends(save))
+                .child(Button::new(locale.t("copy")).icon("copy").weight(Weight::Quiet).sends(copy)),
+        )
+}
+
+pub fn keep_codes<M: 'static>(locale: &Locale, codes: &[Str], as_file: bool, cx: &mut Cx<M>) {
+    let list = codes.join("\n");
+    if as_file {
+        cx.effects.push(Effect::Save { name: locale.t("login.keep.file").into(), text: format!("{}\n\n{list}\n", locale.t("login.keep.head")) });
+    } else {
+        cx.effects.push(Effect::Copy(list));
+        cx.say(crate::Say::good(locale.t("copied.it")));
+    }
+}
+
 pub struct Login {
     locale: Locale,
     logo: Str,
@@ -283,31 +330,6 @@ impl Login {
         })
     }
 
-    /// How the account gets into a phone.
-    fn phone(&self, address: &str, secret: &str) -> Node<LoginMsg> {
-        let t = |key| self.locale.t(key);
-        let picture = qr::picture(address, t("login.phone.picture"));
-        // Without a picture the letters are all there is.
-        let open = self.by_hand || picture.is_none();
-        let letters: Vec<char> = secret.chars().collect();
-        let letters: Vec<String> = letters.chunks(4).map(|part| part.iter().collect()).collect();
-        let by_hand = boxed(if open { "tv-login__hand is-open" } else { "tv-login__hand" })
-            .child(
-                Node::new(Kind::Button, "tv-login__fold")
-                    .attr("aria-expanded", if open { "true" } else { "false" })
-                    .child(icon("chevron-right"))
-                    .child(text("", t("login.phone.hand")))
-                    .sends(On::Press, LoginMsg::ByHand(!open)),
-            )
-            .maybe(open.then(|| text("tv-login__secret", letters.join(" "))));
-        let step = |nth: &str, says: &'static str| boxed("tv-login__step").attr("role", "listitem").child(text("tv-login__nth", nth)).child(text("", t(says)));
-        boxed("tv-login__steps")
-            .attr("role", "list")
-            .child(step("1.", "login.phone.app"))
-            .child(step("2.", "login.phone.scan").child(boxed("tv-login__scan").maybe(picture).child(by_hand)))
-            .child(step("3.", "login.phone.code"))
-    }
-
     fn form(&self) -> Node<LoginMsg> {
         let t = |key| self.locale.t(key);
         let does = t(if self.asks == Asks::Change { "login.change" } else { "login.enter" });
@@ -317,7 +339,7 @@ impl Login {
         let form = match &self.asks {
             Asks::Enter | Asks::Keep(_) => form,
             Asks::Change => form.child(words("tv-login__about", "login.change.about")),
-            Asks::Phone { address, secret } => form.child(words("tv-login__title", "login.phone.title")).child(words("tv-login__about", "login.phone.why")).child(self.phone(address, secret)),
+            Asks::Phone { address, secret } => form.child(words("tv-login__title", "login.phone.title")).child(words("tv-login__about", "login.phone.why")).child(by_phone(&self.locale, address, secret, self.by_hand, LoginMsg::ByHand)),
             Asks::Code => form.child(words("tv-login__title", "login.code.title")).child(words("tv-login__about", "login.code.about")),
         };
         form.all(self.fields().iter().map(|field| self.field(*field)))
@@ -332,12 +354,7 @@ impl Login {
         boxed("tv-login__form")
             .child(text("tv-login__title", t("login.keep.title")))
             .child(text("tv-login__about", t("login.keep.about")))
-            .child(boxed("tv-login__codes").attr("role", "list").all(codes.iter().map(|code| text("", code.clone()).attr("role", "listitem"))))
-            .child(
-                boxed("tv-login__does")
-                    .child(Button::new(t("login.keep.save")).icon("download").sends(LoginMsg::Save))
-                    .child(Button::new(t("copy")).icon("copy").weight(Weight::Quiet).sends(LoginMsg::Copy)),
-            )
+            .child(spare_codes(&self.locale, codes, LoginMsg::Save, LoginMsg::Copy))
             .child(Button::new(t("login.keep.done")).weight(Weight::Main).sends(LoginMsg::Kept))
     }
 
@@ -414,16 +431,9 @@ impl Control for Login {
                 }
             }
             LoginMsg::ByHand(open) => self.by_hand = open,
-            LoginMsg::Copy => {
+            LoginMsg::Copy | LoginMsg::Save => {
                 if let Asks::Keep(codes) = &self.asks {
-                    cx.effects.push(Effect::Copy(codes.join("\n")));
-                    cx.say(crate::Say::good(self.locale.t("copied.it")));
-                }
-            }
-            LoginMsg::Save => {
-                if let Asks::Keep(codes) = &self.asks {
-                    let text = format!("{}\n\n{}\n", self.locale.t("login.keep.head"), codes.join("\n"));
-                    cx.effects.push(Effect::Save { name: self.locale.t("login.keep.file").into(), text });
+                    keep_codes(&self.locale, codes, matches!(message, LoginMsg::Save), cx);
                 }
             }
             LoginMsg::Kept => cx.emit("kept", Vec::new()),

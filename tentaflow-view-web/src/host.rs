@@ -1195,17 +1195,23 @@ impl<C: Control + 'static> Running<C> {
         Reflect::get(&node, &"activeElement".into()).ok()?.dyn_into().ok()
     }
 
-    /// An overlay that is gone gives the keyboard back to what had it.
+    /// An overlay that is gone gives the keyboard back to what had it. When another
+    /// one opened in its place, that one keeps the keyboard and gives it back later.
     fn give_back(&self) {
-        let gone: Vec<Option<HtmlElement>> = {
+        let (gone, here) = {
             let mut inside = self.inside.borrow_mut();
             let Inside { live, screen, .. } = &mut *inside;
-            let (stay, gone) = std::mem::take(&mut screen.back).into_iter().partition(|(id, _)| live.kind(*id) == Some(Kind::Overlay));
+            let (mut stay, gone): (Vec<_>, Vec<_>) = std::mem::take(&mut screen.back).into_iter().partition(|(id, _)| live.kind(*id) == Some(Kind::Overlay));
+            let here: Vec<Element> = stay.iter().filter_map(|(id, _)| screen.element(*id).cloned()).collect();
+            let gone: Vec<HtmlElement> = gone.into_iter().filter_map(|(_, had)| had).collect();
+            for (_, had) in stay.iter_mut().filter(|(_, had)| had.as_ref().is_some_and(|had| !stands(had, &here))) {
+                *had = gone.iter().find(|had| stands(had, &here)).cloned();
+            }
             screen.back = stay;
-            gone.into_iter().map(|(_, had): (u32, Option<HtmlElement>)| had).collect()
+            (gone, here)
         };
-        for had in gone.into_iter().flatten() {
-            let lost = self.focused().is_none_or(|now| now.tag_name() == "BODY" || now.closest("[popover]").ok().flatten().is_some());
+        for had in gone {
+            let lost = self.focused().is_none_or(|now| now.tag_name() == "BODY" || !stands(&now, &here));
             if lost && had.is_connected() {
                 let guard = self.inside.borrow_mut();
                 let _ = had.focus();
@@ -1427,6 +1433,11 @@ fn named(key: &KeyboardEvent) -> String {
 /// The person works with a finger.
 fn is_coarse() -> bool {
     web_sys::window().and_then(|window| window.match_media("(pointer: coarse)").ok().flatten()).is_some_and(|query| query.matches())
+}
+
+/// Not in an overlay that is on its way out; `here` are those that stay.
+fn stands(element: &HtmlElement, here: &[Element]) -> bool {
+    element.closest("[popover]").ok().flatten().is_none_or(|over| here.contains(&over))
 }
 
 /// A finger opening a menu does not want the keyboard of the phone.

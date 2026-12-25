@@ -83,6 +83,7 @@ mod tests_work;
 mod tests_writer;
 pub mod talk;
 pub mod terminal;
+pub mod things;
 pub mod threads;
 pub mod toasts;
 pub mod voice;

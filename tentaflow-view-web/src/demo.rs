@@ -519,7 +519,7 @@ impl ShownProgram {
 pub fn show_program(host: Element, logo: &str, here: &str, language: &str) -> Result<ShownProgram, JsValue> {
     let root = stage(&host)?;
     let locale = Locale::new(language).clock(minutes).now(|| NOW);
-    let program = Program::new(logo, here, language, bucket_grid(locale.clone()), event_grid(locale.clone()), locale);
+    let program = Program::new(logo, here, language, bucket_grid(locale.clone()), event_grid(locale.clone()), locale, NOW);
     Ok(ShownProgram { program: mount(program, root) })
 }
 

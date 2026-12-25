@@ -54,6 +54,11 @@ impl<M: Clone + 'static> Window<M> {
         self
     }
 
+    pub fn maybe(mut self, child: Option<Node<M>>) -> Window<M> {
+        self.body.extend(child);
+        self
+    }
+
     pub fn foot(mut self, foot: impl IntoIterator<Item = Node<M>>) -> Window<M> {
         self.foot = foot.into_iter().collect();
         self

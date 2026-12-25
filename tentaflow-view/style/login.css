@@ -75,6 +75,7 @@
 .tv-login__hand.is-open .tv-login__fold > .tv-icon { transform: rotate(90deg); }
 .tv-login__secret { display: block; margin-top: 8px; font: var(--tf-font-mono); overflow-wrap: anywhere; user-select: all; }
 
+.tv-login__keep { display: flex; flex-direction: column; gap: 14px; }
 .tv-login__codes { display: grid; grid-template-columns: repeat(2, max-content); gap: 8px 28px; font: 500 15px/22px 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace; user-select: text; }
 .tv-login__does { display: flex; flex-wrap: wrap; gap: 10px; }
 

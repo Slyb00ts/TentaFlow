@@ -48,6 +48,8 @@ struct Spot {
     /// Stands next to the place where somebody writes, over it when it can.
     by_caret: bool,
     above: bool,
+    /// To the right of its anchor, from its top edge.
+    beside: bool,
 }
 
 /// Where marking began, and where the cursor is.
@@ -219,7 +221,7 @@ impl Screen {
         let Some((own_wide, own_high)) = spot.element.dyn_ref::<HtmlElement>().map(|own| (f64::from(own.offset_width()), f64::from(own.offset_height()))) else { return };
         let (left, top, bottom) = match (spot.at, anchor) {
             (Some((x, y)), _) => (x, y, y),
-            (None, Some(rect)) => (if spot.side_end { rect.right() - own_wide } else if spot.above { rect.left() + (rect.width() - own_wide) / 2.0 } else { rect.left() }, rect.top() - 6.0, rect.bottom() + 6.0),
+            (None, Some(rect)) => (if spot.side_end { rect.right() - own_wide } else if spot.beside { rect.right() + 14.0 } else if spot.above { rect.left() + (rect.width() - own_wide) / 2.0 } else { rect.left() }, if spot.beside { rect.bottom() } else { rect.top() - 6.0 }, if spot.beside { rect.top() } else { rect.bottom() + 6.0 }),
             _ => return,
         };
         let below = match spot.element.get_attribute("data-stands").filter(|_| stay) {
@@ -321,7 +323,7 @@ impl Surface for Screen {
         if self.spots.len() <= id as usize {
             self.spots.resize_with(id as usize + 1, || None);
         }
-        self.spots[id as usize] = Some(Spot { element, kind, scaled: false, x: 0.0, y: 0.0, anchor: None, at: None, side_end: false, fits: false, takes: false, lifts: false, by_caret: false, above: false });
+        self.spots[id as usize] = Some(Spot { element, kind, scaled: false, x: 0.0, y: 0.0, anchor: None, at: None, side_end: false, beside: false, fits: false, takes: false, lifts: false, by_caret: false, above: false });
     }
 
     fn text(&mut self, id: u32, text: &str) {
@@ -374,6 +376,7 @@ impl Surface for Screen {
             "side" => {
                 spot.side_end = value == Some("end");
                 spot.above = value == Some("above");
+                spot.beside = value == Some("beside");
             }
             "follows" => {
                 self.follows.retain(|own| own.id != id);

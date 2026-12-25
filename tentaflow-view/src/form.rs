@@ -15,10 +15,13 @@ use crate::locale::{plain, Locale};
 use crate::node::{boxed, icon, text, Kind, Node, On, Str};
 use crate::parts::{self, Button, Weight};
 use crate::run::{Cx, Effect, Nested};
+use crate::toasts::Say;
 use crate::voice::{Dictation, VoiceMsg};
 
 /// A longer list gets a field to look for a choice in.
 const SEARCHED: usize = 8;
+/// So many letters fit after a switch in half of a form.
+const BESIDE: usize = 26;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum FormMsg {
@@ -32,6 +35,8 @@ pub enum FormMsg {
     Day { field: Str, day: i64 },
     Clock { field: Str, text: String },
     Now(Str),
+    /// What a given field has goes to the clipboard.
+    Copy(Str),
     /// The typed text becomes a tag, or a few when it has commas in it.
     Tag { field: Str, text: String },
     Untag { field: Str, at: usize },
@@ -272,6 +277,10 @@ impl Form {
                     cx.focus(self.key(&field));
                 }
             }
+            FormMsg::Copy(field) => {
+                cx.effects.push(Effect::Copy(self.texts.get(&field).cloned().unwrap_or_default()));
+                cx.say(Say::good(self.locale.t("copied.it")));
+            }
             FormMsg::Tag { field, text: typed } => {
                 self.texts.remove(&field);
                 let mut tags = tags_of(self.values.get(&field).unwrap_or(&Value::Missing));
@@ -429,9 +438,10 @@ impl Form {
     /// Says which fields may be left empty, or which may not: whichever is said
     /// less often in this form.
     fn marks(&self, field: &Field) -> Option<&'static str> {
-        let asked = self.fields.iter().filter(|field| field.editable && field.kind != FieldKind::Bool);
+        let asked = self.fields.iter().filter(|field| field.editable && !field.given && field.kind != FieldKind::Bool);
         let (must, may): (Vec<_>, Vec<_>) = asked.partition(|field| field.required);
         match (field.required, must.len() < may.len()) {
+            _ if field.given => None,
             (true, true) => Some("must"),
             (false, false) => Some("optional"),
             _ => None,
@@ -449,7 +459,9 @@ impl Form {
         };
         if is_bool {
             let on = matches!(self.values.get(&id).map(Value::real), Some(Value::Bool(true)));
-            return boxed(if field.about.is_empty() { "tv-form-row is-bool" } else { "tv-form-row is-bool is-wide" }).key(self.key(&format!("row-{id}"))).child(
+            // Two short ones stand next to each other.
+            let short = field.about.is_empty() && field.label.chars().count() <= BESIDE;
+            return boxed(if short { "tv-form-row is-bool" } else { "tv-form-row is-bool is-wide" }).key(self.key(&format!("row-{id}"))).child(
                 Node::new(Kind::Button, "tv-switch-row")
                     .key(self.key(&id))
                     .child(parts::switch(on, field.label.clone()))
@@ -491,6 +503,10 @@ impl Form {
             Node::new(Kind::Button, "tv-field__do").attr("aria-label", says).attr("title", says).child(icon(glyph)).sends(On::Press, message)
         };
         match &field.kind {
+            _ if field.given => {
+                let (frame, own) = input(None, Kind::Field);
+                frame.with_class("tv-field is-given").child(own.attr("readonly", "")).child(small("copy", t("copy"), FormMsg::Copy(id)))
+            }
             FieldKind::Choice(choices) => match shape(choices) {
                 Shape::Cards => self.cards(field, choices),
                 Shape::Row => self.in_a_row(field, choices),
@@ -703,7 +719,7 @@ impl Form {
             }
             FieldKind::Right(kind) => {
                 let own = self.values.get(&id).cloned().unwrap_or_default();
-                pop.attr("role", "listbox").attr("fit", "anchor").all(right_items(&self.locale, *kind, &own, move |value| FormMsg::Put { field: id.clone(), value }))
+                pop.attr("role", "listbox").attr("fit", "anchor").all(right_items(&self.locale, *kind, &own, !field.required, move |value| FormMsg::Put { field: id.clone(), value }))
             }
             FieldKind::Choice(choices) => {
                 let word = plain(open.search.trim());
@@ -738,7 +754,7 @@ impl Form {
     /// What was filled in, in the words it will be seen in later: the last step
     /// of a wizard, a question before something is sent.
     pub fn summary(&self, only: Option<&[Str]>) -> Node<FormMsg> {
-        let rows = self.fields.iter().filter(|field| Form::wants(only, field)).filter_map(|field| {
+        let rows = self.fields.iter().filter(|field| !field.given && Form::wants(only, field)).filter_map(|field| {
             let value = self.value(field).ok().filter(|value| !value.is_missing())?;
             let says = self.locale.show(field, &value);
             Some((field.label.clone(), text("", says)))
@@ -794,7 +810,8 @@ pub fn right_words<M: 'static>(locale: &Locale, kind: Right, value: &Value) -> N
 }
 
 /// Everything a right can be set to, and going back to what comes from above.
-pub fn right_items<M: 'static>(locale: &Locale, kind: Right, value: &Value, put: impl Fn(Value) -> M + Clone + 'static) -> Vec<Node<M>> {
+/// `inherits`: it may also be left to what is above.
+pub fn right_items<M: 'static>(locale: &Locale, kind: Right, value: &Value, inherits: bool, put: impl Fn(Value) -> M + Clone + 'static) -> Vec<Node<M>> {
     let own = if value.from().is_some() { None } else { value.text() };
     let one = |on: bool, sign: Node<M>, says: Str, next: Value| {
         let put = put.clone();
@@ -814,6 +831,9 @@ pub fn right_items<M: 'static>(locale: &Locale, kind: Right, value: &Value, put:
             one(own == Some(*right), parts::right(kind, &value, "".into()), locale.right(right).into(), value.clone())
         })
         .collect();
+    if !inherits {
+        return nodes;
+    }
     nodes.push(boxed("tv-pop__line"));
     let says: Str = match value.from() {
         Some(from) => format!("{}: {}", locale.t("right.inherit"), locale.with("right.from", &[locale.right(value.text().unwrap_or("none")), from])).into(),
