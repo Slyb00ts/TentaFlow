@@ -115,11 +115,21 @@ test('a resource made here starts with what is usually wanted, and is checked', 
   assert.match(blockLine(canvas.node('f'), TEMPLATE).about, /^Co zrobić: Zamień JSON na XML albo XML na JSON$/, 'the card shows no lists of rows');
 });
 
+// FHIR refuses a contact without its kind (rule cpt-2), so a new patient does not start with one.
+test('a patient made here starts with places that pass the check by themselves', () => {
+  open({ action: 'create' });
+  pick(at('kind'), 'Patient');
+  assert.deepEqual(config().set.map(({ place }) => place),
+    ['identifier.value', 'name.family', 'name.given', 'gender', 'birthDate', 'address.line']);
+  const offered = at('set.0.place').options.map(({ value }) => value);
+  assert.ok(offered.includes('telecom.system') && offered.includes('telecom.value'));
+});
+
 test('every word of the forms is there in five languages', () => {
   const full = { fields: [{ expression: '', name: '' }], set: [{ place: '', value: '' }], dictionaries: [{ place: '', name: '' }], check: true };
   for (const lang of LANGUAGES) {
     const { places, kinds } = texts(lang).fhir_resource;
-    assert.deepEqual([Object.keys(places).length, Object.keys(kinds).length], [31, 9], lang);
+    assert.deepEqual([Object.keys(places).length, Object.keys(kinds).length], [32, 9], lang);
     // A label with brackets of its own would be read as a place.
     for (const text of [...Object.values(places), ...Object.values(kinds)]) assert.doesNotMatch(text, /[()]/u, `${lang}: ${text}`);
   }

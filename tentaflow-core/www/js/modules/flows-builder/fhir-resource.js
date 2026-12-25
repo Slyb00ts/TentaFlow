@@ -26,7 +26,7 @@ export const FHIR_UNREAD = ['form', 'fields', 'pass', 'kind', 'set', 'dictionari
 const ACTIONS = ['check', 'convert', 'read', 'create'];
 // The places a hospital uses most, by the kind of resource they belong to.
 const PLACES = {
-  Patient: ['identifier.system', 'identifier.value', 'name.family', 'name.given', 'gender', 'birthDate', 'telecom.value',
+  Patient: ['identifier.system', 'identifier.value', 'name.family', 'name.given', 'gender', 'birthDate', 'telecom.system', 'telecom.value',
     'address.line', 'address.city', 'address.postalCode'],
   Observation: ['status', 'code.coding.system', 'code.coding.code', 'code.text', 'subject.reference', 'effectiveDateTime',
     'valueQuantity.value', 'valueQuantity.unit', 'valueString', 'interpretation.coding.code'],
@@ -140,8 +140,11 @@ function edited(config, path, edit) {
   return next;
 }
 
+// FHIR takes a contact only with its kind (phone, email), which a flow rarely has.
+const PAIRED = ['telecom.value'];
+
 /** The rows a new resource of a kind starts with: what is usually wanted of it. */
-const firstRows = (kind) => (PLACES[kind] ?? []).filter((place) => !place.endsWith('.system')).slice(0, 6)
+const firstRows = (kind) => (PLACES[kind] ?? []).filter((place) => !place.endsWith('.system') && !PAIRED.includes(place)).slice(0, 6)
   .map((place) => ({ place, value: valueOf(kind, place) }));
 
 /**

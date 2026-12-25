@@ -30145,6 +30145,7 @@
       "name_given": "Nombre",
       "gender": "Sexo",
       "birthDate": "Fecha de nacimiento",
+      "telecom_system": "Tipo de contacto, phone o email",
       "telecom_value": "Teléfono o correo",
       "address_line": "Calle y número",
       "address_city": "Localidad",
