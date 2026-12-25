@@ -28298,6 +28298,7 @@
       "file_sealed": "A program encrypted it with its own key, so it cannot be copied.",
       "copy_differs": "The copy in the archive is not the same, so the file stays. The store will try again.",
       "copy_name_too_long": "The name of the file is too long for the archive.",
+      "file_in_table": "The table {table} points to it, so it stays.",
       "file_came_back": "This file came from that archive, so it does not go back there.",
       "copy_refused": "The archive did not take this file. Check which names and checksums it requires.",
       "keeping_failed": "Something went wrong on the server with this bucket, so the files stay here. The server tries again at the full hour. If it keeps happening, tell the administrator of the store.",

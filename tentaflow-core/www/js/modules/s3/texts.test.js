@@ -65,7 +65,7 @@ test('every refusal the server can give has its own words in every language', as
   const codes = new Set(files.flatMap((f) => [...readFileSync(join(rust, f), 'utf8').matchAll(/\b(?:refuse|reason|refusal)\(\s*"([a-z_]+)"/g)].map((m) => m[1])));
   assert.ok(codes.size > 20, `found ${codes.size} codes in the server`);
   assert.deepEqual([...codes].filter((c) => !REASONS.includes(c) && !GROUNDS.includes(c)), []);
-  const params = { until_ms: '1829084400000', mode: 'GOVERNANCE', name: 'vm-s3-2', node: 'n2', limit: '1000', max_secs: '604800', field: 'name', permission: 's3.read', folder: '/srv/s3', account: 'tentaflow', port: '9000', address: '10.0.0.9', size: '1024', need: '1073741824' };
+  const params = { until_ms: '1829084400000', mode: 'GOVERNANCE', name: 'vm-s3-2', node: 'n2', limit: '1000', max_secs: '604800', field: 'name', permission: 's3.read', folder: '/srv/s3', account: 'tentaflow', port: '9000', address: '10.0.0.9', size: '1024', need: '1073741824', table: 'onkologia.skany' };
   for (const l of LOCALES) {
     await I18n.setLanguage(l);
     const general = errorText(localError('a_code_from_a_newer_server'));
