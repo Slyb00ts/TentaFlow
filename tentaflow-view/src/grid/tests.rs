@@ -423,7 +423,7 @@ impl Source for Late {
     }
     fn facets(&self, field: &str, query: &Query, ticket: Ticket) -> Reply<Option<Facets>> {
         if let Reply::Now(Some(facets)) = self.inner.facets(field, query, ticket) {
-            self.asked.borrow_mut().push((ticket, Answer::Facets(facets)));
+            self.asked.borrow_mut().push((ticket, Answer::Facets(Some(facets))));
         }
         Reply::Later
     }
@@ -495,6 +495,67 @@ fn answers_of_a_server_may_come_late_and_in_any_order() {
     answer(&mut desk, false);
     assert_eq!(desk.words("tv-says"), ["za dużo"]);
     assert_eq!(desk.control.record(line).expect("a row").values[1], was);
+}
+
+#[test]
+fn a_server_that_does_not_answer_is_asked_again_only_by_a_person() {
+    let source = Late { inner: Rc::new(patients(1000)), asked: Rc::default() };
+    let mut desk = desk_of(source.clone(), all_on(), 1000.0);
+    let refuse = |desk: &mut Desk<Grid>| {
+        for (ticket, _) in std::mem::take(&mut *source.asked.borrow_mut()) {
+            desk.send(Msg::Data(ticket, Answer::Refused("Serwer nie odpowiada.".into())));
+        }
+    };
+    let answer = |desk: &mut Desk<Grid>| {
+        while let Some((ticket, answer)) = source.asked.borrow_mut().pop() {
+            desk.send(Msg::Data(ticket, answer));
+        }
+    };
+    refuse(&mut desk);
+    assert!(source.asked.borrow().is_empty(), "it does not ask on and on");
+    assert_eq!(desk.words("tv-nothing__title"), ["Nie udało się wczytać"]);
+    assert_eq!(desk.words("tv-nothing__says"), ["Serwer nie odpowiada."]);
+    desk.press(desk.says("tv-btn", "Spróbuj ponownie"));
+    assert!(desk.words("tv-nothing__title").is_empty());
+    answer(&mut desk);
+    assert_eq!(names(&desk)[0], "P-000");
+
+    // What is here stays when a far part does not come.
+    desk.send(Msg::Scrolled { x: 0.0, y: 36.0 * 700.0 });
+    refuse(&mut desk);
+    assert!(source.asked.borrow().is_empty());
+    assert_eq!(desk.words("tv-float__says"), ["Nie udało się wczytać"]);
+    desk.send(Msg::Scrolled { x: 0.0, y: 0.0 });
+    assert_eq!(names(&desk)[0], "P-000");
+    desk.send(Msg::Scrolled { x: 0.0, y: 36.0 * 700.0 });
+    desk.press(desk.says("tv-btn", "Spróbuj ponownie"));
+    answer(&mut desk);
+    assert!(desk.words("tv-float__says").is_empty() && desk.paper.having("tv-wait").is_empty());
+}
+
+#[test]
+fn a_row_taken_back_from_a_server_is_there_again() {
+    let source = Late { inner: Rc::new(patients(1000)), asked: Rc::default() };
+    let mut desk = desk_of(source.clone(), all_on(), 1000.0);
+    let answer = |desk: &mut Desk<Grid>| {
+        while !source.asked.borrow().is_empty() {
+            let (ticket, answer) = source.asked.borrow_mut().remove(0);
+            desk.send(Msg::Data(ticket, answer));
+        }
+    };
+    answer(&mut desk);
+    let second = names(&desk)[1].clone();
+    // The first one is in the head.
+    desk.press(desk.paper.having("tv-lead")[2]);
+    desk.press(desk.says("tv-btn--danger", "Usuń"));
+    answer(&mut desk);
+    assert_eq!(sum(&desk), "999 badań");
+    let line = |desk: &Desk<Grid>| desk.control.record(1).and_then(|row| row.values[0].text().map(str::to_owned));
+    assert_ne!(line(&desk).as_deref(), Some(&*second));
+    desk.press(desk.says("tv-btn", "Cofnij"));
+    answer(&mut desk);
+    assert_eq!(sum(&desk), "1000 badań");
+    assert_eq!(line(&desk).as_deref(), Some(&*second));
 }
 
 // ---- rights -------------------------------------------------------------------

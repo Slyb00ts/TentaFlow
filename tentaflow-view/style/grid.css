@@ -329,6 +329,7 @@
 
 .tv-float { position: absolute; bottom: 14px; left: 0; right: 0; z-index: 5; display: flex; align-items: center; gap: 8px; width: max-content; max-width: calc(100% - 24px); height: 44px; margin: 0 auto; padding: 0 8px 0 16px; border: 1px solid var(--tf-border-control); border-radius: 12px; background: var(--tf-bg-window); box-shadow: var(--tf-shadow-lg); animation: tv-rise var(--tf-calm) var(--tf-ease-out); }
 .tv-float > .tv-icon { color: var(--tf-text-3); }
+.tv-float.is-wrong > .tv-icon { color: var(--tf-danger-text); }
 .tv-float__says { margin-right: 6px; font-weight: 600; white-space: nowrap; }
 .tv-float.is-leaving { transform: translateY(8px); transition: opacity 140ms, transform 140ms; }
 

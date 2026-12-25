@@ -9,6 +9,7 @@
 mod feed;
 pub mod json;
 mod memory;
+pub mod spread;
 mod value;
 
 use std::rc::Rc;
@@ -19,12 +20,14 @@ pub use value::{Choice, Field, FieldKind, Id, Record, Right, Taken, Tone, Unwant
 
 use crate::node::Str;
 
+#[cfg_attr(feature = "wire", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, PartialEq)]
 pub struct Sort {
     pub field: Str,
     pub down: bool,
 }
 
+#[cfg_attr(feature = "wire", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, PartialEq)]
 pub enum Test {
     Contains(Str),
@@ -50,6 +53,7 @@ pub enum Test {
     Present,
 }
 
+#[cfg_attr(feature = "wire", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, PartialEq)]
 pub struct Filter {
     pub field: Str,
@@ -59,6 +63,7 @@ pub struct Filter {
 /// What is asked for. The answer is the part `start..start + count` of the
 /// children of `parent` (of the top rows without one) after filtering and
 /// sorting.
+#[cfg_attr(feature = "wire", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, PartialEq)]
 pub struct Query {
     pub parent: Option<Id>,
@@ -71,6 +76,7 @@ pub struct Query {
     pub sums: Rc<[Str]>,
 }
 
+#[cfg_attr(feature = "wire", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Page {
     /// How many rows the whole question matches, not only this part of it.
@@ -82,6 +88,7 @@ pub struct Page {
 
 /// What the values of one field look like, for its filter and for the small
 /// picture in the head of a column.
+#[cfg_attr(feature = "wire", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, PartialEq)]
 pub enum Facets {
     Choices {
@@ -103,6 +110,7 @@ pub enum Facets {
     },
 }
 
+#[cfg_attr(feature = "wire", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, PartialEq)]
 pub enum Change {
     Add { parent: Option<Id>, values: Vec<(Str, Value)> },
@@ -130,10 +138,12 @@ pub enum Reply<T> {
 #[derive(Clone, Debug)]
 pub enum Answer {
     Page(Page),
-    Facets(Facets),
+    /// `None`: this field is not counted.
+    Facets(Option<Facets>),
     /// The change is saved. The rows as they are now, when the source knows them.
     Saved(Vec<Rc<Record>>),
-    /// The change was refused; the sentence is shown to the person as it is.
+    /// The change was refused, or the rows cannot be read; the sentence is shown to
+    /// the person as it is.
     Refused(Str),
     /// The rows changed for a reason of their own; what is on the screen is read again.
     Changed,

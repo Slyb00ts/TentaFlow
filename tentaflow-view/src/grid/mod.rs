@@ -438,6 +438,8 @@ pub enum Msg {
     /// Nothing was scrolled for a while.
     Rested(u32),
     ForgetRefused,
+    /// Asks once more for the rows that could not be read.
+    Retry,
 }
 
 #[derive(Clone, Debug)]
@@ -728,9 +730,14 @@ impl Grid {
         self.places = self.lines.iter().map(|line| self.y_of(line.at)).collect();
         self.full = self.full_height();
         if self.options.pictures && self.view == View::Table && !self.narrow() {
+            let near = self.feed.can().near;
             for at in self.shown() {
                 let field = self.columns[at].field.clone();
-                self.feed.facets(&field);
+                // Texts have no picture; far away they are counted when their list is opened.
+                let pictured = self.feed.field(&field).is_some_and(|own| !matches!(own.kind, FieldKind::Text | FieldKind::Long | FieldKind::Person | FieldKind::Tags | FieldKind::Secret | FieldKind::File(_)));
+                if near || pictured {
+                    self.feed.facets(&field);
+                }
             }
         }
         // A bar is as long as its share in the greatest value.
@@ -1875,6 +1882,10 @@ impl Grid {
                 self.glide(was, cx);
             }
             Msg::ForgetRefused => self.refused = None,
+            Msg::Retry => {
+                self.feed.retry();
+                self.arrange();
+            }
         }
     }
 }

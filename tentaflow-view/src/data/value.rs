@@ -9,6 +9,7 @@ use std::rc::Rc;
 use crate::node::Str;
 
 /// Identity of a row. Two rows of one source never share it.
+#[cfg_attr(feature = "wire", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Id {
     Number(u64),
@@ -24,6 +25,7 @@ impl fmt::Display for Id {
     }
 }
 
+#[cfg_attr(feature = "wire", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, PartialEq, Default)]
 pub enum Value {
     #[default]
@@ -84,6 +86,7 @@ impl Value {
 
 /// A file a person gave. What is in it stays with the surface, which gives it to
 /// whoever has the ticket.
+#[cfg_attr(feature = "wire", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, PartialEq)]
 pub struct Taken {
     pub ticket: u32,
@@ -358,6 +361,7 @@ impl Field {
 }
 
 /// One row, its values in the order of the fields of the source.
+#[cfg_attr(feature = "wire", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, PartialEq)]
 pub struct Record {
     pub id: Id,

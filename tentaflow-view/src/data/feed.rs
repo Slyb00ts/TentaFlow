@@ -72,9 +72,13 @@ pub struct Feed {
     shut: HashSet<Id>,
     all_open: bool,
     asked: HashMap<Ticket, Asked>,
-    facets: HashMap<Str, Facets>,
+    /// `None` for a field nobody counts, so it is not asked for again.
+    facets: HashMap<Str, Option<Facets>>,
     /// Counts from before the question changed, until the new ones come.
-    old_facets: HashMap<Str, Facets>,
+    old_facets: HashMap<Str, Option<Facets>>,
+    /// Why the rows could not be read. Nothing more is asked for until somebody
+    /// wants to try again.
+    wrong: Option<Str>,
     next: Cell<u64>,
 }
 
@@ -94,6 +98,7 @@ impl Feed {
             asked: HashMap::new(),
             facets: HashMap::new(),
             old_facets: HashMap::new(),
+            wrong: None,
             next: Cell::new(1),
         }
     }
@@ -170,6 +175,7 @@ impl Feed {
             self.before = Some(levels);
         }
         self.asked.retain(|_, asked| matches!(asked, Asked::Change { .. }));
+        self.wrong = None;
         if counts_too {
             self.forget_facets();
         }
@@ -202,7 +208,7 @@ impl Feed {
 
     /// Reads the part unless it is here or on its way.
     fn read(&mut self, parent: &Option<Id>, part: usize) {
-        if self.has_or_waits(parent, part) {
+        if self.wrong.is_some() || self.has_or_waits(parent, part) {
             return;
         }
         let ticket = self.ticket();
@@ -255,6 +261,9 @@ impl Feed {
     /// can bring more branches, so it looks until nothing new comes at once.
     pub fn want(&mut self, from: usize, to: usize) {
         self.read(&None, 0);
+        if self.wrong.is_some() {
+            return;
+        }
         for _ in 0..64 {
             let mut missing: Vec<(Option<Id>, usize)> = Vec::new();
             for line in from..to.min(length(&self.levels)) {
@@ -387,11 +396,8 @@ impl Feed {
         let ticket = self.ticket();
         let source = self.source.clone();
         match source.facets(field, &self.query(None, 0, 0), ticket) {
-            Reply::Now(Some(facets)) => {
+            Reply::Now(facets) => {
                 self.facets.insert(field.into(), facets);
-            }
-            Reply::Now(None) => {
-                self.old_facets.remove(field);
             }
             Reply::Later => {
                 self.asked.insert(ticket, Asked::Facets { field: field.into() });
@@ -400,7 +406,7 @@ impl Feed {
     }
 
     pub fn known_facets(&self, field: &str) -> Option<&Facets> {
-        self.facets.get(field).or_else(|| self.old_facets.get(field))
+        self.facets.get(field).or_else(|| self.old_facets.get(field))?.as_ref()
     }
 
     fn forget_facets(&mut self) {
@@ -458,8 +464,12 @@ impl Feed {
         }
         match (self.asked.remove(&ticket)?, answer) {
             (Asked::Part { parent, part }, Answer::Page(page)) => self.keep(parent, part, page),
+            (Asked::Part { .. }, Answer::Refused(why)) => self.wrong = Some(why),
             (Asked::Facets { field }, Answer::Facets(facets)) => {
                 self.facets.insert(field, facets);
+            }
+            (Asked::Facets { field }, Answer::Refused(_)) => {
+                self.facets.insert(field, None);
             }
             (Asked::Change { change }, Answer::Saved(records)) => return Some(self.finish(change, Ok(records))),
             (Asked::Change { change }, Answer::Refused(refusal)) => return Some(self.finish(change, Err(refusal))),
@@ -470,6 +480,17 @@ impl Feed {
 
     pub fn waits(&self) -> bool {
         !self.asked.is_empty()
+    }
+
+    /// Why the rows could not be read; `retry` asks for them once more.
+    pub fn wrong(&self) -> Option<&Str> {
+        self.wrong.as_ref()
+    }
+
+    /// What was read stays, only what is missing is asked for.
+    pub fn retry(&mut self) {
+        self.wrong = None;
+        self.facets.retain(|_, facets| facets.is_some());
     }
 }
 

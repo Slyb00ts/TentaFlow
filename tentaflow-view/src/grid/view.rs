@@ -5,6 +5,7 @@
 
 use std::rc::Rc;
 
+use crate::busy;
 use crate::data::{Facets, Field, FieldKind, Filter, Right, Test, Tone, Value};
 use crate::node::{boxed, icon, text, Kind, Node, On, Phase, Place, Str};
 use crate::parts::{self, Button, Weight};
@@ -22,7 +23,7 @@ impl Grid {
             .maybe(self.chips())
             .child(boxed("tv-frame").child(self.rows()).maybe(self.nothing()))
             .maybe(self.legend())
-            .maybe(self.choice_bar())
+            .maybe(self.wrong_bar().or_else(|| self.choice_bar()))
             .maybe(self.undo_bar())
             .all(self.popups())
             .maybe(self.form_window())
@@ -538,6 +539,9 @@ impl Grid {
     }
 
     fn nothing(&self) -> Option<Node<Msg>> {
+        if let (0, Some(why)) = (self.feed.len(), self.feed.wrong()) {
+            return Some(busy::failed(&self.locale, self.locale.t("busy.failed").into(), why.clone(), Msg::Retry));
+        }
         if self.feed.total()? > 0 {
             return None;
         }
@@ -578,6 +582,21 @@ impl Grid {
                 .child(Button::new(t("copy")).icon("copy").small().sends(Msg::Copy))
                 .maybe(self.may_remove().then(|| Button::new(t("remove")).icon("trash").weight(Weight::Danger).small().sends(Msg::RemovePicked)))
                 .child(Button::new(t("pick.none")).icon("x").weight(Weight::Quiet).small().bare().sends(Msg::Unpick)),
+        )
+    }
+
+    /// The rows that were read stay, and it is said that the others did not come.
+    fn wrong_bar(&self) -> Option<Node<Msg>> {
+        let why = self.feed.wrong().filter(|_| !self.feed.is_empty())?;
+        Some(
+            boxed("tv-float is-wrong")
+                .key("float")
+                .leaves(140)
+                .attr("role", "alert")
+                .attr("title", why.clone())
+                .child(icon("warning"))
+                .child(text("tv-float__says", self.locale.t("busy.failed")))
+                .child(Button::new(self.locale.t("again")).icon("refresh").small().sends(Msg::Retry)),
         )
     }
 

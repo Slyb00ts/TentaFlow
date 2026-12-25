@@ -10,6 +10,7 @@ use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
+use super::spread::{self, most_first, Buckets, LISTED, LISTED_DAYS};
 use super::{
     Can, Change, Facets, Field, FieldKind, Filter, Id, Page, Query, Record, Reply, Sort, Source,
     Test, Ticket, Value,
@@ -18,14 +19,6 @@ use crate::locale::sort_key;
 use crate::node::Str;
 
 const NO_ROW: u32 = u32::MAX;
-const BUCKETS: usize = 24;
-/// More different numbers than this are not a list to choose from.
-const LISTED: usize = 1000;
-/// The same for texts, which a person looks for by typing.
-const LISTED_TEXTS: usize = 20_000;
-/// Days are grouped in months and years, so there may be more of them.
-const LISTED_DAYS: usize = 20_000;
-const DAY: f64 = 86_400_000.0;
 
 enum Column {
     Number(Vec<f64>),
@@ -472,6 +465,9 @@ impl Column {
                     *hit &= match test {
                         Test::Missing => tags.is_empty(),
                         Test::Present => !tags.is_empty(),
+                        // The empty text picked from the list stands for no tag at all.
+                        Test::OneOf(list) if tags.is_empty() => list.iter().any(|tag| tag.is_empty()),
+                        Test::NoneOf(list) if tags.is_empty() => list.iter().all(|tag| !tag.is_empty()),
                         Test::Lacks(_) | Test::Not(_) | Test::NoneOf(_) => tags.iter().all(|tag| text_fits(tag, test)),
                         _ => tags.iter().any(|tag| text_fits(tag, test)),
                     };
@@ -532,14 +528,6 @@ impl Column {
             }
         }
     }
-}
-
-/// Puts the most frequent first; `true` when some had to be left out.
-fn most_first(counts: &mut Vec<(Str, usize)>) -> bool {
-    counts.sort_by_cached_key(|(word, count)| (std::cmp::Reverse(*count), sort_key(word)));
-    let more = counts.len() > LISTED_TEXTS;
-    counts.truncate(if more { 200 } else { LISTED_TEXTS });
-    more
 }
 
 fn as_number(value: &Value) -> f64 {
@@ -648,40 +636,18 @@ impl Source for Memory {
                     }
                 }
                 if from > to {
-                    return Reply::Now(Some(Facets::Spread { from: 0.0, to: 0.0, step: 0.0, buckets: Vec::new(), missing, values: Vec::new() }));
+                    return Reply::Now(Some(spread::none(missing)));
                 }
-                // Buckets of whole numbers hold the same count of them, or the
-                // picture would have gaps the data does not have.
-                let unit = match self.fields[at].kind {
-                    FieldKind::Number { decimals, .. } => 10f64.powi(-i32::from(decimals)),
-                    _ => 0.0,
-                };
-                let values = if unit > 0.0 { ((to - from) / unit).round() + 1.0 } else { f64::INFINITY };
-                let (step, many) = if to == from {
-                    (0.0, 1)
-                } else if values < 20.0 * BUCKETS as f64 {
-                    let each = (values / BUCKETS as f64).ceil();
-                    (each * unit, (values / each).ceil() as usize)
-                } else {
-                    ((to - from) / BUCKETS as f64, BUCKETS)
-                };
-                // Half a unit keeps 0.3 out of the bucket of 0.2999.
-                let from_edge = if values.is_finite() { from - unit * 0.5 } else { from };
-                let mut buckets = vec![0; many];
-                let last = many - 1;
+                let shape = Buckets::new(&self.fields[at].kind, from, to);
+                let mut buckets = vec![0; shape.many];
                 for (_, number) in list.iter().enumerate().filter(|(row, number)| !number.is_nan() && shown(*row)) {
-                    let bucket = if step > 0.0 { ((number - from_edge) / step) as usize } else { 0 };
-                    buckets[bucket.min(last)] += 1;
+                    buckets[shape.of(*number)] += 1;
                 }
                 let days = matches!(self.fields[at].kind, FieldKind::Time { .. });
                 let mut seen: HashMap<i64, usize> = HashMap::new();
                 for (_, number) in list.iter().enumerate().filter(|(row, number)| !number.is_nan() && shown(*row)) {
                     // A day by its number in the time of the person, a number by its bits.
-                    let key = if days {
-                        (number + f64::from((self.clock)(*number as i64)) * 60_000.0).div_euclid(DAY) as i64
-                    } else {
-                        number.to_bits() as i64
-                    };
+                    let key = if days { spread::day_of(*number, &self.clock) } else { number.to_bits() as i64 };
                     *seen.entry(key).or_default() += 1;
                     if seen.len() > if days { LISTED_DAYS } else { LISTED } {
                         seen.clear();
@@ -692,12 +658,8 @@ impl Source for Memory {
                     .into_iter()
                     .map(|(key, count)| {
                         if days {
-                            // The day the clock is moved has another length.
-                            let start = |day: i64| {
-                                let ms = day as f64 * DAY;
-                                ms - f64::from((self.clock)(ms as i64)) * 60_000.0
-                            };
-                            (start(key), start(key + 1) - 1.0, count)
+                            let (from, to) = spread::day_range(key, &self.clock);
+                            (from, to, count)
                         } else {
                             let number = f64::from_bits(key as u64);
                             (number, number, count)
@@ -705,7 +667,7 @@ impl Source for Memory {
                     })
                     .collect();
                 values.sort_by(|a, b| if days { b.0.total_cmp(&a.0) } else { a.0.total_cmp(&b.0) });
-                Facets::Spread { from, to, step, buckets, missing, values }
+                Facets::Spread { from, to, step: shape.step, buckets, missing, values }
             }
         }))
     }
@@ -867,6 +829,8 @@ mod tests {
         assert_eq!(filtered(&memory, "state", Test::NoneOf(Rc::from(["ok".into()]))), [2, 4, 5]);
         assert_eq!(filtered(&memory, "tags", Test::OneOf(Rc::from(["a".into()]))), [1, 6]);
         assert_eq!(filtered(&memory, "tags", Test::NoneOf(Rc::from(["b".into()]))), [2, 4, 5, 6]);
+        assert_eq!(filtered(&memory, "tags", Test::OneOf(Rc::from(["c".into(), "".into()]))), [2, 4, 5], "rows without a tag are on the list too");
+        assert_eq!(filtered(&memory, "tags", Test::NoneOf(Rc::from(["c".into(), "".into()]))), [1, 3, 6]);
         assert_eq!(ask(&memory, &Query { search: "opisane".into(), ..everything() }), [1, 3, 6], "the word on the screen, not the value behind it");
         assert_eq!(ask(&memory, &Query { search: "czeka lub".into(), ..everything() }), [2], "words may stand in different columns");
     }
