@@ -900,7 +900,7 @@ export class CanvasView {
     const lane = hit('[data-lane-size]')?.dataset.laneSize;
     const plus = hit('.fb-plus');
     const port = hit('.fb-port-out');
-    const gesture = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, view: { ...this.view }, moved: false, nodeId, plus: !!plus, act: null };
+    const gesture = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, view: { ...this.view }, moved: false, target: event.target, nodeId, plus: !!plus, act: null };
     if (!this.readOnly && !this.runtimeOverlay) {
       if (plus) gesture.act = this._connectGesture([...this.selectedIds][0]);
       else if (port) gesture.act = this._connectGesture(nodeId, port.dataset.port);
@@ -1022,6 +1022,12 @@ export class CanvasView {
       this._ignoreClick();
       this.selectNode(gesture.nodeId, { quiet: true });
       this._nodeMenu(gesture.nodeId);
+    } else if (!gesture.target.isConnected) {
+      // The text this very press committed drew the canvas anew, and the browser gives no click for an element that is
+      // gone. It belongs to what stands there now.
+      const target = document.elementFromPoint(event.clientX, event.clientY);
+      if (target && this.root.contains(target)) this._clickOn(target, event);
+      this._ignoreClick();
     }
   }
 
@@ -1033,8 +1039,12 @@ export class CanvasView {
 
   _onClick(event) {
     if (this._clickIgnored) { this._clickIgnored = false; return; }
-    if (event.target.closest('[data-overlay], tf-input')) return;
-    const hit = (selector) => event.target.closest(selector);
+    this._clickOn(event.target, event);
+  }
+
+  _clickOn(target, event) {
+    if (target.closest('[data-overlay], tf-input')) return;
+    const hit = (selector) => target.closest(selector);
     if (hit('.fb-plus')) { this._addMenu(); return; }
     const lane = hit('[data-lane-menu]');
     if (lane) { this.onMenu({ kind: 'lane', id: lane.dataset.laneMenu, anchor: lane }); return; }
@@ -1044,7 +1054,7 @@ export class CanvasView {
     if (nodeId) { this._tapNode(nodeId, event); return; }
     const edgeId = hit('.fb-edge-hit')?.dataset.edgeId;
     if (edgeId) { this.selectEdge(edgeId); return; }
-    if (event.target.closest('.fb-lane-size')) return;
+    if (hit('.fb-lane-size')) return;
     this.clearSelection();
   }
 
