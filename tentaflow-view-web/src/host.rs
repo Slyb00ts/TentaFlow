@@ -297,7 +297,8 @@ impl<C: Control + 'static> Running<C> {
             match name {
                 "pointerover" if event.dyn_ref::<PointerEvent>().is_some_and(|own| own.pointer_type() == "mouse" && own.buttons() == 0) => tip.at(Some(&element), false),
                 "focusin" if element.matches(":focus-visible").unwrap_or(false) => tip.at(Some(&element), true),
-                "pointerleave" | "pointerdown" | "focusout" | "keydown" | "scroll" => tip.hide(),
+                "pointerdown" | "keydown" | "focusout" => tip.pressed(),
+                "pointerleave" | "scroll" => tip.hide(),
                 _ => {}
             }
         }
@@ -1184,7 +1185,12 @@ impl<C: Control + 'static> Running<C> {
         let Ok(inside) = self.inside.try_borrow() else { return };
         for (id, key) in &inside.screen.over {
             if let Some(on) = inside.live.beside(*id, key).and_then(|on| inside.screen.element(on)) {
-                inside.screen.lie(*id, on);
+                // The chosen one of a long line is always in sight. A moment later it
+                // is known how wide the line really is: a screen on a phone is measured first.
+                if inside.screen.lie(*id, on) && on.has_attribute("within") {
+                    let on = on.clone();
+                    let _ = web_sys::window().map(|window| window.set_timeout_with_callback_and_timeout_and_arguments_0(Closure::once_into_js(move || into_sight(&on)).unchecked_ref(), 60));
+                }
                 inside.screen.watch(on);
             }
         }

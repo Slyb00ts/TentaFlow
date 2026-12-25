@@ -7,7 +7,7 @@
 // =============================================================================
 
 use tentaflow_view::busy;
-use tentaflow_view::data::{Choice, Field, FieldKind, Right, Tone, Value};
+use tentaflow_view::data::{Choice, Field, FieldKind, Tone, Value};
 use tentaflow_view::form::{Form, FormMsg};
 use tentaflow_view::node::{boxed, text};
 use tentaflow_view::parts::{self, Button, Weight};
@@ -15,16 +15,8 @@ use tentaflow_view::things::{things, Thing};
 use tentaflow_view::windows::{question, Size, Window};
 use tentaflow_view::{Control, Cx, Locale, Node, Say, Str};
 
-use super::{picked, ANSWER_MS, DAY, EMAIL, MINUTE};
+use super::{picked, reach_fields, Reach, ANSWER_MS, DAY, EMAIL, GOOGLE, MICROSOFT, MINUTE, SIGNS_IN_MS};
 
-/// How long a person needs on the page of Microsoft, here.
-const SIGNS_IN_MS: u32 = 2600;
-
-/// What is behind one sign-in: what the program calls it and what it may do
-/// there when nobody chose yet.
-type Reach = (&'static str, &'static str, &'static str);
-const MICROSOFT: [Reach; 4] = [("calendar", "Kalendarz", "write"), ("mail", "Poczta", "read"), ("talks", "Teams", "write"), ("files", "Pliki (OneDrive, SharePoint)", "read")];
-const GOOGLE: [Reach; 3] = [("calendar", "Kalendarz", "write"), ("mail", "Gmail", "read"), ("files", "Dysk", "read")];
 const CALENDARS: [(&str, &str, bool); 4] = [("own", "Kalendarz", true), ("duty", "Dyżury zakładu", true), ("room", "Sala opisowa 204", false), ("holidays", "Święta w Polsce", true)];
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -157,8 +149,7 @@ impl Links {
     /// The form of rights as they are now.
     fn asks(&mut self, at: usize) {
         let one = &self.all[at];
-        let fields: Vec<Field> = one.reach.iter().map(|(id, name, _)| Field::new(id, name, FieldKind::Right(Right::Level)).required()).collect();
-        let form = Form::new("rights", fields.into(), self.locale.clone());
+        let form = Form::new("rights", reach_fields(one.reach).collect(), self.locale.clone());
         self.rights = one.reach.iter().zip(&one.rights).fold(form, |form, ((id, name, asked), right)| {
             let new = one.state == State::Grew(name);
             form.with(id, Value::Text(if new { (*asked).into() } else { right.clone() }))

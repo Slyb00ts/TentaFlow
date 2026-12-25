@@ -385,6 +385,8 @@
 .tv-things { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; min-width: 0; }
 /* The first and the last line are as far from the frame as any other part. */
 .tv-card-frame > .tv-things { margin: -8px 0; }
+/* A second list in the same card goes on where the first one ended. */
+.tv-card-frame > .tv-things + .tv-things { margin-top: -6px; border-top: 1px solid var(--tv-line); }
 .tv-thing { position: relative; display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: center; column-gap: 12px; min-height: 54px; padding: 8px 0; transition: background var(--tf-quick); }
 .tv-thing + .tv-thing { border-top: 1px solid var(--tv-line); }
 .tv-thing__name { display: block; max-width: 100%; overflow: hidden; font-weight: 650; text-overflow: ellipsis; white-space: nowrap; }
@@ -393,7 +395,9 @@
 .tv-thing__does { position: relative; display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
 .tv-thing__does > .tv-icon { width: 15px; height: 15px; margin-right: -3px; color: var(--tf-text-3); transition: transform var(--tf-quick), color var(--tf-quick); }
 /* One button in every line: all as wide as the widest. */
-.tv-thing__does > .tv-btn:only-child { flex: 1 1 auto; justify-content: center; }
+.tv-things:not(:has(.tv-btn + .tv-btn)) .tv-thing__does > .tv-btn:only-child { flex: 1 1 auto; justify-content: center; }
+/* No line has both a state and something to do: they share one column. */
+.tv-things:has(.tv-thing__does > *):not(:has(.tv-btn + .tv-btn, .tv-thing__state:not(:empty) + .tv-thing__does:not(:empty))) > .tv-thing > :is(.tv-thing__state, .tv-thing__does) { grid-column: 3 / -1; grid-row: 1; justify-self: end; }
 .tv-things:not(:has(.tv-thing__does > *)) .tv-thing__state { margin-right: -12px; }
 @media (min-width: 641px) {
   /* Next to its arrow also where other lines have buttons. */
@@ -416,6 +420,11 @@
   .tv-thing__state:empty { display: none; }
   .tv-thing__does { grid-column: 3; }
   .tv-thing__does > .tv-btn ~ .tv-icon { display: none; }
+  /* Two buttons get a line of their own, so the words keep their room. */
+  .tv-thing:has(> .tv-thing__does > .tv-btn + .tv-btn) { grid-template-rows: none; row-gap: 3px; }
+  .tv-thing > .tv-thing__does:has(> .tv-btn + .tv-btn) { grid-area: 3 / 2 / auto / -1; margin-top: 7px; }
+  .tv-thing > .tv-thing__does:has(> .tv-btn + .tv-btn) > .tv-btn { flex: 1 1 0; justify-content: center; }
+  .tv-thing:has(> .tv-thing__does > .tv-btn + .tv-btn) > .tv-thing__does ~ *, .tv-thing:has(> .tv-thing__does > .tv-btn + .tv-btn) > :first-child { grid-row: 1; align-self: start; }
 }
 
 /* ---- a part of a window, a person, one of a few ---- */

@@ -653,13 +653,13 @@ impl Screen {
     }
 
     /// Puts the node on the other one. The first time it is simply there; later
-    /// the stylesheet makes it go.
-    pub fn lie(&self, id: u32, on: &Element) {
-        let (Some(own), Some(on)) = (self.element(id).and_then(|own| own.dyn_ref::<HtmlElement>()), on.dyn_ref::<HtmlElement>()) else { return };
+    /// the stylesheet makes it go. Says whether it was somewhere else before.
+    pub fn lie(&self, id: u32, on: &Element) -> bool {
+        let (Some(own), Some(on)) = (self.element(id).and_then(|own| own.dyn_ref::<HtmlElement>()), on.dyn_ref::<HtmlElement>()) else { return false };
         let at = format!("{} {} {} {}", on.offset_left(), on.offset_top(), on.offset_width(), on.offset_height());
         let had = own.get_attribute("data-over");
         if had.as_deref() == Some(&at) || on.offset_width() == 0 {
-            return;
+            return false;
         }
         if had.is_some() {
             let _ = own.set_attribute("data-goes", "");
@@ -668,6 +668,7 @@ impl Screen {
         for (name, value) in [("left", on.offset_left()), ("top", on.offset_top()), ("width", on.offset_width()), ("height", on.offset_height())] {
             let _ = own.style().set_property(name, &format!("{value}px"));
         }
+        true
     }
 
     /// Remembers where things are, and what the person sees in a node they

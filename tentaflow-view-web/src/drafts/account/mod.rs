@@ -10,14 +10,13 @@ mod links;
 mod me;
 mod voice;
 
-use tentaflow_view::data::Value;
-use tentaflow_view::form::Form;
 use tentaflow_view::frame::Family;
 use tentaflow_view::head::{page, tabs, Head, Tab};
 use tentaflow_view::node::boxed;
 use tentaflow_view::toasts::{Toasts, ToastsMsg};
 use tentaflow_view::{Control, Cx, Locale, Nested, Node, Str};
 
+use super::{picked, reach_fields, Reach, ANSWER_MS, DAY, GOOGLE, MICROSOFT, MINUTE, SIGNS_IN_MS};
 use away::{Away, AwayMsg};
 use links::{Links, LinksMsg};
 use me::{Me, MeMsg};
@@ -25,18 +24,6 @@ use voice::{Voice, VoiceMsg};
 
 const NAME: &str = "Anna Kowalska";
 const EMAIL: &str = "anna.kowalska@szpital.example";
-const MINUTE: i64 = 60_000;
-const DAY: i64 = 1440 * MINUTE;
-/// How long the other end takes to answer, on this page.
-const ANSWER_MS: u32 = 900;
-
-/// What a field of a form has now, when it is a text.
-fn picked(form: &Form, field: &str) -> Option<Str> {
-    match form.field(field).and_then(|field| form.value(field).ok()) {
-        Some(Value::Text(text)) => Some(text),
-        _ => None,
-    }
-}
 
 #[derive(Clone, Debug)]
 pub enum AccountMsg {

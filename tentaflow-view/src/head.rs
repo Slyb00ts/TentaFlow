@@ -5,7 +5,7 @@
 //          back; the stylesheet does that.
 // =============================================================================
 
-use crate::frame::{count_says, Family};
+use crate::frame::{up_to, Family};
 use crate::node::{boxed, icon, text, Key, Kind, Node, On, Place, Str};
 
 /// A screen that scrolls as a whole: its head and what is under it, no wider than
@@ -57,12 +57,13 @@ pub fn tabs<M: 'static>(label: impl Into<Str>, all: &[Tab], now: &str, go: impl 
             let node = Node::new(Kind::Button, if on { "tv-tab is-on" } else { "tv-tab" })
                 .key(tab.id.clone())
                 .attr("role", "tab")
+                .attr("within", "44")
                 .attr("aria-selected", if on { "true" } else { "false" })
                 .attr("tabindex", if on { "0" } else { "-1" })
                 .attr_if(tab.off.is_some(), "disabled", "")
                 .maybe(tab.icon.map(icon))
                 .child(text("tv-tab__label", tab.label.clone()))
-                .maybe(tab.count.map(|count| text("tv-tab__count", count_says(count))));
+                .maybe(tab.count.map(|count| text("tv-tab__count", up_to(count, 999))));
             match &tab.off {
                 Some(why) => node.attr("title", why.clone()),
                 None => {

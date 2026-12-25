@@ -85,6 +85,15 @@ impl Tip {
         }
     }
 
+    /// The thing was pressed: no words over what it opened, until the pointer
+    /// comes back to it.
+    pub fn pressed(&self) {
+        let over = self.over.borrow().clone();
+        self.hide();
+        self.gone_at.set(0.0);
+        *self.over.borrow_mut() = over;
+    }
+
     pub fn hide(&self) {
         if let (Some(timer), Some(window)) = (self.timer.take(), web_sys::window()) {
             window.clear_timeout_with_handle(timer);

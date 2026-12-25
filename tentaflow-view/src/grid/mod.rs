@@ -564,7 +564,7 @@ impl Grid {
     fn row_height(&self) -> f64 {
         match (self.view, self.narrow(), self.options.dense) {
             (View::Table, true, _) => 44.0,
-            (View::Table, ..) if self.columns.iter().any(|column| column.shown && matches!(column.look, Look::Over { .. })) => 42.0,
+            (View::Table, ..) if self.columns.iter().any(|column| column.shown && matches!(column.look, Look::Over { .. })) => 48.0,
             (View::Table, false, true) => 30.0,
             (View::Table, false, false) => 36.0,
             (View::List, narrow, _) => if narrow { 62.0 } else { 54.0 },

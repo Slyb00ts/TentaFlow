@@ -13,6 +13,7 @@ use tentaflow_view::parts;
 use tentaflow_view::{Control, Cx, Locale, Nested, Node, Str, Told};
 
 use crate::drafts::account::{AccountMsg, Mine};
+use crate::drafts::addons::{Addons, AddonsMsg};
 
 const HOME: &str = "apps-home";
 /// Opened from the menu under the name of the person.
@@ -114,6 +115,7 @@ pub enum ProgramMsg {
     Files(grid::Msg),
     Events(grid::Msg),
     Mine(AccountMsg),
+    Addons(AddonsMsg),
 }
 
 pub struct Program {
@@ -122,6 +124,7 @@ pub struct Program {
     files: Nested<Grid>,
     events: Nested<Grid>,
     mine: Nested<Mine>,
+    addons: Nested<Addons>,
 }
 
 impl Program {
@@ -131,7 +134,7 @@ impl Program {
         let own = vec![Entry::new(MINE, "Moje konto", "user")];
         let mut frame = Frame::new(logo, menu(), "Anna Kowalska", "Administrator", locale.clone()).mark("Produkcja", Tone::Bad).languages(&LANGUAGES, language).acts(own);
         frame.go(if here.is_empty() { HOME } else { here });
-        Program { frame: Nested::new("frame", frame), apps: Nested::new("apps", Apps::new(logo, "Anna", apps(), locale.clone())), mine: Nested::new("mine", Mine::new(locale, now, state)), files: Nested::new("files", files), events: Nested::new("events", events) }
+        Program { frame: Nested::new("frame", frame), apps: Nested::new("apps", Apps::new(logo, "Anna", apps(), locale.clone())), mine: Nested::new("mine", Mine::new(locale.clone(), now, state)), addons: Nested::new("addons", Addons::new(locale, now, state)), files: Nested::new("files", files), events: Nested::new("events", events) }
     }
 
     fn screen(&self) -> Node<ProgramMsg> {
@@ -140,6 +143,7 @@ impl Program {
         let screen = match here {
             HOME => self.apps.view(ProgramMsg::Apps),
             MINE => self.mine.view(ProgramMsg::Mine),
+            "addons" => self.addons.view(ProgramMsg::Addons),
             "s3" => titled("Magazyn danych", self.files.view(ProgramMsg::Files)),
             "events" => titled("Zdarzenia", self.events.view(ProgramMsg::Events)),
             _ => parts::nothing("workflow", "Tego ekranu nie ma w podglądzie".into(), "Są: Wszystkie aplikacje, Magazyn danych i Zdarzenia (w Zarządzaniu).".into(), None),
@@ -172,6 +176,7 @@ impl Control for Program {
             ProgramMsg::Files(message) => self.files.update(message, cx, ProgramMsg::Files),
             ProgramMsg::Events(message) => self.events.update(message, cx, ProgramMsg::Events),
             ProgramMsg::Mine(message) => self.mine.update(message, cx, ProgramMsg::Mine),
+            ProgramMsg::Addons(message) => self.addons.update(message, cx, ProgramMsg::Addons),
         };
         self.follow(told, cx);
     }

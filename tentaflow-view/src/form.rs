@@ -532,8 +532,8 @@ impl Form {
                 let (frame, own) = input(None, Kind::Field);
                 frame.key(self.key(&format!("at-{id}"))).child(own).child(small("calendar", t("choose"), FormMsg::Open(id)))
             }
-            // A small whole number is also stepped through.
-            FieldKind::Number { decimals: 0, .. } if field.range.is_some_and(|(from, to)| to - from <= 100.0) => {
+            // A small whole number is also stepped through; a percentage is typed.
+            FieldKind::Number { decimals: 0, .. } if field.range.is_some_and(|(from, to)| to - from <= 50.0) => {
                 let (frame, own) = input(None, Kind::Field);
                 let step = |up| FormMsg::Step { field: id.clone(), up };
                 let keys = id.clone();

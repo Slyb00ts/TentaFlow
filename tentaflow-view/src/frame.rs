@@ -111,7 +111,11 @@ impl Part {
 
 /// Numbers over this are not counted, only said to be many.
 pub(crate) fn count_says(count: u32) -> String {
-    if count > 99 { "99+".into() } else { count.to_string() }
+    up_to(count, 99)
+}
+
+pub(crate) fn up_to(count: u32, most: u32) -> String {
+    if count > most { format!("{most}+") } else { count.to_string() }
 }
 
 #[derive(Clone, Debug)]

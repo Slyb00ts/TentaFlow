@@ -9,10 +9,10 @@ use tentaflow_view::data::{Field, FieldKind, Tone, Value};
 use tentaflow_view::form::{Form, FormMsg};
 use tentaflow_view::locale::LANGUAGES;
 use tentaflow_view::login::{by_phone, keep_codes, spare_codes};
-use tentaflow_view::node::{icon, text, Kind, Node, On, Str};
+use tentaflow_view::node::{icon, text, Node, On, Str};
 use tentaflow_view::parts::{self, Button, Weight};
 use tentaflow_view::things::{things, Thing};
-use tentaflow_view::windows::{Size, Window};
+use tentaflow_view::windows::{menu, Size, Window};
 use tentaflow_view::{Control, Cx, Locale, Say};
 
 use super::{ANSWER_MS, DAY, EMAIL, NAME};
@@ -188,14 +188,7 @@ impl Me {
     }
 
     fn languages(&self) -> Node<MeMsg> {
-        Node::new(Kind::Overlay, "tv-pop tv-pop--menu")
-            .key("languages")
-            .leaves(120)
-            .attr("anchor", "language")
-            .attr("side", "end")
-            .attr("role", "menu")
-            .attr("aria-label", "Język programu")
-            .sends(On::Dismiss, MeMsg::Open(Open::Nothing))
+        menu("language", "Język programu", MeMsg::Open(Open::Nothing))
             .all(LANGUAGES.iter().map(|(code, flag, name)| {
                 let on = *code == &*self.language;
                 parts::item(None, format!("{flag} {name}"), if on { "is-on" } else { "" }).key(*code).maybe(on.then(|| icon("check"))).sends(On::Press, MeMsg::Speak((*code).into()))

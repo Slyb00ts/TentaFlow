@@ -325,12 +325,16 @@ impl Locale {
         }
     }
 
+    fn digits(&self, number: f64, decimals: usize) -> String {
+        format!("{number:.decimals$}").replace('.', if self.language == "en" { "." } else { "," })
+    }
+
     /// The value for a cell of a spreadsheet: a number it can count with, and
     /// nothing that would begin another cell.
     pub fn cell(&self, field: &Field, value: &Value) -> String {
         match (value, &field.kind) {
             (Value::Missing, _) => String::new(),
-            (Value::Number(_), FieldKind::Number { .. }) => self.typed(field, value),
+            (Value::Number(n), FieldKind::Number { decimals, .. }) => self.digits(*n, usize::from(*decimals)),
             _ => self.show(field, value).chars().map(|c| if c.is_whitespace() { ' ' } else { c }).collect(),
         }
     }
@@ -347,7 +351,18 @@ impl Locale {
     pub fn typed(&self, field: &Field, value: &Value) -> String {
         match (value, &field.kind) {
             (Value::Number(n), FieldKind::Number { decimals, .. }) => {
-                format!("{:.*}", usize::from(*decimals), n).replace('.', if self.language == "en" { "." } else { "," })
+                // A space is the one sign between thousands that is read back in every language.
+                let says = self.digits(*n, usize::from(*decimals));
+                let whole = says.find(['.', ',']).unwrap_or(says.len());
+                let first = usize::from(says.starts_with('-'));
+                let split = whole - first > 4;
+                says.char_indices().fold(String::with_capacity(says.len() + 4), |mut all, (at, digit)| {
+                    if split && at > first && at < whole && (whole - at) % 3 == 0 {
+                        all.push('\u{a0}');
+                    }
+                    all.push(digit);
+                    all
+                })
             }
             (Value::Number(n), FieldKind::Bytes) => self.in_units(*n, &BYTES, &["B", "kB", "MB", "GB", "TB", "PB"]),
             (Value::Number(n), FieldKind::Length) => self.in_parts(*n),
@@ -706,6 +721,22 @@ mod tests {
         assert_eq!(pl.count("rows", 22), "22\u{a0}wiersze");
         assert_eq!(pl.about(2_130_000.0), "2,13\u{a0}mln");
         assert_eq!(pl.length(62_400.0), "1\u{a0}min 2\u{a0}s");
+    }
+
+    #[test]
+    fn a_long_number_in_a_field_is_split_and_read_back() {
+        let field = |decimals| Field::new("n", "Liczba", FieldKind::Number { decimals, unit: "".into() });
+        for language in ["pl", "en", "de", "fr", "es"] {
+            let own = Locale::new(language);
+            for (number, decimals) in [(40_000.0, 0), (1_234_567.5, 1), (-250_000.0, 0), (600.0, 0), (-1234.0, 0)] {
+                let says = own.typed(&field(decimals), &Value::Number(number));
+                assert_eq!(own.read(&field(decimals), &says), Ok(Value::Number(number)), "{language}: {says}");
+            }
+        }
+        let pl = Locale::new("pl");
+        assert_eq!(pl.typed(&field(0), &Value::Number(40_000.0)), "40\u{a0}000");
+        assert_eq!(pl.typed(&field(1), &Value::Number(-123_456.5)), "-123\u{a0}456,5");
+        assert_eq!(pl.cell(&field(0), &Value::Number(40_000.0)), "40000");
     }
 
     #[test]

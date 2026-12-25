@@ -225,6 +225,8 @@
 
 .tv-more { opacity: 0; display: grid; flex: none; place-items: center; width: 26px; height: 26px; border-radius: 7px; color: var(--tf-text-3); transition: background var(--tf-quick), color var(--tf-quick), opacity var(--tf-quick); }
 .tv-body:not(.is-still) :is(.tv-row, .tv-card):hover .tv-more, .is-here .tv-more, .tv-more:focus-visible { opacity: 1; }
+/* A small table inside something shows at once that its rows have a menu. */
+.is-bare .tv-more { opacity: 0.55; }
 @media (hover: none) { .tv-more { opacity: 1; } }
 .tv-more:hover { background: var(--tf-fill-hover); color: var(--tf-text); }
 .tv-row > .tv-tail { position: sticky; right: 0; display: flex; align-items: center; justify-content: flex-end; padding-right: 7px; background: linear-gradient(90deg, transparent, var(--paint) 45%); box-shadow: inset 0 -1px 0 var(--tv-line); }

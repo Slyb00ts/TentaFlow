@@ -116,3 +116,16 @@ pub fn question<M: Clone + 'static>(locale: &Locale, title: impl Into<Str>, says
         ])
         .node(locale, no)
 }
+
+/// A short list of things to do, under the button that has the key `anchor`.
+/// The lines are `parts::item`.
+pub fn menu<M: Clone + 'static>(anchor: &'static str, label: impl Into<Str>, close: M) -> Node<M> {
+    Node::new(Kind::Overlay, "tv-pop tv-pop--menu")
+        .key(format!("menu {anchor}"))
+        .leaves(120)
+        .attr("anchor", anchor)
+        .attr("side", "end")
+        .attr("role", "menu")
+        .attr("aria-label", label)
+        .sends(On::Dismiss, close)
+}

@@ -17,6 +17,7 @@
 .tv-top__title > .tv-state { flex: none; font: var(--tf-font-small); }
 .tv-top__about { overflow: hidden; color: var(--tf-text-3); font: var(--tf-font-small); text-overflow: ellipsis; white-space: nowrap; }
 .tv-top__does { display: flex; flex: none; align-items: center; gap: 8px; }
+.tv-top__does > .tv-field { width: 230px; }
 
 .tv-trail { display: flex; align-items: center; gap: 2px; min-width: 0; color: var(--tf-text-3); font: var(--tf-font-small); }
 .tv-trail__one { display: flex; flex: 0 1 auto; align-items: center; gap: 4px; min-width: 0; height: 20px; border-radius: 5px; transition: color var(--tf-quick); }
@@ -174,8 +175,11 @@
 
 @media (max-width: 640px) {
   .tv-top__line { flex-wrap: wrap; gap: 10px 11px; }
-  .tv-top__does { flex: 1 1 100%; }
+  .tv-top__does { flex: 1 1 100%; flex-wrap: wrap; }
+  .tv-top__does > .tv-field { flex: 1 1 100%; }
   .tv-top__does > .tv-btn:not(.is-bare) { flex: 1 1 0; }
+  /* A small button or two stay next to the name. */
+  .tv-top__does:not(:has(> .tv-btn:not(.is-bare), > .tv-field)) { flex: none; }
   .tv-top__about { white-space: normal; }
   /* One step back is enough where there is no room. */
   .tv-trail > :not(.is-last) { display: none; }
