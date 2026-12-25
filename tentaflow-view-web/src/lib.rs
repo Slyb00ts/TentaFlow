@@ -33,6 +33,12 @@ mod tip;
 mod versions;
 mod writing;
 
+/// Without it a failure is only "unreachable executed", and nobody knows where.
+#[wasm_bindgen::prelude::wasm_bindgen(start)]
+fn begin() {
+    std::panic::set_hook(Box::new(|why| web_sys::console::error_1(&why.to_string().into())));
+}
+
 pub use host::{mount, Mounted};
 pub use stage::stage;
 pub use taken::taken_file;

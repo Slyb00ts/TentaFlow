@@ -19,5 +19,5 @@ wasm-bindgen-futures = { workspace = true }
 web-sys = { workspace = true, features = [
     "AddEventListenerOptions", "Attr", "Blob", "CanvasRenderingContext2d", "Clipboard", "CssStyleDeclaration", "DataTransfer", "DataTransferItem", "DataTransferItemList",
     "Document", "DomParser", "DomRect", "DragEvent", "Element", "Event", "EventTarget", "File", "FileList", "HtmlCanvasElement", "HtmlCollection", "HtmlElement", "HtmlInputElement", "HtmlTextAreaElement", "SvgElement", "InputEvent", "KeyboardEvent", "MediaQueryList", "MouseEvent",
-    "Navigator", "Node", "NodeList", "Performance", "PointerEvent", "Range", "ResizeObserver", "ResizeObserverEntry", "Selection", "ShadowRoot", "StaticRange", "SupportedType", "Text", "Url", "WheelEvent", "Window",
+    "Navigator", "Node", "NodeList", "Performance", "PointerEvent", "Range", "ResizeObserver", "ResizeObserverEntry", "Selection", "ShadowRoot", "StaticRange", "SupportedType", "Text", "Url", "WheelEvent", "Window", "console",
 ] }
