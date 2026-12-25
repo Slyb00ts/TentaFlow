@@ -1,0 +1,28 @@
+[package]
+name = "tentaflow-rows"
+version = "0.1.0"
+edition = "2021"
+authors = ["TentaFlow"]
+description = "Rows of a control that are on a server: the questions and answers in CBOR, and the answers read from a SQLite database"
+publish = false
+
+[features]
+# The side of the server: reads the answers from a database.
+sqlite = ["dep:rusqlite", "dep:chrono", "dep:chrono-tz", "dep:serde_json"]
+
+[dependencies]
+tentaflow-view = { path = "../tentaflow-view", features = ["wire"] }
+serde = { workspace = true, features = ["derive", "rc"] }
+ciborium = { workspace = true }
+rusqlite = { workspace = true, features = ["bundled", "functions"], optional = true }
+chrono = { workspace = true, optional = true }
+chrono-tz = { workspace = true, optional = true }
+serde_json = { workspace = true, default-features = true, optional = true }
+
+[[test]]
+name = "same_as_memory"
+required-features = ["sqlite"]
+
+[[example]]
+name = "million"
+required-features = ["sqlite"]

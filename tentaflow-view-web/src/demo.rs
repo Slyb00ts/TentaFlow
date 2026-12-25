@@ -18,6 +18,7 @@ use web_sys::Element;
 use crate::gallery::{self, Gallery};
 use crate::host::{mount, Mounted};
 use crate::program::Program;
+use crate::remote::Remote;
 use crate::shelf::{self, Shelf};
 use crate::stage::stage;
 
@@ -53,23 +54,33 @@ fn number(decimals: u8, unit: &str) -> FieldKind {
     FieldKind::Number { decimals, unit: unit.into() }
 }
 
-fn scans(rows: usize) -> Memory {
-    let kinds = [Choice::new("TK", "TK", Tone::Data(1)), Choice::new("MR", "MR", Tone::Data(2)), Choice::new("RTG", "RTG", Tone::Data(3)), Choice::new("USG", "USG", Tone::Data(4)), Choice::new("PET", "PET", Tone::Data(5))];
-    let states = [Choice::new("ok", "opisane", Tone::Good), Choice::new("wait", "czeka", Tone::Info), Choice::new("fix", "do poprawy", Tone::Warn), Choice::new("high", "za duża dawka", Tone::Bad)];
-    let doctors: Vec<Str> = ["dr Marta Zielińska", "dr Tomasz Wrona", "dr Krystyna Wójcik", "dr Łukasz Ćwik", "dr Ewa Śliwa", "dr Adam Żak"].map(Str::from).into();
-    let wards: Vec<Str> = ["Onkologia", "Kardiologia", "Ortopedia", "Neurologia", "Pediatria"].map(Str::from).into();
-    let mut memory = Memory::new(vec![
+fn scan_kinds() -> [Choice; 5] {
+    [Choice::new("TK", "TK", Tone::Data(1)), Choice::new("MR", "MR", Tone::Data(2)), Choice::new("RTG", "RTG", Tone::Data(3)), Choice::new("USG", "USG", Tone::Data(4)), Choice::new("PET", "PET", Tone::Data(5))]
+}
+
+fn scan_states() -> [Choice; 4] {
+    [Choice::new("ok", "opisane", Tone::Good), Choice::new("wait", "czeka", Tone::Info), Choice::new("fix", "do poprawy", Tone::Warn), Choice::new("high", "za duża dawka", Tone::Bad)]
+}
+
+fn scan_fields() -> Vec<Field> {
+    vec![
         Field::new("when", "Data", FieldKind::Time { clock: true }).required(),
         Field::new("patient", "Pacjent", FieldKind::Text).required(),
-        Field::new("kind", "Rodzaj", FieldKind::Choice(Rc::from(kinds.clone()))).required(),
+        Field::new("kind", "Rodzaj", FieldKind::Choice(Rc::from(scan_kinds()))).required(),
         Field::new("dose", "Dawka", number(1, "mGy")),
         Field::new("minutes", "Czas", number(0, "min")),
         Field::new("doctor", "Lekarz", FieldKind::Person),
         Field::new("ward", "Oddział", FieldKind::Text),
-        Field::new("state", "Stan", FieldKind::Choice(Rc::from(states.clone()))),
+        Field::new("state", "Stan", FieldKind::Choice(Rc::from(scan_states()))),
         Field::new("urgent", "Pilne", FieldKind::Bool),
-    ])
-    .clock(minutes);
+    ]
+}
+
+fn scans(rows: usize) -> Memory {
+    let (kinds, states) = (scan_kinds(), scan_states());
+    let doctors: Vec<Str> = ["dr Marta Zielińska", "dr Tomasz Wrona", "dr Krystyna Wójcik", "dr Łukasz Ćwik", "dr Ewa Śliwa", "dr Adam Żak"].map(Str::from).into();
+    let wards: Vec<Str> = ["Onkologia", "Kardiologia", "Ortopedia", "Neurologia", "Pediatria"].map(Str::from).into();
+    let mut memory = Memory::new(scan_fields()).clock(minutes);
     let mut dice = Dice(2_463_534_242);
     let mut when = NOW;
     for id in 0..rows {
@@ -374,7 +385,7 @@ impl Source for Slow {
 
     fn facets(&self, field: &str, query: &Query, ticket: Ticket) -> Reply<Option<Facets>> {
         if let Reply::Now(Some(facets)) = self.inner.facets(field, query, ticket) {
-            self.later(ticket, Answer::Facets(facets));
+            self.later(ticket, Answer::Facets(Some(facets)));
         }
         Reply::Later
     }
@@ -454,6 +465,21 @@ pub fn show_grid(host: Element, what: &str, language: &str, rows: usize) -> Resu
         grid.start_with(view);
     }
     Ok(Shown { grid: mount(grid, root) })
+}
+
+/// The same table over rows that are on a server: `send` takes a question in CBOR
+/// to it and gives a promise of the answer. The page of the catalogue uses it with
+/// `tentaflow-rows/examples/million.rs`.
+#[wasm_bindgen(js_name = showRemote)]
+pub fn show_remote(host: Element, language: &str, send: Function) -> Result<Shown, JsValue> {
+    let root = stage(&host)?;
+    let source = Remote::new(scan_fields(), Can { set: true, remove: true, ..Can::default() }, send);
+    let locale = Locale::new(language).clock(minutes).now(|| NOW);
+    let options = Options { label: "Badania na serwerze".into(), add: false, ..scan_options(0) };
+    let grid = mount(Grid::new(source.clone(), scan_columns(), options, locale), root);
+    let target = grid.clone();
+    source.tells(move |ticket, answer| target.send(Msg::Data(ticket, answer)));
+    Ok(Shown { grid })
 }
 
 fn view_of(name: &str) -> Option<View> {

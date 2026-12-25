@@ -15,6 +15,7 @@ mod maps;
 mod outcomes;
 mod paint;
 mod quantum;
+mod remote;
 mod demo;
 mod calls;
 mod gallery;

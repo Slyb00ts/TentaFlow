@@ -9,4 +9,10 @@ publish = false
 [lib]
 path = "src/lib.rs"
 
+[features]
+# Questions and answers of `data` can be written down and read back, for a source
+# whose rows are on a server (tentaflow-rows).
+wire = ["dep:serde"]
+
 [dependencies]
+serde = { workspace = true, features = ["derive", "rc"], optional = true }

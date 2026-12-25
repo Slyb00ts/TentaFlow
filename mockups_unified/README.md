@@ -168,7 +168,26 @@ Grid, tablica, kalendarz, formularz i kreator biorą to samo źródło `Source`:
 - `apply`: dodanie, zmiana, przeniesienie, usunięcie i cofnięcie usunięcia.
 
 Odpowiedź może być od razu (`Reply::Now`) albo później (`Reply::Later`). Dlatego kontrolka nie
-wie, czy dane są w przeglądarce, czy na serwerze. `Memory` trzyma wiersze w przeglądarce.
+wie, czy dane są w przeglądarce, czy na serwerze:
+
+- `Memory` trzyma wiersze w przeglądarce. Dobre do kilkuset tysięcy wierszy, które i tak są
+  potrzebne w całości.
+- `Remote` (`tentaflow-view-web`) pyta serwer. Pytania i odpowiedzi idą w CBOR (`tentaflow-rows`:
+  `Ask`, `Told`), po 100 wierszy naraz. Ekran daje mu tylko pola i funkcję, która wysyła bajty.
+- Na serwerze odpowiada `tentaflow_rows::Table`: raz się mówi, gdzie są wiersze, co trzymają
+  kolumny i które wiersze dana osoba może widzieć (`only`). Sortowanie, filtry, szukanie bez
+  ogonków, drzewo i liczniki działają tak samo jak w `Memory`; test zadaje obu tysiące tych
+  samych pytań. Zmiany sprawdza i zapisuje właściciel danych, nie `Table`.
+
+Milion wierszy z bazy można obejrzeć tak:
+
+```bash
+cargo run --release -p tentaflow-rows --features sqlite --example million
+# w drugim oknie: node mockups_unified/lib/serve.mjs, potem mockups_unified/rust.html?co=remote
+```
+
+Gdy serwer nie odpowiada, grid zostawia to, co już wczytał, mówi o tym i daje przycisk
+„Spróbuj ponownie”. Sam nie pyta w kółko.
 
 ## Kontrolka w Ruście
 
@@ -224,7 +243,8 @@ Mały, pełny przykład z danymi: `tentaflow-view-web/src/agenda.rs`.
 
 ## Czego jeszcze nie ma
 
-- Źródła danych z serwera przez CBOR. Dziś katalog tylko je naśladuje.
+- `Remote` podłączonego do połączenia konsoli z serwerem. Dziś pyta tylko serwer próbny.
+- Napisu o nieudanym wczytaniu w tablicy, kalendarzu i na wykresie. Ma go tylko grid.
 - Żadnego ekranu programu na nowych kontrolkach. Pierwszy powstanie po „tak” właściciela.
 - Prawdziwego mikrofonu, wysyłania plików i powłoki pod nowymi kontrolkami.
 - Jasnego motywu.
@@ -240,4 +260,4 @@ Mały, pełny przykład z danymi: `tentaflow-view-web/src/agenda.rs`.
 - [ ] Nic nie miga przy wczytywaniu, zwijaniu i przewijaniu.
 - [ ] Słowa są w pięciu językach, a polskie przeczytane na głos brzmią naturalnie.
 - [ ] Obejrzane w Chrome i Safari.
-- [ ] Testy: `cargo test -p tentaflow-view`.
+- [ ] Testy: `cargo test -p tentaflow-view` i `cargo test -p tentaflow-rows --features sqlite`.

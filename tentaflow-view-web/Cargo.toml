@@ -11,9 +11,11 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 tentaflow-view = { path = "../tentaflow-view" }
+tentaflow-rows = { path = "../tentaflow-rows" }
 # Same pinned trio as tentaflow-protocol-wasm: build.rs runs one wasm-bindgen CLI.
 wasm-bindgen = { workspace = true }
 js-sys = { workspace = true }
+wasm-bindgen-futures = { workspace = true }
 web-sys = { workspace = true, features = [
     "AddEventListenerOptions", "Attr", "Blob", "CanvasRenderingContext2d", "Clipboard", "CssStyleDeclaration", "DataTransfer", "DataTransferItem", "DataTransferItemList",
     "Document", "DomParser", "DomRect", "DragEvent", "Element", "Event", "EventTarget", "File", "FileList", "HtmlCanvasElement", "HtmlCollection", "HtmlElement", "HtmlInputElement", "HtmlTextAreaElement", "SvgElement", "InputEvent", "KeyboardEvent", "MediaQueryList", "MouseEvent",

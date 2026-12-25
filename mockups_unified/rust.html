@@ -44,7 +44,7 @@
 <div id="tell" role="status"></div>
 <img id="logo" src="./logo.png" alt="" hidden>
 <script type="module">
-import init, { showControls, showGallery, showGrid, showProgram } from './view/view.js';
+import init, { showControls, showGallery, showGrid, showProgram, showRemote } from './view/view.js';
 
 const KINDS = [
   ['program', 'Menu i aplikacje', 'cały program: menu z lewej, ekran aplikacji i dwa ekrany z gridem'],
@@ -79,6 +79,9 @@ const KINDS = [
   ['plain', 'Najprostszy', 'bez paska, filtrów i zmian, sama tabela', 40],
 ];
 const asked = new URLSearchParams(location.search);
+// Needs tentaflow-rows/examples/million.rs running, so it is not on the list.
+const REMOTE = ['remote', 'Grid z bazy', 'milion wierszy w bazie na serwerze, pytania i odpowiedzi w CBOR', 1000000];
+if (asked.get('co') === 'remote') KINDS.push(REMOTE);
 const [what, , about, rows] = KINDS.find(([id]) => id === asked.get('co')) || KINDS[1];
 document.getElementById('about').textContent = about;
 document.getElementById('links').innerHTML = what === 'program' ? '<a href="?co=buttons">Pozostałe kontrolki</a>' : KINDS.map(([id, name]) => `<a href="?co=${id}"${id === what ? ' aria-current="page"' : ''}>${name}</a>`).join('');
@@ -86,6 +89,10 @@ document.getElementById('links').innerHTML = what === 'program' ? '<a href="?co=
 document.querySelector('#links [aria-current]')?.scrollIntoView({ inline: 'center', block: 'nearest' });
 
 await init();
+const ask = async (body) => {
+  const answer = await fetch(asked.get('serwer') || 'http://127.0.0.1:4180', { method: 'POST', body }).catch(() => { throw new Error('Serwer nie odpowiada.'); });
+  return new Uint8Array(await answer.arrayBuffer());
+};
 const host = document.getElementById('grid');
 if (asked.get('widok')) host.dataset.view = asked.get('widok');
 const began = performance.now();
@@ -94,7 +101,7 @@ const whole = what === 'program';
 const long = rows === undefined && !whole;
 document.body.classList.toggle('is-whole', whole);
 document.body.classList.toggle('is-long', long);
-const grid = whole ? showProgram(host, document.getElementById('logo').src, asked.get('ekran') || '', language) : ['files', 'voice', 'news', 'heads', 'talk', 'charts', 'cards', 'states', 'boards', 'agenda', 'notes', 'code', 'versions', 'console', 'maps', 'quantum', 'outcomes', 'call'].includes(what) ? showGallery(host, what, language) : long ? showControls(host, what, language) : showGrid(host, what, language, Number(asked.get('wiersze')) || rows);
+const grid = whole ? showProgram(host, document.getElementById('logo').src, asked.get('ekran') || '', language) : ['files', 'voice', 'news', 'heads', 'talk', 'charts', 'cards', 'states', 'boards', 'agenda', 'notes', 'code', 'versions', 'console', 'maps', 'quantum', 'outcomes', 'call'].includes(what) ? showGallery(host, what, language) : long ? showControls(host, what, language) : what === 'remote' ? showRemote(host, language, ask) : showGrid(host, what, language, Number(asked.get('wiersze')) || rows);
 window.tookMs = Math.round(performance.now() - began);
 const tell = document.getElementById('tell');
 let hide;

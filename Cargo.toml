@@ -68,6 +68,7 @@ members = [
     "tentaflow-protocol/fuzz",
     "tentaflow-quantum",
     "tentaflow-richdoc",
+    "tentaflow-rows",
     "tentaflow-s3",
     "tentaflow-sdk-gen",
     "tentaflow-sdk-spec",
