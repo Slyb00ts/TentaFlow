@@ -733,7 +733,7 @@ impl Talk {
         if !speech.is_writing() || (has_words && now.is_none()) {
             return None;
         }
-        let dots = (!has_words).then(|| boxed("tv-typing").attr("aria-hidden", "true").child(boxed("")).child(boxed("")).child(boxed("")));
+        let dots = (!has_words).then(parts::typing);
         let says = now.cloned().or_else(|| (!self.led).then(|| self.locale.t("talk.thinks").into()));
         Some(boxed("tv-said__now").attr("role", "status").maybe(dots).maybe(says.map(|says| text("tv-said__doing", says))))
     }
@@ -856,13 +856,29 @@ impl Talk {
     }
 }
 
+impl Talk {
+    /// What agents do and ask, for a screen where the conversation itself is had
+    /// in another way: aloud. A place to write is there only when one of them
+    /// waits for words.
+    pub fn below(&self) -> Node<TalkMsg> {
+        let foot = boxed("tv-talk__foot is-alone");
+        if self.ask.is_none() && self.runs.is_quiet() { foot } else { self.foot(foot, self.ask.as_ref().is_some_and(|ask| ask.leave.is_none())) }
+    }
+
+    fn foot(&self, foot: Node<TalkMsg>, writes: bool) -> Node<TalkMsg> {
+        let digits = self.ask.as_ref().filter(|_| self.compose.is_empty()).map_or(0, |ask| if ask.leave.is_some() { LEAVES.len() } else { ask.choices.len() });
+        foot.on(On::Key, move |event| event.text.parse::<usize>().ok().filter(|nth| (1..=digits).contains(nth) && !event.command && !event.alt).map(|nth| TalkMsg::Choose(nth - 1)))
+            .child(self.runs.view(TalkMsg::Runs))
+            .maybe(self.ask.as_ref().map(|ask| asked(&self.locale, ask, TalkMsg::Choose, None)))
+            .maybe(writes.then(|| self.compose.view(TalkMsg::Compose)))
+    }
+}
+
 impl Control for Talk {
     type Msg = TalkMsg;
 
     fn view(&self) -> Node<TalkMsg> {
         let t = |key| self.locale.t(key);
-        let compose = &self.compose;
-        let digits = self.ask.as_ref().filter(|_| compose.is_empty()).map_or(0, |ask| if ask.leave.is_some() { LEAVES.len() } else { ask.choices.len() });
         // The way back to the end is offered when something came there; where the
         // conversation is on its own, also when the end is only far away.
         let calls = self.missed || (self.away && !self.led);
@@ -876,14 +892,9 @@ impl Control for Talk {
             .on(On::Scroll, |event| Some(TalkMsg::Scrolled { y: event.y, left: event.dy }))
             .child(if self.all.is_empty() { self.empty() } else { boxed("tv-talk__frame").child(self.list()) });
         let end = Button::new(t(if self.missed { "talk.new" } else { "talk.end" })).icon("chevron-down").sends(TalkMsg::ToEnd);
-        let foot = boxed("tv-talk__foot")
-            .on(On::Key, move |event| event.text.parse::<usize>().ok().filter(|nth| (1..=digits).contains(nth) && !event.command && !event.alt).map(|nth| TalkMsg::Choose(nth - 1)))
-            .child(boxed(if calls { "tv-talk__end is-on" } else { "tv-talk__end" }).attr_if(!calls, "inert", "").child(end))
-            .child(self.runs.view(TalkMsg::Runs))
-            .maybe(self.ask.as_ref().map(|ask| asked(&self.locale, ask, TalkMsg::Choose, None)))
-            .child(self.compose.view(TalkMsg::Compose));
-        let node = boxed("tv-talk").child(scroll).child(foot);
-        match compose.wanted() {
+        let foot = boxed("tv-talk__foot").child(boxed(if calls { "tv-talk__end is-on" } else { "tv-talk__end" }).attr_if(!calls, "inert", "").child(end));
+        let node = boxed("tv-talk").child(scroll).child(self.foot(foot, true));
+        match self.compose.wanted() {
             None => node,
             // Files may be dropped anywhere on the conversation.
             Some((wants, held)) => files::taking(node, wants, |held| TalkMsg::Compose(ComposeMsg::Files(FilesMsg::Held(held))), |files| TalkMsg::Compose(ComposeMsg::Files(FilesMsg::Take(files))))

@@ -8,6 +8,7 @@
 //          a browser can give it.
 // =============================================================================
 
+mod audio;
 mod browser;
 mod socket;
 mod sounds;

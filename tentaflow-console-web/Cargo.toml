@@ -22,7 +22,8 @@ wasm-bindgen = { workspace = true }
 js-sys = { workspace = true }
 wasm-bindgen-futures = { workspace = true }
 web-sys = { workspace = true, features = [
-    "AbortSignal", "AddEventListenerOptions", "AudioBuffer", "AudioBufferSourceNode", "AudioContext", "AudioContextState", "AudioDestinationNode", "AudioNode", "AudioParam", "AudioScheduledSourceNode", "BinaryType", "BiquadFilterNode", "BiquadFilterType", "Blob", "BlobPropertyBag",
-    "CanvasRenderingContext2d", "CloseEvent", "Crypto", "Document", "Element", "Event", "EventTarget", "File", "GainNode", "History", "HtmlCanvasElement", "HtmlElement", "HtmlImageElement", "Location", "MessageEvent", "Navigator", "OscillatorNode", "OscillatorType",
-    "RequestCache", "RequestInit", "Response", "Storage", "Url", "WebSocket", "Window",
+    "AbortSignal", "AddEventListenerOptions", "AudioBuffer", "AudioBufferSourceNode", "AudioContext", "AudioContextState", "AudioDestinationNode", "AudioNode", "AudioParam", "AudioScheduledSourceNode", "AudioWorklet", "AudioWorkletNode", "BinaryType", "BiquadFilterNode", "BiquadFilterType", "Blob", "BlobPropertyBag",
+    "CanvasRenderingContext2d", "CloseEvent", "Crypto", "Document", "Element", "Event", "EventTarget", "File", "GainNode", "History", "HtmlCanvasElement", "HtmlElement", "HtmlImageElement", "Location",
+    "MediaDevices", "MediaStream", "MediaStreamAudioSourceNode", "MediaStreamConstraints", "MediaStreamTrack", "MediaTrackConstraints", "MessageEvent", "MessagePort", "Navigator", "OscillatorNode", "OscillatorType",
+    "RequestCache", "RequestInit", "Response", "Storage", "Url", "WebSocket", "Window", "Worklet",
 ] }

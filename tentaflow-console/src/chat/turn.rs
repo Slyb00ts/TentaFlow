@@ -12,13 +12,14 @@ use tentaflow_view::talk::TalkMsg;
 use tentaflow_view::{Cx, Say, Task};
 
 use super::files::PART;
-use super::kept::{made, Check, Failed, Kind, Message, Perf, Question};
+use super::kept::{made, Check, Failed, Kind, Message, Perf, Question, Via, SPOKEN};
 use super::pace::{Meter, Pace};
 use super::shows::{Does, Shows};
 use super::stops::{is_fault, stop};
 use super::{Chat, ChatMsg, Flow};
 use crate::asks::{DropUpload, Piece, Upload};
 use crate::link::{Follow, Refusal, Server, Why};
+use crate::phone::{Phone, Voice};
 use crate::place::named;
 
 /// How often the speed is measured while an answer comes.
@@ -44,6 +45,10 @@ pub struct Turn {
     pub delegated: bool,
     /// The names of the files that went with the question.
     names: Vec<String>,
+    /// It is spoken too, and all of its text comes with its end.
+    aloud: bool,
+    /// The question that was said aloud, until somebody understood it.
+    pub unheard: Option<u64>,
     _work: Task,
 }
 
@@ -59,8 +64,14 @@ pub enum Came {
     Piece(ChatStreamChunk),
     End(ChatStreamEnd),
     No(Refusal),
+    /// The flow stopped, and says why.
+    Refused(String),
     /// The line broke.
     Broke,
+    /// What was said aloud, in words.
+    Heard(String),
+    /// A piece of the answer to be heard; `None` when it could not be read.
+    Sound(Option<Voice>),
 }
 
 /// A picture on its way to the server, which forgets what it got when the
@@ -80,7 +91,7 @@ impl Drop for Sending {
 }
 
 /// Why a stream has no more to say.
-fn over(why: Refusal) -> Came {
+pub(super) fn over(why: Refusal) -> Came {
     match why.why {
         Why::Away | Why::Broke | Why::Ended => Came::Broke,
         _ => Came::No(why),
@@ -148,17 +159,18 @@ impl Chat {
 
     /// Adds the question with a place for its answer to the conversation, and
     /// sends it. One the program asks by itself is not shown.
-    fn asks(&mut self, question: Question, cx: &mut Cx<ChatMsg>) {
+    pub(super) fn asks(&mut self, question: Question, cx: &mut Cx<ChatMsg>) {
         let Some(conv) = self.here.clone() else { return };
         let now = self.now();
+        let via = if self.phone.is_some() { Via::Voice } else { Via::Text };
         let mut said = Vec::new();
         if !question.own {
             let mut mine = Message::mine(self.numbered(), &question.text, now);
-            (mine.attachments, mine.picture) = (question.attachments.clone(), question.picture.clone());
+            (mine.attachments, mine.picture, mine.answer.via) = (question.attachments.clone(), question.picture.clone(), via);
             said.push(mine);
         }
         let mut answer = Message::answer(self.numbered(), named(self.server.place().random()), now);
-        answer.asked = question.own.then(|| question.text.clone());
+        (answer.asked, answer.answer.via) = (question.own.then(|| question.text.clone()), via);
         let id = answer.id;
         said.push(answer);
         if let Some(own) = self.kept.get_mut(&conv) {
@@ -183,6 +195,19 @@ impl Chat {
         self.number += 1;
         let number = self.number;
         let names = question.attachments.iter().map(|file| file.name.clone()).collect();
+        let aloud = self.phone.is_some();
+        let unheard = (aloud && question.text == SPOKEN).then_some(id - 1);
+        let work = if aloud { self.asks_aloud(number, flow, conv.clone(), turn_id, question.text, cx) } else { self.asks_written(number, flow, conv.clone(), turn_id, question, again, cx) };
+        self.turn = Some(Turn { number, conv, msg: id, meter: Meter::new(self.server.place().now()), pushed: 0, fresh: true, delegated: false, names, aloud, unheard, _work: work });
+        cx.after(SAMPLE_MS, ChatMsg::Sample(number));
+        self.saves(cx);
+        self.shows();
+        self.lists();
+        self.talk.change(cx, ChatMsg::Talk, |talk, cx| talk.to_end(cx));
+    }
+
+    #[expect(clippy::too_many_arguments, reason = "each of them is a part of the one question")]
+    fn asks_written(&mut self, number: u64, flow: String, conv: String, turn_id: String, question: Question, again: Option<String>, cx: &mut Cx<ChatMsg>) -> Task {
         let ask = ChatStreamRequest {
             // The models come from the flow; one is named only when they do not
             // read the picture.
@@ -191,27 +216,21 @@ impl Chat {
             temperature: None,
             max_tokens: None,
             flow_id: Some(flow),
-            session_id: Some(conv.clone()),
+            session_id: Some(conv),
             attachments: question.attachments.into_iter().map(|file| ChatAttachment { name: file.name, content: file.content.into_bytes() }).collect(),
             picture: None,
             turn_id: Some(turn_id),
             repeat_of: again,
         };
         let original = question.picture.and_then(|own| self.originals.get(&own.id).copied());
-        let work = match original {
+        match original {
             Some((ticket, size)) => self.sends_picture(number, ticket, size, ask, cx),
             None => {
                 // Asked here and not later: a stop must not come before it.
                 let answer = self.server.follow(ask);
                 cx.run(move |tell| listens(answer, move |came| tell.say(ChatMsg::Came(number, came))))
             }
-        };
-        self.turn = Some(Turn { number, conv, msg: id, meter: Meter::new(self.server.place().now()), pushed: 0, fresh: true, delegated: false, names, _work: work });
-        cx.after(SAMPLE_MS, ChatMsg::Sample(number));
-        self.saves(cx);
-        self.shows();
-        self.lists();
-        self.talk.change(cx, ChatMsg::Talk, |talk, cx| talk.to_end(cx));
+        }
     }
 
     /// Brings the picture to the server first, and sends the question after it.
@@ -266,6 +285,12 @@ impl Chat {
             Came::Piece(piece) => self.piece(piece, cx),
             Came::End(end) => self.ends(end, cx),
             Came::No(why) => self.refuses(&why.says, cx),
+            Came::Refused(why) => self.refuses(&why, cx),
+            Came::Heard(text) => self.heard(&text, cx),
+            Came::Sound(voice) => {
+                cx.draw = false;
+                self.phones(cx, |phone, cx| phone.plays(voice, cx));
+            }
             Came::Broke => self.fails(Failed::new(Kind::Interrupted), cx),
         }
     }
@@ -342,10 +367,11 @@ impl Chat {
 
     fn ends(&mut self, end: ChatStreamEnd, cx: &mut Cx<ChatMsg>) {
         let Some(turn) = &mut self.turn else { return };
-        let (id, mut fresh) = (turn.msg, turn.fresh);
+        let (id, mut fresh, aloud) = (turn.msg, turn.fresh, turn.aloud);
         let Some(own) = self.kept.get_mut(&turn.conv).and_then(|own| own.message(id)) else { return };
-        // The whole text, for when its pieces were lost on the way.
-        if let Some(text) = end.text.as_ref().filter(|text| fresh && !text.is_empty()) {
+        // The whole text, for when its pieces were lost on the way. Those of a spoken
+        // answer end when its sound does not yet.
+        if let Some(text) = end.text.as_ref().filter(|text| (fresh || aloud) && !text.is_empty()) {
             own.answer.text.clone_from(text);
             fresh = false;
         }
@@ -356,6 +382,7 @@ impl Chat {
         }
         self.measures(Some(&end));
         self.settles(end.stored, cx);
+        self.phones(cx, |phone, _| phone.finishes());
     }
 
     /// Keeps how fast it came. The numbers of the server win: nothing on the way
@@ -395,10 +422,14 @@ impl Chat {
         // An answer without an end says nothing about how fast answers come.
         let (id, conv, pushed) = (turn.msg, turn.conv.clone(), std::mem::take(&mut turn.pushed));
         self.pace(&conv).forget(pushed);
+        let kind = failed.kind;
         if let Some(own) = self.message(id) {
             own.answer.failed = Some(failed);
         }
-        self.settles(false, cx);
+        if self.settles(false, cx) && kind != Kind::Interrupted {
+            self.says_unheard(kind == Kind::Empty, cx);
+        }
+        self.phones(cx, Phone::hushes);
     }
 
     /// Nobody wants the rest of it. What came stays, unless all of it was stored
@@ -413,10 +444,11 @@ impl Chat {
     }
 
     /// Nothing more comes. The answer is what stands here only when the server
-    /// said it is in the conversation; about any other it is asked.
-    fn settles(&mut self, stored: bool, cx: &mut Cx<ChatMsg>) {
-        let Some(turn) = self.turn.take() else { return };
-        let (id, conv, now) = (turn.msg, turn.conv.clone(), self.now());
+    /// said it is in the conversation; about any other it is asked. `true` when it
+    /// is gone, because nobody understood the question.
+    fn settles(&mut self, stored: bool, cx: &mut Cx<ChatMsg>) -> bool {
+        let Some(turn) = self.turn.take() else { return false };
+        let (id, conv, unheard, now) = (turn.msg, turn.conv.clone(), turn.unheard, self.now());
         // The stream is closed before anything is asked about it.
         drop(turn);
         if let Some(own) = self.kept.get_mut(&conv) {
@@ -429,13 +461,15 @@ impl Chat {
                 }
             }
         }
-        if !stored {
+        let is_gone = !stored && self.drops_unheard(&conv, id, unheard);
+        if !stored && !is_gone {
             self.checks_one(&conv, id, cx);
         }
         self.saves(cx);
         self.shows();
         self.lists();
         self.presents(cx);
+        is_gone
     }
 
     // ---- what became of an answer -------------------------------------------------------
@@ -601,6 +635,13 @@ impl Chat {
     pub(super) fn presents(&mut self, cx: &mut Cx<ChatMsg>) {
         let is_known = self.conv().is_some_and(|own| !matches!(own.messages.last().and_then(|own| own.check), Some(Check::Asking | Check::Running)));
         if self.behind.is_ready() && self.turn.is_none() && !self.away && is_known && matches!(self.flow, Flow::Is(_)) {
+            if self.phone.is_some() {
+                let mut is_free = false;
+                self.phones(cx, |phone, cx| is_free = phone.thinks(cx));
+                if !is_free {
+                    return;
+                }
+            }
             self.asks(Question { text: self.t("chat.background").into(), own: true, ..Question::default() }, cx);
         }
     }

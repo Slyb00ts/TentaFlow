@@ -153,10 +153,10 @@ impl Future for Running {
 }
 
 /// A control that lives inside another one, under a name of its own.
-#[derive(Clone)]
 ///
 /// It is read and changed as if it were the control. Until something changes it,
 /// it is not drawn again.
+#[derive(Clone)]
 pub struct Nested<C: Control> {
     control: C,
     name: &'static str,

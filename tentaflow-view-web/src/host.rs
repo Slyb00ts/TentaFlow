@@ -74,6 +74,8 @@ struct Running<C: Control> {
     composes: Cell<bool>,
     /// The pointer marks a text; the control waits for the end of it.
     marks: Cell<bool>,
+    /// The key that is held for a node (`On::Held`).
+    keyed: RefCell<Option<(u32, String)>>,
     /// The clipboard of a copy that goes on right now.
     clip: RefCell<Option<DataTransfer>>,
     listeners: RefCell<Vec<Listener>>,
@@ -132,6 +134,7 @@ pub fn mount<C: Control + 'static>(control: C, root: Element) -> Mounted<C> {
             tip,
             composes: Cell::default(),
             marks: Cell::default(),
+            keyed: RefCell::default(),
             clip: RefCell::default(),
             listeners: RefCell::default(),
             ended: Cell::default(),
@@ -224,13 +227,15 @@ impl<C: Control + 'static> Running<C> {
         self.catch(document.clone(), "drop", false);
         self.catch(document.clone(), "selectionchange", false);
         self.catch(document.clone(), "pointerup", true);
-        self.catch(document, "keydown", false);
+        self.catch(document.clone(), "keydown", false);
+        self.catch(document, "keyup", false);
         if let Some(window) = web_sys::window() {
             if let Some(view) = Reflect::get(&window, &"visualViewport".into()).ok().and_then(|own| own.dyn_into::<web_sys::EventTarget>().ok()) {
                 self.catch(view.clone(), "resize", false);
                 self.catch(view, "scroll", false);
             }
-            self.catch(window.into(), "resize", false);
+            self.catch(window.clone().into(), "resize", false);
+            self.catch(window.into(), "blur", false);
         }
     }
 
@@ -243,6 +248,7 @@ impl<C: Control + 'static> Running<C> {
                     ("pointerdown", true) => running.pressed_outside(&event),
                     ("keydown", _) if running.lets_go(&event) => {}
                     ("keydown", true) => running.typed_anywhere(&event),
+                    ("keyup" | "blur", _) => running.let_up(&event),
                     ("click", true) => {
                         if running.spent.take() {
                             event.prevent_default();
@@ -1043,21 +1049,43 @@ impl<C: Control + 'static> Running<C> {
         }
     }
 
-    /// A key that belongs to one place of the screen, such as `/` for searching,
-    /// brings the keyboard there when nothing is being written.
-    fn typed_anywhere(&self, event: &web_sys::Event) {
-        let Some(event) = event.dyn_ref::<KeyboardEvent>() else { return };
-        let writes = event.composed_path().get(0).dyn_ref::<HtmlElement>().is_some_and(|element| matches!(&*element.tag_name(), "INPUT" | "TEXTAREA" | "SELECT") || element.is_content_editable());
-        if event.default_prevented() || writes || event.ctrl_key() || event.meta_key() || event.alt_key() || event.key().chars().count() != 1 {
+    /// A key that belongs to one place of the screen, when nothing is written: what
+    /// listens for `Held` is told until the key is let go, what can be pressed is
+    /// pressed, and a field gets the keyboard, such as the one for searching at `/`.
+    fn typed_anywhere(self: &Rc<Self>, event: &web_sys::Event) {
+        let Some(key) = event.dyn_ref::<KeyboardEvent>() else { return };
+        let writes = key.composed_path().get(0).dyn_ref::<HtmlElement>().is_some_and(|element| matches!(&*element.tag_name(), "INPUT" | "TEXTAREA" | "SELECT") || element.is_content_editable());
+        if key.default_prevented() || writes || key.ctrl_key() || key.meta_key() || key.alt_key() {
             return;
         }
         if self.ended.get() || self.busy() || !self.inside.borrow().screen.overlays().is_empty() {
             return;
         }
-        let place = self.root.query_selector(&format!("[aria-keyshortcuts={:?}]", event.key())).ok().flatten();
-        if let Some(place) = place.and_then(|place| place.dyn_into::<HtmlElement>().ok()) {
+        let name = named(key);
+        if self.keyed.borrow().as_ref().is_some_and(|(_, held)| *held == name) {
+            // It repeats itself while it is held.
             event.prevent_default();
+            return;
+        }
+        let Some(place) = self.root.query_selector(&format!("[aria-keyshortcuts={name:?}]")).ok().flatten().and_then(|place| place.dyn_into::<HtmlElement>().ok()) else { return };
+        event.prevent_default();
+        let listens = |on| number_of(&place).filter(|node| self.inside.borrow().live.listener(*node, on) == Some(*node));
+        if let Some(node) = listens(On::Held) {
+            *self.keyed.borrow_mut() = Some((node, name));
+            self.answer(node, On::Held, Event { phase: Phase::Start, ..Event::default() });
+        } else if listens(On::Press).is_some() {
+            place.click();
+        } else {
             let _ = place.focus();
+        }
+    }
+
+    /// The key that was held is up again, or nobody will hear when it is.
+    fn let_up(self: &Rc<Self>, event: &web_sys::Event) {
+        let still = event.dyn_ref::<KeyboardEvent>().map(named);
+        let held = self.keyed.borrow_mut().take_if(|(_, held)| still.as_ref().is_none_or(|name| name == held));
+        if let Some((node, _)) = held {
+            self.answer(node, On::Held, Event { phase: Phase::End, ..Event::default() });
         }
     }
 
@@ -1389,6 +1417,11 @@ fn choose_beside(own: &Element, step: i32) {
         let _ = next.focus();
         next.click();
     }
+}
+
+/// A key as `aria-keyshortcuts` names it.
+fn named(key: &KeyboardEvent) -> String {
+    if key.key() == " " { "Space".into() } else { key.key() }
 }
 
 /// The person works with a finger.

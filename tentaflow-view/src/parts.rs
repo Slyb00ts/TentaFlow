@@ -202,6 +202,11 @@ pub fn item<M: 'static>(glyph: Option<&'static str>, label: impl Into<Str>, clas
         .child(text("tv-item__label", label))
 }
 
+/// Something is being written: three dots that wait.
+pub fn typing<M: 'static>() -> Node<M> {
+    boxed("tv-typing").attr("aria-hidden", "true").all((0..3).map(|_| boxed("")))
+}
+
 pub fn spinner<M: 'static>() -> Node<M> {
     boxed("tv-spin").attr("aria-hidden", "true")
 }

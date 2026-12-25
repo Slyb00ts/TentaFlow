@@ -272,7 +272,7 @@ impl Threads {
             .on(On::Resize, |event| Some(ThreadsMsg::Sized(event.width)))
             .on(On::Key, move |event| (event.text == "Escape" && shown).then_some(ThreadsMsg::Show(false)))
             .child(self.side())
-            .child(boxed("tv-threads__shade").attr("aria-hidden", "true").sends(On::Press, ThreadsMsg::Show(false)))
+            .child(boxed("tv-threads__shade").attr("aria-hidden", "true").attr_if(shown, "aria-keyshortcuts", "Escape").sends(On::Press, ThreadsMsg::Show(false)))
             .maybe(self.over())
     }
 }

@@ -52,7 +52,7 @@
 .tv-pace:focus-visible { box-shadow: inset 0 0 0 2px var(--tf-accent-1); }
 .tv-pace__label { display: flex; align-items: center; justify-content: center; gap: 5px; color: var(--tf-text-2); font: 700 9.5px/14.25px Manrope, system-ui, sans-serif; letter-spacing: 0.09em; text-transform: uppercase; white-space: nowrap; }
 .tv-pace__label > .tv-icon { width: 11px; height: 11px; color: var(--tf-accent-2); }
-.tv-pace__scope { margin-left: -5px; }
+.tv-pace__scope { margin-left: -5px; white-space: pre; }
 .tv-pace__value { display: flex; align-items: baseline; justify-content: center; gap: 4px; white-space: nowrap; }
 .tv-pace__number { font: 700 17px/19px 'JetBrains Mono', ui-monospace, monospace; font-variant-numeric: tabular-nums; letter-spacing: -0.02em; }
 .tv-pace__unit { color: var(--tf-text-2); font: 600 10px/11px 'JetBrains Mono', ui-monospace, monospace; }

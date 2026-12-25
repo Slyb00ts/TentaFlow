@@ -15,6 +15,7 @@ pub mod idle;
 pub mod link;
 pub mod lost;
 pub mod menu;
+pub mod phone;
 pub mod place;
 #[cfg(any(test, feature = "play"))]
 pub mod play;
@@ -27,6 +28,8 @@ mod tests_chat;
 mod tests_entry;
 #[cfg(test)]
 mod tests_link;
+#[cfg(test)]
+mod tests_phone;
 #[cfg(test)]
 mod tests_program;
 pub mod words;

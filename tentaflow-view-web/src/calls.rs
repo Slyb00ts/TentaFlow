@@ -8,9 +8,10 @@
 use std::rc::Rc;
 
 use tentaflow_view::agents::Mood;
-use tentaflow_view::call::{Call, CallMsg, Mic, Said};
+use tentaflow_view::call::{Call, CallMsg, Mic, Said, Spoken};
 use tentaflow_view::face::{round, Face, Portrait, Sound, LEAVES_MS};
 use tentaflow_view::node::{boxed, text, Place};
+use tentaflow_view::run::Given;
 use tentaflow_view::parts::{self, Button};
 use tentaflow_view::{Cx, Locale, Nested, Node, Str};
 
@@ -50,7 +51,6 @@ pub struct Calls {
     moods: Vec<(Mood, &'static str, Rc<Face>)>,
     door: Rc<Face>,
     gone: bool,
-    said: Vec<Said>,
     step: Step,
     /// How long the step lasts already.
     ms: f64,
@@ -59,6 +59,7 @@ pub struct Calls {
     pieces: Vec<(&'static str, u32)>,
     turn: u32,
     began: bool,
+    loud: bool,
     clock: Box<dyn Fn() -> i64>,
 }
 
@@ -95,13 +96,13 @@ impl Calls {
             moods: vec![face(Mood::Idle, "Spokojna", 11), face(Mood::Listens, "Słucha", 23), face(Mood::Thinks, "Myśli", 37), face(Mood::Speaks, "Mówi", 41)],
             door: Face::new(53),
             gone: false,
-            said: Vec::new(),
             step: Step::Off,
             ms: 0.0,
             nth: 0,
             pieces: Vec::new(),
             turn: 0,
             began: false,
+            loud: true,
             clock: Box::new(now),
         }
     }
@@ -121,13 +122,8 @@ impl Calls {
 
     fn put(&mut self, mine: bool, says: &str, waits: bool, cx: &mut Cx<CallsMsg>) {
         let id: Str = format!("{}-{}", self.nth, if mine { "me" } else { "it" }).into();
-        let at = Some((self.clock)());
-        match self.said.iter_mut().find(|own| own.id == id) {
-            Some(own) => (own.says, own.waits) = (says.into(), waits),
-            None => self.said.push(Said { id, mine, says: says.into(), at, waits }),
-        }
-        let said = self.said.clone();
-        self.tell(CallMsg::Set(said), cx);
+        self.call.put(Said { id, mine, says: says.into(), at: Some((self.clock)()), waits, about: None });
+        cx.draw = true;
     }
 
     fn goes(&mut self, step: Step, cx: &mut Cx<CallsMsg>) {
@@ -135,13 +131,12 @@ impl Calls {
         let (asks, answers) = TALKS[self.nth % TALKS.len()];
         match step {
             Step::Off => {
-                self.said.clear();
                 self.nth = 0;
-                self.tell(CallMsg::Set(Vec::new()), cx);
-                self.tell(CallMsg::Now(Mood::Idle, None), cx);
+                self.call.set(Vec::new());
+                self.tell(CallMsg::Now(Mood::Idle), cx);
                 self.tell(CallMsg::Are { mic: Mic::Off, loud: true }, cx);
             }
-            Step::Waits => self.tell(CallMsg::Now(Mood::Listens, None), cx),
+            Step::Waits => self.tell(CallMsg::Now(Mood::Listens), cx),
             Step::Asks => self.tell(CallMsg::Hears(true), cx),
             Step::Recognizes => {
                 self.tell(CallMsg::Hears(false), cx);
@@ -149,19 +144,13 @@ impl Calls {
             }
             Step::Thinks => {
                 self.put(true, asks, false, cx);
-                self.tell(CallMsg::Now(Mood::Thinks, None), cx);
+                self.tell(CallMsg::Now(Mood::Thinks), cx);
                 self.put(false, "", true, cx);
             }
             Step::Answers => {
                 self.put(false, answers, false, cx);
-                self.tell(CallMsg::Now(Mood::Speaks, None), cx);
+                self.tell(CallMsg::Now(Mood::Speaks), cx);
                 self.pieces = sentences(answers);
-                let id: Str = format!("{}-it", self.nth).into();
-                let mut after = 0;
-                for (says, lasts) in self.pieces.clone() {
-                    self.tell(CallMsg::Speaks { id: id.clone(), says: says.into(), after_ms: after, lasts_ms: Some(lasts) }, cx);
-                    after += lasts + 180;
-                }
             }
         }
     }
@@ -188,13 +177,16 @@ impl Calls {
             Step::Recognizes | Step::Thinks => {}
             Step::Answers => {
                 let mut left = ms;
-                let now = self.pieces.iter().find_map(|(says, lasts)| {
+                let now = self.pieces.iter().enumerate().find_map(|(nth, (says, lasts))| {
                     let (lasts, had) = (f64::from(*lasts), left);
                     left -= lasts + 180.0;
-                    (left < 0.0).then(|| if had < lasts { sound(letter(says, had / lasts)) } else { Sound::default() })
+                    (left < 0.0).then_some((nth as u32, *says, had / lasts))
                 });
                 match now {
-                    Some(sound) => self.tell(CallMsg::Sounds(sound), cx),
+                    Some((nth, says, part)) => {
+                        self.tell(CallMsg::Sounds(if part < 1.0 { sound(letter(says, part)) } else { Sound::default() }), cx);
+                        self.tell(CallMsg::Speaks(Spoken { nth, says: says.into(), part }), cx);
+                    }
                     None => {
                         self.tell(CallMsg::Quiet, cx);
                         self.nth += 1;
@@ -210,14 +202,14 @@ impl Calls {
     }
 
     pub fn view(&self) -> Node<CallsMsg> {
-        let faces = parts::switcher("Twarz".into(), [(None, "Głowa".into(), !self.is_portrait, CallsMsg::Portrait(false)), (None, "Portret".into(), self.is_portrait, CallsMsg::Portrait(true))]);
+        let faces = parts::switcher("Twarz".into(), [(None, "Jarvis".into(), !self.is_portrait, CallsMsg::Portrait(false)), (None, "Doris".into(), self.is_portrait, CallsMsg::Portrait(true))]);
         let moods = self.moods.iter().map(|(mood, says, face)| boxed("").child(round(face, *mood)).child(text("", *says)));
         let door = boxed("").child(round(&self.door, Mood::Idle)).child(
             parts::line([Button::new("Złe hasło").small().off(self.gone).sends(CallsMsg::Refuse), Button::new("Zaloguj").small().off(self.gone).sends(CallsMsg::Leave)]),
         );
         parts::stack([
             parts::line([faces]),
-            boxed("").place(Place::H(620.0)).child(self.call.view(CallsMsg::Call)),
+            boxed("tv-visages__call").place(Place::H(620.0)).child(self.call.view(CallsMsg::Call)),
             parts::named_card("user", "Twarz osobno".into(), None).child(boxed("tv-visages").all(moods).child(door)),
         ])
     }
@@ -225,10 +217,22 @@ impl Calls {
     pub fn update(&mut self, message: CallsMsg, cx: &mut Cx<CallsMsg>) {
         match message {
             CallsMsg::Call(message) => {
-                for (name, _) in self.call.update(message, cx, CallsMsg::Call) {
+                for (name, data) in self.call.update(message, cx, CallsMsg::Call) {
                     match name {
-                        "begin" => self.goes(Step::Waits, cx),
+                        "begin" => {
+                            self.tell(CallMsg::Are { mic: Mic::On, loud: true }, cx);
+                            self.goes(Step::Waits, cx);
+                        }
+                        "mic" => {
+                            let mic = if data.is("on") { Mic::On } else { Mic::Muted };
+                            self.tell(CallMsg::Are { mic, loud: self.loud }, cx);
+                        }
+                        "loud" => {
+                            self.loud = data.is("on");
+                            self.tell(CallMsg::Are { mic: self.call.mic(), loud: self.loud }, cx);
+                        }
                         "stop" => {
+                            self.tell(CallMsg::Quiet, cx);
                             self.nth += 1;
                             self.goes(Step::Waits, cx);
                         }
@@ -248,9 +252,7 @@ impl Calls {
                     // The program fetches it; the catalogue is one file.
                     self.portrait = Portrait::read(include_bytes!("../../tentaflow-view/data/portrait.mesh"));
                 }
-                let portrait = self.portrait.clone().filter(|_| on);
-                self.tell(CallMsg::Becomes(portrait), cx);
-                cx.draw = true;
+                self.call.becomes(self.portrait.clone().filter(|_| on));
             }
             CallsMsg::Refuse => {
                 self.door.shakes();

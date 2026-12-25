@@ -9,13 +9,14 @@ use std::rc::Rc;
 
 use futures_channel::mpsc;
 use js_sys::{Array, Function, Promise, Reflect, Uint8Array};
-use tentaflow_console::place::{Later, Line, Opened, Place, Sound, Stir};
+use tentaflow_console::place::{Audio, Later, Line, Opened, Place, Sound, Stir};
 use tentaflow_view_web::taken_file;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::{spawn_local, JsFuture};
-use web_sys::{AbortSignal, AddEventListenerOptions, Blob, BlobPropertyBag, CanvasRenderingContext2d, EventTarget, HtmlCanvasElement, HtmlElement, HtmlImageElement, RequestCache, RequestInit, Storage, Url, Window};
+use web_sys::{AbortSignal, AddEventListenerOptions, Blob, BlobPropertyBag, CanvasRenderingContext2d, EventTarget, HtmlCanvasElement, HtmlElement, HtmlImageElement, RequestCache, RequestInit, Response, Storage, Url, Window};
 
+use crate::audio;
 use crate::socket;
 use crate::sounds::Sounds;
 
@@ -109,8 +110,20 @@ impl Browser {
     }
 }
 
-/// A part of the browser web-sys has no name for: `navigator.serviceWorker`.
-fn part(of: &JsValue, name: &str) -> Option<JsValue> {
+#[wasm_bindgen]
+extern "C" {
+    /// Where the script of the program came from.
+    #[wasm_bindgen(thread_local_v2, js_namespace = ["import", "meta"], js_name = url)]
+    static SCRIPT: String;
+}
+
+/// The address of a file of the program; all of them lie beside its script.
+pub fn beside(name: &str) -> Result<String, JsValue> {
+    SCRIPT.with(|script| Url::new_with_base(name, script)).map(|own| own.href())
+}
+
+/// A part of the browser that may not be there: `navigator.serviceWorker`.
+pub fn part(of: &JsValue, name: &str) -> Option<JsValue> {
     Reflect::get(of, &name.into()).ok().filter(|own| !own.is_undefined() && !own.is_null())
 }
 
@@ -328,6 +341,19 @@ impl Place for Browser {
 
     fn sounds(&self, sound: Sound) {
         self.sounds.play(sound, self.storage());
+    }
+
+    fn audio(&self) -> Rc<dyn Audio> {
+        Rc::new(audio::Sounds::new(self.window.clone()))
+    }
+
+    fn part(&self, name: &str) -> Later<Option<Vec<u8>>> {
+        let answer = beside(name).map(|address| self.window.fetch_with_str(&address));
+        Box::pin(async move {
+            let answer: Response = JsFuture::from(answer.ok()?).await.ok()?.unchecked_into();
+            let bytes = JsFuture::from(answer.ok().then(|| answer.array_buffer().ok())??).await.ok()?;
+            Some(Uint8Array::new(&bytes).to_vec())
+        })
     }
 }
 

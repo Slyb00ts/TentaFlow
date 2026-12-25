@@ -57,7 +57,9 @@ impl Back {
         self.frame(path, says, EnvelopeFlags::IS_STREAM_CHUNK);
     }
 
+    /// The server offers to go on with it on another line first, as it always does.
     pub fn ends(&self, path: &[&str], says: &impl Serialize) {
+        self.frame(&["SubscribeResumeOffer", "resume_token"], &serde_bytes::Bytes::new(b"token"), EnvelopeFlags::empty());
         self.frame(path, says, EnvelopeFlags::IS_STREAM_END);
     }
 
@@ -131,7 +133,7 @@ pub fn line(token: Option<&str>, hears: Rc<dyn Fn(Asked)>) -> Line {
     Line { send: Box::new(send), hears: from }
 }
 
-pub use stage::Stage;
+pub use stage::{Played, Stage};
 
 mod stage {
     use std::cell::{Cell, RefCell};
@@ -143,7 +145,62 @@ mod stage {
     use futures_channel::mpsc;
 
     use super::{line, Asked};
-    use crate::place::{Later, Line, Opened, Place, Sound, Stir};
+    use crate::place::{Audio, Deaf, Later, Line, Opened, Place, Sound, Stir};
+
+    /// Samples in a second of the played microphone, and in one piece of its sound.
+    const RATE: f64 = 48_000.0;
+    const PIECE: usize = 960;
+
+    /// A loudspeaker and a microphone nobody hears.
+    pub struct Played {
+        now: Rc<Cell<f64>>,
+        begins: f64,
+        ear: RefCell<Option<mpsc::UnboundedSender<Vec<f32>>>>,
+        /// Why nobody hears anything.
+        deaf: Option<Deaf>,
+        pub hears: Cell<bool>,
+        pub loud: Cell<bool>,
+        /// What is to be heard: from when, and until when, in seconds.
+        pub plays: RefCell<Vec<(f64, f64)>>,
+    }
+
+    impl Audio for Played {
+        fn now(&self) -> f64 {
+            (self.now.get() - self.begins) / 1000.0
+        }
+
+        fn rate(&self) -> f64 {
+            RATE
+        }
+
+        fn microphone(&self) -> Later<Result<mpsc::UnboundedReceiver<Vec<f32>>, Deaf>> {
+            let (to, from) = mpsc::unbounded();
+            *self.ear.borrow_mut() = Some(to);
+            let deaf = self.deaf;
+            Box::pin(async move { deaf.map_or(Ok(from), Err) })
+        }
+
+        fn hears(&self, on: bool) {
+            self.hears.set(on);
+        }
+
+        fn plays(&self, samples: &[f32], rate: u32, at: f64) {
+            self.plays.borrow_mut().push((at, at + samples.len() as f64 / f64::from(rate)));
+        }
+
+        fn hush(&self) {
+            let now = self.now();
+            self.plays.borrow_mut().iter_mut().for_each(|(_, until)| *until = until.min(now));
+        }
+
+        fn loud(&self, on: bool) {
+            self.loud.set(on);
+        }
+
+        fn reads(&self, _file: Vec<u8>) -> Later<Option<(Vec<f32>, u32)>> {
+            Box::pin(async { None })
+        }
+    }
 
     /// A place without a browser: its clock goes when it is told to, and what is
     /// asked lies here until somebody answers it.
@@ -176,6 +233,10 @@ mod stage {
         pub pictures: RefCell<HashMap<u32, Opened>>,
         pub given: RefCell<Vec<(String, Vec<u8>)>>,
         pub sounds: RefCell<Vec<Sound>>,
+        audio: RefCell<Weak<Played>>,
+        /// Why there is no microphone.
+        pub deaf: Cell<Option<Deaf>>,
+        pub parts: RefCell<HashMap<String, Vec<u8>>>,
     }
 
     impl Stage {
@@ -205,7 +266,35 @@ mod stage {
                 pictures: RefCell::default(),
                 given: RefCell::default(),
                 sounds: RefCell::default(),
+                audio: RefCell::default(),
+                deaf: Cell::default(),
+                parts: RefCell::default(),
             })
+        }
+
+        /// The conversation by voice that goes on; `None` when the microphone and
+        /// the loudspeaker are free.
+        pub fn audio(&self) -> Option<Rc<Played>> {
+            self.audio.borrow().upgrade()
+        }
+
+        /// The microphone hears this for so long, and `each` is done after every
+        /// piece of it. While it is off it hears silence.
+        pub fn hears(&self, loud: f32, ms: f64, mut each: impl FnMut()) {
+            let long = PIECE as f64 * 1000.0 / RATE;
+            for _ in 0..(ms / long).ceil() as usize {
+                self.now.set(self.now.get() + long);
+                if let Some(audio) = self.audio() {
+                    let loud = if audio.hears.get() { loud } else { 0.0 };
+                    // As loud as it is said, whichever part of it is looked at.
+                    let piece = (0..PIECE).map(|nth| if nth % 40 < 20 { loud } else { -loud }).collect();
+                    if let Some(ear) = &*audio.ear.borrow() {
+                        let _ = ear.unbounded_send(piece);
+                    }
+                }
+                self.run();
+                each();
+            }
         }
 
         /// Lets everything go as far as it can without the clock.
@@ -360,6 +449,17 @@ mod stage {
 
         fn sounds(&self, sound: Sound) {
             self.sounds.borrow_mut().push(sound);
+        }
+
+        fn audio(&self) -> Rc<dyn Audio> {
+            let audio = Rc::new(Played { now: self.now.clone(), begins: self.now.get(), ear: RefCell::default(), deaf: self.deaf.get(), hears: Cell::new(true), loud: Cell::new(true), plays: RefCell::default() });
+            *self.audio.borrow_mut() = Rc::downgrade(&audio);
+            audio
+        }
+
+        fn part(&self, name: &str) -> Later<Option<Vec<u8>>> {
+            let part = self.parts.borrow().get(name).cloned();
+            Box::pin(async move { part })
         }
     }
 }

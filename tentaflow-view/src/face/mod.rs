@@ -22,9 +22,10 @@ use portrait::Motion;
 const DOWN: f64 = -0.09;
 /// How far the eye stands; nearer, and the nose grows.
 const FAR: f64 = 4.0;
-/// How much of the shorter side the head takes, lying and standing.
-const LYING: f64 = 0.29;
-const STANDING: f64 = 0.44;
+/// How much of the shorter side the head takes: on a wide screen, and on a phone,
+/// where there is little of it.
+const WIDE: f64 = 0.29;
+const NEAR: f64 = 0.44;
 /// How long going away through the eye takes; whoever comes after it waits so long.
 pub const LEAVES_MS: u32 = 1_600;
 const LEAVES_CALM_MS: u32 = 200;
@@ -119,6 +120,9 @@ struct State {
     portrait: Option<(Rc<Portrait>, Motion)>,
     dice: Dice,
     mood: Mood,
+    /// Whether it stands as near as on a phone; unless somebody says, the shape of
+    /// its place does.
+    near: Option<bool>,
     /// How much of every mood is seen; they pass into each other.
     moods: [f64; 4],
     phase: f64,
@@ -185,6 +189,7 @@ impl Face {
             portrait: None,
             dice,
             mood: Mood::Idle,
+            near: None,
             moods: [1.0, 0.0, 0.0, 0.0],
             phase: 0.0,
             last: None,
@@ -272,10 +277,13 @@ impl Face {
         self.0.borrow_mut().leaves = None;
     }
 
-    /// The part of the place where nothing stands before a portrait: how much of its
-    /// width, and between which parts of its height. It dances there.
-    pub fn stands_in(&self, wide: f64, top: f64, low: f64) {
-        if let Some((_, motion)) = &mut self.0.borrow_mut().portrait {
+    /// How near it stands, and the part of the place where nothing is before a
+    /// portrait: how much of its width, and between which parts of its height. It
+    /// dances there.
+    pub fn stands_in(&self, near: bool, wide: f64, top: f64, low: f64) {
+        let mut own = self.0.borrow_mut();
+        own.near = Some(near);
+        if let Some((_, motion)) = &mut own.portrait {
             if low > top && wide > 0.0 {
                 motion.room = [wide, top, low];
             }
@@ -334,7 +342,8 @@ impl State {
                 (yaw, pitch)
             }
         };
-        let part = if sight.wide < sight.high * 0.85 { STANDING } else { LYING };
+        let near = self.near.unwrap_or(sight.wide < sight.high * 0.85);
+        let part = if near { NEAR } else { WIDE };
         let size = sight.wide.min(sight.high);
         let mut middle = [sight.wide * 0.5, sight.high * 0.56];
         let mut alpha = 1.0;
@@ -352,7 +361,7 @@ impl State {
             if let Some(gone) = gone {
                 if !calm {
                     let way = if gone < 0.5 { 4.0 * gone.powi(3) } else { 1.0 - (-2.0 * gone + 2.0).powi(3) / 2.0 };
-                    part += (if part == STANDING { 18.0 } else { 13.0 } - part) * way;
+                    part += (if near { 18.0 } else { 13.0 } - part) * way;
                     let eye = self.eye();
                     middle = [sight.wide * 0.5 - eye[0] * size * part * FAR, sight.high * 0.5 - eye[1] * size * part * FAR];
                 }

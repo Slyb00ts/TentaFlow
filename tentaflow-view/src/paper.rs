@@ -258,6 +258,12 @@ impl<C: Control> Desk<C> {
         }
     }
 
+    /// The owner does something with the control itself.
+    pub fn change(&mut self, does: impl FnOnce(&mut C)) {
+        does(&mut self.control);
+        self.draw();
+    }
+
     /// Lets the work go as far as it can now, and what it said come.
     pub fn settle(&mut self) {
         loop {

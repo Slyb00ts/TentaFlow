@@ -415,7 +415,11 @@ impl Link {
                 let _ = to.unbounded_send(Reply::End(said));
             }
         } else if let Some(to) = state.streams.get(&number) {
-            let _ = to.unbounded_send(Reply::Piece(said));
+            // Before the end the server also offers to go on with it on another line.
+            // Whoever needs an answer here asks what became of it instead.
+            if is(EnvelopeFlags::IS_STREAM_CHUNK) {
+                let _ = to.unbounded_send(Reply::Piece(said));
+            }
         } else if let Some(to) = state.waiting.remove(&number) {
             let _ = to.send(Ok(said));
         } else if !is(EnvelopeFlags::IS_STREAM_CHUNK) {

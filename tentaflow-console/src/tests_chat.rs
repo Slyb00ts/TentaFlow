@@ -54,6 +54,8 @@ impl<S: Screen> Control for Seat<S> {
 
 const TURNS: [&str; 1] = ["ChatTurnsRequestBody"];
 const ASKS: [&str; 1] = ["ChatStreamRequestBody"];
+const SPEAKS: [&str; 1] = ["FlowInvokeRequestBody"];
+const CHOSEN: [&str; 1] = ["MePreferencesGetRequestBody"];
 const PARTS: [&str; 2] = ["DocumentsBody", "UploadChunkRequest"];
 const DROPS: [&str; 2] = ["DocumentsBody", "UploadDiscardRequest"];
 const READERS: [&str; 2] = ["ImageAppsBody", "ModelsRequest"];
@@ -68,6 +70,10 @@ struct Room {
     me: AuthMeResponse,
     /// Questions that came to the server.
     sent: Vec<(ChatStreamRequest, Back)>,
+    /// And those that were spoken.
+    spoken: Vec<(FlowInvokeRequest, Back)>,
+    /// The assistant the person chose.
+    assistant: Option<String>,
     /// What it was asked about executions, and what it says of them; while it
     /// says nothing, the questions wait here.
     checks: Vec<ChatTurnsRequest>,
@@ -147,7 +153,7 @@ impl Room {
         let locale = Locale::new("pl").knows(&WORDS);
         let desk = Desk::new(Seat(Chat::new(Server::new(stage.clone()), &me, locale)));
         let readers = Readers { reads: true, models: Vec::new(), refusal: None };
-        let mut room = Room { stage, desk, me, sent: Vec::new(), checks: Vec::new(), knows, waits: Vec::new(), readers, parts: Vec::new(), dropped: Vec::new(), events: Vec::new(), holds: false, next: 0 };
+        let mut room = Room { stage, desk, me, sent: Vec::new(), spoken: Vec::new(), assistant: None, checks: Vec::new(), knows, waits: Vec::new(), readers, parts: Vec::new(), dropped: Vec::new(), events: Vec::new(), holds: false, next: 0 };
         room.stage.run();
         room.desk.send(SeatMsg::Begin);
         room.goes();
@@ -178,6 +184,10 @@ impl Room {
     fn serves(&mut self, one: Asked) {
         if let Some(own) = one.reads::<ChatStreamRequest>(&ASKS) {
             self.sent.push((own, one.back));
+        } else if let Some(own) = one.reads::<FlowInvokeRequest>(&SPEAKS) {
+            self.spoken.push((own, one.back));
+        } else if one.is(&CHOSEN) {
+            one.back.answers(&["MePreferencesGetResponseBody"], &MePreferencesGetResponse { email: None, language: Some("pl".into()), assistant: self.assistant.clone() });
         } else if let Some(own) = one.reads::<ChatTurnsRequest>(&TURNS) {
             match &self.knows {
                 Some(knows) => {
@@ -237,10 +247,22 @@ impl Room {
         self.goes();
     }
 
+    /// A piece of an answer that is spoken.
+    fn aloud(&mut self, piece: FlowInvokeChunk) {
+        self.spoken.last().expect("a question").1.piece(&["FlowInvokeChunkBody"], &piece);
+        self.goes();
+    }
+
+    fn done(&mut self, end: FlowInvokeEnd) {
+        self.spoken.last().expect("a question").1.ends(&["FlowInvokeEndBody"], &end);
+        self.goes();
+    }
+
     /// The line broke, and the program knows.
     fn breaks(&mut self) {
         self.stage.opens.set(false);
-        self.sent.last().expect("a line").1.breaks(1006);
+        let back = self.spoken.last().map(|own| &own.1).or(self.sent.last().map(|own| &own.1));
+        back.expect("a line").breaks(1006);
         self.goes();
         self.desk.send(SeatMsg::Away);
         self.goes();
@@ -257,7 +279,7 @@ impl Room {
 
     fn button(&self, label: &str) -> Option<u32> {
         let paper = &self.desk.paper;
-        ["tv-btn", "tv-switcher__one", "tv-item", "tv-start", "tv-filed"].iter().flat_map(|class| paper.having(class)).find(|id| paper.attr(*id, "aria-label") == label || paper.words(*id) == label)
+        ["tv-btn", "tv-switcher__one", "tv-item", "tv-start", "tv-filed", "tv-call__button"].iter().flat_map(|class| paper.having(class)).find(|id| paper.attr(*id, "aria-label") == label || paper.words(*id) == label)
     }
 
     fn press(&mut self, label: &str) {
@@ -308,7 +330,35 @@ impl Room {
         self.goes();
     }
 
+    fn hears(&mut self, loud: f32, ms: f64) {
+        let Room { stage, desk, .. } = self;
+        stage.hears(loud, ms, || desk.settle());
+        self.goes();
+    }
+
+    /// Goes over to the voice, and turns the microphone on.
+    fn calls(&mut self) {
+        self.press("Audio");
+        self.press("Włącz mikrofon, aby zacząć rozmowę");
+        self.hears(0.0, 400.0);
+    }
+
+    fn speaks(&mut self) {
+        self.hears(0.2, 1_000.0);
+        self.hears(0.0, 900.0);
+    }
+
     // ---- what is there ---------------------------------------------------------------
+
+    /// What stands beside the face.
+    fn call(&self) -> Vec<String> {
+        self.desk.words("tv-call__one")
+    }
+
+    /// The names of the messages the server was asked about, after this many.
+    fn stops(&self) -> usize {
+        self.checks.iter().filter(|own| own.stop).count()
+    }
 
     fn stored(&self) -> Vec<Value> {
         let all: Value = serde_json::from_str(&self.stage.kept(&key_of(&self.me)).expect("something kept")).expect("a list");
@@ -912,4 +962,186 @@ fn the_end_of_a_session_keeps_what_came_and_forgets_what_was_not_sent() {
     let other = Room::on(stage, who(2, &[]), None);
     assert!(other.desk.words("tv-thread__name").is_empty());
     assert_eq!(other.unsent(), [""]);
+}
+
+// ---- by voice --------------------------------------------------------------------
+
+fn said(text: &str) -> FlowInvokeChunk {
+    FlowInvokeChunk::Transcript { text: text.into() }
+}
+
+fn words(delta: &str) -> FlowInvokeChunk {
+    FlowInvokeChunk::Text { choice_index: 0, delta: delta.into() }
+}
+
+/// So many seconds of an answer that is heard.
+fn sound(long: usize, text: Option<&str>) -> FlowInvokeChunk {
+    FlowInvokeChunk::Audio { choice_index: 0, mime: "audio/pcm".into(), sample_rate: Some(8_000), bytes: [0, 32].repeat(8_000 * long), text: text.map(str::to_owned) }
+}
+
+fn finish(text: Option<&str>, error: Option<&str>) -> FlowInvokeEnd {
+    FlowInvokeEnd { finish_reason: "stop".into(), error: error.map(str::to_owned), text: text.map(str::to_owned), stored: error.is_none() && text.is_some() }
+}
+
+#[test]
+fn what_is_said_becomes_the_question_and_its_answer_is_heard_and_kept() {
+    let mut room = Room::new(who(1, &[]), &conv(good()));
+    room.calls();
+    assert!(room.call().iter().any(|own| own.contains("good answer")), "{:?}", room.call());
+    room.speaks();
+    let (ask, _) = room.spoken.last().expect("the speech went to the server");
+    assert_eq!((ask.flow_id.as_deref(), ask.session_id.as_deref(), ask.language.as_deref(), ask.output_audio), (Some("flow"), Some("conv"), Some("pl"), true));
+    let [FlowInputValue::Audio { mime, sample_rate, bytes }] = &ask.inputs[..] else { panic!("no speech: {:?}", ask.inputs) };
+    assert_eq!((mime.as_str(), *sample_rate, &bytes[..4]), ("audio/wav", Some(16_000), &b"RIFF"[..]));
+    assert!(room.call()[2].contains("Rozpoznaję") && room.call()[3].contains("Przygotowuję odpowiedź"), "{:?}", room.call());
+
+    room.aloud(said(" Ile badań zrobiono? "));
+    room.aloud(words("Zrobiono "));
+    assert!(room.call()[2].contains("Ile badań zrobiono?") && room.call()[3].contains("Zrobiono"));
+    room.aloud(sound(1, Some("Zrobiono 1284 badania.")));
+    room.done(finish(Some("Zrobiono 1284 badania."), None));
+    assert_eq!(room.stage.audio().expect("it goes on").plays.borrow().len(), 1);
+    room.hears(0.0, 200.0);
+    assert_eq!(room.desk.words("is-heard").len(), 1);
+    let kept = room.stored();
+    assert_eq!((&kept[2]["text"], &kept[2]["via"], &kept[3]["text"], &kept[3]["via"]), (&json!("Ile badań zrobiono?"), &json!("voice"), &json!("Zrobiono 1284 badania."), &json!("voice")));
+    assert_eq!(room.checks.iter().filter(|own| own.stop).count(), 0, "the server said it is kept");
+
+    // The next one goes the same way, once the answer was heard.
+    room.hears(0.0, 1_500.0);
+    room.speaks();
+    assert_eq!(room.spoken.len(), 2);
+}
+
+#[test]
+fn speech_nobody_understood_leaves_nothing_behind() {
+    let mut room = Room::new(who(1, &[]), &conv(good()));
+    room.calls();
+    for (end, says) in [(finish(None, None), "Nie rozpoznano wypowiedzi"), (finish(None, Some("no speech model")), "Nie udało się rozpoznać wypowiedzi. Spróbuj ponownie.")] {
+        room.speaks();
+        assert_eq!(room.call().len(), 4);
+        room.done(end);
+        assert_eq!((room.call().len(), room.stored().len()), (2, 2));
+        assert_eq!(room.desk.news.last().map(|own| &**own), Some(says));
+        assert_eq!(room.stops(), 0, "there is nothing to ask about");
+        room.hears(0.0, 300.0);
+    }
+    room.speaks();
+    assert_eq!(room.spoken.len(), 3, "it listens again");
+}
+
+#[test]
+fn an_answer_kept_without_the_words_of_its_question_stays() {
+    let mut room = Room::new(who(1, &[]), &conv(good()));
+    room.calls();
+    room.speaks();
+    room.done(finish(Some("Słyszę."), None));
+    assert_eq!(room.stored().len(), 4);
+}
+
+#[test]
+fn who_speaks_over_an_answer_stops_it_and_asks_once_it_is_known_what_became_of_it() {
+    let mut room = Room::new(who(1, &[]), &conv(good()));
+    room.calls();
+    room.speaks();
+    room.aloud(said("Opowiedz o tym"));
+    room.aloud(words("To długa historia. "));
+    room.aloud(sound(9, Some("To długa historia.")));
+    room.hears(0.0, 400.0);
+    room.knows = None;
+    room.hears(0.9, 500.0);
+    assert_eq!(room.stops(), 1, "nobody writes the rest of it");
+    room.hears(0.9, 500.0);
+    room.hears(0.0, 900.0);
+    assert_eq!(room.spoken.len(), 1, "the server may still write the answer before it");
+    room.tells(state(ChatTurnState::Unanswered));
+    assert_eq!(room.spoken.len(), 2);
+    let [FlowInputValue::Audio { bytes, .. }] = &room.spoken[1].0.inputs[..] else { panic!("no speech") };
+    assert!(bytes.len() > 44 + 2 * 16_000, "all of it is there");
+    assert_eq!(room.stored()[3]["text"], "To długa historia. ");
+}
+
+#[test]
+fn a_lost_line_ends_the_answer_without_a_word_and_the_microphone_waits_for_it() {
+    let mut room = Room::new(who(1, &[]), &conv(good()));
+    room.calls();
+    room.speaks();
+    let news = room.desk.news.len();
+    room.breaks();
+    assert_eq!((room.call().len(), room.desk.news.len()), (2, news));
+    room.speaks();
+    assert_eq!(room.spoken.len(), 1, "nobody is there to hear it");
+    room.returns();
+    room.speaks();
+    assert_eq!(room.spoken.len(), 2);
+}
+
+#[test]
+fn the_microphone_is_free_as_soon_as_the_conversation_is_written_again() {
+    let mut room = Room::new(who(1, &[]), &conv(good()));
+    room.calls();
+    assert!(room.desk.control.0.holds() && room.stage.audio().is_some());
+    room.press("Zakończ rozmowę głosową");
+    assert!(!room.desk.control.0.holds() && room.stage.audio().is_none());
+    assert!(room.screen().contains("good answer"));
+
+    room.calls();
+    room.press("Nowa rozmowa");
+    assert!(room.stage.audio().is_none(), "another conversation is another one");
+    assert_eq!(room.stored()[1]["text"], "good answer");
+}
+
+/// A conversation by voice in which an agent was sent to look for something.
+fn sent_an_agent() -> Room {
+    let mut room = Room::new(who(1, &[]), &conv(good()));
+    room.calls();
+    room.speaks();
+    room.aloud(said("Znajdź to"));
+    room.event(AgentRunEvent { agent: "szukacz".into(), ..happened("child_spawned", "child") });
+    room.done(finish(Some("Szukam."), None));
+    room.hears(0.0, 200.0);
+    room
+}
+
+fn comes_back(room: &mut Room) {
+    room.event(AgentRunEvent { status: "completed".into(), ..happened("child_finished", "child") });
+}
+
+#[test]
+fn what_agents_did_is_told_aloud_when_nobody_speaks() {
+    let mut room = sent_an_agent();
+    comes_back(&mut room);
+    let [FlowInputValue::Text(text)] = &room.spoken[1].0.inputs[..] else { panic!("nothing was asked: {:?}", room.spoken.len()) };
+    assert!(text.starts_with("Zadania zlecone w tle zostały zakończone."));
+    room.aloud(words("Znalazłem."));
+    assert_eq!(room.call().len(), 5, "nobody said that question");
+    room.done(finish(Some("Znalazłem."), None));
+    room.hears(0.0, 200.0);
+    room.speaks();
+    assert_eq!(room.spoken.len(), 3);
+
+    let mut room = sent_an_agent();
+    room.hears(0.2, 400.0);
+    comes_back(&mut room);
+    assert_eq!(room.spoken.len(), 1, "somebody speaks now");
+    room.hears(0.2, 200.0);
+    room.hears(0.0, 900.0);
+    assert!(matches!(room.spoken[1].0.inputs[..], [FlowInputValue::Audio { .. }]));
+    room.aloud(said("I powiedz mi"));
+    room.done(finish(Some("Już."), None));
+    room.hears(0.0, 600.0);
+    assert_eq!(room.spoken.len(), 2, "that answer has read what the agent brought");
+}
+
+#[test]
+fn the_face_is_the_one_the_person_chose() {
+    let portrait = include_bytes!("../../tentaflow-view/data/portrait.mesh");
+    let mut room = Room::new(who(1, &[]), &conv(good()));
+    room.stage.parts.borrow_mut().insert("portrait.mesh".into(), portrait.to_vec());
+    room.press("Audio");
+    assert!(room.desk.control.0.portrait().is_none());
+    room.press("Zakończ rozmowę głosową");
+    room.assistant = Some("doris".into());
+    room.press("Audio");
+    assert!(room.desk.control.0.portrait().is_some());
 }

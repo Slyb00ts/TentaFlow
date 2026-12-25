@@ -7,6 +7,7 @@
 
 use std::future::Future;
 use std::pin::Pin;
+use std::rc::Rc;
 
 use futures_channel::mpsc::UnboundedReceiver;
 
@@ -117,6 +118,58 @@ pub trait Place {
     fn window(&self) -> Box<dyn FnOnce(Option<Vec<u8>>)>;
 
     fn sounds(&self, sound: Sound);
+
+    /// The microphone and the loudspeaker for one conversation; dropped, both are
+    /// free again. It has to be asked for while a press still counts.
+    fn audio(&self) -> Rc<dyn Audio>;
+
+    /// A file that belongs to the program: `portrait.mesh`.
+    fn part(&self, name: &str) -> Later<Option<Vec<u8>>>;
+}
+
+pub trait Audio {
+    /// Seconds, for as long as the sound goes: what is to be heard is given its
+    /// time by this clock.
+    fn now(&self) -> f64;
+
+    /// Samples of one voice in a second, for the microphone.
+    fn rate(&self) -> f64;
+
+    /// Asks the person for the microphone. The pieces of what it hears come one
+    /// after another, about fifty in a second, also while it is turned off: they
+    /// are silence then.
+    fn microphone(&self) -> Later<Result<UnboundedReceiver<Vec<f32>>, Deaf>>;
+
+    fn hears(&self, on: bool);
+
+    /// Gives the loudspeaker what it is to play at that time.
+    fn plays(&self, samples: &[f32], rate: u32, at: f64);
+
+    /// Nothing of what it was given is heard any more.
+    fn hush(&self);
+
+    fn loud(&self, on: bool);
+
+    /// Reads a file with sound, `audio/wav` or another one: samples and their rate.
+    fn reads(&self, file: Vec<u8>) -> Later<Option<(Vec<f32>, u32)>>;
+}
+
+/// Why there is no microphone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Deaf {
+    /// The person said no.
+    Refused,
+    Missing,
+    /// Another program has it.
+    Taken,
+    /// A place gives it only to pages that came in a safe way.
+    Unsafe,
+    /// The place has no way to it.
+    Unknown,
+    /// What brings its sound here cannot run, or was not loaded.
+    Unable,
+    Unloaded,
+    Broken,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

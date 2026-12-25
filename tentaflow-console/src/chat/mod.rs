@@ -6,6 +6,7 @@
 //          execution somebody wants to look at.
 // =============================================================================
 
+mod aloud;
 pub mod behind;
 pub mod files;
 pub mod kept;
@@ -23,6 +24,7 @@ use std::rc::Rc;
 
 use tentaflow_protocol::message_body::{AgentPermissionReplyRequest, AgentRunCancelRequest, AgentRunEvent, AgentRunEventScope, AgentRunEventsSubscribeRequest, AgentRunReplyRequest, AuthMeResponse, ChatTurnStatus};
 use tentaflow_view::compose::ComposeMsg;
+use tentaflow_view::face::Portrait;
 use tentaflow_view::data::{Tone, Value, Wants};
 use tentaflow_view::files::reading;
 use tentaflow_view::gauges::{self, Gauge};
@@ -31,6 +33,7 @@ use tentaflow_view::parts::{switcher, Button, Weight};
 use tentaflow_view::talk::{Offer, Speech, Talk, TalkMsg};
 use tentaflow_view::threads::{Thread, Threads, ThreadsMsg};
 use tentaflow_view::windows::{Size, Window};
+use tentaflow_view::node::boxed;
 use tentaflow_view::{prose, Control, Cx, Effect, Given, Locale, Nested, Node, Say, Str, Task};
 
 use self::behind::{Behind, Reply};
@@ -42,6 +45,7 @@ use self::unsent::{Pictured, Unsent};
 use crate::asks::{FlowList, Flows, ReadMade, Readers};
 use crate::link::{Refusal, Server, Why};
 use crate::menu::{holds, percent};
+use crate::phone::{Phone, PhoneMsg};
 use crate::place::{Opened, Stir};
 use crate::screen::Screen;
 use crate::words::refused;
@@ -57,6 +61,9 @@ const WORDS: &str = "talk/write/text";
 pub enum ChatMsg {
     Threads(ThreadsMsg),
     Talk(TalkMsg),
+    Phone(PhoneMsg),
+    /// The face the person chose; `None` is the head.
+    Face(Option<Rc<Portrait>>),
     Mode(Mode),
     Flows(Result<FlowList, Refusal>),
     /// A file of an unsent message was read.
@@ -138,6 +145,9 @@ pub struct Chat {
 
     threads: Nested<Threads>,
     talk: Nested<Talk>,
+    /// While the conversation is had by voice.
+    phone: Option<Nested<Phone>>,
+    portrait: Option<Rc<Portrait>>,
 }
 
 impl Chat {
@@ -171,6 +181,8 @@ impl Chat {
             file: None,
             threads: Nested::new("threads", Threads::new(locale.clone())),
             talk: Nested::new("talk", talk(&locale, &letters)),
+            phone: None,
+            portrait: None,
             letters,
             server,
             locale,
@@ -220,10 +232,14 @@ impl Chat {
         let all = self.speeches();
         self.talk.change(cx, ChatMsg::Talk, |talk, cx| talk.set(all, cx));
         self.shows_agents(cx);
+        self.picks_up(cx);
     }
 
     /// Every message as it is now; the reader stays where he is.
     fn shows(&mut self) {
+        if self.tells_phone(None) {
+            return;
+        }
         for speech in self.speeches() {
             self.talk.put(speech);
         }
@@ -231,6 +247,9 @@ impl Chat {
 
     /// One message; the others say the same as before.
     fn shows_one(&mut self, id: u64) {
+        if self.tells_phone(Some(id)) {
+            return;
+        }
         let Some(conv) = self.conv() else { return };
         let Some(at) = conv.at(id) else { return };
         let has = |id: &str| self.originals.contains_key(id);
@@ -444,8 +463,12 @@ impl Chat {
     fn goes_on(&mut self, cx: &mut Cx<ChatMsg>) {
         if self.queued.is_some() && self.queued == self.here && !matches!(self.flow, Flow::Unknown) && !self.last_is_asked() {
             self.queued = None;
-            // The message waited where it is written, so it goes as it is there now.
-            self.sends(cx);
+            if self.phone.is_some() {
+                self.hears(cx);
+            } else {
+                // The message waited where it is written, so it goes as it is there now.
+                self.sends(cx);
+            }
         }
         self.presents(cx);
     }
@@ -711,8 +734,11 @@ impl Control for Chat {
     type Msg = ChatMsg;
 
     fn view(&self) -> Node<ChatMsg> {
-        let screen = gauges::over(self.bar(), self.talk.view(ChatMsg::Talk));
-        self.threads.beside(ChatMsg::Threads, screen).maybe(self.sent_file())
+        let screen = match &self.phone {
+            Some(phone) => boxed("tv-called").child(phone.view(ChatMsg::Phone)).child(self.talk.shell(Talk::below, ChatMsg::Talk)),
+            None => self.talk.view(ChatMsg::Talk),
+        };
+        self.threads.beside(ChatMsg::Threads, gauges::over(self.bar(), screen)).maybe(self.sent_file())
     }
 
     fn update(&mut self, message: ChatMsg, cx: &mut Cx<ChatMsg>) {
@@ -720,6 +746,11 @@ impl Control for Chat {
             ChatMsg::Threads(message) => self.threads_told(message, cx),
             ChatMsg::Talk(TalkMsg::Compose(ComposeMsg::Send)) => self.sends(cx),
             ChatMsg::Talk(message) => self.talk_told(message, cx),
+            ChatMsg::Phone(message) => self.phones(cx, |phone, cx| phone.update(message, cx)),
+            ChatMsg::Face(portrait) => {
+                cx.draw = false;
+                self.face(portrait);
+            }
             ChatMsg::Mode(mode) => self.switches(mode, cx),
             ChatMsg::Flows(flows) => self.flows_come(flows, cx),
             ChatMsg::Read { conv, ticket, bytes } => self.file_read(conv, ticket, bytes, cx),
@@ -804,10 +835,16 @@ impl Screen for Chat {
             let number = turn.number;
             self.comes(number, Came::Broke, cx);
         }
+        if self.phone.is_some() {
+            // What was said waits only for a server that is there.
+            self.queued = None;
+            self.phones(cx, |phone, cx| phone.away(true, cx));
+        }
     }
 
     fn back(&mut self, cx: &mut Cx<ChatMsg>) {
         self.away = false;
+        self.phones(cx, |phone, cx| phone.away(false, cx));
         if matches!(self.flow, Flow::Unknown) {
             self.asks_flows(cx);
         }
@@ -827,10 +864,11 @@ impl Screen for Chat {
     }
 
     fn holds(&self) -> bool {
-        self.turn.is_some()
+        self.turn.is_some() || self.phone.as_ref().is_some_and(|phone| phone.is_on())
     }
 
     fn leaves(&mut self, cx: &mut Cx<ChatMsg>) {
+        self.phone = None;
         if self.turn.take().is_some() {
             self.saves(cx);
         }

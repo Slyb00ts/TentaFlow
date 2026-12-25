@@ -168,6 +168,11 @@ pub enum On {
     Dismiss,
     /// The pointer came over the node (`Start`) or left it (`Cancel`).
     Hover,
+    /// The key named in the attribute `aria-keyshortcuts` of the node went down
+    /// (`Start`) and up (`End`), wherever the keyboard is, unless something is
+    /// written there. Where a node listens for a press such a key presses it, and
+    /// a field gets the keyboard.
+    Held,
     /// The pointer moves over the node, or a finger lies on it (`Move`), and goes
     /// away from it (`Cancel`).
     Move,
