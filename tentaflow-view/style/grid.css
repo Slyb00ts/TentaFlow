@@ -188,6 +188,7 @@
   white-space: nowrap;
 }
 
+.tv-td[style*="--on:"] { margin-right: calc(-1 * var(--on)); }
 .tv-td.is-middle { justify-content: center; }
 .tv-th.is-middle > .tv-th__line { justify-content: center; }
 .tv-td > .tv-words { flex: 0 1 auto; }

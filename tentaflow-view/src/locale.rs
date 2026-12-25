@@ -191,6 +191,21 @@ impl Locale {
         (format!("{year:04}-{month:02}-{day:02}"), format!("{:02}:{:02}", rest / 60, rest % 60))
     }
 
+    /// The hour, as close as the `step` between two of them needs: `13:52`,
+    /// `13:52:08`, `13:52:08,250`.
+    pub fn hour(&self, ms: f64, step: f64) -> String {
+        let ms = ms.round();
+        let says = self.day_and_clock(ms as i64).1;
+        let seconds = (ms / 1e3).rem_euclid(60.0);
+        if step >= 60e3 {
+            says
+        } else if step >= 1e3 {
+            format!("{says}:{:02}", seconds as u32)
+        } else {
+            format!("{says}:{:0>6}", self.number(seconds, 3))
+        }
+    }
+
     pub fn time(&self, ms: i64, clock: bool) -> String {
         let (day, hour) = self.day_and_clock(ms);
         if clock {
@@ -721,6 +736,17 @@ mod tests {
         assert_eq!(pl.count("rows", 22), "22\u{a0}wiersze");
         assert_eq!(pl.about(2_130_000.0), "2,13\u{a0}mln");
         assert_eq!(pl.length(62_400.0), "1\u{a0}min 2\u{a0}s");
+    }
+
+    #[test]
+    fn an_hour_is_as_close_as_the_step_needs() {
+        let pl = Locale::new("pl");
+        let at = 1_798_117_088_250.0;
+        let clock = pl.hour(at, 60e3);
+        assert_eq!((clock.len(), &clock[2..3]), (5, ":"));
+        assert_eq!(pl.hour(at, 5e3), format!("{clock}:08"));
+        assert_eq!(pl.hour(at, 50.0), format!("{clock}:08,250"));
+        assert_eq!(pl.hour(at - 0.4, 50.0), format!("{clock}:08,250"), "no more than a thousandth");
     }
 
     #[test]

@@ -252,6 +252,7 @@ spans.whole = Whole
 spans.took = took
 spans.waited = waiting
 spans.after = started after
+spans.at = at
 spans.on = still running
 flame.find = Find a function
 flame.whole = Whole

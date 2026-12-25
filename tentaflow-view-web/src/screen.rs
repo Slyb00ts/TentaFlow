@@ -471,7 +471,15 @@ impl Surface for Screen {
             // What has begun comes to its end by itself.
             "slide" | "grow" | "shape" => {}
             "scene" => self.scenes.free(id),
-            "over" => self.over.retain(|(own, _)| *own != id),
+            "over" => {
+                self.over.retain(|(own, _)| *own != id);
+                if let Some(element) = self.element(id) {
+                    let _ = (element.remove_attribute("data-over"), element.remove_attribute("data-goes"));
+                }
+                for name in ["left", "top", "width", "height"] {
+                    self.style(id, name, "");
+                }
+            }
             name => self.style(id, name, ""),
         }
     }

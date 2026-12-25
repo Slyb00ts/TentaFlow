@@ -6,7 +6,7 @@
 
 use crate::locale::Locale;
 use crate::node::{boxed, icon, text, Kind, Node, On, Str};
-use crate::parts::{self, Button, Weight};
+use crate::parts::{Button, Weight};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Size {
@@ -74,6 +74,12 @@ impl<M: Clone + 'static> Window<M> {
         self
     }
 
+    /// The window of a control inside another one.
+    pub fn map<T: Clone + 'static>(self, wrap: impl Fn(M) -> T + Clone + 'static) -> Window<T> {
+        let all = |own: Vec<Node<M>>| own.into_iter().map(|node| node.map(wrap.clone())).collect();
+        Window { key: self.key, title: self.title, icon: self.icon, size: self.size, body: all(self.body), foot: all(self.foot), keeps: self.keeps, enter: self.enter.map(&wrap) }
+    }
+
     pub fn node(self, locale: &Locale, close: M) -> Node<M> {
         let (class, over) = match self.size {
             Size::Small => ("tv-window is-small", "tv-over"),
@@ -108,19 +114,22 @@ impl<M: Clone + 'static> Window<M> {
 /// Under this width there is no room for two parts; the same as `tv-split`.
 const TWO: f64 = 820.0;
 
-/// A list, and beside it what was chosen from it; `chosen` is about the whole list
-/// until something `is` chosen. Without room for both, the chosen one comes over
-/// the list as a window. `wide` is what `sized` told last. The second node goes
-/// after the page.
-pub fn beside<M: Clone + 'static>(locale: &Locale, wide: f64, list: Node<M>, chosen: Window<M>, is: bool, sized: impl Fn(f64) -> M + 'static, close: M) -> (Node<M>, Option<Node<M>>) {
+/// A list, and beside it what was chosen from it. Until something `is` chosen,
+/// `chosen` is about the whole list, or there is nothing and the list has all the
+/// room. Without room for both, the chosen one comes over the list as a window.
+/// `wide` is what `sized` told last. The second node goes after the page.
+pub fn beside<M: Clone + 'static>(locale: &Locale, wide: f64, list: Node<M>, chosen: Option<Window<M>>, is: bool, sized: impl Fn(f64) -> M + 'static, close: M) -> (Node<M>, Option<Node<M>>) {
     let narrow = wide > 0.0 && wide <= TWO;
-    let (place, over) = if narrow {
-        (boxed("tv-split-box is-alone").child(list), is.then(|| chosen.size(Size::Side).node(locale, close)))
-    } else {
-        let key = chosen.key;
-        let shown = chosen.frame("tv-window is-beside", locale, is.then_some(close)).key(key).attr("role", "complementary");
-        (parts::split(false, list, shown), None)
+    let (shown, over) = match chosen {
+        Some(chosen) if narrow => (None, is.then(|| chosen.size(Size::Side).node(locale, close))),
+        Some(chosen) => {
+            let key = chosen.key;
+            (Some(chosen.frame("tv-window is-beside", locale, is.then_some(close)).key(key).attr("role", "complementary")), None)
+        }
+        None => (None, None),
     };
+    // The list stays the same node whatever is beside it, so it stays where it was scrolled.
+    let place = boxed(if shown.is_some() { "tv-split-box" } else { "tv-split-box is-alone" }).child(boxed("tv-split").child(list).maybe(shown));
     (place.key("beside").on(On::Resize, move |event| Some(sized(event.width))), over)
 }
 

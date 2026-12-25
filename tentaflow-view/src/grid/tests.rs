@@ -738,3 +738,70 @@ fn a_row_chosen_from_outside_is_the_only_one() {
     let chosen: Vec<String> = desk.paper.having("is-picked").into_iter().map(|id| desk.paper.words(id)).collect();
     assert!(chosen.len() == 1 && chosen[0].starts_with("P-004"), "{chosen:?}");
 }
+
+/// Talks with questions, and in every question steps with calls.
+fn deep(source: Memory) -> Memory {
+    let mut memory = source;
+    let row = |says: String, when: i64| vec![Value::Text(says.into()), Value::Missing, Value::Missing, Value::Time(when)];
+    for top in 0..40u64 {
+        memory.push(Id::Number(top), row(format!("rozmowa {top}"), NEWEST));
+        for inner in 0..5 {
+            let own = 100 + top * 10 + inner;
+            memory.push_under(&Id::Number(top), Id::Number(own), row(format!("pytanie {top}.{inner}"), NEWEST + 8_000));
+            for call in 0..30 {
+                memory.push_under(&Id::Number(own), Id::Number(own * 100 + call), row(format!("wywołanie {top}.{inner}.{call}"), NEWEST + 9_000));
+            }
+        }
+    }
+    memory
+}
+
+#[test]
+fn a_row_far_below_is_shown_though_its_branch_was_not_read_yet() {
+    let options = Options { views: vec![View::Table], select: Select::One, ..Options::default() };
+    let mut desk = desk_of(deep(Memory::new(fields()).tree().read_only()), options, 1000.0);
+    assert!(!desk.words("tv-name").iter().any(|name| name == "rozmowa 30"));
+    // The last call of the last question of a talk that is off the screen.
+    let (top, inner) = (30, 100 + 30 * 10 + 4);
+    let id = Id::Number(inner * 100 + 29);
+    desk.does(|grid, cx| grid.show([Id::Number(inner), Id::Number(top)], &id, cx));
+    assert!(desk.words("tv-name").iter().any(|name| name == "wywołanie 30.4.29"), "{:?}", desk.words("tv-name"));
+    assert!(desk.control.picked().has(&id));
+    // A grid that comes to the screen with a row in mind begins at it.
+    let mut own = Grid::new(Rc::new(deep(Memory::new(fields()).tree().read_only())), columns(), Options { views: vec![View::Table], select: Select::One, ..Options::default() }, Locale::new("pl").now(|| NEWEST));
+    own.show_at_first([Id::Number(inner), Id::Number(top)], &id);
+    let mut late = Desk::new(own);
+    late.send(Msg::Sized { width: 1000.0, height: 36.0 });
+    late.send(Msg::Sized { width: 1000.0, height: 34.0 + 10.0 * 36.0 });
+    assert!(late.words("tv-name").iter().any(|name| name == "wywołanie 30.4.29"), "{:?}", late.words("tv-name"));
+    // The one that was meant is not looked for again once another was pressed.
+    desk.send(Msg::Press { line: 30, column: Some(0), shift: false, command: false });
+    assert!(!desk.control.picked().has(&id) && desk.control.sought.is_empty());
+}
+
+#[test]
+fn columns_step_aside_from_the_last_and_a_name_goes_over_an_empty_one() {
+    let columns = vec![
+        Column::new("name", 200.0).grow(1.0).role(Role::Title),
+        Column::new("dose", 150.0).blank().aside(),
+        Column::new("kind", 120.0).aside(),
+        Column::new("when", 130.0).look(Look::When),
+    ];
+    let source = deep(Memory::new(fields()).tree().read_only());
+    let mut desk = Desk::new(Grid::new(Rc::new(source), columns, Options { views: vec![View::Table], ..Options::default() }, Locale::new("pl").now(|| NEWEST)));
+    let mut heads = |width: f64| {
+        desk.send(Msg::Sized { width, height: 400.0 });
+        desk.control.shown().len()
+    };
+    assert_eq!([1000.0, 660.0].map(&mut heads), [4, 4]);
+    assert_eq!(heads(500.0), 3, "the last that may, and not the time");
+    let names: Vec<Str> = desk.control.shown().iter().map(|at| desk.control.columns[*at].field.clone()).collect();
+    assert_eq!(names.iter().map(|name| &**name).collect::<Vec<_>>(), ["name", "dose", "when"]);
+    // The dose is empty, so the name may use its place.
+    let cell = desk.paper.having("tv-td").into_iter().find(|cell| !desk.paper.words_of_place(*cell, "--on").is_empty()).expect("a name over the next column");
+    assert!(desk.paper.words_of_place(cell, "--on").ends_with("px"));
+    // A talk says the day, and what is in it only the hour.
+    desk.does(|grid, cx| grid.show([Id::Number(0)], &Id::Number(100), cx));
+    let says = desk.words("tv-says-it");
+    assert!(says.iter().any(|own| own.starts_with("dziś ")) && says.iter().any(|own| own.len() == 8 && own.ends_with(":08")), "{says:?}");
+}

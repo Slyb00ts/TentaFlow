@@ -97,7 +97,7 @@ pub fn moments(locale: &Locale, from: f64, to: f64, most: usize) -> Vec<(f64, St
             let mut at = midnight;
             while at < next - 1.0 {
                 if at >= from && at <= to {
-                    let name = if at == midnight && to - from > 6.0 * HOUR { locale.short_day(day) } else { clock(locale, at, step) };
+                    let name = if at == midnight && to - from > 6.0 * HOUR { locale.short_day(day) } else { locale.hour(at, step) };
                     found.push((at, name));
                 }
                 at += step;
@@ -118,11 +118,6 @@ pub fn moments(locale: &Locale, from: f64, to: f64, most: usize) -> Vec<(f64, St
         .map(|month| (locale.midnight(locale.first_of(month)) as f64, locale.short_month(month)))
         .filter(|(at, _)| *at >= from && *at <= to)
         .collect()
-}
-
-fn clock(locale: &Locale, at: f64, step: f64) -> String {
-    let says = locale.day_and_clock(at as i64).1;
-    if step >= MINUTE { says } else { format!("{says}:{:02}", (at / SECOND).rem_euclid(60.0) as u32) }
 }
 
 /// Round steps back from the present: `30 s`, `1 min 0 s`.

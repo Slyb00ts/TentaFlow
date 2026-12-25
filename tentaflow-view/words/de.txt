@@ -252,6 +252,7 @@ spans.whole = Alles
 spans.took = Dauer
 spans.waited = davon Warten
 spans.after = Beginn nach
+spans.at = um
 spans.on = läuft noch
 flame.find = Funktion suchen
 flame.whole = Gesamt

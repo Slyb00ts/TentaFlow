@@ -465,13 +465,70 @@ fn the_part_that_is_shown_is_dragged_and_stays_inside() {
         desk.send(SpansMsg::Drag { grip, phase: Phase::End, by });
     };
     drag(&mut desk, Grip::To, -300.0);
-    assert_eq!(shown(&desk), ("0.000%".into(), "25.000%".into()));
+    assert_eq!(shown(&desk), ("0.0000%".into(), "25.0000%".into()));
     drag(&mut desk, Grip::Whole, 100.0);
-    assert_eq!(shown(&desk), ("25.000%".into(), "25.000%".into()));
+    assert_eq!(shown(&desk), ("25.0000%".into(), "25.0000%".into()));
     drag(&mut desk, Grip::Whole, 4000.0);
-    assert_eq!(shown(&desk), ("75.000%".into(), "25.000%".into()));
+    assert_eq!(shown(&desk), ("75.0000%".into(), "25.0000%".into()));
     drag(&mut desk, Grip::From, 4000.0);
-    assert_eq!(shown(&desk).1, "0.250%", "it cannot be closed");
+    assert_eq!(shown(&desk).1, "0.2500%", "it cannot be closed");
+}
+
+#[test]
+fn what_was_called_hangs_under_what_called_it() {
+    let took = |id: &str, name: &str, from: f64, to: f64| Span::new(id, 0, name, from, to, Tone::Data(1));
+    // Two helpers at once, and each of them calls something in the same second.
+    let spans = vec![
+        took("run", "Agent", 0.0, 1000.0),
+        took("one", "Pomocnik 1", 100.0, 600.0).under("run"),
+        took("two", "Pomocnik 2", 200.0, 700.0).under("run"),
+        took("ask", "Model", 300.0, 500.0).under("one").waits(50.0),
+        took("sql", "Zapytanie", 300.0, 400.0).under("two"),
+        took("late", "Zapis", 650.0, 900.0).under("run"),
+    ];
+    let mut desk = Desk::new(Spans::new(&[], spans, Locale::new("pl")).clock(0, 100_000.0).takes_wheel());
+    desk.send(SpansMsg::Size(400.0));
+    desk.does(|time, _| time.choose(Some("run")));
+    let row = |desk: &Desk<Spans>, id: &str| {
+        let node = desk.live.find(&Key::from(id)).unwrap_or_else(|| panic!("no span {id}"));
+        (desk.paper.place(node, "y") / 22.0) as u32
+    };
+    assert_eq!(["run", "one", "ask", "two", "sql"].map(|id| row(&desk, id)), [0, 1, 2, 3, 4], "a helper keeps the rows under it");
+    assert_eq!(row(&desk, "late"), 1, "the first helper has ended by then");
+
+    // From a day away it came as close as the run, with a little room around it.
+    let wide = |desk: &Desk<Spans>, id: &str| desk.paper.place(desk.live.find(&Key::from(id)).expect("a span"), "w");
+    assert!(!desk.control.is_whole() && (330.0..400.0).contains(&wide(&desk, "run")), "{}", wide(&desk, "run"));
+    let was = wide(&desk, "one");
+    desk.does(|time, _| time.choose(Some("one")));
+    assert_eq!(wide(&desk, "one"), was, "what is seen well stays where it is");
+    // A second press gives it the whole width.
+    let one = desk.live.find(&Key::from("one")).expect("a span");
+    desk.press(one);
+    assert!(wide(&desk, "one") > 350.0);
+    assert_eq!((desk.told.as_slice(), desk.given.last().map(|own| own.1.as_str())), (&["open"][..], Some("one")));
+
+    // A wheel comes closer around the pointer, and the field goes with the hand.
+    let field = desk.paper.having("tv-spans__field")[0];
+    desk.send(SpansMsg::Whole);
+    desk.event(field, On::Zoom, Event { grow: 1.0, dy: 60.0, in_x: 0.0, ..Event::default() });
+    let closer = wide(&desk, "run");
+    desk.event(field, On::Zoom, Event { grow: 1.0, dy: 60.0, in_x: 0.0, ..Event::default() });
+    assert!(wide(&desk, "run") > closer);
+    let x = |desk: &Desk<Spans>| desk.paper.place(desk.live.find(&Key::from("run")).expect("a span"), "x");
+    assert_eq!(x(&desk), 0.0, "what is under the pointer stays there");
+    desk.send(SpansMsg::Pull { phase: Phase::Start, by: 0.0 });
+    desk.send(SpansMsg::Pull { phase: Phase::Move, by: 50.0 });
+    assert_eq!(x(&desk), 0.0, "there is nothing before the beginning");
+}
+
+#[test]
+fn what_has_just_begun_is_seen_at_the_edge() {
+    let spans = vec![Span::new("a", 0, "Pytanie", 86_399_000.0, 86_400_000.0, Tone::Data(1)).goes_on()];
+    let mut desk = Desk::new(Spans::new(&[], spans, Locale::new("pl")).clock(0, 86_400_000.0));
+    desk.send(SpansMsg::Size(400.0));
+    let one = desk.live.find(&Key::from("a")).expect("the span");
+    assert!(desk.paper.place(one, "x") + desk.paper.place(one, "w") <= 400.0);
 }
 
 fn stack(names: &[&str], time: f64) -> (Vec<Frame>, f64) {

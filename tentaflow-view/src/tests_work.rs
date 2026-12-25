@@ -433,7 +433,7 @@ impl Control for Two {
     fn view(&self) -> Node<TwoMsg> {
         let list = parts::item(None, "Kolejka", "").sends(On::Press, TwoMsg::Choose(true));
         let about = Window::new("one", if self.chosen { "Kolejka" } else { "Wszystkie" }).child(text("", "Szczegóły"));
-        let (body, over) = beside(&Locale::new("pl"), self.wide, list, about, self.chosen, TwoMsg::Wide, TwoMsg::Choose(false));
+        let (body, over) = beside(&Locale::new("pl"), self.wide, list, Some(about), self.chosen, TwoMsg::Wide, TwoMsg::Choose(false));
         boxed("").child(body).maybe(over)
     }
 

@@ -61,6 +61,9 @@ pub enum Look {
     /// When it began and how long it took, inside the time of its top row, or
     /// inside `whole` counted from 0. `from` names the field with the beginning.
     Span { from: Str, whole: Option<f64> },
+    /// A moment as people say it, `dziś 13:57`; inside a branch the hour with its
+    /// seconds.
+    When,
     /// The value with another field, small, under it.
     Over { note: Str },
     /// The owner draws the cell.
@@ -93,11 +96,13 @@ pub struct Column {
     pub role: Role,
     /// Says nothing where there is no value.
     pub blank: bool,
+    /// Steps aside while there is no room for all.
+    pub aside: bool,
 }
 
 impl Column {
     pub fn new(field: &str, width: f64) -> Column {
-        Column { field: field.into(), width, least: 64.0, grow: 0.0, pinned: false, shown: true, look: Look::Auto, role: Role::Fact, blank: false }
+        Column { field: field.into(), width, least: 64.0, grow: 0.0, pinned: false, shown: true, look: Look::Auto, role: Role::Fact, blank: false, aside: false }
     }
 
     pub fn grow(mut self, share: f64) -> Column {
@@ -127,6 +132,11 @@ impl Column {
 
     pub fn blank(mut self) -> Column {
         self.blank = true;
+        self
+    }
+
+    pub fn aside(mut self) -> Column {
+        self.aside = true;
         self
     }
 }
@@ -524,6 +534,9 @@ pub struct Grid {
     by_keys: bool,
     picked: Picked,
     anchor: Option<usize>,
+    /// On the way to a row that is to be shown: what is above it and the row. A
+    /// branch is only read when it comes to the screen, one after another.
+    sought: Vec<Id>,
     popup: Option<Popup>,
     typed: HashMap<(Str, u8), String>,
     asking: HashMap<Str, Asking>,
@@ -571,6 +584,7 @@ impl Grid {
             by_keys: false,
             picked: Picked::default(),
             anchor: None,
+            sought: Vec::new(),
             popup: None,
             typed: HashMap::new(),
             asking: HashMap::new(),
@@ -601,6 +615,36 @@ impl Grid {
     pub fn choose(&mut self, id: &Id) {
         self.picked = Picked::default();
         self.picked.set(id, true);
+    }
+
+    /// Opens what is `above` a row, from the nearest up, chooses the row and
+    /// brings it to the screen, at once or as soon as its branch is read.
+    pub fn show(&mut self, above: impl IntoIterator<Item = Id>, id: &Id, cx: &mut Cx<Msg>) {
+        let was = self.was();
+        self.show_at_first(above, id);
+        self.glide(was, cx);
+        self.seek(cx);
+    }
+
+    /// The same for a grid that is not on the screen yet: it begins at that row.
+    pub fn show_at_first(&mut self, above: impl IntoIterator<Item = Id>, id: &Id) {
+        self.choose(id);
+        self.sought = std::iter::once(id.clone()).chain(above).collect();
+        self.sought.reverse();
+        self.feed.open_at_first(self.sought[..self.sought.len() - 1].iter().cloned());
+    }
+
+    fn seek(&mut self, cx: &mut Cx<Msg>) {
+        // Before its rows are drawn the grid is only as high as its heads.
+        if self.seen() < self.full.min(2.0 * self.row_height()) || self.height <= 0.0 {
+            return;
+        }
+        while let Some((at, line)) = self.sought.iter().enumerate().rev().find_map(|(at, id)| Some((at, self.feed.line_of(id)?))) {
+            self.sought.drain(..=at);
+            self.active = Some((line, 0));
+            self.reveal(line, None, cx);
+            self.arrange();
+        }
     }
 
     pub fn picked(&self) -> &Picked {
@@ -700,6 +744,13 @@ impl Grid {
         // Pinned columns stand first; on a phone only the title stays in place.
         if !self.narrow() {
             shown.sort_by_key(|at| !self.columns[*at].pinned);
+        }
+        // Without room for all, the last ones that may step aside do.
+        let least = |column: &Column| if column.grow > 0.0 { column.width * 0.8 } else { column.width };
+        let mut over = shown.iter().map(|at| least(&self.columns[*at])).sum::<f64>() + self.lead_width() + self.tail_width() - self.width;
+        while over > 0.0 && self.width > 0.0 {
+            let Some(place) = shown.iter().rposition(|at| self.columns[*at].aside) else { break };
+            over -= least(&self.columns[shown.remove(place)]);
         }
         shown
     }
@@ -1514,8 +1565,8 @@ impl Grid {
                         // The others keep the width they have, only this one follows the hand.
                         let (shown, widths) = (self.shown(), self.widths());
                         for (at, wide) in shown.into_iter().zip(widths) {
-                            self.columns[at].width = wide;
-                            self.columns[at].grow = 0.0;
+                            let column = &mut self.columns[at];
+                            (column.width, column.grow, column.aside) = (wide, 0.0, false);
                         }
                     }
                     if let Some(column) = self.column_mut(&field) {
@@ -1614,6 +1665,7 @@ impl Grid {
                     cx.effects.push(Effect::Scroll { key: "rows".into(), x: None, y: Some(y) });
                     self.arrange();
                 }
+                self.seek(cx);
             }
             Msg::Scrolled { x, y } => {
                 self.left = x;
@@ -1636,6 +1688,7 @@ impl Grid {
                 } else if old && !self.feed.is_old() {
                     self.hold_still(cx);
                 }
+                self.seek(cx);
             }
             Msg::View(view) => {
                 let first = self.line_at(self.window.top);
@@ -1771,7 +1824,8 @@ impl Grid {
                 // The last column stays, or there would be nothing left to click.
                 if on || self.columns.iter().filter(|column| column.shown).count() > 1 {
                     if let Some(column) = self.column_mut(&field) {
-                        column.shown = on;
+                        // Whoever asks for it sees it, room or not.
+                        (column.shown, column.aside) = (on, false);
                     }
                 }
                 if !on && matches!(self.popup, Some(Popup::Field { .. })) {
@@ -1787,6 +1841,7 @@ impl Grid {
             }
             Msg::Press { line, column, shift, command } => {
                 self.by_keys = false;
+                self.sought.clear();
                 self.refused = None;
                 self.active = Some((line, column.unwrap_or(0)));
                 // A right is chosen from its list; there is nothing to mark in it first.

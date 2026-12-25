@@ -380,6 +380,7 @@
 .tv-split-box { container: split / inline-size; min-width: 0; }
 .tv-split { display: grid; grid-template-columns: minmax(0, 1.75fr) minmax(0, 1fr); align-items: start; gap: 14px; }
 .tv-split.is-even { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.is-alone > .tv-split { grid-template-columns: minmax(0, 1fr); }
 @container split (max-width: 820px) { .tv-split, .tv-split.is-even { grid-template-columns: minmax(0, 1fr); } }
 .tv-beside { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(var(--least), 100%), 1fr)); gap: 14px; align-items: start; min-width: 0; }
 .tv-beside:has(> .tv-persona) { gap: 12px; align-items: stretch; }

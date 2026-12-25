@@ -252,6 +252,7 @@ spans.whole = Całość
 spans.took = trwało
 spans.waited = w tym czekanie
 spans.after = po czasie
+spans.at = o
 spans.on = jeszcze trwa
 flame.find = Szukaj funkcji
 flame.whole = Całość

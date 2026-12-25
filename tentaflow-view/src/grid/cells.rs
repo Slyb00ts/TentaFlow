@@ -68,6 +68,9 @@ impl Grid {
         if self.is_pinned(self.shown()[place], place) {
             cell = cell.place(Place::Var("--left", format!("var(--l{place})")));
         }
+        if let Some(wide) = (place == 0 && title && !editing).then(|| self.runs_on(record)).flatten() {
+            cell = cell.place(Place::Var("--on", format!("{wide}px")));
+        }
         if editing {
             return cell.child(self.editor(line, field, &value));
         }
@@ -88,6 +91,12 @@ impl Grid {
             cell = cell.child(parts::spinner());
         }
         cell
+    }
+
+    /// How far a title may go over the column beside, which has nothing to say.
+    fn runs_on(&self, record: &Record) -> Option<f64> {
+        let next = &self.columns[*self.shown().get(1)?];
+        (next.blank && self.value(record, &next.field).is_missing()).then(|| self.widths()[1])
     }
 
     /// Lines of the tree and the arrow that opens the branch.
@@ -188,6 +197,7 @@ impl Grid {
                 boxed(if *yes { "tv-yes is-on" } else { "tv-yes" }).attr("aria-label", says).child(icon(if *yes { "check" } else { "minus" }))
             }
             (Look::Mono, ..) => text("tv-mono", says),
+            (Look::When, _, Value::Time(at)) => text("tv-says-it", if line.depth == 0 { self.locale.when(*at, true) } else { self.locale.hour(*at as f64, 1e3) }),
             (_, FieldKind::Time { .. }, _) => text(if table { "tv-mono" } else { "tv-says-it" }, says),
             _ if column.role == Role::Title => self.found_in(says, "tv-name"),
             _ => self.found_in(says, "tv-says-it"),

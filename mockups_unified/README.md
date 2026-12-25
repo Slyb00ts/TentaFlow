@@ -79,7 +79,7 @@ zakładki.
 | Kilka rzeczy jedna pod drugą, ze stanem i przyciskiem | `things` | `program` |
 | Przełącznik, część okna, opis osoby, wybór jednej z kart | `parts::{toggle, part, labelled, hero, pick}` | `program` |
 | Kilka dróg na początek (karta sama jest przyciskiem) | `parts::way` | `program` |
-| Lista, a obok to, co wybrane (na telefonie okno od dołu) | `windows::beside`, `Grid::choose` | `program`, `events` |
+| Lista, a obok to, co wybrane (na telefonie okno od dołu) | `windows::beside`, `Grid::choose`, `Grid::show` | `program`, `events` |
 | Początek długiego tekstu | `parts::peek` | `program`, `events` |
 | Pole na każdy rodzaj danych, cały formularz | `form` (rodzaj pola wybiera kontrolkę) | `fields` |
 | Okno, pytanie, panel z boku, menu przycisku | `windows` (`Window`, `question`, `menu`) | `windows` |
@@ -94,6 +94,7 @@ zakładki.
 | Gotowa wartość do skopiowania | `Field::given` w `form` | `program` |
 | Wykres | `chart` | `charts` |
 | Co ile trwało i w czym (funkcje programu, kroki zadania) | `chart::flame` | `charts` |
+| Co kiedy się działo i co kogo wywołało, od całej doby do jednej funkcji | `chart::spans` | `charts`, `program` („Zdarzenia”) |
 | Karty w kolumnach | `board` | `boards` |
 | Dzień, tydzień, miesiąc | `calendar` | `agenda` |
 | Notatka | `writer` | `notes` |
@@ -117,10 +118,22 @@ Zwykła mała lista nie potrzebuje żadnej z nich.
 - `Action::new(..).on(Rows::Any)` albo `Rows::Just(2)` daje przycisk przy zaznaczonych wierszach.
 - `Look::Span { from, whole }` rysuje, kiedy coś trwało: w czasie wiersza najwyższego albo, gdy
   podano `whole`, w czasie całości. `Column::blank()` zostawia pustą komórkę zamiast „brak”.
+- `Column::aside()` ustępuje, gdy brakuje miejsca, na przykład gdy obok otwarto szczegóły. Kolumny
+  znikają od ostatniej, a kolumnę, którą ktoś sam pokazał, grid zostawia.
+- Nazwa wiersza wchodzi na sąsiednią kolumnę z `blank()`, gdy ta jest pusta.
+- `Look::When` pisze „dziś 13:52”, a w gałęzi drzewa samą godzinę z sekundami.
+- `Grid::show(nad_nim, wiersz)` rozwija drzewo do wiersza i do niego zjeżdża, także gdy gałęzie
+  dopiero przychodzą z serwera. `show_at_first` robi to samo przy wejściu z odnośnika.
 - `Options::turns` stawia przed szukaniem przełącznik na inną tabelę tego samego rodzaju, na
   przykład osoby, grupy i konta techniczne.
 - Na telefonie liczba pod nazwą wiersza ma przed sobą nazwę kolumny, więc nazwij kolumnę tak,
   żeby dało się to przeczytać: „Tokeny 10 914 000”.
+
+**Oś czasu** (`chart::spans`) bez nazw torów jest jednym polem: `Span::under` wiesza wywołane pod
+tym, co je wywołało, a rzeczy równoległe stoją jedna pod drugą. `Spans::clock` daje pod osią
+godziny, `choose` podświetla jedną rzecz i zjeżdża na nią, a drugie naciśnięcie daje jej całą
+szerokość. `takes_wheel` oddaje osi kółko myszy; bez tego kółko przewija stronę. Oś i lista pod nią
+pokazują zawsze to samo i wybór w jednej widać w drugiej.
 
 **Schemat organizacji** (`org`) rysuje osoby albo jednostki. Karta jednostki (`Post::team`) pokazuje,
 kto nią kieruje, twarze zespołu i wakaty. Kto nie ma nikogo pod sobą, stoi z sąsiadami w kolumnie,
