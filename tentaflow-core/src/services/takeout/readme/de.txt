@@ -64,9 +64,11 @@ WAS HIER FEHLT UND WARUM
   gelangen. Im neuen System müssen sie neu vergeben werden. Wo eines davon
   stand, steht [redacted].
 - Private Gespräche, Notizen und Dateien, die nur ihr Eigentümer sieht.
-- Ein Teil der Unterlagen zum Datenschutz. In „people/data-protection“ sind
-  das Verzeichnis der Tätigkeiten, die Verletzungen und die KI-Aufgaben.
-  Andere Listen exportiert das Programm noch nicht.
+- Ein Teil der Unterlagen zum Datenschutz: der Inhalt der KI-Aufgaben und der
+  Verlauf der Änderungen in den Verzeichnissen. Das Verzeichnis der
+  Tätigkeiten, die Verletzungen und die KI-Aufgaben sind in
+  „people/data-protection“, die übrigen Listen daneben in „people“.
+  Einwilligungen führt das Programm nicht.
 - Was aus den mitgenommenen Daten neu entsteht, zum Beispiel Indizes.
 - Einstellungen des Servers selbst und seiner Verbindungen zu anderen
   Servern.

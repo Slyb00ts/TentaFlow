@@ -29997,7 +29997,7 @@
       "private_of": "Private Gespräche und Notizen von {count} {count|Person|Personen}",
       "private_hint": "Nur ihre Besitzer sehen sie.",
       "protection": "Ein Teil des Datenschutzes",
-      "protection_hint": "Wir nehmen das Verzeichnis der Tätigkeiten, Verletzungen und KI-Aufgaben mit. Einwilligungen und die übrigen Listen exportiert das Programm noch nicht.",
+      "protection_hint": "Ohne den Inhalt der KI-Aufgaben und den Verlauf der Änderungen in den Verzeichnissen. Einwilligungen führt das Programm nicht.",
       "server": "Was zum Server selbst gehört",
       "server_hint": "Seine Einstellungen, geladene Modelle und Festplatten virtueller Maschinen. Diese sind gewöhnliche Dateien und lassen sich getrennt kopieren.",
       "unknown": "{count} {count|Datenbestand, den|Datenbestände, die} das Programm nicht kennt",

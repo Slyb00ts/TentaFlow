@@ -29997,7 +29997,7 @@
       "private_of": "Conversations et notes privées de {count} {count|personne|personnes}",
       "private_hint": "Seuls leurs propriétaires les voient.",
       "protection": "Une partie de la protection des données",
-      "protection_hint": "Nous emportons le registre des activités, les violations et les tâches d’IA. Le programme n’exporte pas encore les consentements ni les autres listes.",
+      "protection_hint": "Sans le contenu des tâches d’IA ni l’historique des modifications des registres. Le programme ne tient pas de registre des consentements.",
       "server": "Ce qui appartient au serveur lui-même",
       "server_hint": "Ses paramètres, les modèles téléchargés et les disques des machines virtuelles. Ces disques sont des fichiers ordinaires, à copier à part.",
       "unknown": "{count} {count|ensemble|ensembles} de données que le programme ne connaît pas",

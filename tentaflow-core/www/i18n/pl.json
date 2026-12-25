@@ -29997,7 +29997,7 @@
       "private_of": "Prywatne rozmowy i notatki {count} {count|osoby|osób|osób}",
       "private_hint": "Widzą je tylko ich właściciele.",
       "protection": "Część spraw ochrony danych",
-      "protection_hint": "Zabieramy rejestr czynności, naruszenia i zadania AI. Zgód i pozostałych list program jeszcze nie eksportuje.",
+      "protection_hint": "Bez treści zadań AI i historii zmian w rejestrach. Zgód program nie prowadzi.",
       "server": "To, co należy do samego serwera",
       "server_hint": "Jego ustawienia, pobrane modele i dyski maszyn wirtualnych. Te dyski to zwykłe pliki, można je skopiować osobno.",
       "unknown": "{count} {count|zbiór, którego|zbiory, których|zbiorów, których} program nie zna",

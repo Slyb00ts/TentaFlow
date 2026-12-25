@@ -29997,7 +29997,7 @@
       "private_of": "Conversaciones y notas privadas de {count} {count|persona|personas}",
       "private_hint": "Solo las ven sus dueños.",
       "protection": "Parte de la protección de datos",
-      "protection_hint": "Nos llevamos el registro de actividades, las brechas y las tareas de IA. El programa aún no exporta los consentimientos ni las demás listas.",
+      "protection_hint": "Sin el contenido de las tareas de IA ni el historial de cambios de los registros. El programa no lleva consentimientos.",
       "server": "Lo que es del propio servidor",
       "server_hint": "Sus ajustes, los modelos descargados y los discos de máquinas virtuales. Esos discos son archivos corrientes y se pueden copiar aparte.",
       "unknown": "{count} {count|conjunto|conjuntos} de datos que el programa no conoce",

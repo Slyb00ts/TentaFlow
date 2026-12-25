@@ -29997,7 +29997,7 @@
       "private_of": "Private conversations and notes of {count} {count|person|people}",
       "private_hint": "Only their owners can see them.",
       "protection": "Some data protection records",
-      "protection_hint": "We take the record of processing, breaches and AI tasks. The program does not export consents and the other lists yet.",
+      "protection_hint": "Without the contents of AI tasks and the history of changes in the registers. The program keeps no consents.",
       "server": "What belongs to the server itself",
       "server_hint": "Its settings, downloaded models and disks of virtual machines. Those disks are ordinary files and can be copied separately.",
       "unknown": "{count} {count|set|sets} of data the program does not know",
