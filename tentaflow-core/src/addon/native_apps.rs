@@ -815,6 +815,15 @@ pub fn hooks_for(package_id: &str) -> Option<&'static NativeAppHooks> {
     REGISTRY.iter().find(|h| h.package_id == package_id)
 }
 
+/// What this build says a native app is. An instance row keeps the sentence of
+/// the version it was installed with, and native apps have no update of their
+/// own that would replace it.
+pub fn description(package_id: &str) -> Option<String> {
+    crate::addon::lifecycle::parse_manifest_toml(hooks_for(package_id)?.manifest)
+        .ok()?
+        .description
+}
+
 /// Runs the enable/disable hook for a native instance on THIS node.
 /// Best-effort and logged: a hook failure must not fail the toggle (the DB
 /// flag is the truth; the gate already refuses requests either way).
@@ -1410,6 +1419,8 @@ mod tests {
                 .unwrap_or_else(|e| panic!("{}: {e}", hooks.package_id));
             assert!(manifest.is_native(), "{}", hooks.package_id);
             assert_eq!(manifest.addon_id, hooks.package_id);
+            assert_eq!(description(hooks.package_id), manifest.description);
+            assert!(manifest.description.is_some(), "{}", hooks.package_id);
         }
     }
 

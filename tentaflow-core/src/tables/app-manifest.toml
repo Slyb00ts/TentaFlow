@@ -10,7 +10,7 @@
 id = "tables"
 name = "Tabele i zapytania"
 version = "1.0.0"
-description = "Tables and SQL queries over the files of the store, shared by Trino and Spark without copies."
+description = "Tabele i zapytania SQL na plikach z magazynu danych, wspólne dla Trino i Sparka, bez kopiowania danych."
 category = "infrastructure"
 author = "TentaFlow"
 icon = "table"

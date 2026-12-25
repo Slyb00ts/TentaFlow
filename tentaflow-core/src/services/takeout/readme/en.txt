@@ -62,9 +62,10 @@ WHAT IS NOT HERE, AND WHY
   In the new system they have to be set again. Where one of them stood, it
   says [redacted].
 - Private conversations, notes and files that only their owner can see.
-- Part of the data protection records. "people/data-protection" holds the
-  register of activities, the breaches and the AI jobs. The program does not
-  export the other lists yet.
+- Part of the data protection records: the contents of AI jobs and the history
+  of changes in the registers. The register of activities, the breaches and
+  the AI jobs are in "people/data-protection", the other lists beside it, in
+  "people". The program keeps no consents.
 - What is made again from the data taken, such as indexes.
 - Settings of the server itself and its connections to other servers.
 - Queues and working notes of the program.

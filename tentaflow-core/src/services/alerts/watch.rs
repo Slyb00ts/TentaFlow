@@ -14,6 +14,7 @@ use rusqlite::{params, OptionalExtension};
 
 use super::{store, words, Found, Kind, Watcher};
 use crate::db::{repository, DbPool};
+use crate::services::data_watch;
 use crate::services::mail::outbox;
 use crate::services_repo::services::{self, ServiceStatus};
 use crate::sla::breach::{self, BreachKind};
@@ -30,6 +31,7 @@ const CERTIFICATE_DAYS: i64 = 14;
 const DAY_MS: i64 = 86_400_000;
 /// A failure from before this is no news. One that was told of lasts until a run ends well.
 const RUNS_SINCE: &str = "-7 days";
+const DATA_SINCE_MS: i64 = 7 * DAY_MS;
 /// A server that was busy or restarted starts a little later; more than this is late.
 const LATE_MS: i64 = 5 * 60_000;
 
@@ -80,6 +82,7 @@ pub fn all(watcher: &Watcher, open: &HashSet<String>, now_ms: i64) -> Seen {
     seen.take(&[StorageDown], storage(db));
     seen.take(&[DiskTrouble], disks(db));
     seen.take(&[FlowFailed], flows(db, open));
+    seen.take(&[DataOdd], odd_data(db, open, now_ms));
     seen.take(
         &[ScheduleFailed, ScheduleSkipped, ScheduleLate],
         schedules(watcher, open),
@@ -328,6 +331,20 @@ fn flows(db: &DbPool, open: &HashSet<String>) -> Result<Vec<Found>> {
         ))
     })?;
     news(found.collect::<rusqlite::Result<_>>()?, open)
+}
+
+/// Flows whose last run brought data that is not as usual.
+fn odd_data(db: &DbPool, open: &HashSet<String>, now_ms: i64) -> Result<Vec<Found>> {
+    let found = data_watch::store::odd(db)?.into_iter().map(|odd| {
+        let params = [
+            ("name", odd.flow),
+            ("remarks", serde_json::to_string(&odd.remarks)?),
+        ];
+        let subject = format!("{}/{}", odd.flow_id, odd.node_id);
+        let recent = now_ms - odd.at_ms < DATA_SINCE_MS;
+        Ok((Found::new(Kind::DataOdd, subject, &params), recent))
+    });
+    news(found.collect::<Result<_>>()?, open)
 }
 
 /// What is recent, and what is not but was told of and has not changed since.

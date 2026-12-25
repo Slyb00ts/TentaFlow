@@ -133,6 +133,9 @@ services:
     volumes:
       - ${TABLES_RUN}/jobs:/etc/spark:ro,Z
       - ${TABLES_RUN}/jobs/passwd:/etc/passwd:ro,Z
+      # The file of the job, and what Spark puts aside on the way; nothing else
+      # of TentaFlow's.
+      - ${TABLES_DATA}/incoming:/in:Z
     tmpfs: ["/tmp:exec,mode=1777"]
 
 networks:

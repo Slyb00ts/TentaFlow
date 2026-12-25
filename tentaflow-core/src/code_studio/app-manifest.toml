@@ -8,7 +8,7 @@
 id = "code-studio"
 name = "Code Studio"
 version = "1.0.0"
-description = "Development workspaces: repositories, sessions, agents and runs."
+description = "Miejsca pracy programistów: repozytoria, sesje, agenci i uruchomienia."
 category = "productivity"
 author = "TentaFlow"
 icon = "terminal"

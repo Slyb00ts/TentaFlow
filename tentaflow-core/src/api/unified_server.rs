@@ -681,6 +681,10 @@ pub fn start_unified_server_with_permissions(
                                 // captured for every key type so the per-key limiter
                                 // can be enforced after auth (NOT keyed by IP).
                                 let mut key_rate_limit: Option<(String, i64)> = None;
+                                // A SOAP question without a key may sign in
+                                // inside the message (WS-Security); the
+                                // service checks that login before anything.
+                                let mut soap_login = false;
                                 // VULN-001: Sprawdz API key dla sciezek OpenAI (oprocz
                                 // publicznych: /health, /ready oraz dokumentacja /docs + /openapi.json)
                                 if !is_public_openai_path(&path) {
@@ -772,6 +776,13 @@ pub fn start_unified_server_with_permissions(
                                                 }
                                             }
                                         }
+                                        None if crate::api::soap_service::takes_login(
+                                            req.method().as_str(),
+                                            &path,
+                                        ) => {
+                                            soap_login = true;
+                                            None
+                                        }
                                         None => {
                                             crate::audit::access::key_refused(&db, None, "no_key");
                                             Some(
@@ -831,6 +842,15 @@ pub fn start_unified_server_with_permissions(
                                 }
                                 if let Some(a) = flow_actor {
                                     req.extensions_mut().insert(a);
+                                }
+                                if soap_login {
+                                    // This server takes only TLS connections.
+                                    req.extensions_mut().insert(
+                                        crate::api::soap_service::SignInByMessage {
+                                            cipher: sc.clone(),
+                                            encrypted: true,
+                                        },
+                                    );
                                 }
                                 // Raw socket peer, port stripped - the same
                                 // derivation as the Zabbix branch above (no XFF

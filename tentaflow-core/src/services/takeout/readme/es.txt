@@ -64,9 +64,10 @@ QUÉ NO ESTÁ AQUÍ Y POR QUÉ
   sistemas. En el sistema nuevo hay que volver a crearlos. Donde había uno,
   pone [redacted].
 - Conversaciones, notas y archivos privados, que solo ve su dueño.
-- Parte de los registros de protección de datos. En «people/data-protection»
-  están el registro de actividades, las brechas y las tareas de IA. El
-  programa todavía no exporta las demás listas.
+- Parte de los registros de protección de datos: el contenido de las tareas de
+  IA y el historial de cambios de los registros. El registro de actividades,
+  las brechas y las tareas de IA están en «people/data-protection», y las
+  demás listas al lado, en «people». El programa no lleva consentimientos.
 - Lo que se vuelve a crear a partir de estos datos, como los índices.
 - Ajustes del propio servidor y de sus conexiones con otros servidores.
 - Colas y notas de trabajo del programa.

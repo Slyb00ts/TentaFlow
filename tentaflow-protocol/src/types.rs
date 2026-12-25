@@ -89,20 +89,6 @@ pub const MESSAGE_TYPE_CANCEL_REQUEST: u8 = 0x03;
 ///
 /// WAŻNE: Cancellation jest "best effort" - operacja może zakończyć się
 /// zanim anulowanie dotrze do serwera.
-///
-/// Przykład użycia:
-/// ```rust
-/// // Klient wysyła cancel request
-/// let cancel = CancelRequest {
-///     request_id: "uuid-123".to_string(),
-///     reason: Some("User pressed Stop button".to_string()),
-/// };
-///
-/// // Wysyłanie przez QUIC
-/// let mut bytes = vec![MESSAGE_TYPE_CANCEL_REQUEST];
-/// bytes.extend_from_slice(&CBOR::to_bytes::<CBOR::rancor::Error>(&cancel)?);
-/// stream.write_all(&bytes).await?;
-/// ```
 #[derive(Debug, Clone, SerdeSerialize, SerdeDeserialize)]
 pub struct CancelRequest {
     /// ID requestu do anulowania (musi być aktywny streaming request)
@@ -169,37 +155,6 @@ pub enum CancellationStatus {
 /// - Client → Router (główne API)
 /// - Router → Embeddings Engine (embedding requests)
 /// - Router → LLM (completion requests)
-///
-/// # Przykład użycia - Embeddings:
-/// ```rust
-/// let request = ModelRequest {
-///     request_id: uuid::Uuid::new_v4().to_string(),
-///     payload: ModelPayload::Embeddings(EmbeddingsPayload {
-///         model: "gemma".to_string(),
-///         input: vec!["Hello world".to_string()],
-///         normalize: true,
-///     }),
-///     stream: false,
-///     metadata: None,
-/// };
-/// ```
-///
-/// # Przykład użycia - Chat Completion:
-/// ```rust
-/// let request = ModelRequest {
-///     request_id: uuid::Uuid::new_v4().to_string(),
-///     payload: ModelPayload::Completion(CompletionPayload {
-///         model: "gpt-4".to_string(),
-///         messages: vec![Message { role: "user".to_string(), content: "Hello!".to_string() }],
-///         temperature: Some(0.7),
-///         max_tokens: Some(1000),
-///         stream: true,
-///         ..Default::default()
-///     }),
-///     stream: true,
-///     metadata: None,
-/// };
-/// ```
 #[derive(Debug, Clone, SerdeSerialize, SerdeDeserialize)]
 pub struct ModelRequest {
     /// Unikalny ID requestu (UUID v4)
@@ -658,15 +613,6 @@ pub struct MeetingLiveEvent {
 /// Payload dla embeddings request.
 ///
 /// Konwertuje tekst na wektory numeryczne (embeddings).
-///
-/// # Przykład:
-/// ```rust
-/// let payload = EmbeddingsPayload {
-///     model: "gemma".to_string(),
-///     input: vec!["Hello".to_string(), "World".to_string()],
-///     normalize: true,
-/// };
-/// ```
 #[derive(Debug, Clone, SerdeSerialize, SerdeDeserialize)]
 pub struct EmbeddingsPayload {
     /// Nazwa modelu (np. "gemma", "qwen", "text-embedding-3-small")
@@ -691,20 +637,6 @@ pub struct EmbeddingsPayload {
 ///
 /// Cross-encoder jest dokładniejszy niż bi-encoder (embeddings),
 /// bo przetwarza query+document razem zamiast osobno.
-///
-/// # Przykład:
-/// ```rust
-/// let payload = RerankPayload {
-///     model: "bge-reranker-v2-m3".to_string(),
-///     query: "What is machine learning?".to_string(),
-///     documents: vec![
-///         "Machine learning is a subset of AI...".to_string(),
-///         "Deep learning uses neural networks...".to_string(),
-///     ],
-///     top_n: Some(5),
-///     return_documents: false,
-/// };
-/// ```
 #[derive(Debug, Clone, SerdeSerialize, SerdeDeserialize)]
 pub struct RerankPayload {
     /// Nazwa modelu reranking (np. "bge-reranker-v2-m3", "ms-marco-MiniLM")
@@ -852,21 +784,6 @@ pub struct CvDetection {
 /// Payload dla completion request (text generation, chat).
 ///
 /// Obsługuje zarówno chat completion jak i text completion.
-///
-/// # Przykład - Chat:
-/// ```rust
-/// let payload = CompletionPayload {
-///     model: "gpt-4".to_string(),
-///     messages: vec![
-///         Message { role: "system".to_string(), content: "You are helpful assistant".to_string() },
-///         Message { role: "user".to_string(), content: "Hello!".to_string() },
-///     ],
-///     temperature: Some(0.7),
-///     max_tokens: Some(1000),
-///     stream: true,
-///     ..Default::default()
-/// };
-/// ```
 #[derive(Debug, Clone, SerdeSerialize, SerdeDeserialize)]
 pub struct CompletionPayload {
     /// Nazwa modelu (np. "gpt-4-turbo", "claude-3-5-sonnet", "deepseek-v3")
@@ -979,16 +896,6 @@ pub struct MemoryOptions {
 /// 1. Generuje tekst z LLM (streaming)
 /// 2. Po każdym zdaniu (lub N tokenach) generuje audio chunk
 /// 3. Wysyła TextDelta + AudioChunk przeplatane do klienta
-///
-/// Przykład:
-/// ```rust
-/// let tts = TTSStreamingOptions {
-///     model: "sherpa-tts".to_string(),
-///     voice: "jarvis".to_string(),
-///     format: Some("opus".to_string()),  // opus dla niskiej latencji
-///     speed: None,
-/// };
-/// ```
 #[derive(Debug, Clone, SerdeSerialize, SerdeDeserialize)]
 pub struct TTSStreamingOptions {
     /// Model TTS (np. "sherpa-tts", "tts-1")
@@ -1033,19 +940,6 @@ impl Default for CompletionPayload {
 // ============================================================================
 
 /// Payload dla image request (generation, editing, variation).
-///
-/// # Przykład - Generation:
-/// ```rust
-/// let payload = ImagePayload {
-///     operation: ImageOperation::Generate {
-///         model: "dall-e-3".to_string(),
-///         prompt: "A futuristic city at sunset".to_string(),
-///         size: Some("1024x1024".to_string()),
-///         quality: Some("hd".to_string()),
-///         n: Some(1),
-///     },
-/// };
-/// ```
 #[derive(Debug, Clone, SerdeSerialize, SerdeDeserialize)]
 pub struct ImagePayload {
     /// Typ operacji na obrazie
@@ -1118,20 +1012,6 @@ pub enum ImageOperation {
 // ============================================================================
 
 /// Payload dla audio request (TTS, STT).
-///
-/// # Przykład - TTS:
-/// ```rust
-/// let payload = AudioPayload {
-///     operation: AudioOperation::TTS {
-///         model: "tts-1-hd".to_string(),
-///         input: "Hello, world!".to_string(),
-///         voice: "alloy".to_string(),
-///         format: Some("mp3".to_string()),
-///         speed: Some(1.0),
-///         language: Some("en".to_string()),
-///     },
-/// };
-/// ```
 #[derive(Debug, Clone, SerdeSerialize, SerdeDeserialize)]
 pub struct AudioPayload {
     /// Typ operacji audio
@@ -1231,16 +1111,6 @@ pub enum AudioOperation {
     ///
     /// Wymaga co najmniej jednej próbki audio (zalecane 3-5).
     /// Embedding jest ekstrahowany z każdej próbki i zapisywany w bazie.
-    ///
-    /// # Przykład:
-    /// ```rust
-    /// AudioOperation::SpeakerEnroll {
-    ///     speaker_id: "jan_kowalski".to_string(),
-    ///     speaker_name: "Jan Kowalski".to_string(),
-    ///     audio_samples: vec![audio1_bytes, audio2_bytes],
-    ///     metadata: vec![("department".to_string(), "IT".to_string())],
-    /// }
-    /// ```
     SpeakerEnroll {
         /// Unikalny identyfikator mówcy (np. "jan_kowalski", UUID)
         speaker_id: String,
@@ -1393,16 +1263,6 @@ pub enum AudioOperation {
     /// Domyślnie słucha na "Jarvis", ale można skonfigurować inne słowa.
     /// Używa lekkiego modelu keyword spotting zoptymalizowanego pod kątem
     /// niskiego zużycia zasobów i szybkiego czasu odpowiedzi.
-    ///
-    /// # Przykład:
-    /// ```rust
-    /// AudioOperation::WakeWordDetect {
-    ///     audio_data: audio_bytes,
-    ///     wake_words: None,  // domyślnie "Jarvis"
-    ///     sensitivity: Some(0.5),
-    ///     return_audio_after: true,  // zwróć audio po wake word
-    /// }
-    /// ```
     WakeWordDetect {
         /// Audio do analizy (raw bytes - WAV, PCM)
         #[serde(with = "serde_bytes")]
@@ -1544,21 +1404,6 @@ pub enum AudioOperation {
 // ============================================================================
 
 /// Payload dla vision request (image understanding).
-///
-/// # Przykład:
-/// ```rust
-/// let payload = VisionPayload {
-///     model: "gpt-4-vision-preview".to_string(),
-///     messages: vec![VisionMessage {
-///         role: "user".to_string(),
-///         content: vec![
-///             VisionContentPart::Text { text: "What's in this image?".to_string() },
-///             VisionContentPart::ImageUrl { url: "data:image/png;base64,...".to_string(), detail: Some("high".to_string()) },
-///         ],
-///     }],
-///     max_tokens: Some(1000),
-/// };
-/// ```
 #[derive(Debug, Clone, SerdeSerialize, SerdeDeserialize)]
 pub struct VisionPayload {
     /// Model (np. "gpt-4-vision-preview", "claude-3-5-sonnet")
@@ -1585,24 +1430,6 @@ pub struct VisionPayload {
 /// - HNSW index dla semantic search
 /// - Multi-hop reasoning engine
 /// - Session memory (working memory + consolidation)
-///
-/// # Przykład - Store:
-/// ```rust
-/// let payload = MemoryPayload {
-///     operation: MemoryOperation::Store {
-///         session_id: "session-123".to_string(),
-///         facts: vec![
-///             MemoryFact {
-///                 subject: "dog".to_string(),
-///                 relation: "is_a".to_string(),
-///                 object: "animal".to_string(),
-///                 confidence: 1.0,
-///                 source: Some("user".to_string()),
-///             },
-///         ],
-///     },
-/// };
-/// ```
 #[derive(Debug, Clone, SerdeSerialize, SerdeDeserialize)]
 pub struct MemoryPayload {
     /// Operacja na pamięci
@@ -1816,19 +1643,6 @@ pub enum MemoryFeedbackType {
 ///
 /// Używany tylko dla non-streaming responses (stream=false).
 /// Dla streaming responses używamy ModelStreamChunk.
-///
-/// # Przykład:
-/// ```rust
-/// let response = ModelResponse {
-///     request_id: "uuid-123".to_string(),
-///     result: ModelResult::Embeddings(EmbeddingsResult {
-///         embeddings: vec![vec![0.1, 0.2, 0.3]],
-///         dimensions: 768,
-///         model: "gemma".to_string(),
-///     }),
-///     metrics: Some(ModelMetrics { /* ... */ }),
-/// };
-/// ```
 #[derive(Debug, Clone, SerdeSerialize, SerdeDeserialize)]
 pub struct ModelResponse {
     /// ID requestu (correlation)
@@ -3128,7 +2942,7 @@ pub struct MemoryUpdatePersonNameResult {
 /// 3. Done (ostatni chunk, zawsze)
 ///
 /// # Przykład użycia:
-/// ```rust
+/// ```text
 /// // 1. Metadata (opcjonalne)
 /// send_chunk(ModelStreamChunk {
 ///     request_id: "uuid-123".to_string(),
@@ -3389,24 +3203,6 @@ pub struct PrefixCacheEntry {
 /// Wysyłany przy połączeniu Router → LLM Engine.
 /// Silnik LLM cachuje KV (Key-Value) dla podanych promptów,
 /// eliminując potrzebę przeliczania attention dla identycznych prefixów.
-///
-/// # Przykład:
-/// ```rust
-/// let request = PrefixCacheInitRequest {
-///     request_id: uuid::Uuid::new_v4().to_string(),
-///     model_name: "bielik-11b".to_string(),
-///     category: PrefixCacheModelCategory::MainLlm,
-///     prompts: vec![
-///         PrefixCacheEntry {
-///             id: "jarvis_system".to_string(),
-///             category: PrefixCacheModelCategory::MainLlm,
-///             prompt_type: PrefixCachePromptType::System,
-///             content: "Jesteś Jarvis...".to_string(),
-///             cache_priority: 100,
-///         },
-///     ],
-/// };
-/// ```
 #[derive(Debug, Clone, SerdeSerialize, SerdeDeserialize)]
 pub struct PrefixCacheInitRequest {
     /// ID requestu

@@ -225,6 +225,7 @@ fn column(c: Column) -> TablesColumn {
     let nested = ["array", "map", "row", "varbinary"];
     TablesColumn {
         plain: !nested.iter().any(|n| c.kind.starts_with(n)),
+        file: tentaflow_tables::catalog::holds_files(&c.kind),
         name: c.name,
         kind: c.kind,
         description: None,
@@ -381,6 +382,7 @@ pub(super) fn journal(
                     schema: t.schema,
                     table: t.table,
                     changed: t.changed,
+                    refused: t.refused,
                 })
                 .collect(),
             rows: e.rows,
@@ -388,6 +390,7 @@ pub(super) fn journal(
             outcome: e.outcome,
             query: e.query,
             trace: e.trace,
+            source: e.source,
         }
     });
     Ok(P::JournalResponse {

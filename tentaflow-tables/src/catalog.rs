@@ -14,6 +14,7 @@ use http::{header, Method, Request};
 use http_body_util::Full;
 use serde::Deserialize;
 use serde_json::{json, Value};
+use time::format_description::well_known::Rfc3339;
 
 use crate::decide::CATALOG;
 use crate::door::Door;
@@ -25,7 +26,7 @@ pub const NAME: &str = "catalog";
 const PORT: u16 = 8181;
 const MAX_ANSWER: usize = 64 * 1024 * 1024;
 /// A dropped table can be taken back this long.
-const DROPPED_KEPT_SECS: u64 = 7 * 24 * 3600;
+pub const DROPPED_KEPT_SECS: u64 = 7 * 24 * 3600;
 /// The folder of the tables in the bucket; the programs' keys reach no other.
 pub const FOLDER: &str = "tabele";
 
@@ -60,6 +61,16 @@ pub struct Dropped {
     pub at: String,
 }
 
+impl Dropped {
+    /// Until when (Unix ms) its files stay and it can be taken back; `None`
+    /// when the time the catalog gave does not read.
+    pub fn kept_until_ms(&self) -> Option<i64> {
+        let at = time::OffsetDateTime::parse(&self.at, &Rfc3339).ok()?;
+        let until = at + time::Duration::seconds(DROPPED_KEPT_SECS as i64);
+        i64::try_from(until.unix_timestamp_nanos() / 1_000_000).ok()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Column {
     pub name: String,
@@ -77,6 +88,38 @@ pub enum Kind {
     Bytes,
     /// A list, a map or a record in a cell.
     Nested(&'static str),
+    /// A file of the store, a record of [`FILE_FIELDS`]: where it is, its
+    /// version and what it held then.
+    File,
+}
+
+/// The fields of a column of files, each a text. Trino makes one with
+/// `ROW(store varchar, bucket varchar, key varchar, version varchar,
+/// sha256 varchar)`.
+pub const FILE_FIELDS: [&str; 5] = ["store", "bucket", "key", "version", "sha256"];
+
+/// Whether a column of an answer, of this type as Trino names it, holds files.
+pub fn holds_files(kind: &str) -> bool {
+    let kind = kind.replace('"', "").to_lowercase();
+    let Some(fields) = kind.strip_prefix("row(").and_then(|k| k.strip_suffix(')')) else {
+        return false;
+    };
+    let named = fields.split(',').map(|f| match f.trim().split_once(' ') {
+        Some((name, "varchar")) => Some(name.to_string()),
+        _ => None,
+    });
+    named
+        .collect::<Option<Vec<_>>>()
+        .is_some_and(|n| are_files(&n))
+}
+
+/// The names of a record's fields, each a text, are those of a file.
+fn are_files(names: &[String]) -> bool {
+    let mut names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let mut file = FILE_FIELDS;
+    names.sort_unstable();
+    file.sort_unstable();
+    names == file
 }
 
 /// A state of a table: every change of its rows leaves one.
@@ -84,7 +127,8 @@ pub enum Kind {
 pub struct Change {
     pub id: i64,
     pub made_ms: i64,
-    /// `append`, `overwrite`, `delete`, `replace`.
+    /// `create` for the first state of the table, then `append`,
+    /// `overwrite`, `delete`, `replace`.
     pub what: String,
     pub added_rows: Option<u64>,
     pub removed_rows: Option<u64>,
@@ -105,11 +149,12 @@ pub struct Described {
 impl Kind {
     fn of(t: &Value) -> Self {
         let Some(name) = t.as_str() else {
-            return Self::Nested(match t["type"].as_str() {
-                Some("list") => "array",
-                Some("map") => "map",
-                _ => "row",
-            });
+            return match t["type"].as_str() {
+                Some("list") => Self::Nested("array"),
+                Some("map") => Self::Nested("map"),
+                _ if Self::of_files(t) => Self::File,
+                _ => Self::Nested("row"),
+            };
         };
         let plain = match name {
             "string" => return Self::Text,
@@ -124,6 +169,25 @@ impl Kind {
             same => same,
         };
         Self::Plain(plain.to_string())
+    }
+
+    fn of_files(record: &Value) -> bool {
+        let fields = record["fields"]
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        let text = |f: &Value| {
+            let name = f["name"].as_str().map(str::to_string);
+            if f["type"] == "string" {
+                name
+            } else {
+                None
+            }
+        };
+        let names = fields.iter().map(text);
+        names
+            .collect::<Option<Vec<_>>>()
+            .is_some_and(|n| are_files(&n))
     }
 }
 
@@ -153,7 +217,12 @@ impl Described {
                     .as_i64()
                     .context("a change without a number")?,
                 made_ms: s["timestamp-ms"].as_i64().unwrap_or(0),
-                what: text(&said["operation"]).unwrap_or_default(),
+                // The first state has no parent. Trino writes it as an
+                // `append`, also for a table made without rows.
+                what: match s["parent-snapshot-id"].is_null() {
+                    true => "create".to_string(),
+                    false => text(&said["operation"]).unwrap_or_default(),
+                },
                 added_rows: number("added-records"),
                 removed_rows: number("deleted-records"),
                 rows: number("total-records"),
@@ -492,5 +561,105 @@ mod tests {
         let changes: Vec<_> = told.changes.iter().map(|c| (c.id, c.rows)).collect();
         assert_eq!(changes, [(8, Some(2)), (7, Some(3))], "the newest first");
         assert_eq!(told.changes[0].removed_rows, Some(1));
+    }
+
+    fn with_snapshots(snapshots: Value) -> Described {
+        let answer = json!({ "metadata": {
+            "current-schema-id": 0,
+            "schemas": [{ "schema-id": 0, "fields": [
+                { "id": 1, "name": "pacjent", "required": false, "type": "string" },
+            ] }],
+            "snapshots": snapshots,
+        } });
+        Described::read(&answer).unwrap()
+    }
+
+    /// The first state of a table is its making, also when rows came with it;
+    /// a state whose parent is gone with old states is what it says it is.
+    #[test]
+    fn the_first_state_of_a_table_is_its_making() {
+        let told = with_snapshots(json!([
+            { "snapshot-id": 1, "timestamp-ms": 1000,
+              "summary": { "operation": "append", "total-records": "0" } },
+            { "snapshot-id": 2, "parent-snapshot-id": 1, "timestamp-ms": 2000,
+              "summary": { "operation": "append", "added-records": "5", "total-records": "5" } },
+        ]));
+        let whats: Vec<&str> = told.changes.iter().map(|c| c.what.as_str()).collect();
+        assert_eq!(whats, ["append", "create"], "the newest first");
+
+        let told = with_snapshots(json!([
+            { "snapshot-id": 9, "parent-snapshot-id": 8, "timestamp-ms": 9000,
+              "summary": { "operation": "overwrite", "total-records": "4" } },
+        ]));
+        assert_eq!(told.changes[0].what, "overwrite");
+    }
+
+    /// A record of exactly the fields of a file, each a text, is a column of
+    /// files whatever their order; any other record is a record.
+    #[test]
+    fn a_column_of_files_is_known_by_its_fields() {
+        let field = |id: u32, name: &str, kind: &str| {
+            let mut field = json!({ "id": id, "required": false });
+            field["name"] = json!(name);
+            field["type"] = json!(kind);
+            field
+        };
+        let record = |fields: Vec<Value>| json!({ "type": "struct", "fields": fields });
+        let file = record(vec![
+            field(11, "key", "string"),
+            field(12, "store", "string"),
+            field(13, "bucket", "string"),
+            field(14, "sha256", "string"),
+            field(15, "version", "string"),
+        ]);
+        assert_eq!(Kind::of(&file), Kind::File);
+
+        let mut without = file.clone();
+        without["fields"].as_array_mut().unwrap().pop();
+        let mut more = file.clone();
+        more["fields"]
+            .as_array_mut()
+            .unwrap()
+            .push(field(16, "opis", "string"));
+        let mut number = file.clone();
+        number["fields"][0]["type"] = json!("long");
+        let mut renamed = file.clone();
+        renamed["fields"][0]["name"] = json!("klucz");
+        for other in [without, more, number, renamed] {
+            assert_eq!(Kind::of(&other), Kind::Nested("row"), "{other}");
+        }
+    }
+
+    #[test]
+    fn a_column_of_an_answer_holds_files_by_its_type() {
+        for files in [
+            "row(store varchar, bucket varchar, key varchar, version varchar, sha256 varchar)",
+            r#"row("sha256" varchar, "key" varchar, "store" varchar, "bucket" varchar, "version" varchar)"#,
+        ] {
+            assert!(holds_files(files), "{files}");
+        }
+        for other in [
+            "varchar",
+            "row(store varchar, bucket varchar, key varchar, version varchar)",
+            "row(store varchar, bucket varchar, key varchar, version varchar, sha256 bigint)",
+            "row(store varchar, bucket varchar, key varchar, version varchar, sha256 varchar(64))",
+            "array(row(store varchar, bucket varchar, key varchar, version varchar, sha256 varchar))",
+        ] {
+            assert!(!holds_files(other), "{other}");
+        }
+    }
+
+    #[test]
+    fn a_dropped_table_is_kept_a_week_from_when_it_was_dropped() {
+        let dropped = |at: &str| Dropped {
+            id: "1".into(),
+            schema: "kardiologia".into(),
+            name: "ekg".into(),
+            at: at.into(),
+        };
+        let week_ms = 7 * 24 * 3600 * 1000;
+        let at = dropped("2026-12-24T13:47:02.035787Z");
+        assert_eq!(at.kept_until_ms(), Some(1_798_120_022_035 + week_ms));
+        assert_eq!(dropped("wczoraj").kept_until_ms(), None);
     }
 }

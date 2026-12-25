@@ -159,6 +159,7 @@ fn unit_create(name: &str, parent: Option<&str>, from: String) -> P {
         valid_from: from,
         valid_to: None,
         confirm_backdated: true,
+        short_name: None,
     }
 }
 
@@ -227,6 +228,7 @@ async fn save(
             name: "Reorganizacja Q4".to_string(),
             effective_date: day(effective),
             ops,
+            note: None,
         },
     )
     .await
@@ -443,6 +445,7 @@ async fn a_past_day_hides_who_held_what_from_everyone_but_an_administrator_and_t
         P::ExportRequest {
             format: OrgFileFormat::Csv,
             at: Some(day(-10)),
+            unit_id: None,
         },
     )
     .await
@@ -452,7 +455,8 @@ async fn a_past_day_hides_who_held_what_from_everyone_but_an_administrator_and_t
         &m,
         P::ExportRequest {
             format: OrgFileFormat::Csv,
-            at: None
+            at: None,
+            unit_id: None,
         }
     )
     .await
@@ -461,7 +465,8 @@ async fn a_past_day_hides_who_held_what_from_everyone_but_an_administrator_and_t
         &a,
         P::ExportRequest {
             format: OrgFileFormat::Csv,
-            at: Some(day(-10))
+            at: Some(day(-10)),
+            unit_id: None,
         }
     )
     .await

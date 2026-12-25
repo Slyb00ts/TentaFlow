@@ -12,6 +12,7 @@
 //! transaction that takes files away looks at each once more
 //! (`MetaDb::leave`).
 
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -227,6 +228,10 @@ struct Pass {
     first_ready: Instant,
 }
 
+fn keys_of(files: &[Due]) -> Vec<String> {
+    files.iter().map(|f| f.key.clone()).collect()
+}
+
 /// What came of taking one file to the archive.
 enum Taken {
     Copy(Copy),
@@ -238,7 +243,7 @@ enum Taken {
 
 impl Pass {
     async fn run(&mut self, engine: &Arc<Engine>, service: &S3Service) -> Result<()> {
-        self.count().await?;
+        self.count(engine).await?;
         self.tell().await?;
         if self.report.rests_until_ms.is_some() {
             return Ok(());
@@ -246,15 +251,29 @@ impl Pass {
         self.work(engine, service).await
     }
 
-    /// Why this file does not go, whatever the archive says.
-    fn stays(&self, f: &Due) -> Option<Why> {
+    /// Why this file does not go, whatever the archive says. `named`: the
+    /// files of its page something beyond the store names.
+    fn stays(&self, f: &Due, named: &HashMap<String, String>) -> Option<Problem> {
         if f.locked {
-            Some(Why::Locked)
+            Some(Why::Locked.into())
         } else if f.sealed && matches!(self.keeping.then, Then::Archive(_)) {
-            Some(Why::CustomerKey)
+            Some(Why::CustomerKey.into())
         } else {
-            None
+            named.get(&f.key).map(|by| Problem {
+                why: Why::NamedElsewhere,
+                code: by.clone(),
+            })
         }
+    }
+
+    /// Of these files, those something beyond the store names, and what.
+    async fn named(
+        &self,
+        engine: &Arc<Engine>,
+        keys: Vec<String>,
+    ) -> Result<HashMap<String, String>> {
+        let bucket = &self.h.record.name;
+        engine.platform().named_elsewhere(bucket, &keys).await
     }
 
     async fn page(&self, after: String) -> Result<keeping::DuePage> {
@@ -269,14 +288,15 @@ impl Pass {
 
     /// What there is to do, before any of it is done: a first pass over a
     /// large bucket takes days.
-    async fn count(&mut self) -> Result<()> {
+    async fn count(&mut self, engine: &Arc<Engine>) -> Result<()> {
         let mut after = Some(String::new());
         while let Some(from) = after {
             let page = self.page(from).await?;
             after = page.next;
+            let named = self.named(engine, keys_of(&page.files)).await?;
             for f in page.files {
-                match self.stays(&f) {
-                    Some(why) => self.report.stays(f.key, why.into()),
+                match self.stays(&f, &named) {
+                    Some(why) => self.report.stays(f.key, why),
                     None => self.report.waiting += 1,
                 }
             }
@@ -291,8 +311,9 @@ impl Pass {
         while let Some(from) = after {
             let page = self.page(from).await?;
             after = page.next;
+            let named = self.named(engine, keys_of(&page.files)).await?;
             for f in page.files {
-                if self.stays(&f).is_some() {
+                if self.stays(&f, &named).is_some() {
                     continue;
                 }
                 // A stopped engine gives the volume away.
@@ -414,6 +435,21 @@ impl Pass {
             }
             ready = there;
         }
+        // A table may have come to name one of them since the page was read.
+        let named = self.named(engine, ready.iter().map(|f| f.key.clone()).collect());
+        let named = named.await?;
+        let (named_now, free): (Vec<Leaving>, Vec<Leaving>) =
+            ready.into_iter().partition(|f| named.contains_key(&f.key));
+        for f in named_now {
+            self.report.waiting = self.report.waiting.saturating_sub(1);
+            let by = named[&f.key].clone();
+            let why = Problem {
+                why: Why::NamedElsewhere,
+                code: by,
+            };
+            self.report.stays(f.key, why);
+        }
+        let ready = free;
         if ready.is_empty() {
             return Ok(true);
         }
@@ -503,7 +539,7 @@ impl Way {
                 access_key,
                 secret,
                 region: engine.region().to_string(),
-                agent: "tentaflow-s3/archive",
+                agent: "tentaflow-s3/archive".into(),
                 bucket: None,
             },
             archive: archive.to_string(),

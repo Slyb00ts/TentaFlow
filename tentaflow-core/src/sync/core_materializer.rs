@@ -1327,6 +1327,13 @@ fn apply_api_key(tx: &rusqlite::Transaction<'_>, operation: &SyncOperation) -> L
                 rusqlite::params![uid],
             )
             .map_err(sql_error)?;
+            // A SOAP login stays on the node where it was made; it goes with
+            // its key wherever the key goes.
+            tx.execute(
+                crate::db::repository::soap_logins::FORGET_KEY,
+                rusqlite::params![uid],
+            )
+            .map_err(sql_error)?;
             Ok(removed)
         }
     }

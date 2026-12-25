@@ -101,11 +101,14 @@ mod keys_tests;
 #[cfg(test)]
 pub(crate) mod live;
 mod objects;
+pub(crate) use objects::{give_file, may_read, GivenFile};
 #[cfg(test)]
 mod objects_tests;
 mod occupancy;
+#[cfg(test)]
+mod places_tests;
 mod rights;
-pub(crate) use rights::known_files;
+pub(crate) use rights::{grantor_may, known_files, person_may};
 #[cfg(test)]
 mod rights_tests;
 mod search;

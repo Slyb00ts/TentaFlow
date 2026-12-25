@@ -178,6 +178,61 @@ pub enum TablesPayload {
         /// More would match: the person types more.
         more: bool,
     },
+
+    // ---- rows from a file, added by Spark ----
+    /// Adds the rows of a CSV or Parquet file of "Magazyn danych" to a table,
+    /// for whoever may change the collection and read the file. One file at a
+    /// time on the node; it goes on after the answer, `JobRequest` tells how.
+    AppendRequest {
+        collection_id: String,
+        table: String,
+        file: TablesFile,
+        /// `csv` | `parquet`.
+        format: String,
+        /// The first line of a CSV file names the columns.
+        header: bool,
+    },
+    AppendResponse {
+        job_id: String,
+    },
+    /// A job the person started; an administrator of the app sees every one.
+    /// Jobs are remembered for an hour after their end.
+    JobRequest {
+        job_id: String,
+    },
+    JobResponse {
+        job: TablesJob,
+    },
+
+    // ---- the files of the store the tables name ----
+    /// Checks every file every table names now, beside the check once a day;
+    /// `tables.admin`. It goes on after the answer.
+    FilesCheckRequest {},
+    /// What the last check found. `collection_id`: of its tables, for whoever
+    /// may read it; `None`: of every collection the administrator of the app
+    /// may read. The files not there as they were come first; `all`: the
+    /// others too.
+    FilesRequest {
+        collection_id: Option<String>,
+        #[serde(default)]
+        all: bool,
+    },
+    FilesResponse {
+        /// The check that runs, or the last one; `None`: none ran.
+        check: Option<TablesFilesCheck>,
+        files: Vec<TablesFileUse>,
+        /// There are more than these.
+        more: bool,
+    },
+    /// The tables that name a file, for whoever may read it: who deletes it
+    /// is told. Tables the person may not read are only counted.
+    FileUsesRequest {
+        file: TablesFile,
+    },
+    FileUsesResponse {
+        uses: Vec<TablesFileUse>,
+        hidden: u64,
+    },
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -321,6 +376,10 @@ pub struct TablesColumn {
     pub description: Option<String>,
     /// A person can filter and sort by it.
     pub plain: bool,
+    /// It holds files of the store: where each is, its version and its
+    /// SHA-256.
+    #[serde(default)]
+    pub file: bool,
 }
 
 /// A state of a table. The first of the list is the one shown now.
@@ -329,7 +388,7 @@ pub struct TablesChange {
     /// A number longer than a page can count with.
     pub change_id: String,
     pub made_ms: i64,
-    /// `append` | `overwrite` | `delete` | `replace`.
+    /// `create` (the first state) | `append` | `overwrite` | `delete` | `replace`.
     pub what: String,
     pub added_rows: Option<u64>,
     pub removed_rows: Option<u64>,
@@ -414,7 +473,8 @@ pub struct TablesJournalFilters {
     pub person: String,
     /// A part of the name of a table or a collection's schema.
     pub table: String,
-    /// Codes of [`TablesEnded`], `running` and `cut_off`; none = all.
+    /// Codes of [`TablesEnded`], `running` and `cut_off`, and for rows from a
+    /// file `file_wrong`: the file did not fit the table; none = all.
     pub outcomes: Vec<String>,
     pub from_ms: Option<i64>,
     pub to_ms: Option<i64>,
@@ -435,13 +495,93 @@ pub struct TablesJournalEntry {
     pub query: Option<String>,
     /// The number the store wrote beside each file the query read.
     pub trace: String,
+    /// The file whose rows Spark added; `None` for a query.
+    #[serde(default)]
+    pub source: Option<TablesFile>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TablesUsed {
     pub schema: String,
+    /// Empty when the query was refused a whole schema.
     pub table: String,
     pub changed: bool,
+    /// The query was not let into it.
+    #[serde(default)]
+    pub refused: bool,
+}
+
+/// A file of "Magazyn danych" on the node of the tables.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TablesFile {
+    pub instance_id: String,
+    pub bucket: String,
+    pub key: String,
+    /// The current version when `None`.
+    pub version_id: Option<String>,
+}
+
+/// The rows of a file on their way into a table.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TablesJob {
+    pub job_id: String,
+    pub collection_id: String,
+    pub table: String,
+    pub file: TablesFile,
+    /// `running` | `done` | `refused`: the file does not fit the table, and
+    /// nothing was written | `failed`: the table is as it was.
+    pub state: String,
+    pub started_ms: i64,
+    pub ended_ms: Option<i64>,
+    pub added_rows: Option<u64>,
+    /// The rows of the table after them, as Spark counts them.
+    pub rows: Option<u64>,
+    /// Why it was refused or failed.
+    pub reason: Option<ErrorReason>,
+}
+
+/// A file of "Magazyn danych" a row of a table names, and what became of it
+/// at the last check.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TablesFileUse {
+    pub collection_id: String,
+    pub table: String,
+    pub column: String,
+    /// The version the row names; `None`: whatever is the latest.
+    pub file: TablesFile,
+    /// What the row says the file holds, in hex.
+    pub sha256: Option<String>,
+    /// `there` | `changed`: it reads, but another version or a deletion took
+    /// its place, or it holds something else | `gone`: the version does not
+    /// read any more | `unchecked`: its store did not answer.
+    pub state: String,
+    /// Since when it is so, as far as the checks saw.
+    pub since_ms: i64,
+    pub checked_ms: i64,
+}
+
+/// How a check of the files went.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TablesFilesCheck {
+    pub began_ms: i64,
+    /// `None`: it runs.
+    pub ended_ms: Option<i64>,
+    /// Tables with a column of files, and the files they name.
+    pub tables: u64,
+    pub files: u64,
+    pub changed: u64,
+    pub gone: u64,
+    pub unchecked: u64,
+    /// Tables that could not be read; what they named stays as it was.
+    pub failed: Vec<TablesFilesFailed>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TablesFilesFailed {
+    pub collection_id: String,
+    /// Empty: none of the collection's tables could be listed.
+    pub table: String,
+    pub reason: ErrorReason,
 }
 
 /// What a query may take, and how long the journal is kept.

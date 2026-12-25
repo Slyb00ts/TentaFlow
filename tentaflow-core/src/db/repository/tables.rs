@@ -59,6 +59,16 @@ pub fn tables_settings(pool: &DbPool) -> Result<Option<TablesSettings>> {
     Ok(text.map(|t| serde_json::from_str(&t)).transpose()?)
 }
 
+/// The instance of the app, when it is installed. It has one.
+pub fn tables_instance(pool: &DbPool) -> Result<Option<String>> {
+    let conn = acquire_read(pool)?;
+    let id = conn
+        .prepare_cached("SELECT addon_id FROM addons WHERE package_id = ?1 ORDER BY addon_id")?
+        .query_row([TABLES_PACKAGE_ID], |r| r.get(0))
+        .optional()?;
+    Ok(id)
+}
+
 /// Saves the settings with an audit entry named `action`. `secrets`: the
 /// sealed secrets of the programs, when they are new.
 pub fn tables_settings_set(

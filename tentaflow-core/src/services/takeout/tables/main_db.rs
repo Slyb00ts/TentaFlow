@@ -2,6 +2,13 @@
 
 use super::{leave, private, take, Database, Group, Why};
 
+/// Resources of the organization. What people attach to their own conversations
+/// is in the catalog too, and its name is for them alone.
+const SHARED_KINDS: &str =
+    "IN ('s3_object','ml_dataset','bus_records','project_file','project_attachment','project_url')";
+const OF_SHARED_KINDS: &str = "IN (SELECT asset_id FROM data_assets WHERE kind IN \
+     ('s3_object','ml_dataset','bus_records','project_file','project_attachment','project_url'))";
+
 pub(super) const MAIN: Database = Database {
     file: "tentaflow.db",
     taken: &[
@@ -62,6 +69,12 @@ pub(super) const MAIN: Database = Database {
                 )
                 .csv()
                 .without(&["key_verifier"]),
+                take(
+                    "soap_logins",
+                    "SOAP logins of access keys: user name and key, without the password",
+                )
+                .csv()
+                .without(&["password_encrypted"]),
                 take("sso_providers", "Sign-in providers, without their secret")
                     .without(&["client_secret_encrypted"]),
                 take("pii_rules", "Dictionary: patterns of personal data").csv(),
@@ -76,6 +89,59 @@ pub(super) const MAIN: Database = Database {
                     "Dictionary: languages of an organization",
                 )
                 .csv(),
+                take(
+                    "compliance_data_categories",
+                    "Data protection: kinds of data",
+                )
+                .csv(),
+                take(
+                    "compliance_activity_categories",
+                    "Data protection: which kinds of data a processing activity uses",
+                )
+                .csv(),
+                take("compliance_legal_basis", "Data protection: legal bases").csv(),
+                take(
+                    "compliance_retention_policies",
+                    "Data protection: how long what is kept",
+                )
+                .csv(),
+                take(
+                    "compliance_processors",
+                    "Data protection: companies that process data for the organization",
+                )
+                .csv(),
+                take(
+                    "compliance_data_policy",
+                    "Data protection: where models may run",
+                )
+                .csv(),
+                take(
+                    "compliance_default_purposes",
+                    "Data protection: purposes of what models do",
+                )
+                .csv(),
+                take(
+                    "compliance_model_versions",
+                    "Data protection: versions of models an administrator confirmed",
+                )
+                .csv(),
+                take(
+                    "compliance_releases",
+                    "Data protection: where data may go once people cannot be recognized in it",
+                )
+                .csv(),
+                take("data_assets", "Data catalog: resources")
+                    .csv()
+                    .only("kind", SHARED_KINDS),
+                take("data_versions", "Data catalog: versions of the resources")
+                    .csv()
+                    .only("asset_id", OF_SHARED_KINDS),
+                take(
+                    "data_assessments",
+                    "Data catalog: whether a resource holds personal data, and who confirmed it",
+                )
+                .csv()
+                .only("asset_id", OF_SHARED_KINDS),
             ],
         ),
         (
@@ -138,6 +204,7 @@ pub(super) const MAIN: Database = Database {
                 take("flow_model_bindings", "Which model a flow answers for"),
                 take("flow_executions", "Runs of flows")
                     .personal(&["execution_log", "result_metadata_json"]),
+                take("data_watch_runs", "How much data the flows brought, and what was odd in it"),
                 take("flow_invocations", "Runs of flows started by modules")
                     .personal(&["result_toml"]),
                 take("agents", "Agents with their instructions"),
@@ -398,7 +465,6 @@ pub(super) const MAIN: Database = Database {
             Why::DataProtection,
             &[
                 "compliance_activity_assets",
-                "compliance_activity_categories",
                 "compliance_ai_events",
                 "compliance_ai_payloads",
                 "compliance_ai_policy_decisions",
@@ -408,28 +474,17 @@ pub(super) const MAIN: Database = Database {
                 "compliance_breach_incidents",
                 "compliance_changes",
                 "compliance_consent_records",
-                "compliance_data_categories",
-                "compliance_data_policy",
                 "compliance_data_subject_links",
                 "compliance_data_subjects",
-                "compliance_default_purposes",
                 "compliance_documents",
                 "compliance_dpia_records",
                 "compliance_dsar_exports",
                 "compliance_dsar_requests",
                 "compliance_export_log",
-                "compliance_legal_basis",
                 "compliance_legal_holds",
-                "compliance_model_versions",
                 "compliance_processing_activities",
-                "compliance_processors",
                 "compliance_record_history",
-                "compliance_releases",
-                "compliance_retention_policies",
-                "data_assessments",
-                "data_assets",
                 "data_indexed_chunks",
-                "data_versions",
                 "ml_forward_receipts",
                 "ml_job_attempts",
                 "ml_job_inputs",
@@ -514,7 +569,9 @@ pub(super) const MAIN: Database = Database {
                 "session_assertion_jti",
                 "skill_curator_snapshot_rows",
                 "skill_curator_snapshots",
+                "soap_login_nonces",
                 "mail_outbox",
+                "mail_outbox_files",
                 "system_alert_letters",
                 "system_alert_watch",
                 "token_lease",

@@ -3464,6 +3464,33 @@ impl AddonManager {
     /// wersji i restartuje instancje w trybie service (on-demand wstana leniwie
     /// z nowym modulem).
     pub fn update_instance(&self, addon_id: &str, target_version: &str) -> Result<()> {
+        let Some(manifest) = self.swap_instance(addon_id, target_version)? else {
+            return Ok(());
+        };
+        // Restart service-mode (on-demand instancje wstana leniwie przy
+        // nastepnym wywolaniu, juz z nowym modulem).
+        if let Some(service) = manifest.service.as_ref() {
+            if service.enabled && service.tick_interval_ms.map(|i| i > 0).unwrap_or(false) {
+                if let Err(e) = self.start_active_services(addon_id) {
+                    warn!(
+                        "Restart service instancji '{}' po update nie powiodl sie: {}",
+                        addon_id, e
+                    );
+                }
+            }
+        }
+
+        info!(
+            "Instancja '{}' zaktualizowana do v{}",
+            addon_id, target_version
+        );
+        Ok(())
+    }
+
+    /// [`Self::update_instance`] without starting its service: at boot the
+    /// services start only after everything they call is up. `None` when the
+    /// instance already runs this version with this content.
+    fn swap_instance(&self, addon_id: &str, target_version: &str) -> Result<Option<AddonManifest>> {
         let (package_id, current) =
             crate::db::repository::get_addon_instance_package_ref(&self.db, addon_id)?
                 .ok_or_else(|| anyhow::anyhow!("instancja '{addon_id}' nie istnieje"))?;
@@ -3489,7 +3516,7 @@ impl AddonManager {
                     "Instancja '{}' juz na wersji {} bez zmian tresci - pomijam update",
                     addon_id, target_version
                 );
-                return Ok(());
+                return Ok(None);
             }
             info!(
                 "Instancja '{}' v{}: ta sama wersja, zmieniona tresc (bundle_hash) - przeladowuje",
@@ -3584,25 +3611,7 @@ impl AddonManager {
             registered?;
             updated
         };
-
-        // 4. Restart service-mode (on-demand instancje wstana leniwie przy
-        //    nastepnym wywolaniu, juz z nowym modulem).
-        if let Some(service) = manifest.service.as_ref() {
-            if service.enabled && service.tick_interval_ms.map(|i| i > 0).unwrap_or(false) {
-                if let Err(e) = self.start_active_services(addon_id) {
-                    warn!(
-                        "Restart service instancji '{}' po update nie powiodl sie: {}",
-                        addon_id, e
-                    );
-                }
-            }
-        }
-
-        info!(
-            "Instancja '{}' zaktualizowana do v{}",
-            addon_id, target_version
-        );
-        Ok(())
+        Ok(Some(manifest))
     }
 
     /// Registers the runtime a swap ends with only after the check a
@@ -4846,9 +4855,15 @@ impl AddonManager {
             };
             // Every refusal leaves the addon Failed: a PanelOpen then hears
             // AddonUnloaded instead of reaching a runtime that is not there.
-            if !manifest.is_native() && self.admit_for_registration(&a.addon_id).is_err() {
-                self.set_runtime_state(&a.addon_id, Some(RuntimeState::Failed));
-                continue;
+            if !manifest.is_native() {
+                if let Err(e) = self.admit_for_registration(&a.addon_id) {
+                    self.set_runtime_state(&a.addon_id, Some(RuntimeState::Failed));
+                    // The swap registers the runtime itself.
+                    if e.is::<AddonWireRevRefused>() && self.move_to_bundled_version(a) {
+                        registered += 1;
+                    }
+                    continue;
+                }
             }
             let mut tools = self.registered_tools.write();
             if !tools.iter().any(|t| t.addon_id == a.addon_id) && !manifest.tools.is_empty() {
@@ -4892,6 +4907,82 @@ impl AddonManager {
             "register_installed_runtimes: przejście po {} włączonych instancjach zakończone",
             registered
         );
+    }
+
+    /// Moves an instance whose module speaks an earlier addon wire to the
+    /// newest version of its package that comes with this program. After an
+    /// update of the program its old module cannot run here at all, so the
+    /// administrator who updated would find it dead. Only a package of the
+    /// program moves: one the customer uploaded has no newer version here and
+    /// stays refused. Returns whether the instance runs its new version.
+    fn move_to_bundled_version(&self, addon: &crate::db::models::Addon) -> bool {
+        let moved = self.newer_bundled_version(addon).and_then(|newer| {
+            let Some(version) = newer else {
+                return Ok(None);
+            };
+            self.swap_instance(&addon.addon_id, &version)?;
+            Ok(Some(version))
+        });
+        let version = match moved {
+            Ok(Some(version)) => version,
+            Ok(None) => return false,
+            Err(e) => {
+                warn!(
+                    addon = %addon.addon_id,
+                    "the instance could not move to the version this program brings: {e:#}"
+                );
+                return false;
+            }
+        };
+        info!(
+            addon = %addon.addon_id,
+            "moved from version {} to {version}: the old one cannot run in this program",
+            addon.package_version
+        );
+        if let Err(e) =
+            crate::db::repository::capture_addon_instance_insert(&self.db, &addon.addon_id)
+        {
+            warn!(addon = %addon.addon_id, "the new version was not captured for the mesh: {e}");
+        }
+        let details = serde_json::json!({
+            "from_version": addon.package_version,
+            "to_version": version,
+            "reason": WIRE_REV_REFUSED_STATUS,
+        });
+        if let Err(e) = crate::db::repository::log_audit_full(
+            &self.db,
+            None,
+            Some(&addon.addon_id),
+            "addon_moved_to_program_version",
+            Some("addon"),
+            Some(&addon.addon_id),
+            Some(&details.to_string()),
+            "info",
+            "unclassified",
+            None,
+            None,
+            None,
+            None,
+        ) {
+            warn!(addon = %addon.addon_id, "audit log failed: {e}");
+        }
+        true
+    }
+
+    /// The newest version above the installed one that a program brought.
+    fn newer_bundled_version(&self, addon: &crate::db::models::Addon) -> Result<Option<String>> {
+        let installed = semver::Version::parse(&addon.package_version)?;
+        let mut newest: Option<semver::Version> = None;
+        for package in crate::db::repository::list_addon_packages(&self.db)? {
+            if package.package_id != addon.package_id || package.source != "bundled" {
+                continue;
+            }
+            let version = semver::Version::parse(&package.version)?;
+            if version > installed && newest.as_ref().is_none_or(|known| version > *known) {
+                newest = Some(version);
+            }
+        }
+        Ok(newest.map(|version| version.to_string()))
     }
 
     /// Boot-time start of every ENABLED native app instance. Mirrors the
@@ -8012,6 +8103,85 @@ mod tests {
                 .verify_wire_rev("this-rev")
                 .expect("same revision passes");
             manager.start_addon("this-rev", None, None).expect("starts");
+        });
+    }
+
+    /// After an update of the program an addon built for an earlier wire
+    /// revision moves to the version the program brings, still enabled. One
+    /// without such a version, one the customer uploaded and a disabled one
+    /// stay as they are.
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    #[test]
+    fn a_refused_addon_moves_to_the_version_the_program_brings() {
+        crate::addon::fs_sandbox::with_tmp_home(|| {
+            let rt = tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(2)
+                .enable_all()
+                .build()
+                .unwrap();
+            let _runtime = rt.enter();
+            let state = crate::dispatch::state::AppState::for_test();
+            let db = state.db.clone();
+            let old = deadline_fixture::slow_addon_wat().replace(
+                &deadline_fixture::revision_section(tentaflow_addon_wasm_check::WIRE_REV),
+                "",
+            );
+            for addon in ["moves", "nothing-newer", "uploaded", "switched-off"] {
+                deadline_fixture::install_module(&db, addon, &old);
+                deadline_fixture::catalog_version(&db, addon, "0.9.0", "", true);
+                if addon != "nothing-newer" {
+                    deadline_fixture::catalog_version(&db, addon, "1.9.0", "", true);
+                    deadline_fixture::catalog_version(&db, addon, "1.10.0", "", true);
+                }
+            }
+            db.write()
+                .unwrap()
+                .execute_batch(
+                    "UPDATE addon_packages SET source = 'uploaded' WHERE package_id = 'uploaded';
+                     UPDATE addons SET is_enabled = 0 WHERE addon_id = 'switched-off';",
+                )
+                .unwrap();
+            let cipher = Arc::new(crate::crypto::SettingsCipher::new(&[0u8; 32]));
+            let manager = AddonManager::new(db.clone(), cipher).expect("addon manager");
+
+            manager.register_installed_runtimes();
+
+            let now = |addon: &str| {
+                let row = crate::db::repository::get_addon(&db, addon)
+                    .unwrap()
+                    .unwrap();
+                (
+                    row.package_version,
+                    row.is_enabled,
+                    manager.runtime_state(addon),
+                )
+            };
+            assert_eq!(now("moves"), ("1.10.0".to_owned(), true, None));
+            manager
+                .verify_wire_rev("moves")
+                .expect("runs in this program");
+            for addon in ["nothing-newer", "uploaded"] {
+                assert_eq!(
+                    now(addon),
+                    ("1.0.0".to_owned(), true, Some(RuntimeState::Failed)),
+                    "{addon}"
+                );
+            }
+            assert_eq!(now("switched-off").0, "1.0.0");
+            assert!(!now("switched-off").1);
+            let recorded: Vec<String> = db
+                .read()
+                .unwrap()
+                .prepare(
+                    "SELECT resource_id FROM audit_log \
+                     WHERE action = 'addon_moved_to_program_version'",
+                )
+                .unwrap()
+                .query_map([], |row| row.get(0))
+                .unwrap()
+                .collect::<Result<_, _>>()
+                .unwrap();
+            assert_eq!(recorded, ["moves"]);
         });
     }
 

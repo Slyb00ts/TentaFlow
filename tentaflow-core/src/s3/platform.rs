@@ -1753,6 +1753,16 @@ impl Platform for CorePlatform {
         .map_err(internal)
     }
 
+    /// A file a table of "Tabele i zapytania" names stays, whatever its time.
+    async fn named_elsewhere(
+        &self,
+        bucket: &str,
+        keys: &[String],
+    ) -> tentaflow_s3::Result<HashMap<String, String>> {
+        let named = || crate::tables::files::named_in(&self.db, &self.instance_id, bucket, keys);
+        blocking(named).map_err(internal)
+    }
+
     async fn quota_scopes(&self, bucket: &str) -> tentaflow_s3::Result<Vec<QuotaScope>> {
         let view = blocking(|| self.quota_view()).map_err(internal)?;
         let Some(b) = view.buckets.iter().find(|b| b.bucket == bucket) else {

@@ -84,9 +84,7 @@ impl<'s, 'a> Run<'s, 'a> {
     }
 
     fn step(&self, count: usize) -> Answer<()> {
-        let left = self.scope.steps.get().checked_sub(count as u64 + 1);
-        self.scope.steps.set(left.unwrap_or(0));
-        left.map(|_| ()).ok_or(NoAnswer::TooLong)
+        self.scope.budget.spend(count as u64)
     }
 
     /// Counts a part for one element of a list.

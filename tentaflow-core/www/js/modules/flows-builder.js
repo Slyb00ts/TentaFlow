@@ -1281,8 +1281,20 @@ const FlowBuilderScreen = {
     const { name, status, description } = s;
     const graphJson = this._graphJson(s);
     await ApiBinary.action('flowUpdateRequest', { flowId: String(s.flowId), name, description: description || null, flowJson: graphJson, status });
-    s.flow = { ...s.flow, graphJson };
+    s.flow = { ...s.flow, graphJson: await this._keptGraph(s, graphJson) };
     s.overview.forgetVersions();
+  },
+
+  // The server writes down who chose the bucket of a "File" or FHIR block, so the graph
+  // it keeps is read back: a run by hand names the graph by its hash.
+  async _keptGraph(s, sent) {
+    if (!/"type":"(?:file|fhir_resource)"/.test(sent)) return sent;
+    try {
+      const detail = await ApiBinary.one('flowDetailRequest', { flowId: String(s.flowId) });
+      return detail.graphJson || sent;
+    } catch {
+      return sent;
+    }
   },
 
   // An empty section stays out, so a flow without it round-trips byte for byte.

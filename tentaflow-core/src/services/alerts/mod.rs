@@ -86,6 +86,7 @@ pub enum Kind {
     StorageQuota,
     DiskTrouble,
     FlowFailed,
+    DataOdd,
     ScheduleFailed,
     ScheduleSkipped,
     ScheduleLate,
@@ -99,7 +100,7 @@ pub enum Kind {
 }
 
 impl Kind {
-    pub const ALL: [Self; 25] = [
+    pub const ALL: [Self; 26] = [
         Self::ServiceDown,
         Self::ServiceWeak,
         Self::SlaSlow,
@@ -115,6 +116,7 @@ impl Kind {
         Self::StorageQuota,
         Self::DiskTrouble,
         Self::FlowFailed,
+        Self::DataOdd,
         Self::ScheduleFailed,
         Self::ScheduleSkipped,
         Self::ScheduleLate,
@@ -144,6 +146,7 @@ impl Kind {
             Self::StorageQuota => "storage_quota",
             Self::DiskTrouble => "disk_trouble",
             Self::FlowFailed => "flow_failed",
+            Self::DataOdd => "data_odd",
             Self::ScheduleFailed => "schedule_failed",
             Self::ScheduleSkipped => "schedule_skipped",
             Self::ScheduleLate => "schedule_late",
@@ -176,6 +179,7 @@ impl Kind {
                 About::Storage
             }
             Self::FlowFailed
+            | Self::DataOdd
             | Self::ScheduleFailed
             | Self::ScheduleSkipped
             | Self::ScheduleLate

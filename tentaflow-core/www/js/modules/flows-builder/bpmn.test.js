@@ -24,6 +24,7 @@ const { emptyProcessModel } = await import('./bpmn.js');
 const { FlowCanvas } = await import('./canvas.js');
 const { processTemplates, processResultRouting, processRowFor, processRoutingTextKeys } = await import('./bpmn.js');
 const { openProcessInstance, openProcessMessageDetail, openProcessSchedule } = await import('./process-monitor.js');
+const { processDiffers } = await import('./process-diff.js');
 const { default: builder } = await import('../flows-builder.js');
 const { default: flows } = await import('../flows.js');
 localStorage.setItem('tentaflow_lang', 'en');
@@ -281,3 +282,11 @@ test('schedule renders a long unbroken definition name and untrusted markup as t
 // ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------- B3.5 review of the verification modes
+
+// ---------------------------------------------------------------- a field that is not there
+
+test('the rule for a missing field comes with publishing, so a draft equal to its version still has nothing to publish', () => {
+  const draft = emptyProcessModel();
+  assert.equal(processDiffers({ ...structuredClone(draft), fieldRule: 'Strict' }, draft), false);
+  assert.equal(processDiffers({ ...structuredClone(draft), fieldRule: 'Strict', processName: 'Inny' }, draft), true);
+});

@@ -46,6 +46,11 @@ pub mod bus_schema_rest;
 /// Published flows as REST services with an address of their own.
 pub mod flow_jobs;
 pub mod flow_service;
+/// The same flows as SOAP services, described by WSDL.
+pub mod soap_service;
+
+/// The published schemas of FHIR R4.
+pub mod fhir_schemas;
 
 /// Results that other systems send to a one-time address.
 pub mod callbacks;

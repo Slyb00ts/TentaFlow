@@ -340,7 +340,7 @@ pub fn reply(
     Ok(Reply::Answer(answer))
 }
 
-fn charset(content_type: &str) -> Option<&str> {
+pub(crate) fn charset(content_type: &str) -> Option<&str> {
     content_type.split(';').skip(1).find_map(|part| {
         let (name, value) = part.split_once('=')?;
         let named = name.trim().eq_ignore_ascii_case("charset");

@@ -121,6 +121,59 @@ test('a text counts at a pause in the typing, is one step to undo, and a cable p
   assert.equal(canvas.nodes[0].config.purpose, 'Odpowiedź na wniosek klienta');
 });
 
+const crowd = (at) => at.map(([x, y], i) => ({ id: `n${i}`, type: 'data_protection', position: { x, y }, config: {} }));
+/** The least room between two blocks: beside each other for those in one row, below each other for those in one column. */
+function room(canvas) {
+  const found = { x: Infinity, y: Infinity };
+  const boxes = canvas.nodes.map((node) => canvas._box(node));
+  boxes.forEach((a, i) => boxes.slice(0, i).forEach((b) => {
+    const x = Math.max(a.x - b.x - b.w, b.x - a.x - a.w);
+    const y = Math.max(a.y - b.y - b.h, b.y - a.y - a.h);
+    if (y < 0) found.x = Math.min(found.x, x);
+    if (x < 0) found.y = Math.min(found.y, y);
+  }));
+  return found;
+}
+
+test('a flow with its blocks side by side opens with room between them, and one with room stays as it was', () => {
+  const { canvas } = place();
+  // Touching, one over the other, all in one place.
+  canvas.setData(crowd([[0, 0], [262, 0], [524, 0], [524, 110], [900, 40]]), [{ from_node: 'n0', to_node: 'n1' }]);
+  assert.ok(room(canvas).x >= 80 && room(canvas).y >= 40, JSON.stringify(room(canvas)));
+  const [first, second, third, below] = canvas.nodes;
+  assert.deepEqual([first.x, first.y], [0, 0]);
+  assert.ok(first.y === second.y && second.y === third.y && third.x === below.x, 'the rows and columns of the author stay');
+  assert.ok(canvas.root.querySelector('path[d^="M"]'), 'the arrow is drawn');
+  canvas.setData(crowd([[50, 50], [50, 50], [50, 50]]), []);
+  assert.ok(room(canvas).x >= 80);
+
+  const roomy = crowd([[0, 0], [400, 0], [400, 200], [800, -200], [813, 77]]);
+  canvas.setData(structuredClone(roomy), []);
+  assert.deepEqual(canvas.getData().nodes.map((node) => node.position), roomy.map((node) => node.position));
+});
+
+test('a block let go on another or right beside it slides off, and a process is left to its author', () => {
+  const { canvas } = place();
+  canvas.setData(crowd([[0, 0], [400, 0], [800, 0]]), []);
+  const drop = (x, y) => {
+    const node = canvas.nodes[2];
+    Object.assign(node, { x: 512, y: 0 });
+    canvas._gesture = null;
+    const gesture = canvas._dragGesture('n2');
+    gesture.move({}, x - 512, y);
+    gesture.end();
+    return [node.x, node.y];
+  };
+  assert.deepEqual(drop(600, 300), [600, 300], 'where there is room it stays where it was put');
+  for (const [x, y] of [[256, 0], [430, 0], [300, 60], [168, 10], [90, 0]]) {
+    drop(x, y);
+    assert.ok(room(canvas).x >= 80 && room(canvas).y >= 40, `${x} ${y}: ${JSON.stringify(canvas.nodes.map((node) => [node.x, node.y]))}`);
+    assert.deepEqual(canvas.nodes.slice(0, 2).map((node) => [node.x, node.y]), [[0, 0], [256, 0]], 'the others do not move');
+  }
+  const added = canvas.addStep({ nodeType: 'output' }, { at: { x: 340, y: 40 } });
+  assert.ok(added && room(canvas).x >= 80 && room(canvas).y >= 40);
+});
+
 test('a block of an addon is joined to a block with JSON on either side, and a sound with JSON is refused', () => {
   const { canvas } = place();
   const template = (nodeType, input, output) => ({ nodeType, inputPorts: ['in'], outputPorts: ['full'], inputPortTypes: [input], outputPortTypes: [output] });

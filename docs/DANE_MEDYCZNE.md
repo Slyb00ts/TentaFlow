@@ -73,6 +73,57 @@ UTF-16 blok odrzuca. „Odbiór z magistrali” zamienia litery na tekst, a „P
 magistrali” z powrotem, gdy topik ma rodzaj zawartości HL7. Gdy litery nie da się
 zapisać w zestawie z MSH-18, blok zgłasza błąd i niczego nie wysyła.
 
+## Zasób FHIR R4
+
+Obsługiwana wersja: FHIR R4 (4.0.1), wszystkie rodzaje zasobów, zapis JSON i XML.
+Blok „Zasób FHIR” ma cztery działania.
+
+- **Sprawdź zasób.** Budowa, wymagane pola, typy wartości, kody z wymaganych słowników,
+  odnośniki i reguły normy.
+- **Zamień JSON na XML albo XML na JSON.** Treść zostaje co do znaku: wynik `1.50` jest
+  dalej `1.50`, a nie `1.5`. Zasób z polem, którego norma nie zna, nie zostanie
+  zamieniony, bo to pole by przepadło. Komentarzy z XML nie da się zapisać w JSON.
+- **Odczytaj pola.** Wybierz z listy, np. „Nazwisko (name.family)”, albo wpisz miejsce.
+  Można tu wpisać dowolne wyrażenie FHIRPath.
+- **Utwórz zasób z danych.** Dziewięć rodzajów ma gotową listę miejsc, m.in. Patient,
+  Observation i AllergyIntolerance. Przy innych rodzaj i miejsca się wpisuje. Wartość
+  to pole przepływu, np. `payload.nazwisko`, albo stały tekst w apostrofach: `'final'`.
+
+Zasób niezgodny z normą wychodzi portem „błąd”, tak samo jak wiadomość HL7: z listą
+miejsc i reguł, bez wartości z zasobu. Obserwacje znaków życiowych (tętno, ciśnienie,
+temperatura i inne) blok sprawdza według ich profilu, także gdy zasób go nie wymienia.
+Sprawdzanie, które nie skończy się w 20 s, daje błąd `unfinished`, nigdy „dobrze”.
+
+Kodów LOINC i SNOMED CT program nie ma, bo mają własne licencje. Szpital, który ma do nich
+prawo, wczytuje je z pliku. Bez słownika program mówi, że kodu nie sprawdzono.
+
+### Z HL7 v2 na FHIR i z powrotem
+
+Dwa bloki jeden po drugim. Na FHIR: „Wiadomość HL7” odczytuje pola, a „Zasób FHIR”
+tworzy z nich zasób. Z powrotem: „Zasób FHIR” odczytuje pola, a „Wiadomość HL7” tworzy
+wiadomość. Które pole dokąd trafia, ustala się w tych blokach. Gotowego przepisu
+z mapowaniem HL7 program jeszcze nie ma.
+
+### Schematy dla innych systemów
+
+System, który sprawdza dokumenty sam, pobiera schematy opublikowane przez HL7 z tego
+serwera, zwykłym kluczem API. Internet nie jest potrzebny.
+
+| Adres | Co daje |
+|---|---|
+| `GET /v1/fhir/r4/schemas` | lista 300 plików: nazwa, rodzaj, rozmiar i adres |
+| `GET /v1/fhir/r4/schemas/patient.xsd` | jeden plik, np. XSD, Schematron (`patient.sch`) albo JSON Schema (`fhir.schema.json`) |
+| `GET /v1/fhir/r4/schemas.zip` | wszystkie pliki naraz |
+
+Pliki XSD odwołują się do siebie nazwami, więc do sprawdzenia dokumentu XML trzeba mieć
+cały komplet w jednym folderze:
+
+```sh
+curl -H "Authorization: Bearer $KLUCZ" -o schematy.zip https://serwer/v1/fhir/r4/schemas.zip
+unzip -d schematy schematy.zip
+xmllint --noout --schema schematy/patient.xsd pacjent.xml
+```
+
 ## Połączenie z systemem szpitala (MLLP)
 
 Systemy szpitala wysyłają wiadomości HL7 v2 przez MLLP: jedno połączenie TCP, wiadomość,

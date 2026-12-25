@@ -53,6 +53,8 @@ const TYPE_ICON = {
   bus_consume: 'bus', bus_publish: 'bus', bus_transform: 'bus',
   external_service: 'globe',
   hl7_message: 'activity',
+  fhir_resource: 'file-text',
+  file: 'folder',
   send_email: 'mail',
 };
 
@@ -82,7 +84,7 @@ const GROUP_BLOCKS = {
     'rag_query_seed', 'rag_subqueries', 'rag_accumulate', 'rag_followup', 'rag_finalize'],
   transform: ['template', 'transform', 'router', 'sentence_buffer', 'conversation_history', 'session_context', 'speaker_context',
     'compact_context', 'persist_turn', 'interval', 'bus_transform', 'external_service'],
-  health: ['hl7_message'],
+  health: ['hl7_message', 'fhir_resource', 'file'],
   logic: ['condition', 'switch', 'combine', 'map', 'loop', 'subflow', 'platform_switch'],
   output: ['output', 'end', 'activity_result', 'flow_result', 'document_create', 'bus_publish', 'send_email'],
 };

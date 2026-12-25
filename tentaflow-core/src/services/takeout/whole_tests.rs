@@ -82,6 +82,32 @@ fn a_register(db: &DbPool) {
     crate::compliance::governance::execute(db, &scope, "w", action).unwrap();
 }
 
+/// Lists of data protection, and a catalog with a file of the organization and
+/// one that a person attached to a conversation.
+fn a_catalog(db: &DbPool) {
+    let of = |asset: &str, kind: &str, name: &str| {
+        format!(
+            "INSERT INTO data_assets (org_id, asset_id, kind, namespace_id, native_id, name, current_version,
+                 created_at, updated_at)
+             VALUES ('{ORG}', '{asset}', '{kind}', 'n', '{asset}', '{name}', 'v-{asset}', '', '');
+             INSERT INTO data_versions (org_id, asset_id, version_id, source_version, digest, manifest, created_at)
+             VALUES ('{ORG}', '{asset}', 'v-{asset}', '1', 'd', '{{\"name\":\"{name}\"}}', '');
+             INSERT INTO data_assessments (org_id, asset_id, version_id, assessment_id, status, categories, reason,
+                 actor_id, created_at)
+             VALUES ('{ORG}', '{asset}', 'v-{asset}', 'e-{asset}', 'confirmed', '[]', '{name}', 'u-1', '');"
+        )
+    };
+    let catalog = of("shared", "s3_object", "wyniki.csv") + &of("own", "chat_file", "prywatny.txt");
+    db.write()
+        .unwrap()
+        .execute_batch(&format!(
+            "INSERT INTO compliance_processors (processor_id, org_id, name, role)
+             VALUES ('p-1', '{ORG}', 'Laboratorium Alfa', 'processor');
+             {catalog}"
+        ))
+        .unwrap();
+}
+
 /// A project with one file in its knowledge.
 fn a_project(indexes: &NamespaceManager) {
     let home = paths::data_dir().join("projects/p-1");
@@ -379,6 +405,7 @@ fn everything_of_a_server_comes_out() {
         let indexes = Arc::new(NamespaceManager::new(db.clone()));
         a_process(&db);
         a_register(&db);
+        a_catalog(&db);
         a_project(&indexes);
         a_repository();
         notes();
@@ -487,6 +514,15 @@ fn everything_of_a_server_comes_out() {
 
         let register = text(&format!("people/data-protection/{ORG}/activities.csv"));
         assert!(register.contains("Badania krwi"), "{register}");
+        assert_eq!(
+            lines("people/compliance_processors.jsonl")[0]["name"],
+            "Laboratorium Alfa"
+        );
+        for list in ["data_assets", "data_versions", "data_assessments"] {
+            let rows = lines(&format!("people/{list}.jsonl"));
+            assert_eq!(rows.len(), 1, "{list}");
+            assert_eq!(rows[0]["asset_id"], "shared", "{list}");
+        }
 
         for (path, held) in &files {
             let held = String::from_utf8_lossy(held);

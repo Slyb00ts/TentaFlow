@@ -91,11 +91,17 @@ pub(super) async fn apply(
     let db = &ctx.state.db;
     for flow in &bundle.flows {
         writes.one(selection_key(FLOWS, &flow.id), || {
-            config_bundle::import_flow(db, &before.filled_flow(flow), registry, Some(user_id))
+            let mut flow = before.filled_flow(flow);
+            // A folder or a bucket in a block is checked the way a save checks it, and
+            // who chose a bucket is the server's to say, never the bundle's.
+            let stored = crate::db::repository::get_flow(db, &flow.id)?.map(|kept| kept.flow_json);
+            flow.flow_json = handlers::settle_file_places(ctx, &flow.flow_json, stored.as_deref())
+                .map_err(|refused| anyhow::anyhow!(refused.message))?;
+            config_bundle::import_flow(db, &flow, registry, Some(user_id))
         });
     }
     for binding in &bundle.flow_model_bindings {
-        writes.one(selection_key(BINDINGS, &binding.id), || {
+        writes.one(selection_key(BINDINGS, &binding.model_pattern), || {
             config_bundle::import_binding(db, binding)
         });
     }

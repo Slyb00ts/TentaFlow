@@ -56,16 +56,15 @@ The installer:
 
 ```bash
 tentaflow update --check   # is a new version available?
-tentaflow update           # download and swap binary
+tentaflow update           # download, check, switch, go back when it fails
 tentaflow update --force   # reinstall even if already current
 ```
 
-`tentaflow update` uses [axoupdater](https://github.com/axodotdev/axoupdater):
-fetches the new archive from GitHub Releases, verifies the hash, swaps
-the binary through a short-lived external updater process so Windows
-file locks do not block the copy. After the swap the user restarts the
-service manager (`systemctl restart tentaflow`, `launchctl unload/load`,
-or `Restart-ScheduledTask TentaFlow`).
+`tentaflow update` (`tentaflow/src/update.rs`) fetches the archive from GitHub
+Releases, verifies its SHA-256, copies the databases, points `current` at the
+new version directory, restarts the service itself and checks what was set up
+before the update. When something is missing it puts the old version and the
+databases back. README, "Getting started", describes it for users.
 
 ## Pre-releases
 

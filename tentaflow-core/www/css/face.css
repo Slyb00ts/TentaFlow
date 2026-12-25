@@ -96,12 +96,6 @@ body.has-face-bg .login-card {
   }
 }
 
-/* Fade-out canvasa twarzy - inline style ustawia opacity, transition trzymamy
-   krótki żeby klatki sterowane z RAF nie kolidowały z interpolacją CSS. */
-#face-bg-root canvas {
-  transition: opacity 0.12s linear;
-}
-
 /* UI wynurzające się z oka. JS co klatkę ustawia --tf-ui-scale. Oko podczas
    tranzycji zawsze w centrum viewportu (korekcja zoomCx/zoomCy w JS), więc
    transform-origin jest stałe = 50% 50%. UI leży pod wireframe twarzy

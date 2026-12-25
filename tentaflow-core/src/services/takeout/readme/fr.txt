@@ -66,10 +66,11 @@ CE QUI N'EST PAS ICI, ET POURQUOI
   créer de nouveau. Là où il y en avait un, il est écrit [redacted].
 - Les conversations, notes et fichiers privés, que seul leur propriétaire
   voit.
-- Une partie des registres de protection des données. Dans
-  « people/data-protection » se trouvent le registre des activités, les
-  violations et les tâches d'IA. Le programme n'exporte pas encore les
-  autres listes.
+- Une partie des registres de protection des données : le contenu des tâches
+  d'IA et l'historique des modifications des registres. Le registre des
+  activités, les violations et les tâches d'IA sont dans
+  « people/data-protection », les autres listes à côté, dans « people ». Le
+  programme ne tient pas de registre des consentements.
 - Ce qui est recréé à partir de ces données, comme les index.
 - Les réglages du serveur lui-même et de ses connexions aux autres serveurs.
 - Les files d'attente et les notes de travail du programme.

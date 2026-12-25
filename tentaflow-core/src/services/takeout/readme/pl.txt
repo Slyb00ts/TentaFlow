@@ -63,9 +63,9 @@ CZEGO TU NIE MA I DLACZEGO
   W nowym systemie trzeba je nadać od nowa. Tam, gdzie któreś stało, jest
   napis [redacted].
 - Prywatnych rozmów, notatek i plików, które widzi tylko ich właściciel.
-- Części spraw ochrony danych. W „people/data-protection” są rejestr
-  czynności, naruszenia i zadania AI. Innych list program jeszcze nie
-  eksportuje.
+- Części spraw ochrony danych: treści zadań AI i historii zmian w rejestrach.
+  Rejestr czynności, naruszenia i zadania AI są w „people/data-protection”,
+  pozostałe listy obok, w „people”. Zgód program nie prowadzi.
 - Tego, co powstaje na nowo z zabranych danych, na przykład indeksów.
 - Ustawień samego serwera i jego połączeń z innymi serwerami.
 - Kolejek i zapisków roboczych programu.

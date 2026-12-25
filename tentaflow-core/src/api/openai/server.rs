@@ -88,7 +88,11 @@ fn json_response(status: StatusCode, body: Vec<u8>) -> Response<OpenAIBody> {
 }
 
 /// Tworzy response z dowolnym typem zawartosci (publiczne assety: HTML, JS).
-fn asset_response(status: StatusCode, content_type: &str, body: Vec<u8>) -> Response<OpenAIBody> {
+pub(crate) fn asset_response(
+    status: StatusCode,
+    content_type: &str,
+    body: Vec<u8>,
+) -> Response<OpenAIBody> {
     let stream = futures::stream::once(async move { Ok(Frame::data(Bytes::from(body))) });
     let boxed_stream: Pin<
         Box<dyn Stream<Item = std::result::Result<Frame<Bytes>, std::io::Error>> + Send>,
@@ -603,6 +607,11 @@ pub async fn handle_request(
         (m, p) if flow_route(m, p).is_some() => {
             let route = flow_route(m, p).expect("checked by the guard");
             Ok(crate::api::flow_service::handle(req, &router, route).await)
+        }
+
+        (m, p) if crate::api::fhir_schemas::wanted(m, p).is_some() => {
+            let wanted = crate::api::fhir_schemas::wanted(m, p).expect("checked by the guard");
+            Ok(crate::api::fhir_schemas::handle(wanted).await)
         }
 
         // TentaBus REST (records, record schemas, schema registry): the

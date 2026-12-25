@@ -19,6 +19,8 @@ pub(crate) struct Got {
     pub head: String,
     pub subject: String,
     pub text: String,
+    /// The names and the bytes of the files.
+    pub files: Vec<(String, Vec<u8>)>,
 }
 
 /// How the server behaves.
@@ -186,32 +188,69 @@ fn between(line: &str) -> String {
         .unwrap_or_default()
 }
 
-fn read(from: &str, to: &str, letter: &str) -> Got {
-    let (head, body) = letter.split_once("\r\n\r\n").unwrap();
+fn header(head: &str, name: &str) -> String {
+    let start = format!("{name}: ");
+    head.lines()
+        .find_map(|line| line.strip_prefix(&start))
+        .unwrap_or_default()
+        .to_string()
+}
+
+/// The headers of a letter, or of a part of it, and what stands under them.
+fn opened(part: &str) -> (String, Vec<u8>) {
+    let (head, body) = part.split_once("\r\n\r\n").unwrap();
     // A long header goes on in the next line, which begins with a space.
     let head = head.replace("\r\n ", " ");
-    let header = |name: &str| {
-        let start = format!("{name}: ");
-        head.lines()
-            .find_map(|line| line.strip_prefix(&start))
-            .unwrap_or_default()
-            .to_string()
-    };
-    let text = match header("Content-Transfer-Encoding").as_str() {
+    let body = match header(&head, "Content-Transfer-Encoding").as_str() {
         "base64" => {
             let packed: String = body.split_whitespace().collect();
-            String::from_utf8(STANDARD.decode(packed).unwrap()).unwrap()
+            STANDARD.decode(packed).unwrap()
         }
-        "quoted-printable" => unquoted(body),
-        _ => body.to_string(),
+        "quoted-printable" => unquoted(body).into(),
+        _ => body.into(),
+    };
+    (head, body)
+}
+
+fn read(from: &str, to: &str, letter: &str) -> Got {
+    let (head, body) = opened(letter);
+    let as_text = |bytes| String::from_utf8(bytes).unwrap().replace("\r\n", "\n");
+    let kind = header(&head, "Content-Type");
+    let (text, files) = match kind.split_once("boundary=\"") {
+        Some((_, mark)) => {
+            let mark = format!("--{}", mark.split('"').next().unwrap());
+            let body = String::from_utf8(body).unwrap();
+            let parts = body
+                .split(&mark)
+                .skip(1)
+                .filter(|part| !part.starts_with("--"));
+            let mut parts = parts.map(|part| opened(part.trim_start()));
+            let (_, text) = parts.next().unwrap();
+            let files = parts
+                .map(|(head, bytes)| (file_name(&header(&head, "Content-Disposition")), bytes));
+            (as_text(text), files.collect())
+        }
+        None => (as_text(body), Vec::new()),
     };
     Got {
         from: from.into(),
         to: to.into(),
-        subject: words(&header("Subject")),
+        subject: words(&header(&head, "Subject")),
         head,
-        text: text.replace("\r\n", "\n"),
+        text,
+        files,
     }
+}
+
+/// `attachment; filename="a.csv"`, or `filename*0*=utf-8''%C5%BC…; filename*1*=…` (RFC 2231).
+fn file_name(header: &str) -> String {
+    let parts = header.split(';').map(str::trim);
+    let packed: String = parts
+        .filter_map(|part| part.strip_prefix("filename"))
+        .filter_map(|part| part.split_once('='))
+        .map(|(_, value)| value.trim_matches('"').trim_start_matches("utf-8''"))
+        .collect();
+    urlencoding::decode(&packed).unwrap().into_owned()
 }
 
 /// The text of a header, each word as it stands or as `=?utf-8?b?…?=`. The space
@@ -277,6 +316,7 @@ const LETTER: Letter<'static> = Letter {
     to: "anna@szpital.pl",
     subject: "TentaFlow, serwerownia: usługa „opisy” nie działa",
     text: "Usługa „opisy” nie działa.\n.\nZażółć gęślą jaźń.\n",
+    file: None,
 };
 
 #[tokio::test]

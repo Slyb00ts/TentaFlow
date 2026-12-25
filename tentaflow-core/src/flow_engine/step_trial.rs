@@ -57,6 +57,7 @@ impl Effect {
         match node.node_type.as_str() {
             "bus_publish" | "camera_alert" | "send_email" => Some(Effect::Sends),
             "external_service" => Some(Effect::Calls),
+            "file" if set("action") == Some("write") => Some(Effect::Writes),
             "vector" if set("op") == Some("search") => None,
             "memory" if set("mode") != Some("store") => None,
             "vector" | "memory" | "store" | "persist_turn" | "document_create"
@@ -67,6 +68,9 @@ impl Effect {
             | "bus_consume"
             | "bus_transform"
             | "hl7_message"
+            | "data_watch"
+            | "fhir_resource"
+            | "file"
             | "on_subagent_complete"
             | "output"
             | "flow_result"

@@ -16,7 +16,7 @@ use anyhow::Result;
 use rusqlite::{params, OptionalExtension};
 use tokio::sync::Notify;
 
-use super::{again_after_ms, Letter, NotSent, Trouble, GIVE_UP_MS, MINUTE_MS};
+use super::{again_after_ms, File, Letter, NotSent, Trouble, GIVE_UP_MS, MINUTE_MS};
 use crate::crypto::SettingsCipher;
 use crate::db::{repository, DbPool};
 
@@ -37,9 +37,22 @@ CREATE TABLE mail_outbox (
 CREATE INDEX idx_mail_outbox_next ON mail_outbox(next_try_ms);
 ";
 
+/// The files of the letters, each once for everybody it goes to.
+pub const FILES: &str = "
+CREATE TABLE mail_outbox_files (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    mime TEXT NOT NULL,
+    content BLOB NOT NULL
+);
+ALTER TABLE mail_outbox ADD COLUMN file_id INTEGER REFERENCES mail_outbox_files(id);
+";
+
 const TICK: Duration = Duration::from_secs(60);
 /// A flow that goes round in circles must not fill the disk, or somebody's box.
 const WAITING_MAX: i64 = 1000;
+/// The same for the files of all the letters together.
+const FILES_MAX: i64 = 500 * 1024 * 1024;
 const AT_ONCE: i64 = 100;
 /// From here on a letter that did not go is no moment's trouble any more.
 const STUCK_MS: i64 = 10 * MINUTE_MS;
@@ -53,6 +66,7 @@ pub struct Letters<'a> {
     pub subject: &'a str,
     pub text: &'a str,
     pub origin: &'a str,
+    pub file: Option<&'a File>,
 }
 
 /// Leaves the letters to be sent; `false`: too many wait already, none was left.
@@ -63,9 +77,24 @@ pub fn leave(db: &DbPool, letters: &Letters<'_>, now_ms: i64) -> Result<bool> {
         if waiting + letters.to.len() as i64 > WAITING_MAX {
             return Ok(false);
         }
+        let file_id = match letters.file {
+            Some(file) => {
+                let sql = "SELECT COALESCE(SUM(length(content)), 0) FROM mail_outbox_files";
+                let kept: i64 = tx.query_row(sql, [], |row| row.get(0))?;
+                if kept + file.content.len() as i64 > FILES_MAX {
+                    return Ok(false);
+                }
+                tx.execute(
+                    "INSERT INTO mail_outbox_files(name, mime, content) VALUES (?1, ?2, ?3)",
+                    params![file.name, file.mime, file.content],
+                )?;
+                Some(tx.last_insert_rowid())
+            }
+            None => None,
+        };
         let mut stmt = tx.prepare_cached(
-            "INSERT INTO mail_outbox(recipient, subject, text, origin, left_at_ms, next_try_ms) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?5)",
+            "INSERT INTO mail_outbox(recipient, subject, text, origin, left_at_ms, next_try_ms, \
+             file_id) VALUES (?1, ?2, ?3, ?4, ?5, ?5, ?6)",
         )?;
         for to in letters.to {
             stmt.execute(params![
@@ -73,7 +102,8 @@ pub fn leave(db: &DbPool, letters: &Letters<'_>, now_ms: i64) -> Result<bool> {
                 letters.subject,
                 letters.text,
                 letters.origin,
-                now_ms
+                now_ms,
+                file_id
             ])?;
         }
         Ok(true)
@@ -92,13 +122,14 @@ struct Waiting {
     origin: String,
     left_at_ms: i64,
     tries: i64,
+    file_id: Option<i64>,
 }
 
 fn due(db: &DbPool, now_ms: i64) -> Result<Vec<Waiting>> {
     let conn = db.read()?;
     let mut stmt = conn.prepare_cached(
-        "SELECT id, recipient, subject, text, origin, left_at_ms, tries FROM mail_outbox \
-         WHERE next_try_ms <= ?1 ORDER BY next_try_ms, id LIMIT ?2",
+        "SELECT id, recipient, subject, text, origin, left_at_ms, tries, file_id \
+         FROM mail_outbox WHERE next_try_ms <= ?1 ORDER BY next_try_ms, id LIMIT ?2",
     )?;
     let due = stmt.query_map([now_ms, AT_ONCE], |row| {
         Ok(Waiting {
@@ -109,9 +140,21 @@ fn due(db: &DbPool, now_ms: i64) -> Result<Vec<Waiting>> {
             origin: row.get(4)?,
             left_at_ms: row.get(5)?,
             tries: row.get(6)?,
+            file_id: row.get(7)?,
         })
     })?;
     Ok(due.collect::<rusqlite::Result<_>>()?)
+}
+
+fn file(db: &DbPool, id: i64) -> Result<File> {
+    let sql = "SELECT name, mime, content FROM mail_outbox_files WHERE id = ?1";
+    Ok(db.read()?.query_row(sql, [id], |row| {
+        Ok(File {
+            name: row.get(0)?,
+            mime: row.get(1)?,
+            content: row.get(2)?,
+        })
+    })?)
 }
 
 /// What became of a letter.
@@ -141,6 +184,13 @@ fn note(db: &DbPool, letters: &[Waiting], end: &End<'_>, node_id: &str, now_ms: 
                 }
             };
             tx.execute("DELETE FROM mail_outbox WHERE id = ?1", [letter.id])?;
+            if let Some(file_id) = letter.file_id {
+                tx.execute(
+                    "DELETE FROM mail_outbox_files WHERE id = ?1 \
+                     AND NOT EXISTS (SELECT 1 FROM mail_outbox WHERE file_id = ?1)",
+                    [file_id],
+                )?;
+            }
             let details = serde_json::json!({ "from": letter.origin, "problem": problem });
             repository::log_audit_tx(
                 tx,
@@ -167,6 +217,8 @@ pub async fn deliver(db: &DbPool, cipher: &SettingsCipher, node_id: &str) -> Res
         }
         let server = super::server(db)?;
         let password = super::password(db, cipher)?;
+        // The letters of one file stand one after the other.
+        let mut read: Option<(i64, File)> = None;
         for (at, letter) in due.iter().enumerate() {
             let sent = match &server {
                 Some(server) if !server.may_flows_write_to(&letter.to) => {
@@ -174,10 +226,18 @@ pub async fn deliver(db: &DbPool, cipher: &SettingsCipher, node_id: &str) -> Res
                     continue;
                 }
                 Some(server) => {
+                    match letter.file_id {
+                        Some(id) if read.as_ref().is_none_or(|(known, _)| *known != id) => {
+                            read = Some((id, file(db, id)?));
+                        }
+                        Some(_) => {}
+                        None => read = None,
+                    }
                     let letter = Letter {
                         to: &letter.to,
                         subject: &letter.subject,
                         text: &letter.text,
+                        file: read.as_ref().map(|(_, file)| file),
                     };
                     super::send(server, password.as_deref(), &letter).await
                 }
@@ -279,8 +339,17 @@ mod tests {
             subject: "Analiza gotowa",
             text: "Opis badania 7 jest gotowy.",
             origin: "Opisy badań",
+            file: None,
         };
         leave(db, &letters, NOW()).unwrap()
+    }
+
+    fn files(db: &DbPool) -> i64 {
+        let sql = "SELECT COUNT(*) FROM mail_outbox_files";
+        db.read()
+            .unwrap()
+            .query_row(sql, [], |row| row.get(0))
+            .unwrap()
     }
 
     fn waiting(db: &DbPool) -> Vec<(String, i64)> {
@@ -327,6 +396,49 @@ mod tests {
         );
         assert!(log[0].2.contains("Opisy badań"), "{}", log[0].2);
         assert!(!log[0].2.contains("badania 7"), "{}", log[0].2);
+    }
+
+    #[tokio::test]
+    async fn a_file_goes_to_everybody_and_stays_until_the_last_letter_went() {
+        let (db, cipher) = node();
+        let house = MailHouse::open(Rules {
+            refuses: Some("nikt@szpital.pl"),
+            ..Rules::default()
+        })
+        .await;
+        through(&db, &house.server());
+        let file = File {
+            name: "../Raport żółty.csv".into(),
+            mime: "text/csv; charset=utf-8".into(),
+            content: "numer;wynik\r\n7;zły\r\n".into(),
+        };
+        let to = ["nikt@szpital.pl", "anna@szpital.pl", "jan@szpital.pl"].map(String::from);
+        let letters = Letters {
+            to: &to,
+            subject: "Raport",
+            text: "W załączniku.",
+            origin: "Nocne wyniki",
+            file: Some(&file),
+        };
+        assert!(leave(&db, &letters, NOW()).unwrap());
+        assert_eq!(files(&db), 1);
+        deliver(&db, &cipher, "node").await.unwrap();
+
+        let got = house.letters();
+        assert_eq!(got.len(), 2);
+        for letter in got {
+            assert_eq!(
+                letter.files,
+                [(".._Raport żółty.csv".into(), file.content.clone())]
+            );
+            assert_eq!(letter.text.trim_end(), "W załączniku.");
+        }
+        assert_eq!(files(&db), 1, "one letter still waits with it");
+        let sql = "UPDATE mail_outbox SET left_at_ms = 0, next_try_ms = 0";
+        db.write().unwrap().execute(sql, []).unwrap();
+        deliver(&db, &cipher, "node").await.unwrap();
+        assert!(waiting(&db).is_empty());
+        assert_eq!(files(&db), 0);
     }
 
     #[tokio::test]

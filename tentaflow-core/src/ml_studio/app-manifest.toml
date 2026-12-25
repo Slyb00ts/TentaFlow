@@ -8,7 +8,7 @@
 id = "ml-studio"
 name = "ML Studio"
 version = "1.0.0"
-description = "Annotate datasets and train vision and tabular models."
+description = "Opisywanie zbiorów danych i uczenie modeli obrazu oraz modeli na tabelach."
 category = "ai"
 author = "TentaFlow"
 icon = "brain"

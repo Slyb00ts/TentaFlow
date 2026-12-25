@@ -8,7 +8,7 @@
 id = "benchmark-studio"
 name = "Benchmark Studio"
 version = "1.0.0"
-description = "Model and hardware benchmarks: throughput, latency, quality runs."
+description = "Pomiary modeli i sprzętu: szybkość, czas odpowiedzi i jakość."
 category = "ai"
 author = "TentaFlow"
 icon = "trend"

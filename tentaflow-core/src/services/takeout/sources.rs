@@ -71,6 +71,8 @@ const HOME: &[(&str, Rule)] = &[
     ("storage-paths.conf", Left(Why::Server)),
     ("storage-migration-pending.conf", Left(Why::Server)),
     ("logs", Left(Why::Working)),
+    // Of the libraries the program works with, where its own folder is their home.
+    (".cache", Left(Why::Working)),
     ("profiling", Left(Why::Working)),
     ("chromium", Left(Why::Program)),
     // Disks of virtual machines: whole files already, used while they run.

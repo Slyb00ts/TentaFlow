@@ -72,6 +72,7 @@ pub fn build_spec() -> Value {
             { "name": "Chat", "description": "Chat completions (tekst i vision), blocking lub SSE streaming." },
             { "name": "Anthropic (Messages API)", "description": "Zgodne z Anthropic Messages API (`POST /v1/messages` + `count_tokens`). Auth `x-api-key` + `anthropic-version`. Warstwa tłumacząca ponad tą samą ścieżką chatu - te same modele/ACL." },
             { "name": "Flows", "description": "Przepływy wystawione jako usługi REST, każdy pod własnym adresem." },
+            { "name": "FHIR", "description": "Schematy zasobów FHIR R4 w wersji 4.0.1, takie jak opublikował je HL7." },
             { "name": "Embeddings", "description": "Generowanie wektorów embeddingów." },
             { "name": "Reranking", "description": "Rerank dokumentów względem zapytania (kontrakty Cohere/Jina oraz NVIDIA NeMo)." },
             { "name": "Vision", "description": "Wizyjny inference NVIDIA NIM (OCR, detekcja, poza, emocje)." },
@@ -609,6 +610,9 @@ fn build_paths() -> Value {
         if let Value::Object(jobs) = build_flow_job_paths() {
             map.extend(jobs);
         }
+        if let Value::Object(fhir) = build_fhir_paths() {
+            map.extend(fhir);
+        }
         if let Value::Object(bus) = openapi_bus::bus_paths() {
             map.extend(bus);
         }
@@ -756,6 +760,47 @@ fn build_flow_job_paths() -> Value {
                 "401": { "$ref": "#/components/responses/Unauthorized" },
                 "404": no_job,
                 "409": refused("Zadanie jeszcze trwa, nie powiodło się albo zostało zatrzymane")
+            }
+        } }
+    })
+}
+
+/// Schematy FHIR R4 (`api/fhir_schemas.rs`).
+fn build_fhir_paths() -> Value {
+    json!({
+        "/v1/fhir/r4/schemas": { "get": {
+            "tags": ["FHIR"],
+            "summary": "Lista schematów FHIR R4",
+            "description": "Nazwa, rodzaj (`xml-schema`, `schematron`, `json-schema`), rozmiar i adres każdego pliku.",
+            "operationId": "listFhirSchemas",
+            "responses": {
+                "200": { "description": "Lista plików", "content": { "application/json": { "schema": { "type": "object" } } } },
+                "401": { "$ref": "#/components/responses/Unauthorized" }
+            }
+        } },
+        "/v1/fhir/r4/schemas.zip": { "get": {
+            "tags": ["FHIR"],
+            "summary": "Wszystkie schematy FHIR R4 w jednym pliku ZIP",
+            "description": "Pliki XSD odwołują się do siebie nazwami, więc do sprawdzania dokumentów XML potrzebny jest cały komplet.",
+            "operationId": "downloadFhirSchemas",
+            "responses": {
+                "200": { "description": "Plik ZIP", "content": { "application/zip": {} } },
+                "401": { "$ref": "#/components/responses/Unauthorized" }
+            }
+        } },
+        "/v1/fhir/r4/schemas/{name}": { "get": {
+            "tags": ["FHIR"],
+            "summary": "Jeden schemat FHIR R4",
+            "operationId": "getFhirSchema",
+            "parameters": [{
+                "name": "name", "in": "path", "required": true, "schema": { "type": "string" },
+                "description": "Nazwa pliku z listy, np. `patient.xsd`, `patient.sch` albo `fhir.schema.json`."
+            }],
+            "responses": {
+                "200": { "description": "Treść pliku", "content": { "application/xml": {}, "application/schema+json": {} } },
+                "401": { "$ref": "#/components/responses/Unauthorized" },
+                "404": { "description": "Nie ma takiego schematu",
+                    "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
             }
         } }
     })

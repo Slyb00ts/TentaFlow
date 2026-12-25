@@ -30,7 +30,11 @@ LimitNOFILE=65535
 # the TLS identity generated on first boot, and the config dir is where the
 # binary writes a default config when the file is missing.
 ReadWritePaths=@HOME@ @CONFIG_DIR@
-ProtectSystem=strict
+# The system and /etc are read-only for the service. Elsewhere the rights of the
+# folder decide, so an administrator can give the service one for the file
+# storage: `strict` would make every folder outside the data dir read-only, and
+# the storage refuses one inside it.
+ProtectSystem=full
 ProtectHome=read-only
 PrivateTmp=true
 NoNewPrivileges=true

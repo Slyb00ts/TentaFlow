@@ -234,6 +234,9 @@ pub struct ExecutionContext {
     pub(crate) evidence: Option<(crate::db::DbPool,String)>,
     pub request_id: String,
     pub execution_id: i64,
+    /// The flow this run goes through, set when the run starts; empty for a graph
+    /// with no row in `flows`. What a block does for the flow is told with it.
+    pub flow_id: String,
     /// Shared with whoever bounds the run from outside; see [`RunSettle`].
     pub settle: Arc<RunSettle>,
     /// §3.5 - id of the run that spawned this one, recorded as
@@ -1287,6 +1290,7 @@ pub mod test_support {
             evidence: None,
             request_id: "test".into(),
             execution_id: 0,
+            flow_id: String::new(),
             settle: Arc::default(),
             parent_execution_id: None,
             light: false,

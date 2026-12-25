@@ -7,6 +7,8 @@
 // same limits and records apply. The declaration in the flow
 // (`FlowRestService`) adds the address and the check of the data. What takes too
 // long to wait for is sent as a job, to `/v1/flows/{name}/jobs` (`flow_jobs.rs`).
+// A declaration with `soap` is also a SOAP service at `/v1/flows/{name}/soap`
+// (`soap_service.rs`).
 
 use std::sync::Arc;
 
@@ -15,6 +17,7 @@ use hyper::body::Bytes;
 use hyper::header::{HeaderValue, CONTENT_DISPOSITION, CONTENT_TYPE};
 use hyper::{Request, Response, StatusCode};
 use serde_json::{json, Value};
+use tentaflow_soap::service::Entry;
 
 use super::bus_rest::{error_response, json_response};
 use super::bus_schema_rest::{read_body_capped, BodyError};
@@ -22,6 +25,7 @@ use super::flow_jobs::{self, Ask, Jobs, Order, Work};
 use super::openai::server::{
     core_error_to_response, v1_actor, v1_authorize_public, OpenAIBody, MAX_JSON_BODY_BYTES,
 };
+use super::soap_service::SignInByMessage;
 use crate::auth::acl::{Principal, UserContext};
 use crate::bus::schema_registry::{CompiledSchema, SchemaError, SchemaType};
 use crate::db::models::DbFlow;
@@ -45,8 +49,19 @@ enum What {
     Run,
     Describe,
     Send,
+    /// A SOAP question.
+    Soap,
+    /// The WSDL of the SOAP service.
+    Wsdl,
     /// The number of a job.
     Job(String, Ask),
+}
+
+impl FlowRoute {
+    /// A SOAP question, which may bring its login inside the message.
+    pub(super) fn is_soap_question(&self) -> bool {
+        self.what == What::Soap
+    }
 }
 
 /// What a request under `/v1/flows/` asks for, `None` for any other request.
@@ -56,6 +71,8 @@ pub fn flow_route(method: &str, path: &str) -> Option<FlowRoute> {
         ("POST", []) => What::Run,
         ("GET", ["openapi.json"]) => What::Describe,
         ("POST", ["jobs"]) => What::Send,
+        ("POST", ["soap"]) => What::Soap,
+        ("GET", ["soap"]) => What::Wsdl,
         ("GET", ["jobs", id]) => What::Job(id.to_string(), Ask::State),
         ("GET", ["jobs", id, "result"]) => What::Job(id.to_string(), Ask::Result),
         ("DELETE", ["jobs", id]) => What::Job(id.to_string(), Ask::Stop),
@@ -67,10 +84,17 @@ pub fn flow_route(method: &str, path: &str) -> Option<FlowRoute> {
 
 /// Why a declaration cannot be saved.
 pub fn check(service: &FlowRestService) -> Result<(), SchemaError> {
-    compile(service).map(|_| ())
+    compile(service)?;
+    if let Some(output) = &service.output_schema {
+        SchemaType::JsonSchema.ops().compile(&output.to_string())?;
+    }
+    if service.soap {
+        super::soap_service::check(service).map_err(SchemaError::Invalid)?;
+    }
+    Ok(())
 }
 
-fn compile(service: &FlowRestService) -> Result<Option<CompiledSchema>, SchemaError> {
+pub(super) fn compile(service: &FlowRestService) -> Result<Option<CompiledSchema>, SchemaError> {
     let schema = service.input_schema.as_ref();
     schema
         .map(|schema| SchemaType::JsonSchema.ops().compile(&schema.to_string()))
@@ -100,14 +124,18 @@ where
     B::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
 {
     let principal = req.extensions().get::<Principal>().cloned();
-    let Some((flow, service)) = offered(router, principal.as_ref(), &name) else {
-        // The same for a flow that does not exist, one that is no service and
-        // one the key may not use: which of them it is, is not theirs to know.
-        return error_response(
-            StatusCode::NOT_FOUND,
-            "not_found",
-            "there is no such service, or this API key has no right to it",
-        );
+    if what == What::Soap && principal.is_none() {
+        // No API key: the gate let the question on to sign in by the login
+        // inside it, before anything about the service is told.
+        if let Some(entry) = req.extensions().get::<SignInByMessage>().cloned() {
+            return super::soap_service::signed_in(req, router, &name, entry).await;
+        }
+    }
+    let is_soap = matches!(what, What::Soap | What::Wsdl);
+    let found =
+        offered(router, principal.as_ref(), &name).filter(|(_, service)| service.soap || !is_soap);
+    let Some((flow, service)) = found else {
+        return not_offered();
     };
     // A job belongs to whoever sent it.
     let of_jobs = || {
@@ -130,6 +158,11 @@ where
                 Ok((jobs, owner)) => flow_jobs::asked(jobs, &name, &owner, &id, &ask).await,
                 Err(refusal) => refusal,
             }
+        }
+        What::Wsdl => return super::soap_service::wsdl(&req, router, &name, &flow, &service),
+        What::Soap => {
+            return super::soap_service::run(req, router, &name, &flow, &service, Entry::Outside)
+                .await;
         }
         What::Send => true,
         What::Run => false,
@@ -160,8 +193,18 @@ where
     }
 }
 
+/// The same for a flow that does not exist, one that is no service and one
+/// the key may not use: which of them it is, is not theirs to know.
+pub(super) fn not_offered() -> Response<OpenAIBody> {
+    error_response(
+        StatusCode::NOT_FOUND,
+        "not_found",
+        "there is no such service, or this API key has no right to it",
+    )
+}
+
 /// The flow published as `name`, if it is a service this caller may use.
-fn offered(
+pub(super) fn offered(
     router: &Router,
     principal: Option<&Principal>,
     name: &str,
@@ -483,7 +526,7 @@ fn rebase(schema: &mut Value) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use http_body_util::{BodyExt, Full};
 
     use super::*;
@@ -491,10 +534,10 @@ mod tests {
     use crate::processes::runtime::test_support::Fixture;
     use crate::services::mesh_registry::MeshServicesRegistry;
 
-    const KEY: &str = "key-of-the-lab";
+    pub(in crate::api) const KEY: &str = "key-of-the-lab";
 
     /// Publishes a flow that gives back what it got; `service` is its declaration.
-    fn publish(fixture: &Fixture, name: &str, service: Option<Value>) {
+    pub(in crate::api) fn publish(fixture: &Fixture, name: &str, service: Option<Value>) {
         let mut graph = json!({
             "nodes": [
                 {"id": "t", "type": "trigger", "config": {}},
@@ -526,7 +569,7 @@ mod tests {
             .unwrap();
     }
 
-    fn grant(fixture: &Fixture, name: &str) {
+    pub(in crate::api) fn grant(fixture: &Fixture, name: &str) {
         repository::resource_permissions::set(&fixture.db, "flow", name, "api_key", KEY, "allow")
             .unwrap();
     }
@@ -556,7 +599,7 @@ mod tests {
         (status, mime, String::from_utf8(body.to_vec()).unwrap())
     }
 
-    fn runs(fixture: &Fixture) -> i64 {
+    pub(in crate::api) fn runs(fixture: &Fixture) -> i64 {
         let conn = fixture.db.read().unwrap();
         conn.query_row("SELECT COUNT(*) FROM flow_executions", [], |row| row.get(0))
             .unwrap()
@@ -790,6 +833,8 @@ mod tests {
                 route("a", What::Describe),
             ),
             ("POST", "/v1/flows/a/jobs", route("a", What::Send)),
+            ("POST", "/v1/flows/a/soap", route("a", What::Soap)),
+            ("GET", "/v1/flows/a/soap", route("a", What::Wsdl)),
             ("GET", "/v1/flows/a/jobs/7", job(Ask::State)),
             ("GET", "/v1/flows/a/jobs/7/result", job(Ask::Result)),
             ("DELETE", "/v1/flows/a/jobs/7", job(Ask::Stop)),

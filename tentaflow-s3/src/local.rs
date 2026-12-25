@@ -87,7 +87,7 @@ pub struct LocalClient {
     pub secret: zeroize::Zeroizing<String>,
     pub region: String,
     /// `User-Agent` in the access log.
-    pub agent: &'static str,
+    pub agent: std::borrow::Cow<'static, str>,
     /// Name and id of the bucket, when this node keeps it. Nothing done here
     /// reaches another one made under that name since.
     pub bucket: Option<(String, String)>,
@@ -145,7 +145,7 @@ impl LocalClient {
             .method(req.method)
             .uri(uri)
             .header(http::header::HOST, req.host)
-            .header(http::header::USER_AGENT, self.agent)
+            .header(http::header::USER_AGENT, self.agent.as_ref())
             .header(http::header::CONTENT_LENGTH, length);
         for (k, v) in &req.headers {
             head = head.header(k, v);

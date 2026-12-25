@@ -93,6 +93,19 @@ test('a part that is switched off shows only its switch', async () => {
   assert.equal([...win.querySelectorAll('tf-toggle')].filter(seen).length, 4);
 });
 
+test('a new description of the data leaves the SOAP side and the description of the result alone', async () => {
+  const soap = { output_schema: { type: 'object', properties: { nr: { type: 'integer' } } }, soap: true };
+  const flowJson = JSON.stringify({ ...JSON.parse(STORED), rest_service: { input_schema: { type: 'object' }, ...soap } });
+  const { win, type, save, sent } = await open({ flowJson });
+  type('{"type": "object", "required": ["pesel"]}');
+  await save();
+  assert.deepEqual(JSON.parse(sent[0].flowJson).rest_service, { input_schema: { type: 'object', required: ['pesel'] }, ...soap });
+  win.remove();
+  const same = await open({ flowJson });
+  await same.save();
+  assert.deepEqual(same.sent.filter((change) => change.flowJson), [], 'saved untouched, the declaration is not sent again');
+});
+
 test('without a name in the API there is no service', async () => {
   const flowJson = '{"nodes":[],"edges":[],"rest_service":{}}';
   const { win, part, flip, save, sent, toggle } = await open({ flowJson });

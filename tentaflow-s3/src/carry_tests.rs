@@ -354,6 +354,43 @@ async fn a_file_whose_time_is_over_goes_to_the_archive() {
     assert_eq!(n.e.keeping_progress("scans").await.unwrap(), None);
 }
 
+/// A file a table names stays past its time and says which table; once none
+/// does, it goes. While the host cannot say, nothing goes.
+#[tokio::test]
+async fn a_file_named_elsewhere_stays_and_says_what_names_it() {
+    let (n, names) = told();
+    n.bucket("scans").await;
+    for key in ["a", "b", "c"] {
+        n.write("scans", key, key.as_bytes(), put(key.as_bytes()))
+            .await;
+    }
+    n.age("scans", 40).await;
+    n.set_long_ago("scans", Then::Remove).await;
+    names.name_elsewhere("scans", "b", Some("onkologia.badania"));
+    let report = n.pass("scans", 0).await.unwrap();
+    assert_eq!((report.gone, report.waiting, report.staying), (2, 0, 1));
+    let named = Problem {
+        why: Why::NamedElsewhere,
+        code: "onkologia.badania".into(),
+    };
+    assert_eq!(report.stay, [("b".to_string(), named)]);
+    assert_eq!(n.versions_of("scans").await, ["b"]);
+
+    n.write("scans", "d", b"d", put(b"d")).await;
+    n.age("scans", 40).await;
+    names.fail_named(true);
+    let then = now_ms() + DAY_MS;
+    n.e.trust_clock(then);
+    assert!(n.pass_at("scans", then).await.is_err());
+    assert_eq!(n.versions_of("scans").await, ["b", "d"]);
+
+    names.fail_named(false);
+    names.name_elsewhere("scans", "b", None);
+    let report = n.pass("scans", 2).await.unwrap();
+    assert_eq!((report.gone, report.staying), (4, 0), "{report:?}");
+    assert!(n.versions_of("scans").await.is_empty());
+}
+
 /// A copy from a pass that broke off is no reason to delete anything: it is
 /// read once more, and described or written anew when it is not what it was.
 #[tokio::test]

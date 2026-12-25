@@ -574,6 +574,12 @@ fn is_sensitive_variant(body: &MessageBody) -> bool {
                 | tentaflow_protocol::tables::TablesPayload::QueryPartResponse { .. }
                 | tentaflow_protocol::tables::TablesPayload::SavedPutRequest { .. }
                 | tentaflow_protocol::tables::TablesPayload::SavedListResponse { .. }
+                // A value of the file that did not fit is shown back.
+                | tentaflow_protocol::tables::TablesPayload::JobResponse { .. }
+                // The name of a file may name a person.
+                | tentaflow_protocol::tables::TablesPayload::FilesResponse { .. }
+                | tentaflow_protocol::tables::TablesPayload::FileUsesRequest { .. }
+                | tentaflow_protocol::tables::TablesPayload::FileUsesResponse { .. }
         )
     ) {
         return true;
@@ -3776,6 +3782,15 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
                 T::LimitsSetRequest { .. } => "TablesLimitsSetRequest",
                 T::WhoFindRequest { .. } => "TablesWhoFindRequest",
                 T::WhoFindResponse { .. } => "TablesWhoFindResponse",
+                T::AppendRequest { .. } => "TablesAppendRequest",
+                T::AppendResponse { .. } => "TablesAppendResponse",
+                T::JobRequest { .. } => "TablesJobRequest",
+                T::JobResponse { .. } => "TablesJobResponse",
+                T::FilesCheckRequest {} => "TablesFilesCheckRequest",
+                T::FilesRequest { .. } => "TablesFilesRequest",
+                T::FilesResponse { .. } => "TablesFilesResponse",
+                T::FileUsesRequest { .. } => "TablesFileUsesRequest",
+                T::FileUsesResponse { .. } => "TablesFileUsesResponse",
             }
         }
         MessageBody::S3Body(p) => {

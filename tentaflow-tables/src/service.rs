@@ -15,6 +15,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use bytes::Bytes;
+use futures::{Stream, StreamExt as _};
 use tentaflow_s3::forward::S3Service;
 use tentaflow_s3::server::{self, ServerOptions};
 use tentaflow_s3::store::Engine;
@@ -28,6 +30,7 @@ use crate::decide::{Rights, CATALOG};
 use crate::door::{Alive, Door, Listening};
 use crate::gate::Gate;
 use crate::issuer::{Issuer, OURSELVES};
+use crate::jobs::{self, Append, Ended};
 use crate::secrets::Secrets;
 use crate::stack::{said, Images, Memory, Stack, ALWAYS};
 use crate::trino::{self, Asker, Trino};
@@ -49,6 +52,8 @@ const INSTALLED: &str = "installed.json";
 /// It is there from the moment the list is put back from a copy until
 /// somebody decided about every table with newer changes.
 const PUT_BACK: &str = "put-back";
+/// A file of several GB on a slow disk; and a job that hangs ends some time.
+const JOB_WITHIN: Duration = Duration::from_secs(6 * 3600);
 
 /// The store as long as it serves on this node.
 #[derive(Clone)]
@@ -117,6 +122,8 @@ enum Order {
     Restore(String, oneshot::Sender<Result<(), Trouble>>),
     Take(String, String, oneshot::Sender<Result<(), Trouble>>),
     Leave(oneshot::Sender<Result<(), Trouble>>),
+    /// The programs as they were brought up, for a job.
+    Job(oneshot::Sender<Result<(Images, String), Trouble>>),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -137,6 +144,9 @@ pub struct Service {
     over: watch::Receiver<Option<Result<(), Trouble>>>,
     pub trino: Arc<Trino>,
     pub catalog: Arc<Catalog>,
+    /// Held while a job runs: one at a time, and no list is put back meanwhile.
+    job: Arc<tokio::sync::Mutex<()>>,
+    secrets: Arc<Secrets>,
 }
 
 /// `before`: the service whose place this one takes; it ends first.
@@ -155,6 +165,7 @@ pub fn start(
     let catalog = Arc::new(Catalog::new(door.clone(), issuer.clone()));
     let secrets = Arc::new(secrets);
     let config = Arc::new(config);
+    let job = Arc::new(tokio::sync::Mutex::new(()));
     let keeper = Keeper {
         gate: Arc::new(Gate {
             secrets: secrets.clone(),
@@ -164,10 +175,11 @@ pub fn start(
         catalog: catalog.clone(),
         trino: trino.clone(),
         config: config.clone(),
-        secrets,
+        secrets: secrets.clone(),
         stack,
         door,
         tell,
+        job: job.clone(),
     };
     let (tell_over, over) = watch::channel(None);
     tokio::spawn(async move {
@@ -188,6 +200,8 @@ pub fn start(
         over,
         trino,
         catalog,
+        job,
+        secrets,
     })
 }
 
@@ -237,6 +251,42 @@ impl Service {
     /// Leaves the tables as the list shows them.
     pub async fn leave_newer(&self) -> Result<(), Trouble> {
         self.order(Order::Leave).await
+    }
+
+    /// Adds the rows of a file to a table with Spark, one file at a time. The
+    /// file comes whole beside the database of the list before Spark starts,
+    /// and goes with the job.
+    pub async fn append<S, E>(&self, append: &Append, file: S) -> Result<Ended, Trouble>
+    where
+        S: Stream<Item = Result<Bytes, E>> + Unpin,
+        E: std::fmt::Display,
+    {
+        let status = self.status();
+        if !status.works {
+            return Err(status
+                .trouble
+                .unwrap_or_else(|| Trouble::new("starting", "")));
+        }
+        let Ok(_one) = self.job.clone().try_lock_owned() else {
+            return Err(Trouble::new("job_busy", ""));
+        };
+        let stack = Stack::new(
+            &self.config.project,
+            self.config.data.clone(),
+            self.config.memory,
+        );
+        let (id, _) = trino::new_numbers().because("files")?;
+        let staged = stack.stage(&id).because("files")?;
+        let into = stack.create_in(&staged, &append.file_name());
+        let into = tokio::fs::File::from_std(into.because("files")?);
+        stage(file, into).await?;
+        let (images, settings) = self.order(Order::Job).await?;
+        let run = stack.job(&images, &settings, &append.args(&id));
+        let (code, out, err) = stack.run_job(run, JOB_WITHIN).await?;
+        Ok(match jobs::ended(code, &out, &err) {
+            Ended::Failed(t) => Ended::Failed(Trouble::new(t.code, self.secrets.hide(&t.detail))),
+            ended => ended,
+        })
     }
 
     async fn order<T>(
@@ -295,6 +345,25 @@ struct Keeper {
     catalog: Arc<Catalog>,
     trino: Arc<Trino>,
     tell: watch::Sender<Status>,
+    job: Arc<tokio::sync::Mutex<()>>,
+}
+
+/// Writes a file of a job to its end. Neither the store nor the disk may cut
+/// it short without saying so.
+async fn stage<S, E>(mut file: S, mut into: tokio::fs::File) -> Result<(), Trouble>
+where
+    S: Stream<Item = Result<Bytes, E>> + Unpin,
+    E: std::fmt::Display,
+{
+    while let Some(part) = file.next().await {
+        let part = part.because("file_unread")?;
+        if let Err(e) = into.write_all(&part).await {
+            let full = e.kind() == std::io::ErrorKind::StorageFull;
+            return Err(Trouble::new(if full { "no_space" } else { "files" }, e));
+        }
+    }
+    into.flush().await.because("files")?;
+    into.sync_all().await.because("files")
 }
 
 /// Aborts the task it holds when dropped.
@@ -428,6 +497,9 @@ impl Keeper {
         let settings = self
             .stack
             .write_files(&self.secrets, store.engine.region())?;
+        if let Ok(_none) = self.job.try_lock() {
+            self.stack.forget_jobs().because("files")?;
+        }
         let wanted = &self.config.images;
         if !self.stack.images_there(wanted).await? {
             self.stack.fetch_images(wanted, &settings).await?;
@@ -754,6 +826,9 @@ impl Keeper {
                 self.now(|s| s.newer.clear());
                 let _ = reply.send(self.all_decided());
             }
+            Order::Job(reply) => {
+                let _ = reply.send(Ok((up.images.clone(), up.settings.clone())));
+            }
         }
     }
 
@@ -847,6 +922,10 @@ impl Keeper {
     }
 
     async fn restore(&self, up: &Up, id: &str) -> Result<(), Trouble> {
+        // Spark would write into the list that is being replaced.
+        let Ok(_no_job) = self.job.try_lock() else {
+            return Err(Trouble::new("job_runs", ""));
+        };
         self.now(|s| {
             s.works = false;
             s.step = Some(Step::Restore);
