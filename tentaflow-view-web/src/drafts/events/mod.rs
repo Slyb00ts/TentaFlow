@@ -384,7 +384,7 @@ impl Control for Events {
         let period = Button::new(self.period_says()).icon("clock").after("chevron-down").sends(EventsMsg::Periods).key("periods").attr("aria-haspopup", "menu");
         let list = self.grid.view(EventsMsg::Grid);
         let about = self.about.as_ref().map(|about| about.panel().map(EventsMsg::About));
-        let (list, over) = beside(&self.locale, self.wide, list, about, true, EventsMsg::Sized, EventsMsg::Unchoose);
+        let (list, over) = beside(&self.locale, self.wide, list, None, about, EventsMsg::Sized, EventsMsg::Unchoose);
         let time_ = (!self.folded).then(|| parts::framed([self.time.view(EventsMsg::Time)]).key("time"));
         let whole = self.about.as_ref().and_then(About::over).map(|own| own.map(EventsMsg::About));
         boxed("").child(page(head.does([time, period]), only.into_iter().chain(time_).chain([list]))).maybe(over).maybe(whole).maybe(self.window()).child(self.toasts.view(EventsMsg::Toasts))

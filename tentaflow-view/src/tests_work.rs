@@ -432,8 +432,8 @@ impl Control for Two {
 
     fn view(&self) -> Node<TwoMsg> {
         let list = parts::item(None, "Kolejka", "").sends(On::Press, TwoMsg::Choose(true));
-        let about = Window::new("one", if self.chosen { "Kolejka" } else { "Wszystkie" }).child(text("", "Szczegóły"));
-        let (body, over) = beside(&Locale::new("pl"), self.wide, list, Some(about), self.chosen, TwoMsg::Wide, TwoMsg::Choose(false));
+        let about = self.chosen.then(|| Window::new("one", "Kolejka").child(text("", "Szczegóły")));
+        let (body, over) = beside(&Locale::new("pl"), self.wide, list, Some(text("rest", "Wszystkie")), about, TwoMsg::Wide, TwoMsg::Choose(false));
         boxed("").child(body).maybe(over)
     }
 
@@ -454,18 +454,19 @@ fn the_chosen_one_stands_beside_the_list_or_comes_over_it() {
     };
     sized(&mut desk, 1_100.0);
     // About all of them, and nothing to close.
-    assert_eq!(desk.words("tv-window__title"), ["Wszystkie"]);
-    assert!(desk.paper.having("is-beside").len() == 1 && desk.paper.having("tv-btn").is_empty());
+    assert_eq!(desk.words("rest"), ["Wszystkie"]);
+    assert!(desk.paper.having("tv-window").is_empty());
+    // What was chosen takes that place.
     desk.press(desk.says("tv-item", "Kolejka"));
     assert_eq!(desk.words("tv-window__title"), ["Kolejka"]);
+    assert!(desk.paper.having("is-beside").len() == 1 && desk.paper.having("rest").is_empty());
     desk.press(desk.paper.having("tv-btn")[0]);
-    assert_eq!(desk.words("tv-window__title"), ["Wszystkie"]);
-    // On a phone the list is alone until something is chosen.
+    assert_eq!(desk.words("rest"), ["Wszystkie"]);
+    // On a phone it comes over them both.
     sized(&mut desk, 366.0);
-    assert!(desk.paper.having("tv-window").is_empty());
     desk.press(desk.says("tv-item", "Kolejka"));
     desk.wait();
-    assert!(desk.paper.having("is-beside").is_empty());
+    assert!(desk.paper.having("is-beside").is_empty() && desk.paper.having("rest").len() == 1);
     assert_eq!(desk.words("tv-window__title"), ["Kolejka"]);
     // Turned on its side, it goes back beside the list.
     sized(&mut desk, 1_100.0);

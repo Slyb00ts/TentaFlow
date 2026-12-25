@@ -113,9 +113,9 @@ impl Control for Models {
                 .size(Size::Small)
                 .child(parts::stack([boxed("").child(tentaflow_view::node::text("tv-hint", key.about)), Button::new(format!("Otwórz {}", key.from)).icon("external-link").sends(ModelsMsg::Page)]))
                 .child(self.word.view(None).map(ModelsMsg::Word))
+                .apart(key.has.map(|_| Button::new("Usuń").icon("trash").weight(Weight::Quiet).sends(ModelsMsg::Remove)))
                 .foot([
-                    if key.has.is_some() { Button::new("Usuń").icon("trash").weight(Weight::Quiet).sends(ModelsMsg::Remove) } else { Button::new("Anuluj").weight(Weight::Quiet).sends(ModelsMsg::Close) },
-                    boxed("tv-space"),
+                    Button::new("Anuluj").weight(Weight::Quiet).sends(ModelsMsg::Close),
                     Button::new(does).weight(Weight::Main).busy(self.busy).sends(ModelsMsg::Send),
                 ])
                 .enter(ModelsMsg::Send)

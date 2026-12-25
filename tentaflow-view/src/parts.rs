@@ -269,6 +269,17 @@ pub fn facts<M: 'static>(rows: impl IntoIterator<Item = (Str, Node<M>)>) -> Node
     boxed("tv-about").all(rows.into_iter().map(|(name, value)| boxed("tv-about__one").child(text("tv-about__name", name)).child(boxed("tv-about__value").child(value))))
 }
 
+/// Which of a few things there is most of: the name, how many, and a bar under them.
+pub fn bars<M: 'static>(rows: impl IntoIterator<Item = (Str, Str, f64)>) -> Node<M> {
+    boxed("tv-bars").attr("role", "list").all(rows.into_iter().map(|(name, says, share)| {
+        boxed("tv-bars__one")
+            .attr("role", "listitem")
+            .child(text("tv-bars__name", name))
+            .child(text("tv-bars__says", says))
+            .child(boxed("tv-bars__way").attr("aria-hidden", "true").child(boxed("tv-bars__fill").place(Place::Var("--share", format!("{:.1}%", share.clamp(0.0, 1.0) * 100.0)))))
+    }))
+}
+
 /// The sign of a right: a tick or a cross, or R, W and D. A right that is not set
 /// here has a dashed frame.
 pub fn right<M: 'static>(kind: Right, value: &Value, says: Str) -> Node<M> {

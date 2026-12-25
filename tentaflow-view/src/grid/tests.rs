@@ -769,6 +769,18 @@ fn a_row_chosen_from_outside_is_the_only_one() {
     assert!(chosen.len() == 1 && chosen[0].starts_with("P-004"), "{chosen:?}");
 }
 
+#[test]
+fn a_press_opens_a_row_where_many_are_chosen_with_boxes() {
+    let mut desk = desk_of(patients(6).read_only(), Options { select: Select::Many, ..Options::default() }, 1000.0);
+    desk.send(Msg::Press { line: 1, column: Some(0), shift: false, command: false });
+    assert_eq!(desk.given.last().map(|(name, _)| *name), Some("open"));
+    assert!(desk.paper.having("is-picked").is_empty());
+    desk.change(|grid| grid.stands(Some(Id::Number(1))));
+    assert_eq!(desk.paper.having("is-told").len(), 1);
+    desk.change(|grid| grid.stands(None));
+    assert!(desk.paper.having("is-told").is_empty());
+}
+
 /// Talks with questions, and in every question steps with calls.
 fn deep(source: Memory) -> Memory {
     let mut memory = source;
@@ -804,6 +816,9 @@ fn a_row_far_below_is_shown_though_its_branch_was_not_read_yet() {
     late.send(Msg::Sized { width: 1000.0, height: 36.0 });
     late.send(Msg::Sized { width: 1000.0, height: 34.0 + 10.0 * 36.0 });
     assert!(late.words("tv-name").iter().any(|name| name == "wywołanie 30.4.29"), "{:?}", late.words("tv-name"));
+    // Given room for all of its rows it stands at the first of them.
+    late.send(Msg::Sized { width: 1000.0, height: 1_000_000.0 });
+    assert_eq!(late.control.window.top, 0.0);
     // The one that was meant is not looked for again once another was pressed.
     desk.send(Msg::Press { line: 30, column: Some(0), shift: false, command: false });
     assert!(!desk.control.picked().has(&id) && desk.control.sought.is_empty());

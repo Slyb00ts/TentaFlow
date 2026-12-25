@@ -474,6 +474,7 @@ These rules apply to humans AND to every AI agent working on this repo. No excep
 - Every visible part is a control of `tentaflow-view` (Rust; drawn as HTML, CSS and animation by `tentaflow-view-web`). A screen only arranges controls: no buttons, fields, windows, tables, calendars or stylesheets of its own.
 - **A picture first.** Any change a person can see starts as a mockup made of the real controls, with its phone width, empty, loading and error states. The code of the screen is written only after the owner clearly said yes to that picture.
 - Something is missing in a control: extend the control and its page in the catalogue (`mockups_unified/rust.html`), never a one-off on a screen.
+- **The same thing is always done the same way.** What opens (details beside the list, a window, a wizard, a page of its own), where it is saved and how news is told is decided by the tables in the part `Co kiedy` of that file. A case that is not there gets a rule there first, never an exception on a screen.
 - Values come from `tentaflow-view/style/tokens.css`, never as literals. Everything that appears, leaves, folds or moves is animated, and nothing flickers while data load.
 - Data come through one `Source`; permissions are always the one matrix (`FieldKind::Right`); a new thing is made in steps with the one `wizard`.
 - It works with a mouse, a keyboard and a finger, and nothing sticks out at 390 px.

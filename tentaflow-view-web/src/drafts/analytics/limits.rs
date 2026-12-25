@@ -176,7 +176,8 @@ impl Limits {
                     .child(parts::part("Zużycie", format!("{} z {}, zostało {}", l.about(one.used), l.about(one.most), l.about((one.most - one.used).max(0.0))), parts::progress(share, tone, "Zużycie".into())))
                     .child(form())
                     .child(parts::fold("Podział między serwery".into(), "3".into(), self.shared, LimitsMsg::Shared, boxed("").child(things("Podział między serwery", [part("szpital-gpu", 0.55), part("szpital-01", 0.37), part("szpital-02", 0.08)])).child(text("tv-hint", "Każdy serwer dostaje część limitu na zapas, więc działa też wtedy, gdy straci łączność z resztą."))))
-                    .foot([Button::new("Usuń").icon("trash").weight(Weight::Danger).sends(LimitsMsg::Remove), cancel(), Button::new("Zapisz").weight(Weight::Main).off(!self.form.touched()).sends(LimitsMsg::Save)])
+                    .apart(Button::new("Usuń").icon("trash").weight(Weight::Quiet).sends(LimitsMsg::Remove))
+                    .foot([cancel(), Button::new("Zapisz").weight(Weight::Main).off(!self.form.touched()).sends(LimitsMsg::Save)])
                     .keeps(self.form.touched())
                     .node(l, LimitsMsg::Close)
             }

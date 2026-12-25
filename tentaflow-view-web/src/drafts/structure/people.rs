@@ -54,10 +54,10 @@ impl Everybody {
             Column::new("who", 210.0).grow(1.0).role(Role::Title),
             Column::new("title", 220.0).grow(1.0).role(Role::Note),
             Column::new("unit", 220.0).grow(1.0),
-            Column::new("boss", 180.0).role(Role::Extra),
-            Column::new("role", 130.0).role(Role::Extra),
+            Column::new("boss", 180.0).aside().role(Role::Extra),
+            Column::new("role", 130.0).aside().role(Role::Extra),
             Column::new("leads", 90.0).hidden().role(Role::Extra),
-            Column::new("state", 150.0).role(Role::State),
+            Column::new("state", 150.0).aside().role(Role::State),
         ];
         let options = Options {
             label: "Osoby".into(),
@@ -73,6 +73,11 @@ impl Everybody {
             ..Options::default()
         };
         Everybody { grid: Nested::new("everybody", Grid::new(Rc::new(memory), columns, options, locale)) }
+    }
+
+    /// The one that is told about beside.
+    pub fn stands(&mut self, id: Option<&str>) {
+        self.grid.stands(id.map(|id| Id::Text(id.into())));
     }
 }
 

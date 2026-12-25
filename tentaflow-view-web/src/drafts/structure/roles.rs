@@ -7,7 +7,7 @@
 
 use tentaflow_view::data::{Field, FieldKind, Tone, Value};
 use tentaflow_view::form::{Form, FormMsg};
-use tentaflow_view::node::{boxed, text};
+use tentaflow_view::node::text;
 use tentaflow_view::parts::{self, Button, Weight};
 use tentaflow_view::things::{things, Thing};
 use tentaflow_view::windows::{Size, Window};
@@ -121,9 +121,9 @@ impl Roles {
                     .icon("tag")
                     .child(form(&["name", "about", "leads", "sees", "on"]))
                     .child(parts::fold("Nazwy w innych językach".into(), if at.is_some() { "1 z 4".into() } else { "".into() }, self.names, RolesMsg::Names, form(&names)))
-                    .foot(at.map(|_| out()).into_iter().chain([boxed("tv-space"), cancel, save(at.is_none())]))
+                    .apart(at.map(|_| out())).foot([cancel, save(at.is_none())])
             }
-            Open::Sort(at) => Window::new("sort", if at.is_some() { "Rodzaj jednostki" } else { "Nowy rodzaj jednostki" }).icon("layers").size(Size::Small).child(form(&["name", "picture"])).foot(at.map(|_| out()).into_iter().chain([boxed("tv-space"), cancel, save(at.is_none())])),
+            Open::Sort(at) => Window::new("sort", if at.is_some() { "Rodzaj jednostki" } else { "Nowy rodzaj jednostki" }).icon("layers").size(Size::Small).child(form(&["name", "picture"])).apart(at.map(|_| out())).foot([cancel, save(at.is_none())]),
             Open::Out(role, at) => {
                 let (name, many) = if role { (ROLES[at].0, self.locale.count_of("stanowisko|stanowiska|stanowisk", self.many[at])) } else { (self.sorts[at].0, self.locale.count_of("jednostka|jednostki|jednostek", self.sorts[at].2)) };
                 Window::new("out", format!("Usunąć: {name}?")).icon("trash").size(Size::Small).child(text("", if role { format!("Tę rolę ma dziś {many}. Wybierz, co ma być zamiast niej.") } else { format!("Ten rodzaj ma dziś {many}. Wybierz, co ma być zamiast niego.") })).child(form(&["instead"])).foot([cancel, Button::new("Zamień i usuń").weight(Weight::Final).sends(RolesMsg::Save)])

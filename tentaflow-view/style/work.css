@@ -113,6 +113,8 @@
 
 .tv-toasts { position: fixed; inset: auto 20px 20px auto; display: flex; flex-direction: column; width: min(400px, calc(100vw - 40px)); height: auto; max-height: none; margin: 0; padding: 0; overflow: visible; border: 0; background: none; color: var(--tf-text); font: var(--tf-font-body); pointer-events: none; }
 .tv-toasts:not(:popover-open) { display: none; }
+/* What was just done is said over the buttons that stand at the bottom of a page, not on them. */
+@media (min-width: 641px) { :has(> .tv-leaf :is(.tv-saves, .tv-window.is-beside > .tv-window__foot)) > .tv-toasts { bottom: 84px; } }
 .tv-toast { display: grid; grid-template-rows: 1fr; transition: grid-template-rows var(--tf-calm) var(--tf-spring-smooth); animation: tv-unfold var(--tf-calm) var(--tf-spring-smooth); }
 .tv-toast.is-gone { grid-template-rows: 0fr; }
 .tv-toast__in { display: flex; min-height: 0; justify-content: flex-end; }

@@ -5,25 +5,21 @@
 // =============================================================================
 
 use tentaflow_view::data::Tone;
-use tentaflow_view::node::{boxed, text};
+use tentaflow_view::node::text;
 use tentaflow_view::parts::{self, Button, Weight};
 use tentaflow_view::things::{things, Thing};
-use tentaflow_view::windows::{Size, Window};
+use tentaflow_view::windows::Window;
 use tentaflow_view::{Locale, Node, Str};
 
 use super::data::{away, glyph, Firm, Is, AWAY, KINDS};
 use super::{Open, StructureMsg};
-
-fn close() -> StructureMsg {
-    StructureMsg::Open(Open::Nothing)
-}
 
 /// Another person or unit, one press away.
 fn go<S: Into<Str>>(says: S, open: Open) -> Node<StructureMsg> {
     Button::new(says).small().weight(Weight::Quiet).sends(StructureMsg::Open(open))
 }
 
-pub fn seat(firm: &Firm, id: &str, today: i64, l: &Locale) -> Option<Node<StructureMsg>> {
+pub fn seat(firm: &Firm, id: &str, today: i64, l: &Locale) -> Option<Window<StructureMsg>> {
     let seat = firm.seat(id)?;
     let unit = firm.unit(&seat.unit)?;
     let boss = firm.boss(seat);
@@ -43,10 +39,10 @@ pub fn seat(firm: &Firm, id: &str, today: i64, l: &Locale) -> Option<Node<Struct
     }
     let picture = if nobody { parts::tile("person", Tone::Plain, "") } else { parts::sized(parts::face(&seat.who), 46) };
     let state = if nobody { Some(parts::state(Tone::Warn, "nikt go nie ma".into())) } else { away(&seat.who, today).map(|last| parts::state(Tone::Warn, format!("nie ma do {}", l.short_day(last)).into())) };
-    let window = Window::new("seat", if nobody { "Wakat" } else { "Osoba" }).icon("person").size(Size::Side).child(parts::hero(picture, if nobody { "Wakat".into() } else { seat.who.clone() }, seat.title.clone(), state)).child(parts::facts(rows));
+    let window = Window::new("seat", if nobody { "Wakat" } else { "Osoba" }).icon("person").child(parts::hero(picture, if nobody { "Wakat".into() } else { seat.who.clone() }, seat.title.clone(), state)).child(parts::facts(rows));
     if nobody {
         let edit = StructureMsg::Change(None);
-        return Some(window.child(text("tv-hint", "Dopóki nikogo tu nie ma, sprawy idą poziom wyżej.")).foot([Button::new("Przypisz osobę").icon("user-plus").weight(Weight::Main).sends(edit)]).node(l, close()));
+        return Some(window.child(text("tv-hint", "Dopóki nikogo tu nie ma, sprawy idą poziom wyżej.")).foot([Button::new("Przypisz osobę").icon("user-plus").weight(Weight::Main).sends(edit)]));
     }
     let days = AWAY.iter().filter(|(who, ..)| *who == &*seat.who).map(|(_, first, last, kind, deputy)| {
         let kind = KINDS.iter().find(|(id, ..)| id == kind).map_or("", |(_, name, _)| name);
@@ -65,12 +61,12 @@ pub fn seat(firm: &Firm, id: &str, today: i64, l: &Locale) -> Option<Node<Struct
                 Button::new("Kto widzi te dane").icon("eye").small().sends(StructureMsg::Sees(seat.who.clone())),
                 Button::new("Odejście ze szpitala").icon("logout").small().sends(StructureMsg::Leaves(seat.who.clone())),
             ]))
-            .foot([Button::new("Zmień").icon("edit").sends(StructureMsg::Change(None)), boxed("tv-space"), Button::new("Dodaj nieobecność").icon("calendar").weight(Weight::Main).sends(StructureMsg::Away(seat.who.clone(), false))])
-            .node(l, close()),
+            .apart(Button::new("Zmień").icon("edit").sends(StructureMsg::Change(None)))
+            .foot([Button::new("Dodaj nieobecność").icon("calendar").weight(Weight::Main).sends(StructureMsg::Away(seat.who.clone(), false))]),
     )
 }
 
-pub fn unit(firm: &Firm, id: &str, today: i64, l: &Locale) -> Option<Node<StructureMsg>> {
+pub fn unit(firm: &Firm, id: &str, today: i64, l: &Locale) -> Option<Window<StructureMsg>> {
     let unit = firm.unit(id)?;
     let (many, vacant) = firm.many(id);
     let above = unit.over.as_ref().and_then(|over| firm.unit(over));
@@ -98,12 +94,11 @@ pub fn unit(firm: &Firm, id: &str, today: i64, l: &Locale) -> Option<Node<Struct
     Some(
         Window::new("unit", "Jednostka")
             .icon("sitemap")
-            .size(Size::Side)
             .child(parts::hero(parts::tile(glyph(&unit.sort), Tone::Accent, ""), unit.name.clone(), unit.sort.clone(), None))
             .child(parts::facts(rows))
             .child(parts::part("Osoby", "", things("Osoby", people)))
             .maybe((!units.is_empty()).then(|| parts::part("Jednostki poniżej", "", things("Jednostki poniżej", units))))
-            .foot([Button::new("Eksport").icon("download").sends(StructureMsg::Export(Some(unit.id.clone()))), boxed("tv-space"), Button::new("Zmień").icon("edit").weight(Weight::Main).sends(StructureMsg::Change(None))])
-            .node(l, close()),
+            .apart(Button::new("Eksport").icon("download").sends(StructureMsg::Export(Some(unit.id.clone()))))
+            .foot([Button::new("Zmień").icon("edit").weight(Weight::Main).sends(StructureMsg::Change(None))]),
     )
 }

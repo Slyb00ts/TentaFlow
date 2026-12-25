@@ -45,8 +45,19 @@ button.tv-figure:focus-visible { border-color: var(--tf-accent-1); box-shadow: v
 .tv-about__value { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; min-width: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 /* What leads further stands in line with what does not. */
 .tv-about__value > .tv-line { flex-wrap: nowrap; }
+.tv-about__value > .tv-state > span { align-self: baseline; }
 .tv-about__value .tv-mono { min-width: 0; overflow-wrap: anywhere; white-space: normal; }
-.tv-about__value > .tv-btn { margin: -5px 0 -5px -10px; color: var(--tf-accent-text, var(--tf-accent-2)); }
+.tv-about__value > .tv-btn { margin: calc((18px - var(--tf-control-sm)) / 2) -6px calc((18px - var(--tf-control-sm)) / 2) -10px; color: var(--tf-accent-text, var(--tf-accent-2)); }
+
+/* ---- which there is most of ---- */
+
+.tv-bars { display: flex; flex-direction: column; gap: 11px; min-width: 0; }
+.tv-bars__one { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 5px 12px; align-items: baseline; }
+.tv-bars__name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tv-bars__says { color: var(--tf-text-2); font-variant-numeric: tabular-nums; }
+.tv-bars__way { grid-column: 1 / -1; height: 5px; border-radius: 3px; background: var(--tf-fill-hover); overflow: hidden; }
+.tv-bars__fill { width: max(3px, var(--share)); height: 100%; border-radius: 3px; background: var(--tone, var(--tf-data-1)); transition: width var(--tf-calm) var(--tf-ease-out); animation: tv-bars-grow 420ms var(--tf-ease-out); }
+@keyframes tv-bars-grow { from { width: 0; } }
 
 /* ---- what happened ---- */
 

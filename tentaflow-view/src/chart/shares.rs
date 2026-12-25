@@ -70,16 +70,18 @@ impl Shares {
         self
     }
 
-    fn put(&mut self, mut parts: Vec<(Str, Str, f64)>) {
-        parts.retain(|(_, _, value)| *value > 0.0);
+    fn put(&mut self, parts: Vec<(Str, Str, f64)>) {
+        // A part keeps its colour when another one has nothing.
+        let few = parts.len() <= MOST;
+        let mut parts: Vec<_> = parts.into_iter().zip(1u8..).filter(|((_, _, value), _)| *value > 0.0).collect();
         if parts.len() > MOST {
-            let rest = parts.split_off(MOST - 1).into_iter().map(|(_, _, value)| value).sum();
-            parts.push(("rest".into(), self.locale.t("chart.rest").into(), rest));
+            let rest = parts.split_off(MOST - 1).into_iter().map(|((_, _, value), _)| value).sum();
+            parts.push((("rest".into(), self.locale.t("chart.rest").into(), rest), 0));
         }
         self.parts = parts
             .into_iter()
             .zip(1u8..)
-            .map(|((id, name, value), nth)| Part { tone: if &*id == "rest" { Tone::Plain } else { Tone::Data(nth) }, id, name, value })
+            .map(|(((id, name, value), own), nth)| Part { tone: if &*id == "rest" { Tone::Plain } else { Tone::Data(if few { own } else { nth }) }, id, name, value })
             .collect();
         self.here = None;
     }

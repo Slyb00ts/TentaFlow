@@ -23,12 +23,12 @@ use tentaflow_view::form::{Form, FormMsg};
 use tentaflow_view::frame::Family;
 use tentaflow_view::head::{page, tabs, Head, Tab};
 use tentaflow_view::node::{boxed, text, On};
-use tentaflow_view::org::{Act, Org, OrgMsg, Post};
+use tentaflow_view::org::{Org, OrgMsg, Post};
 use tentaflow_view::parts::{self, Button, Weight};
 use tentaflow_view::people::{Sort, Who};
 use tentaflow_view::things::{things, Thing};
 use tentaflow_view::toasts::{Toasts, ToastsMsg};
-use tentaflow_view::windows::{menu, Size, Window};
+use tentaflow_view::windows::{beside, menu, Size, Window};
 use tentaflow_view::{Control, Cx, Locale, Nested, Node, Say, Str, Told};
 
 use away::{Absences, AbsencesMsg, Days, DaysMsg};
@@ -59,6 +59,9 @@ pub enum Open {
 pub enum StructureMsg {
     Go(Str),
     Open(Open),
+    /// By the name, from a list of names.
+    Person(&'static str),
+    Sized(f64),
     Day(Option<Str>),
     Dated(FormMsg),
     ToDay,
@@ -92,6 +95,7 @@ pub struct Structure {
     /// Another day than today is shown, by its name.
     day: Option<Str>,
     open: Open,
+    wide: f64,
     dated: Form,
     org: Nested<Org>,
     people: Nested<Everybody>,
@@ -148,6 +152,7 @@ impl Structure {
             persons: has("persons"),
             day: has("day").then(|| "1 stycznia 2027".into()),
             open: Open::Nothing,
+            wide: 0.0,
             dated: Form::new("dated", Vec::new().into(), locale.clone()),
             org: Nested::new("org", Org::new(locale.clone(), "")),
             people: Nested::new("people", Everybody::new(&firm, today, locale.clone())),
@@ -178,23 +183,10 @@ impl Structure {
 
     /// The chart anew: of units or people, of today or of another day.
     fn lays(&mut self) {
-        let can = |post: &Post| {
-            if post.people.is_some() {
-                vec![Act::new("export", "Eksportuj tę część", "download")]
-            } else if post.name.is_empty() {
-                Vec::new()
-            } else {
-                vec![Act::new("away", "Dodaj nieobecność", "calendar"), Act::new("sees", "Kto widzi te dane", "eye"), Act::new("leaves", "Odejście ze szpitala", "logout")]
-            }
-        };
         let firm = if self.day.is_some() { Firm::planned() } else { self.firm.clone() };
         let posts = chart(&firm, self.persons, &self.locale, self.today());
-        let org = Org::new(self.locale.clone(), "Struktura organizacyjna").can(can).turns(&TURNS, usize::from(self.persons));
+        let org = Org::new(self.locale.clone(), "Struktura organizacyjna").quiet().turns(&TURNS, usize::from(self.persons));
         self.org = Nested::new("org", org.with(&posts));
-    }
-
-    fn name_of(&self, seat: &str) -> Str {
-        self.firm.seat(seat).map_or("".into(), |seat| seat.who.clone())
     }
 
     /// What somebody should look at, and in which unit it is.
@@ -223,9 +215,8 @@ impl Structure {
 
     fn window(&self) -> Option<Node<StructureMsg>> {
         let l = &self.locale;
-        let today = self.today();
         Some(match &self.open {
-            Open::Nothing => return None,
+            Open::Nothing | Open::Seat(_) | Open::Unit(_) => return None,
             Open::Days => {
                 let days: [(&str, &str); 3] = [("1 stycznia 2027", "Zespół Badań Klinicznych"), ("1 października 2026", "osobna Pracownia MR"), ("1 marca 2026", "pierwszy zapis")];
                 let line = |day: Option<&str>, label: String| {
@@ -256,9 +247,16 @@ impl Structure {
                 .child(text("tv-hint", "Nic nie jest zablokowane, sprawy idą wtedy poziom wyżej."))
                 .foot([Button::new("Popraw").icon("edit").weight(Weight::Main).sends(StructureMsg::Change(None))])
                 .node(l, StructureMsg::Open(Open::Nothing)),
-            Open::Seat(id) => details::seat(&self.firm, id, today, l)?,
-            Open::Unit(id) => details::unit(&self.firm, id, today, l)?,
         })
+    }
+
+    /// The person or the unit that was opened, beside where it was opened.
+    fn chosen(&self) -> Option<Window<StructureMsg>> {
+        match &self.open {
+            Open::Seat(id) => details::seat(&self.firm, id, self.today(), &self.locale),
+            Open::Unit(id) => details::unit(&self.firm, id, self.today(), &self.locale),
+            _ => None,
+        }
     }
 
     fn body(&self) -> Node<StructureMsg> {
@@ -289,32 +287,37 @@ impl Structure {
         }
     }
 
+    /// Opens somebody or something, and marks it where it is on the screen.
+    fn tells(&mut self, open: Open, cx: &mut Cx<StructureMsg>) {
+        let seat = if let Open::Seat(id) = &open { self.firm.seat(id) } else { None };
+        let card = match (&open, seat) {
+            (Open::Unit(id), _) => Some(id.clone()),
+            (_, Some(seat)) => Some(if self.persons { seat.id.clone() } else { seat.unit.clone() }),
+            _ => None,
+        };
+        self.people.stands(seat.map(|seat| &*seat.id));
+        let had = self.org.chosen().map(|own| own.id.clone());
+        if card != had {
+            drop(self.org.update(card.map_or(OrgMsg::Leave, OrgMsg::Choose), cx, StructureMsg::Org));
+        }
+        self.open = open;
+    }
+
     fn follow(&mut self, told: Vec<Told>, cx: &mut Cx<StructureMsg>) {
         for (name, data) in told {
             let says = |at: usize| data.get(at).and_then(|(_, value)| value.text()).unwrap_or("").to_owned();
             let id: Str = says(0).into();
             match name {
-                "open" => self.open = if self.firm.unit(&id).is_some() { Open::Unit(id) } else { Open::Seat(id) },
+                "open" | "choose" => {
+                    let open = if self.firm.unit(&id).is_some() { Open::Unit(id) } else { Open::Seat(id) };
+                    self.tells(open, cx);
+                }
+                "leave" => self.open = Open::Nothing,
                 "turn" => {
                     self.persons = &*id == "people";
                     self.lays();
                 }
-                "act" => {
-                    let message = match &*says(1) {
-                        "export" => StructureMsg::Export(Some(id)),
-                        "sees" => StructureMsg::Sees(self.name_of(&id)),
-                        "leaves" => StructureMsg::Leaves(self.name_of(&id)),
-                        _ => StructureMsg::Away(self.name_of(&id), false),
-                    };
-                    self.update(message, cx);
-                }
                 "change" => self.update(StructureMsg::Change(None), cx),
-                "person" => {
-                    if let Some(seat) = self.firm.of_person(&id) {
-                        self.open = Open::Seat(seat.id.clone());
-                    }
-                }
-                "leaves" => self.update(StructureMsg::Leaves(id), cx),
                 "plan" => self.plan = Some(Nested::new("plan", Plan::new("", self.today(), self.locale.clone()))),
                 "back" => (self.plan, self.edit) = (None, None),
                 "saved" => {
@@ -347,10 +350,14 @@ impl Control for Structure {
         ];
         let head = Head::new("Struktura organizacyjna").icon("sitemap", Family::Work).does(self.does());
         let head = if self.empty { head } else { head.tabs(tabs("Struktura organizacyjna", &all, &self.tab, StructureMsg::Go)) };
-        let head = if matches!(&*self.tab, "chart" | "people" | "away") && !self.empty { head.tall() } else { head.wide() };
+        let tall = matches!(&*self.tab, "chart" | "people" | "away") && !self.empty;
+        let head = if tall { head.tall() } else { head.wide() };
         let day = self.day.as_ref().filter(|_| &*self.tab == "chart").map(|day| {
             parts::note(Tone::Info, format!("Struktura na {day}").into(), "Po zatwierdzonych zmianach. Karty, które się zmienią, mają kropkę.".into(), Some(Button::new("Wróć do dziś").small().sends(StructureMsg::Day(None))))
         });
+        let body = self.body().key(self.tab.clone());
+        let rest = (&*self.tab == "away").then(|| away::now(self.today(), &self.locale).key("now"));
+        let (body, chosen) = if tall { beside(&self.locale, self.wide, body, rest, self.chosen(), StructureMsg::Sized, StructureMsg::Open(Open::Nothing)) } else { (body, None) };
         let above = self
             .begin
             .as_ref()
@@ -358,8 +365,9 @@ impl Control for Structure {
             .or_else(|| self.sees.as_ref().map(|sees| sees.view(StructureMsg::Seen)))
             .or_else(|| self.leaves.as_ref().map(|leaves| leaves.view(StructureMsg::Leaving)))
             .or_else(|| self.days.as_ref().map(|days| days.view(StructureMsg::Days)))
-            .or_else(|| self.window());
-        boxed("").child(page(head, day.into_iter().chain([self.body().key(self.tab.clone())]))).maybe(above).child(toasts)
+            .or_else(|| self.window())
+            .or(chosen);
+        boxed("").child(page(head, day.into_iter().chain([body]))).maybe(above).child(toasts)
     }
 
     fn update(&mut self, message: StructureMsg, cx: &mut Cx<StructureMsg>) {
@@ -387,7 +395,15 @@ impl Control for Structure {
                 if open == Open::OtherDay {
                     self.dated = Form::new("dated", vec![Field::new("day", "Dzień", FieldKind::Time { clock: false }).required()].into(), self.locale.clone()).with("day", Value::Time(self.now));
                 }
-                return self.open = open;
+                return self.tells(open, cx);
+            }
+            StructureMsg::Person(who) => {
+                let open = self.firm.of_person(who).map_or(Open::Nothing, |seat| Open::Seat(seat.id.clone()));
+                return self.tells(open, cx);
+            }
+            StructureMsg::Sized(wide) => {
+                cx.draw = wide != self.wide;
+                return self.wide = wide;
             }
             StructureMsg::Day(day) => {
                 (self.day, self.open) = (day, Open::Nothing);

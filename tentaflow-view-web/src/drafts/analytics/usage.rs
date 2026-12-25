@@ -15,7 +15,7 @@ use tentaflow_view::grid::{self, Column, Grid, Look, Options, Role, Select, View
 use tentaflow_view::node::{boxed, text};
 use tentaflow_view::parts::{self, Button, Weight};
 use tentaflow_view::things::{things, Thing};
-use tentaflow_view::windows::{Size, Window};
+use tentaflow_view::windows::{beside, Size, Window};
 use tentaflow_view::{Control, Cx, Locale, Nested, Node, Say, Str};
 
 use super::numbers::{chance, number, Span, ACCOUNTS, HOUR, MINUTE_OF_SPEECH, MODELS, PEOPLE, SERVERS};
@@ -55,6 +55,7 @@ pub enum UsageMsg {
     Shares(SharesMsg),
     Prices,
     Priced(grid::Msg),
+    Sized(f64),
     Close,
     Go(&'static str),
     Tell(&'static str),
@@ -76,6 +77,7 @@ pub struct Usage {
     span: Span,
     grid: Nested<Grid>,
     one: Option<One>,
+    wide: f64,
     prices: Option<Nested<Grid>>,
 }
 
@@ -95,10 +97,12 @@ impl Usage {
     pub fn new(what: What, span: Span, state: &str, locale: Locale) -> Usage {
         let has = |word: &str| state.split(',').any(|own| own == word);
         let who = if has("groups") { Who::Groups } else if has("accounts") { Who::Accounts } else { Who::People };
-        let mut usage = Usage { grid: Nested::new("grid", Grid::new(Rc::new(Memory::new(Vec::new())), Vec::new(), Options::default(), locale.clone())), what, who, span, one: None, prices: None, locale };
+        let mut usage = Usage { grid: Nested::new("grid", Grid::new(Rc::new(Memory::new(Vec::new())), Vec::new(), Options::default(), locale.clone())), what, who, span, one: None, wide: 0.0, prices: None, locale };
         usage.lays();
         if has("one") {
-            usage.opens(match what { What::People => "Anna Kowalska", What::Models => "Qwen3 32B", What::Servers => "szpital-gpu" });
+            let one = match what { What::People => "Anna Kowalska", What::Models => "Qwen3 32B", What::Servers => "szpital-gpu" };
+            usage.opens(one);
+            usage.grid.stands(Some(Id::Text(one.into())));
         }
         if has("prices") {
             usage.prices = Some(Nested::new("prices", usage.price_list()));
@@ -158,11 +162,11 @@ impl Usage {
         }
         columns.extend([
             Column::new("tokens", 210.0).grow(1.0).look(Look::Bar),
-            Column::new("asks", 120.0),
-            Column::new("speech", 120.0).role(Role::Extra),
-            Column::new("errors", 90.0).role(Role::Extra),
-            Column::new("cost", 100.0),
-            Column::new("last", 150.0).role(Role::Extra),
+            Column::new("asks", 120.0).aside(),
+            Column::new("speech", 120.0).aside().role(Role::Extra),
+            Column::new("errors", 90.0).aside().role(Role::Extra),
+            Column::new("cost", 100.0).aside(),
+            Column::new("last", 150.0).aside().role(Role::Extra),
         ]);
         let turns = [(Who::People, "people", "Osoby"), (Who::Groups, "groups", "Grupy"), (Who::Accounts, "accounts", "Konta techniczne")];
         let turns = (turns.iter().map(|(_, id, says)| ((*id).into(), (*says).into())).collect(), turns.iter().position(|(who, ..)| *who == self.who).unwrap_or(0));
@@ -213,11 +217,11 @@ impl Usage {
             Column::new("sort", 125.0).role(Role::Note),
             Column::new("tokens", 210.0).grow(1.0).look(Look::Bar),
             Column::new("asks", 110.0).hidden().role(Role::Extra),
-            Column::new("first", 140.0),
-            Column::new("slow", 135.0).role(Role::Extra),
-            Column::new("pace", 165.0).role(Role::Extra),
-            Column::new("errors", 100.0),
-            Column::new("cost", 100.0),
+            Column::new("first", 140.0).aside(),
+            Column::new("slow", 135.0).aside().role(Role::Extra),
+            Column::new("pace", 165.0).aside().role(Role::Extra),
+            Column::new("errors", 100.0).aside(),
+            Column::new("cost", 100.0).aside(),
         ];
         Grid::new(Rc::new(memory), columns, Options { on_phone: Some(View::Tree), ..options("Modele", "model|modele|modeli") }, self.locale.clone())
     }
@@ -266,12 +270,12 @@ impl Usage {
         }
         let columns = vec![
             Column::new("name", 200.0).grow(1.0).role(Role::Title),
-            Column::new("about", 290.0).grow(0.8).role(Role::Note),
+            Column::new("about", 290.0).grow(0.8).aside().role(Role::Note),
             Column::new("state", 145.0).role(Role::State),
             Column::new("tokens", 200.0).grow(0.8).look(Look::Bar),
-            Column::new("asks", 120.0),
-            Column::new("first", 140.0).role(Role::Extra),
-            Column::new("errors", 100.0).role(Role::Extra),
+            Column::new("asks", 120.0).aside(),
+            Column::new("first", 140.0).aside().role(Role::Extra),
+            Column::new("errors", 100.0).aside().role(Role::Extra),
             Column::new("last", 150.0).hidden().role(Role::Extra),
         ];
         let mut grid = Grid::new(Rc::new(memory), columns, Options { on_phone: Some(View::Tree), ..options("Serwery", "serwer|serwery|serwerów") }, self.locale.clone());
@@ -326,7 +330,7 @@ impl Usage {
         self.one = Some(One { name: id.into(), about: about.into(), glyph, chart: Nested::new("chart", Chart::new(plot, l.clone())), shares });
     }
 
-    fn beside(&self, one: &One) -> Node<UsageMsg> {
+    fn chosen(&self, one: &One) -> Window<UsageMsg> {
         let l = &self.locale;
         let model = MODELS.iter().find(|own| own.name == &*one.name);
         let server = SERVERS.iter().find(|own| own.name == &*one.name);
@@ -378,9 +382,9 @@ impl Usage {
         if let Some(shares) = &one.shares {
             body.push(parts::part(if model.is_some() { "Kto go używa" } else { "Jakich modeli używa" }, "", shares.view(UsageMsg::Shares)));
         }
-        let mut window = Window::new("one", one.name.clone()).icon(one.glyph).size(Size::Side).child(text("tv-hint", one.about.clone()));
+        let mut window = Window::new("one", one.name.clone()).icon(one.glyph).child(text("tv-hint", one.about.clone()));
         window.body.extend(body);
-        window.foot(foot).node(l, UsageMsg::Close)
+        window.foot(foot)
     }
 }
 
@@ -401,7 +405,8 @@ impl Control for Usage {
                 .foot([Button::new("Gotowe").weight(Weight::Main).sends(UsageMsg::Close)])
                 .node(&self.locale, UsageMsg::Close)
         });
-        boxed("").child(parts::stack(above.into_iter().chain([self.grid.view(UsageMsg::Grid)]))).maybe(self.one.as_ref().filter(|_| prices.is_none()).map(|one| self.beside(one))).maybe(prices)
+        let (list, over) = beside(&self.locale, self.wide, self.grid.view(UsageMsg::Grid), None, self.one.as_ref().map(|one| self.chosen(one)), UsageMsg::Sized, UsageMsg::Close);
+        boxed("").child(parts::stack(above.into_iter().chain([list]))).maybe(over.filter(|_| prices.is_none())).maybe(prices)
     }
 
     fn update(&mut self, message: UsageMsg, cx: &mut Cx<UsageMsg>) {
@@ -413,6 +418,7 @@ impl Control for Usage {
                         return self.lays();
                     }
                     if let ("open", Some((_, Value::Text(id)))) = (name, data.first()) {
+                        self.grid.stands(Some(Id::Text(id.clone())));
                         // A model on a server is told about on the page of the model.
                         let id = MODELS.iter().find(|model| id.starts_with(model.name) || self.what == What::Servers && id.ends_with(model.name)).map_or(id.clone(), |model| model.name.into());
                         self.opens(&id);
@@ -429,6 +435,10 @@ impl Control for Usage {
                     shares.update(message, cx, UsageMsg::Shares);
                 }
             }
+            UsageMsg::Sized(wide) => {
+                cx.draw = wide != self.wide;
+                self.wide = wide;
+            }
             UsageMsg::Prices => self.prices = Some(Nested::new("prices", self.price_list())),
             UsageMsg::Priced(message) => {
                 if let Some(prices) = &mut self.prices {
@@ -438,6 +448,7 @@ impl Control for Usage {
             UsageMsg::Close => {
                 if self.prices.take().is_none() {
                     self.one = None;
+                    self.grid.stands(None);
                 }
             }
             UsageMsg::Go(tab) => cx.emit("tab", vec![("id".into(), Value::Text(tab.into()))]),

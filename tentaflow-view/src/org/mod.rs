@@ -28,6 +28,8 @@ const READS: f64 = 0.7;
 const NARROW: f64 = 640.0;
 /// Room the card of the chosen one takes: on the right, or at the bottom.
 const CARD: (f64, f64) = (288.0, 232.0);
+/// The small map in the corner, with what is around it.
+const SMALL: f64 = 108.0;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Post {
@@ -183,6 +185,7 @@ pub struct Org {
     turns: (Vec<(Str, Str)>, usize),
     rule: Option<Rule>,
     can: Option<Acts>,
+    quiet: bool,
     acts: bool,
     hand: Option<Hand>,
     /// The card something is held over, and what stands against it.
@@ -214,6 +217,7 @@ impl Org {
             turns: (Vec::new(), 0),
             rule: None,
             can: None,
+            quiet: false,
             acts: false,
             hand: None,
             target: None,
@@ -241,6 +245,12 @@ impl Org {
 
     pub fn can(mut self, can: impl Fn(&Post) -> Vec<Act> + 'static) -> Org {
         self.can = Some(Rc::new(can));
+        self
+    }
+
+    /// The owner says beside the drawing who was chosen and what can be done.
+    pub fn quiet(mut self) -> Org {
+        self.quiet = true;
         self
     }
 
@@ -436,6 +446,9 @@ impl Org {
     fn cover(&mut self) {
         let room = if self.chosen.is_none() || self.is_list() {
             (0.0, 0.0)
+        } else if self.quiet {
+            // Only the small map lies over the drawing.
+            (0.0, SMALL)
         } else if self.is_narrow() {
             (0.0, CARD.1)
         } else {
@@ -453,7 +466,13 @@ impl Org {
         self.cover();
         if self.is_list() {
             cx.effects.push(Effect::Reveal(view::key(&self.posts[own].id)));
-        } else if let Some(area) = self.area(own) {
+        } else {
+            self.bring(own);
+        }
+    }
+
+    fn bring(&mut self, own: usize) {
+        if let Some(area) = self.area(own) {
             self.plane.bring(area.grown(6.0), READS);
         }
     }
@@ -536,10 +555,14 @@ impl Control for Org {
         match message {
             OrgMsg::Set(posts) => self.set(&posts),
             OrgMsg::Plane(message) => {
-                let had = self.is_list();
+                let (had, sized) = (self.is_list(), matches!(message, PlaneMsg::Sized(..)));
                 cx.draw = self.plane.update(message);
                 if had != self.is_list() {
                     self.cover();
+                }
+                // The window became smaller, for instance by what stands beside it now.
+                if let Some(own) = self.chosen.filter(|_| sized && cx.draw && !self.is_list()) {
+                    self.bring(own);
                 }
             }
             OrgMsg::Choose(id) => {
@@ -553,7 +576,7 @@ impl Control for Org {
                         self.choose(moved, cx);
                     }
                     Some(_) => {}
-                    None if self.chosen == Some(own) && self.is_list() => self.leave(cx),
+                    None if self.chosen == Some(own) && self.is_list() && !self.quiet => self.leave(cx),
                     None => self.choose(own, cx),
                 }
             }

@@ -519,6 +519,19 @@ fn a_card_of_a_unit_shows_its_people() {
 }
 
 #[test]
+fn an_owner_who_tells_beside_has_no_second_card() {
+    let mut desk = Desk::new(Org::new(Locale::new("pl"), "Widok").with(&units()).quiet());
+    desk.send(OrgMsg::Plane(PlaneMsg::Sized(1400.0, 900.0)));
+    desk.press(post(&desk, "Radiologia"));
+    assert!(desk.paper.having("tv-map__card").is_empty() && desk.paper.having("is-chosen").len() == 1);
+    assert_eq!(desk.given.last(), Some(&("choose", "r".to_owned())));
+    // As a list the same row stays chosen, and nothing unfolds under it.
+    desk.send(OrgMsg::List(true));
+    desk.press(post(&desk, "Radiologia"));
+    assert!(desk.paper.having("tv-org__more").is_empty() && desk.paper.having("is-chosen").len() == 1);
+}
+
+#[test]
 fn what_can_be_done_with_a_card_is_the_owners() {
     let can = |own: &Post| if own.under.is_none() { Vec::new() } else { vec![Act::new("edit", "Zmień", "edit"), Act::new("copy", "Powiel", "copy")] };
     let mut desk = Desk::new(Org::new(Locale::new("pl"), "Widok").with(&units()).can(can).turns(&[("units", "Jednostki"), ("people", "Osoby")], 0));

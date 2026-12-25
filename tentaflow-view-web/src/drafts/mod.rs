@@ -8,6 +8,7 @@
 pub mod account;
 pub mod addons;
 pub mod analytics;
+pub mod assets;
 pub mod events;
 pub mod settings;
 pub mod structure;

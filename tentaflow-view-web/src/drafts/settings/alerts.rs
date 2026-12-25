@@ -116,10 +116,10 @@ impl Alerts {
             .child(only(&["address"]))
             .child(parts::part("O czym ma wiedzieć", "Drugi e-mail przyjdzie, gdy wszystko wróci do normy.", only(&about)))
             .child(only(&["tongue"]))
+            .apart((!new).then(|| Button::new("Usuń").icon("trash").weight(Weight::Quiet).sends(AlertsMsg::Remove)))
             .foot([
-                if new { Button::new("Anuluj").weight(Weight::Quiet).sends(AlertsMsg::Close) } else { Button::new("Usuń").icon("trash").weight(Weight::Quiet).sends(AlertsMsg::Remove) },
-                tentaflow_view::node::boxed("tv-space"),
                 Button::new("Wyślij próbną").busy(self.tries).sends(AlertsMsg::Try),
+                Button::new("Anuluj").weight(Weight::Quiet).sends(AlertsMsg::Close),
                 Button::new(if new { "Dodaj" } else { "Zapisz" }).weight(Weight::Main).sends(AlertsMsg::Save),
             ])
             .keeps(self.person.touched());

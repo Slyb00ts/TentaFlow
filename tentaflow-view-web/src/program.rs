@@ -15,6 +15,7 @@ use tentaflow_view::{Control, Cx, Locale, Nested, Node, Str, Told};
 use crate::drafts::account::{AccountMsg, Mine};
 use crate::drafts::addons::{Addons, AddonsMsg};
 use crate::drafts::analytics::{Analytics, AnalyticsMsg};
+use crate::drafts::assets::{Assets, AssetsMsg};
 use crate::drafts::events::{Events, EventsMsg};
 use crate::drafts::settings::{Settings, SettingsMsg};
 use crate::drafts::structure::{Structure, StructureMsg};
@@ -120,6 +121,7 @@ pub enum ProgramMsg {
     Mine(AccountMsg),
     Addons(AddonsMsg),
     Analytics(AnalyticsMsg),
+    Assets(AssetsMsg),
     Structure(StructureMsg),
     Settings(SettingsMsg),
 }
@@ -132,6 +134,7 @@ pub struct Program {
     mine: Nested<Mine>,
     addons: Nested<Addons>,
     analytics: Nested<Analytics>,
+    assets: Nested<Assets>,
     structure: Nested<Structure>,
     settings: Nested<Settings>,
 }
@@ -144,7 +147,7 @@ impl Program {
         let mut frame = Frame::new(logo, menu(), "Anna Kowalska", "Administrator", locale.clone()).mark("Produkcja", Tone::Bad).languages(&LANGUAGES, language).acts(own);
         frame.go(if here.is_empty() { HOME } else { here });
         let events = Nested::new("events", Events::new(locale.clone(), now, state));
-        Program { frame: Nested::new("frame", frame), apps: Nested::new("apps", Apps::new(logo, "Anna", apps(), locale.clone())), mine: Nested::new("mine", Mine::new(locale.clone(), now, state)), addons: Nested::new("addons", Addons::new(locale.clone(), now, state)), analytics: Nested::new("analytics", Analytics::new(locale.clone(), now, state)), structure: Nested::new("structure", Structure::new(locale.clone(), now, state)), settings: Nested::new("settings", Settings::new(locale, now, state)), files: Nested::new("files", files), events }
+        Program { frame: Nested::new("frame", frame), apps: Nested::new("apps", Apps::new(logo, "Anna", apps(), locale.clone())), mine: Nested::new("mine", Mine::new(locale.clone(), now, state)), addons: Nested::new("addons", Addons::new(locale.clone(), now, state)), analytics: Nested::new("analytics", Analytics::new(locale.clone(), now, state)), assets: Nested::new("assets", Assets::new(locale.clone(), now, state)), structure: Nested::new("structure", Structure::new(locale.clone(), now, state)), settings: Nested::new("settings", Settings::new(locale, now, state)), files: Nested::new("files", files), events }
     }
 
     fn screen(&self) -> Node<ProgramMsg> {
@@ -155,6 +158,7 @@ impl Program {
             MINE => self.mine.view(ProgramMsg::Mine),
             "addons" => self.addons.view(ProgramMsg::Addons),
             "analytics" => self.analytics.view(ProgramMsg::Analytics),
+            "assets" => self.assets.view(ProgramMsg::Assets),
             "org" => self.structure.view(ProgramMsg::Structure),
             "settings" => self.settings.view(ProgramMsg::Settings),
             "s3" => titled("Magazyn danych", self.files.view(ProgramMsg::Files)),
@@ -191,6 +195,7 @@ impl Control for Program {
             ProgramMsg::Mine(message) => self.mine.update(message, cx, ProgramMsg::Mine),
             ProgramMsg::Addons(message) => self.addons.update(message, cx, ProgramMsg::Addons),
             ProgramMsg::Analytics(message) => self.analytics.update(message, cx, ProgramMsg::Analytics),
+            ProgramMsg::Assets(message) => self.assets.update(message, cx, ProgramMsg::Assets),
             ProgramMsg::Structure(message) => self.structure.update(message, cx, ProgramMsg::Structure),
             ProgramMsg::Settings(message) => self.settings.update(message, cx, ProgramMsg::Settings),
         };

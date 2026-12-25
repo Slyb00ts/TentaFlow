@@ -278,7 +278,7 @@ impl Org {
                 .place(Place::Var("--deep", deep.min(9).to_string()))
                 .leaves(180)
                 .child(boxed("tv-org__in").child(turn).child(self.acts(card, own)))
-                .maybe((self.chosen == Some(own) && self.moves.is_none()).then(|| self.under_row(own)))
+                .maybe((self.chosen == Some(own) && self.moves.is_none() && !self.quiet).then(|| self.under_row(own)))
         });
         boxed("tv-org__list").key("rows").attr("role", "tree").attr("aria-label", self.label.clone()).on(On::Resize, |event| Some(OrgMsg::Plane(PlaneMsg::Sized(event.width, event.height)))).all(row).on(On::Key, |event| {
             Some(match event.text.as_str() {
@@ -427,7 +427,7 @@ impl Org {
                 boxed("tv-map__body")
                     .child(if list { self.rows(&hits) } else { self.chart(&hits) })
                     .maybe(self.posts.is_empty().then(|| boxed("tv-map__empty").key("empty").leaves(160).child(parts::nothing("sitemap", self.t("org.nothing").into(), Str::default(), None))))
-                    .maybe((!list).then(|| self.chosen_card()).flatten()),
+                    .maybe((!list && !self.quiet).then(|| self.chosen_card()).flatten()),
             )
             .maybe(self.menu())
             .maybe(ghost)

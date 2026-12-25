@@ -676,6 +676,11 @@ impl Screen {
         for (name, value) in [("left", on.offset_left()), ("top", on.offset_top()), ("width", on.offset_width()), ("height", on.offset_height())] {
             let _ = own.style().set_property(name, &format!("{value}px"));
         }
+        // On a phone the row goes on past the edge; the chosen one is seen, with a bit of the next.
+        if let Some(row) = on.parent_element().filter(|row| row.scroll_width() > row.client_width()) {
+            let (from, to) = (on.offset_left() - 28, on.offset_left() + on.offset_width() + 28 - row.client_width());
+            row.set_scroll_left(row.scroll_left().clamp(to.min(from), from));
+        }
         true
     }
 

@@ -43,7 +43,8 @@ Strony mają adresy `rust.html?co=<nazwa>`. Dodatkowo: `&jezyk=en`, `&wiersze=50
 
 1. **Nazwij, co człowiek chce zrobić**, jednym zdaniem. Jeśli jest już ekran do podobnej rzeczy,
    rozbuduj go, zamiast robić nowy.
-2. **Wybierz rodzaj ekranu i kontrolki** z tabel niżej.
+2. **Wybierz rodzaj ekranu i kontrolki** z tabel niżej, a to, co się otwiera i gdzie się zapisuje,
+   z części [Co kiedy](#co-kiedy).
 3. **Zrób makietę** z kontrolek w `tentaflow-view-web/src/drafts/`, z danymi, które wyglądają
    jak prawdziwe, ale są zmyślone. Od razu cały ekran: wszystkie zakładki, każda opcja i jej
    okno, stan zwykły, pusty i błąd, komputer i telefon. Szkic stoi w `Program`, więc każdy ma
@@ -61,14 +62,78 @@ zakładki.
 
 | Rodzaj | Kiedy | Z czego |
 |---|---|---|
-| Lista | szukam jednej z wielu rzeczy | `head` + `grid`; szerokie tabele z `Head::wide()` |
-| Rzecz i jej szczegóły | wybrałem jedną | `head::page` z zakładkami, `parts::card`, `parts::beside` |
+| Lista | szukam jednej z wielu rzeczy | `head` + `grid`, szczegóły obok przez `windows::beside`; szerokie tabele z `Head::wide()` |
+| Jedna rzecz | ma własne zakładki i w niej pracuję | `head::page` z zakładkami, `parts::card`, `parts::beside` |
 | Kilka rzeczy | jest ich najwyżej kilkanaście | `things` w `parts::card` |
 | Przegląd | chcę wiedzieć, czy jest dobrze | liczby i alarmy z `cards`, `chart`, `agents` |
 | Ustawienia | zmieniam, jak coś działa | `settings`: lista działów, wyszukiwarka i jeden pasek zapisu dla wszystkich zmian, bez „Zapisz” przy pozycjach; w kartach `Form::lines` |
 | Nowa rzecz | zakładam coś krok po kroku | `wizard` |
 | Praca | piszę, rozmawiam, programuję | `talk`, `writer`, `editor`, `terminal`, `org` na całą wysokość z `Head::tall()` |
 | Plan | układam w czasie albo po kolei | `calendar`, `board` |
+
+## Co kiedy
+
+Ta sama czynność wygląda w całym programie tak samo. Zanim coś zaprojektujesz, znajdź ją tutaj.
+Jeśli jej nie ma, dopisz zasadę, zamiast robić wyjątek na swoim ekranie.
+
+### Co się otwiera po naciśnięciu
+
+| Człowiek | Otwiera się | Przykłady |
+|---|---|---|
+| przegląda długą listę albo schemat i patrzy na jedną rzecz po drugiej | **szczegóły obok**: lista zostaje widoczna i działa, wybrany wiersz jest zaznaczony, następne naciśnięcie podmienia szczegóły (`windows::beside`) | Zdarzenia, Katalog danych, Struktura organizacyjna, „Kto używa” w Analityce |
+| naciska rzecz na krótkiej liście, żeby ją ustawić | **okno** | system zewnętrzny, odbiorca powiadomień, klucz, katalog, limit |
+| dodaje coś, co mieści się w jednym oknie | **okno** | odbiorca, nieobecność, limit |
+| dodaje coś, gdzie kolejne pytania zależą od poprzednich albo trzeba coś po drodze sprawdzić | **kreator** (`wizard`) | serwis, dodatek, system zewnętrzny |
+| zmienia coś, co już jest | **okno** z tymi samymi polami co przy dodawaniu | „Zmień” w szczegółach |
+| wchodzi w rzecz, która ma własne zakładki i w której się pracuje | **osobna strona** z drogą wstecz | dodatek, raport pomiaru, projekt, przepływ |
+| robi coś, czego nie da się cofnąć albo co zatrzyma komuś pracę | **pytanie** (`question`): co się stanie i kogo dotknie | usunięcie, odłączenie konta, ponowne uruchomienie |
+| wybiera jedno z kilku działań albo okres | **menu** przy przycisku | „Więcej”, „grudzień 2026” |
+
+- Szczegóły nigdy nie zasłaniają listy na komputerze. Panelu wysuwanego na ekran nie ma i kontrolka
+  go nie daje. Dopiero gdy nie ma miejsca (telefon, wąskie okno), szczegóły wychodzą na wierzch.
+- W szczegółach obok się czyta i zaczyna działania; samo zmienianie jest w oknie. Jedyny wyjątek to
+  kolejka, w której o każdej rzeczy podejmuje się tę samą krótką decyzję, jak ocena w Katalogu
+  danych: decyzja stoi w szczegółach, a „Zapisz i następny” przechodzi dalej.
+- Nad oknem może stanąć tylko pytanie. Okno nie otwiera drugiego okna.
+- Rzeczy, które mają w sobie następne, są drzewkiem (`Memory::tree`), a nie kolejnymi stronami.
+
+### Gdzie się zapisuje
+
+| Miejsce | Jak |
+|---|---|
+| Strona z ustawieniami | jeden pasek na dole dla wszystkich zmian (`settings::saves`); nigdy „Zapisz” przy polu albo wierszu |
+| Okno | jeden główny przycisk po prawej, nazwany tym, co robi: „Dodaj”, „Zapisz”. Nieczynny, dopóki nic się nie zmieniło |
+| Włącznik przy rzeczy na liście | działa od razu; wyłączenie, które komuś coś zatrzyma, najpierw pyta |
+| Włącznik między polami ustawień albo w oknie | czeka na zapis razem z resztą |
+| Komórka w tabeli do zmieniania | od razu po wyjściu z komórki, z „Cofnij” |
+
+Stopka okna: z prawej „Anuluj” i tuż za nim główny przycisk (`Window::foot`), z lewej, daleko od
+niego, tylko to, co rzecz usuwa, odłącza albo odkłada na później (`Window::apart`). W kreatorze
+z prawej są „Wstecz” i „Dalej”, więc „Anuluj” stoi z lewej. Krzyżyk i Escape zamykają zawsze;
+naciśnięcie obok okna nie zamyka go, gdy coś już wpisano (`Window::keeps`).
+
+### Czym to pokazać
+
+| Mam | Biorę |
+|---|---|
+| do kilkunastu rzeczy | `things` w karcie |
+| więcej rzeczy albo trzeba je szukać, sortować, zaznaczać | `grid` |
+| części jednego ekranu | zakładki pod nagłówkiem (`head::tabs`) |
+| to samo widziane inaczej albo części okna | przełącznik (`parts::switcher`) |
+| coś, czego prawie nikt nie potrzebuje | zwinięta część (`parts::fold`), na przykład „Dane techniczne” |
+| to, co dotyczy całego ekranu: okres, serwer, dodawanie | przyciski w nagłówku |
+| szukanie i filtry listy | pasek nad tą listą |
+
+### Jak się o czymś mówi
+
+| Co się stało | Gdzie |
+|---|---|
+| udało się | krótka wiadomość w rogu (`toasts`), z „Cofnij”, jeśli się da |
+| źle wypełnione pole | przy tym polu |
+| coś jest nie tak z tą rzeczą i trzeba to załatwić | uwaga w treści (`parts::note`) z przyciskiem, który to załatwia |
+| dotyczy całego programu | pasek na samej górze (`parts::banner`) |
+| trwa długo | kroki w oknie, które można ukryć; stan widać dalej przy tej rzeczy na liście |
+| jeszcze nic nie ma | `parts::nothing`: co tu będzie i przycisk, żeby zacząć |
 
 ## Kontrolki
 
@@ -77,12 +142,13 @@ zakładki.
 | Menu programu i ekran aplikacji | `frame`, `apps` | `program` |
 | Przycisk, stan, etykieta, licznik, wiadomość w treści | `parts` | `buttons` |
 | Kilka rzeczy jedna pod drugą, ze stanem i przyciskiem | `things` | `program` |
+| Ile czego jest, słupkami jeden pod drugim | `parts::bars` | `program` („Katalog danych”) |
 | Przełącznik, część okna, opis osoby, wybór jednej z kart | `parts::{toggle, part, labelled, hero, pick}` | `program` |
 | Kilka dróg na początek (karta sama jest przyciskiem) | `parts::way` | `program` |
-| Lista, a obok to, co wybrane (na telefonie okno od dołu) | `windows::beside`, `Grid::choose`, `Grid::show` | `program`, `events` |
+| Lista, a obok to, co wybrane (na telefonie okno od dołu) | `windows::beside`, `Grid::choose`, `Grid::stands`, `Grid::show`, `Org::quiet` | `program`, `events` |
 | Początek długiego tekstu | `parts::peek` | `program`, `events` |
 | Pole na każdy rodzaj danych, cały formularz | `form` (rodzaj pola wybiera kontrolkę) | `fields` |
-| Okno, pytanie, panel z boku, menu przycisku | `windows` (`Window`, `question`, `menu`) | `windows` |
+| Okno, pytanie, menu przycisku | `windows` (`Window`, `question`, `menu`) | `windows` |
 | Wgrywanie plików i folderów | `files` | `files` |
 | Dyktowanie | `voice` | `voice` |
 | Krótka wiadomość w rogu | `toasts` (`cx.say(..)`) | `news` |
@@ -123,7 +189,11 @@ Zwykła mała lista nie potrzebuje żadnej z nich.
 - `Column::aside()` ustępuje, gdy brakuje miejsca, na przykład gdy obok otwarto szczegóły. Kolumny
   znikają od ostatniej, a kolumnę, którą ktoś sam pokazał, grid zostawia.
 - Nazwa wiersza wchodzi na sąsiednią kolumnę z `blank()`, gdy ta jest pusta.
-- `Look::When` pisze „dziś 13:52”, a w gałęzi drzewa samą godzinę z sekundami.
+- `Look::When` pisze „dziś 13:52”, a w gałęzi drzewa samą godzinę z sekundami. `Look::Moment` pisze
+  dzień także w gałęzi.
+- `Grid::choose` zaznacza wiersz, o którym mówią szczegóły obok. Gdy wiersze zaznacza się też do
+  wspólnych działań, robi to `Grid::stands`, a zaznaczone pola zostają osobno.
+- `Options::uncounted` nie pisze, ile jest wierszy: przy drzewku miejsc mówi o tym każde miejsce.
 - `Grid::show(nad_nim, wiersz)` rozwija drzewo do wiersza i do niego zjeżdża, także gdy gałęzie
   dopiero przychodzą z serwera. `show_at_first` robi to samo przy wejściu z odnośnika.
 - `Options::turns` stawia przed szukaniem przełącznik na inną tabelę tego samego rodzaju, na
@@ -336,6 +406,7 @@ O innym ekranie mówi programowi `go`, a o tym, że ktoś na coś czeka, `holds`
 ## Zanim pokażesz
 
 - [ ] Każda rzecz na ekranie jest kontrolką z `tentaflow-view`.
+- [ ] Otwieranie, zapisywanie i wiadomości są zgodne z częścią [Co kiedy](#co-kiedy).
 - [ ] Widać stan zwykły, pusty, wczytywanie, błąd i brak uprawnień.
 - [ ] Szerokości 390, 768 i 1280 px: nic nie wystaje, nic się nie nakłada.
 - [ ] Da się wszystko zrobić samą klawiaturą i widać, gdzie ona jest.

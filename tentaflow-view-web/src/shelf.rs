@@ -44,7 +44,6 @@ pub enum Shown {
     Remove,
     Edit,
     Table,
-    Side,
 }
 
 #[derive(Clone, Debug)]
@@ -352,7 +351,7 @@ impl Shelf {
         let open = |says: &str, glyph: &'static str, shown: Shown| Button::new(says.to_owned()).icon(glyph).sends(ShelfMsg::Open(shown));
         parts::beside(420, [
             parts::card("Pytania".into(), None).child(text("tv-window__says", "Małe okno. Przycisk mówi, co się stanie.")).child(parts::line([open("Zwykłe pytanie", "question", Shown::Question), open("Usunięcie", "trash", Shown::Remove)])),
-            parts::card("Okna".into(), None).child(text("tv-window__says", "W środku są te same pola i ten sam grid co na ekranie.")).child(parts::line([open("Formularz", "edit", Shown::Edit), open("Szerokie z tabelą", "table", Shown::Table), open("Z boku ekranu", "panel-right", Shown::Side)])),
+            parts::card("Okna".into(), None).child(text("tv-window__says", "W środku są te same pola i ten sam grid co na ekranie.")).child(parts::line([open("Formularz", "edit", Shown::Edit), open("Szerokie z tabelą", "table", Shown::Table)])),
         ])
     }
 
@@ -370,13 +369,6 @@ impl Shelf {
                 .enter(ShelfMsg::SaveWindow)
                 .node(l, ShelfMsg::Close),
             Shown::Table => Window::new("table", "Wybierz bucket").icon("package").size(Size::Wide).child(self.table.view(ShelfMsg::Table)).foot([cancel(), Button::new("Wybierz").weight(Weight::Main).sends(ShelfMsg::Close)]).node(l, ShelfMsg::Close),
-            Shown::Side => Window::new("side", "Szczegóły źródła")
-                .icon("info")
-                .size(Size::Side)
-                .child(parts::note(Tone::Good, "Działa".into(), "Ostatnie zapytanie 2 minuty temu.".into(), None))
-                .child(self.windowed.summary(None).map(ShelfMsg::Windowed))
-                .foot([Button::new("Zmień").icon("edit").sends(ShelfMsg::Open(Shown::Edit))])
-                .node(l, ShelfMsg::Close),
         }
     }
 

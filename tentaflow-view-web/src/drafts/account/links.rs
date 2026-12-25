@@ -9,7 +9,7 @@
 use tentaflow_view::busy;
 use tentaflow_view::data::{Choice, Field, FieldKind, Tone, Value};
 use tentaflow_view::form::{Form, FormMsg};
-use tentaflow_view::node::{boxed, text};
+use tentaflow_view::node::text;
 use tentaflow_view::parts::{self, Button, Weight};
 use tentaflow_view::things::{things, Thing};
 use tentaflow_view::windows::{question, Size, Window};
@@ -201,7 +201,8 @@ impl Links {
                 .size(Size::Small)
                 .child(parts::note(Tone::Warn, "Czeka na zgodę administratora Microsoft 365".into(), format!("Prośba wysłana {}. Gdy się zgodzi, połączenie zacznie działać samo.", l.when(since, true)).into(), None))
                 .child(said("Możesz też wysłać administratorowi link, pod którym zgadza się za cały szpital."))
-                .foot([Button::new("Wycofaj prośbę").weight(Weight::Quiet).sends(LinksMsg::TakeBack(at)), Button::new("Kopiuj link").icon("copy").sends(LinksMsg::CopyLink)])
+                .apart(Button::new("Wycofaj prośbę").weight(Weight::Quiet).sends(LinksMsg::TakeBack(at)))
+                .foot([Button::new("Kopiuj link").icon("copy").sends(LinksMsg::CopyLink)])
                 .node(l, LinksMsg::Close);
         }
         let expired = matches!(one.state, State::Expired(_));
@@ -221,14 +222,15 @@ impl Links {
             if one.sessions > 0 {
                 rows.push(("Teraz pracuje", l.count_of("agent|agenci|agentów", one.sessions)));
             }
-            return window.size(Size::Small).child(facts(rows)).foot([leave, again(Weight::Plain)]).node(l, LinksMsg::Close);
+            return window.size(Size::Small).child(facts(rows)).apart(leave).foot([again(Weight::Plain)]).node(l, LinksMsg::Close);
         }
         let shown = calendar && *self.chosen(at)[0] != *"none";
         let window = window.child(facts(rows)).child(self.reach()).maybe(shown.then(|| parts::part("Kalendarze", "Terminy z zaznaczonych widać w programie.", self.calendars.view(None).map(LinksMsg::Calendars))));
         let save = if self.grows(at) { "Zapisz i potwierdź w ".to_owned() + one.name.split(' ').next().unwrap_or("") } else { "Zapisz".into() };
         let touched = self.rights.touched() || self.calendars.touched() || self.news || grew;
         window
-            .foot([leave, boxed("tv-space"), if expired { again(Weight::Main) } else { Button::new(save).weight(Weight::Main).off(!touched).sends(LinksMsg::Save) }])
+            .apart(leave)
+            .foot([Button::new("Anuluj").weight(Weight::Quiet).sends(LinksMsg::Close), if expired { again(Weight::Main) } else { Button::new(save).weight(Weight::Main).off(!touched).sends(LinksMsg::Save) }])
             .keeps(touched)
             .node(l, LinksMsg::Close)
     }

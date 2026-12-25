@@ -17,18 +17,14 @@ use tentaflow_view::windows::Window;
 use tentaflow_view::{Control, Cx, Locale, Nested, Node, Str};
 
 use super::data::{Firm, AWAY, KINDS};
-use super::{everybody, one_of};
+use super::{everybody, one_of, StructureMsg};
 
 #[derive(Clone, Debug)]
 pub enum AbsencesMsg {
     Calendar(CalendarMsg),
-    Person(&'static str),
-    Leaves(&'static str),
 }
 
 pub struct Absences {
-    locale: Locale,
-    today: i64,
     calendar: Nested<Calendar>,
 }
 
@@ -56,39 +52,37 @@ impl Absences {
             ]);
         }
         let calendar = Calendar::new(Rc::new(memory), locale.clone(), "Nieobecności", "who", "from", "to").kind("kind").facts(&["kind", "deputy"]).views(&[View::Month, View::List]);
-        Absences { calendar: Nested::new("calendar", calendar), locale, today }
+        Absences { calendar: Nested::new("calendar", calendar) }
     }
+}
+
+/// Who is not here now and who stands in; whoever is chosen comes in this place.
+pub fn now(today: i64, l: &Locale) -> Node<StructureMsg> {
+    let person = |who: &'static str| StructureMsg::Person(who);
+    let now = AWAY.iter().filter(|(_, first, last, ..)| *first <= 0 && *last >= 0).map(|(who, _, last, kind, deputy)| {
+        let line = Thing::new(*who, parts::sized(parts::face(who), 30), *who, format!("{} do {}", kind_of(kind), l.short_day(today + last))).opens(person(who));
+        line.state(if deputy.is_empty() { parts::state(Tone::Warn, "bez zastępcy".into()) } else { parts::state(Tone::Good, format!("zastępuje {deputy}").into()) })
+    });
+    let always = [("Marek Nowak", "Anna Kowalska", "wszystko"), ("Stefan Kruk", "Dorota Jarząb", "wszystko"), ("Ewa Lis", "Anna Kowalska", "tylko zatwierdzenia")];
+    let always = always.map(|(deputy, who, what)| Thing::new(format!("{deputy}{what}"), parts::sized(parts::face(deputy), 30), deputy, format!("za: {who}, {what}")).opens(person(deputy)));
+    let leaves = Thing::new("Marek Nowak", parts::sized(parts::face("Robert Czajka"), 30), "Robert Czajka", format!("ostatni dzień: {}", l.short_day(today + 36))).state(parts::state(Tone::Warn, "2 sprawy bez nowej osoby".into())).opens(StructureMsg::Leaves("Robert Czajka".into()));
+    parts::stack([
+        parts::card("Dziś nie ma".into(), None).child(things("Dziś nie ma", now)),
+        parts::card("Zastępują na stałe".into(), None).child(things("Zastępują na stałe", always)),
+        parts::card("Odchodzą".into(), None).child(things("Odchodzą", [leaves])),
+    ])
 }
 
 impl Control for Absences {
     type Msg = AbsencesMsg;
 
     fn view(&self) -> Node<AbsencesMsg> {
-        let l = &self.locale;
-        let now = AWAY.iter().filter(|(_, first, last, ..)| *first <= 0 && *last >= 0).map(|(who, _, last, kind, deputy)| {
-            let line = Thing::new(*who, parts::sized(parts::face(who), 30), *who, format!("{} do {}", kind_of(kind), l.short_day(self.today + last))).opens(AbsencesMsg::Person(who));
-            line.state(if deputy.is_empty() { parts::state(Tone::Warn, "bez zastępcy".into()) } else { parts::state(Tone::Good, format!("zastępuje {deputy}").into()) })
-        });
-        let always = [("Marek Nowak", "Anna Kowalska", "wszystko"), ("Stefan Kruk", "Dorota Jarząb", "wszystko"), ("Ewa Lis", "Anna Kowalska", "tylko zatwierdzenia")];
-        let always = always.map(|(deputy, who, what)| Thing::new(format!("{deputy}{what}"), parts::sized(parts::face(deputy), 30), deputy, format!("za: {who}, {what}")).opens(AbsencesMsg::Person(deputy)));
-        let leaves = Thing::new("Marek Nowak", parts::sized(parts::face("Robert Czajka"), 30), "Robert Czajka", format!("ostatni dzień: {}", l.short_day(self.today + 36))).state(parts::state(Tone::Warn, "2 sprawy bez nowej osoby".into())).opens(AbsencesMsg::Leaves("Robert Czajka"));
-        parts::split(
-            false,
-            self.calendar.view(AbsencesMsg::Calendar),
-            parts::stack([
-                parts::card("Dziś nie ma".into(), None).child(things("Dziś nie ma", now)),
-                parts::card("Zastępują na stałe".into(), None).child(things("Zastępują na stałe", always)),
-                parts::card("Odchodzą".into(), None).child(things("Odchodzą", [leaves])),
-            ]),
-        )
+        self.calendar.view(AbsencesMsg::Calendar)
     }
 
     fn update(&mut self, message: AbsencesMsg, cx: &mut Cx<AbsencesMsg>) {
-        match message {
-            AbsencesMsg::Calendar(message) => drop(self.calendar.update(message, cx, AbsencesMsg::Calendar)),
-            AbsencesMsg::Person(who) => cx.emit("person", vec![("who".into(), Value::Text(who.into()))]),
-            AbsencesMsg::Leaves(who) => cx.emit("leaves", vec![("who".into(), Value::Text(who.into()))]),
-        }
+        let AbsencesMsg::Calendar(message) = message;
+        drop(self.calendar.update(message, cx, AbsencesMsg::Calendar));
     }
 }
 

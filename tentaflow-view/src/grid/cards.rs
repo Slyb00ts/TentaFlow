@@ -37,6 +37,7 @@ impl Grid {
         let mut class = String::from("tv-card");
         for (on, name) in [
             (picked, " is-picked"),
+            (self.stands.as_ref() == Some(&record.id), " is-told"),
             (self.active.is_some_and(|(line, _)| line == at), " is-here"),
             (record.only_path, " is-path"),
             (record.fixed, " is-fixed"),

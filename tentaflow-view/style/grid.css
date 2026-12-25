@@ -9,13 +9,15 @@
 
 /* ---- above the rows ---- */
 
-.tv-bar-top { display: flex; flex: none; align-items: center; gap: 8px; min-width: 0; }
-.tv-bar-top > .tv-field { flex: 0 1 260px; }
-.is-narrow > .tv-bar-top > .tv-field { flex: 1 1 0; }
+.tv-bar-top { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
+/* It takes what is left before the empty space does, and never less than a word needs. */
+.tv-bar-top > .tv-field { flex: 1000 1 130px; max-width: 260px; }
+.is-narrow > .tv-bar-top { flex-wrap: nowrap; }
+.is-narrow > .tv-bar-top > .tv-field { flex: 1 1 0; max-width: none; }
 .is-narrow > .tv-bar-top > .tv-space { display: none; }
 .is-narrow > .tv-bar-top:has(> .tv-switcher:first-child) { flex-wrap: wrap; }
 .is-narrow > .tv-bar-top > .tv-switcher:first-child { flex: 1 0 100%; }
-.is-narrow > .tv-bar-top > .tv-switcher:first-child > .tv-switcher__one { flex: 1 1 0; justify-content: center; }
+.is-narrow > .tv-bar-top > .tv-switcher:first-child > .tv-switcher__one { flex: 1 1 0; min-width: max-content; justify-content: center; }
 .tv-sum { flex: none; padding: 0 4px; color: var(--tf-text-3); font: var(--tf-font-small); font-variant-numeric: tabular-nums; white-space: nowrap; }
 
 .tv-chips { display: flex; flex: none; align-items: center; gap: 6px; min-width: 0; flex-wrap: wrap; }
@@ -55,7 +57,6 @@
   min-height: 0;
   overflow: auto;
   overscroll-behavior: contain;
-  container-type: inline-size;
   outline: none;
   scrollbar-width: thin;
   scrollbar-color: var(--tf-border-control) transparent;
@@ -169,8 +170,8 @@
 }
 .is-ruled .tv-row.is-odd { --paint: #0d1130; }
 .tv-body:not(.is-still) .tv-row:hover { --paint: #12163a; }
-.tv-body .tv-row.is-picked { --paint: #181b48; }
-.tv-body:not(.is-still) .tv-row.is-picked:hover { --paint: #1c2053; }
+.tv-body .tv-row:is(.is-picked, .is-told) { --paint: #181b48; }
+.tv-body:not(.is-still) .tv-row:is(.is-picked, .is-told):hover { --paint: #1c2053; }
 .tv-row.is-path > .tv-td { opacity: 0.55; }
 .tv-row.is-new { animation: tv-new 1600ms var(--tf-ease-out); }
 @keyframes tv-new { from { background: color-mix(in srgb, var(--tf-accent-1) 46%, var(--tv-row)); } }
@@ -270,13 +271,13 @@
 .tv-scroll[role="treegrid"] .tv-row.is-top > :is(.tv-tail, .is-pinned) { box-shadow: inset 0 1px 0 var(--tv-line); }
 
 .tv-detail { position: absolute; top: 0; left: 0; width: 100%; min-width: var(--wide); }
-.tv-detail__in { position: sticky; left: 0; width: 100cqi; border-bottom: 1px solid var(--tf-border); background: #090c22; box-shadow: inset 0 6px 10px -8px rgba(0, 0, 0, 0.7); }
+.tv-detail__in { position: sticky; left: 0; width: var(--seen, 100%); border-bottom: 1px solid var(--tf-border); background: #090c22; box-shadow: inset 0 6px 10px -8px rgba(0, 0, 0, 0.7); }
 
 /* ---- list, tiles, tree of names ---- */
 
 .tv-card { --paint: var(--tv-row); position: absolute; top: 0; left: 0; display: flex; align-items: center; gap: 12px; width: 100%; padding: 0 10px 0 14px; background: var(--paint); box-shadow: inset 0 -1px 0 var(--tv-line); contain: layout style; cursor: default; }
 .tv-body:not(.is-still) .tv-card:hover { --paint: #12163a; }
-.tv-body .tv-card.is-picked { --paint: #181b48; }
+.tv-body .tv-card:is(.is-picked, .is-told) { --paint: #181b48; }
 .tv-card.is-path { opacity: 0.6; }
 .tv-card.is-new { animation: tv-new 1600ms var(--tf-ease-out); }
 .tv-scroll[data-keys] .tv-card.is-here { box-shadow: inset 0 0 0 1.5px var(--tf-accent-1); }

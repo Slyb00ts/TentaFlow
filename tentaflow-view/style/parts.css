@@ -267,6 +267,9 @@
 .tv-window__says { color: var(--tf-text-2); }
 .tv-window.is-small { width: min(400px, calc(100vw - 32px)); }
 .tv-window.is-wide { width: min(920px, calc(100vw - 32px)); max-height: min(860px, calc(100dvh - 48px)); }
+/* A window with parts keeps its top where it is when another part is higher. */
+.tv-over:has(> .tv-window > .tv-window__body > .tv-switcher) { place-items: start center; --top: clamp(24px, 9dvh, 96px); }
+.tv-over > .tv-window:has(> .tv-window__body > .tv-switcher) { max-height: min(860px, calc(100dvh - var(--top) - 24px)); margin-top: var(--top); }
 .tv-over.is-side { place-items: stretch end; background: rgba(3, 5, 16, 0.4); }
 /* What was chosen from a list, beside it. */
 .tv-window.is-beside { width: auto; max-height: none; min-width: 0; border-color: var(--tf-border); border-radius: var(--tf-radius-lg); background: var(--tf-surface); box-shadow: var(--tf-surface-edge); animation: none; }

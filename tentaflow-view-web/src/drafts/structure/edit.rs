@@ -272,9 +272,8 @@ impl Edit {
                     .child(when)
                     .maybe(self.later.then(form))
                     .maybe(self.later.then(|| text("tv-hint", "Plan zatwierdza drugi administrator.")))
+                    .apart(Button::new("Zostaw jako szkic").weight(Weight::Quiet).sends(EditMsg::Keep))
                     .foot([
-                        Button::new("Zostaw jako szkic").weight(Weight::Quiet).sends(EditMsg::Keep),
-                        boxed("tv-space"),
                         cancel(),
                         Button::new(if self.later { "Wyślij do zatwierdzenia" } else { "Zapisz" }).weight(Weight::Main).off(self.made.is_empty()).sends(EditMsg::Save),
                     ])
@@ -285,11 +284,11 @@ impl Edit {
             }
             Open::Unit { new, id } => {
                 let remove = (!new).then(|| Button::new("Usuń").icon("trash").weight(Weight::Quiet).sends(EditMsg::Open(Open::Remove(id.clone()))));
-                Window::new("unit", if *new { "Nowa jednostka" } else { "Jednostka" }).icon("sitemap").child(form()).foot(remove.into_iter().chain([boxed("tv-space"), cancel(), fits(if *new { "Dodaj" } else { "Gotowe" })]))
+                Window::new("unit", if *new { "Nowa jednostka" } else { "Jednostka" }).icon("sitemap").child(form()).apart(remove).foot([cancel(), fits(if *new { "Dodaj" } else { "Gotowe" })])
             }
             Open::Seat { new, id } => {
                 let shut = (!new).then(|| Button::new("Zamknij stanowisko").weight(Weight::Quiet).sends(EditMsg::Open(Open::Shut(id.clone()))));
-                Window::new("seat", if *new { "Nowe stanowisko" } else { "Stanowisko" }).icon("person").child(form()).foot(shut.into_iter().chain([boxed("tv-space"), cancel(), fits(if *new { "Dodaj" } else { "Gotowe" })]))
+                Window::new("seat", if *new { "Nowe stanowisko" } else { "Stanowisko" }).icon("person").child(form()).apart(shut).foot([cancel(), fits(if *new { "Dodaj" } else { "Gotowe" })])
             }
             Open::Outside => Window::new("outside", "Osoba bez konta").icon("person").child(text("tv-hint", "Będzie widoczna w strukturze, ale nie zaloguje się i nie dostanie spraw do zatwierdzenia.")).child(form()).foot([cancel(), fits("Dodaj")]),
             Open::Without => Window::new("without", "Bez stanowiska").icon("users").child(things("Bez stanowiska", WITHOUT.map(|(who, about)| {

@@ -34,8 +34,6 @@
 .tv-set__title { font: var(--tf-font-title); font-size: 16px; line-height: 21px; }
 
 .tv-saves { position: sticky; bottom: 14px; z-index: 4; display: flex; flex: none; align-items: center; gap: 8px; margin-bottom: 14px; padding: 9px 10px 9px 14px; border: 1px solid var(--tf-border-hover); border-radius: var(--tf-radius-lg); background: var(--tf-bg-window); box-shadow: var(--tf-shadow-lg); animation: tv-rise var(--tf-calm) var(--tf-ease-out); }
-/* What was just done is said over the bar, not on it. */
-@media (min-width: 641px) { :has(> .tv-leaf .tv-saves) > .tv-toasts { bottom: 84px; } }
 .tv-saves.is-leaving { opacity: 0; transform: translateY(10px); transition: opacity 160ms, transform 160ms; }
 .tv-saves__mark { display: grid; flex: none; place-items: center; width: 30px; height: 30px; margin-right: 4px; border-radius: 9px; background: var(--tf-accent-tint-strong); color: var(--tf-accent-2); }
 .tv-saves__title { overflow: hidden; font-weight: 650; line-height: 18px; text-overflow: ellipsis; white-space: nowrap; }

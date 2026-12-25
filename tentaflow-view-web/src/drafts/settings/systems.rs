@@ -9,10 +9,10 @@ use std::rc::Rc;
 
 use tentaflow_view::data::{Field, FieldKind, Memory, Tone, Value, Wants};
 use tentaflow_view::form::{Form, FormMsg};
-use tentaflow_view::node::{boxed, text};
+use tentaflow_view::node::text;
 use tentaflow_view::parts::{self, Button, Weight};
 use tentaflow_view::things::{things, Thing};
-use tentaflow_view::windows::{question, Size, Window};
+use tentaflow_view::windows::{question, Window};
 use tentaflow_view::wizard::{Step, Wizard, WizardMsg};
 use tentaflow_view::{Control, Cx, Locale, Nested, Node, Say, Str};
 
@@ -242,13 +242,13 @@ impl Systems {
                 soap.into_iter().chain([only(&["most", "path", "back", "authority"])]).collect()
             }
         };
-        let window = Window::new("system", one.name.clone()).icon("link").size(Size::Side).child(views).maybe(check);
+        let window = Window::new("system", one.name.clone()).icon("link").child(views).maybe(check);
         body.into_iter()
             .fold(window, Window::child)
+            .apart(Button::new("Usuń").icon("trash").weight(Weight::Quiet).sends(SystemsMsg::Remove))
             .foot([
-                Button::new("Usuń").icon("trash").bare().weight(Weight::Quiet).sends(SystemsMsg::Remove),
-                boxed("tv-space"),
                 Button::new("Sprawdź połączenie").busy(self.check == Check::Goes).sends(SystemsMsg::Check),
+                Button::new("Anuluj").weight(Weight::Quiet).sends(SystemsMsg::Close),
                 Button::new("Zapisz").weight(Weight::Main).off(!self.form.touched()).sends(SystemsMsg::Save),
             ])
             .keeps(self.form.touched())

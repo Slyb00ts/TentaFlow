@@ -16,8 +16,6 @@ pub enum Size {
     Plain,
     /// A table or a picture inside.
     Wide,
-    /// Stands at the right edge, as high as the screen; the screen stays in sight.
-    Side,
 }
 
 pub struct Window<M> {
@@ -26,8 +24,10 @@ pub struct Window<M> {
     pub icon: Option<&'static str>,
     pub size: Size,
     pub body: Vec<Node<M>>,
-    /// From the left: ways out, then what the window is for.
+    /// The way out, then what the window is for, all at the right.
     pub foot: Vec<Node<M>>,
+    /// Stands alone at the left.
+    pub apart: Option<Node<M>>,
     /// Something typed would be lost, so only Escape and the cross close it.
     pub keeps: bool,
     /// What Enter does.
@@ -36,7 +36,7 @@ pub struct Window<M> {
 
 impl<M: Clone + 'static> Window<M> {
     pub fn new(key: &'static str, title: impl Into<Str>) -> Window<M> {
-        Window { key, title: title.into(), icon: None, size: Size::Plain, body: Vec::new(), foot: Vec::new(), keeps: false, enter: None }
+        Window { key, title: title.into(), icon: None, size: Size::Plain, body: Vec::new(), foot: Vec::new(), apart: None, keeps: false, enter: None }
     }
 
     pub fn icon(mut self, icon: &'static str) -> Window<M> {
@@ -64,6 +64,12 @@ impl<M: Clone + 'static> Window<M> {
         self
     }
 
+    /// What takes the thing away, or leaves it for later: far from the main button.
+    pub fn apart(mut self, node: impl Into<Option<Node<M>>>) -> Window<M> {
+        self.apart = node.into();
+        self
+    }
+
     pub fn keeps(mut self, keeps: bool) -> Window<M> {
         self.keeps = keeps;
         self
@@ -77,16 +83,19 @@ impl<M: Clone + 'static> Window<M> {
     /// The window of a control inside another one.
     pub fn map<T: Clone + 'static>(self, wrap: impl Fn(M) -> T + Clone + 'static) -> Window<T> {
         let all = |own: Vec<Node<M>>| own.into_iter().map(|node| node.map(wrap.clone())).collect();
-        Window { key: self.key, title: self.title, icon: self.icon, size: self.size, body: all(self.body), foot: all(self.foot), keeps: self.keeps, enter: self.enter.map(&wrap) }
+        Window { key: self.key, title: self.title, icon: self.icon, size: self.size, body: all(self.body), foot: all(self.foot), apart: self.apart.map(|node| node.map(wrap.clone())), keeps: self.keeps, enter: self.enter.map(&wrap) }
     }
 
     pub fn node(self, locale: &Locale, close: M) -> Node<M> {
-        let (class, over) = match self.size {
-            Size::Small => ("tv-window is-small", "tv-over"),
-            Size::Plain => ("tv-window", "tv-over"),
-            Size::Wide => ("tv-window is-wide", "tv-over"),
-            Size::Side => ("tv-window is-side", "tv-over is-side"),
+        let class = match self.size {
+            Size::Small => "tv-window is-small",
+            Size::Plain => "tv-window",
+            Size::Wide => "tv-window is-wide",
         };
+        self.above(class, "tv-over", locale, close)
+    }
+
+    fn above(self, class: &'static str, over: &'static str, locale: &Locale, close: M) -> Node<M> {
         let (keeps, shut, enter) = (self.keeps, close.clone(), self.enter.clone());
         // The shade is a part of the window, so nothing under it can be pressed.
         let shade = Node::new(Kind::Overlay, over)
@@ -107,26 +116,27 @@ impl<M: Clone + 'static> Window<M> {
                     .maybe(close.map(|close| Button::new(locale.t("close")).icon("x").bare().small().weight(Weight::Quiet).sends(close))),
             )
             .child(boxed("tv-window__body").all(self.body))
-            .maybe((!self.foot.is_empty()).then(|| boxed("tv-window__foot").all(self.foot)))
+            .maybe((!self.foot.is_empty() || self.apart.is_some()).then(|| boxed("tv-window__foot").all(self.apart.into_iter().flat_map(|node| [node, boxed("tv-space")])).all(self.foot)))
     }
 }
 
 /// Under this width there is no room for two parts; the same as `tv-split`.
 const TWO: f64 = 820.0;
 
-/// A list, and beside it what was chosen from it. Until something `is` chosen,
-/// `chosen` is about the whole list, or there is nothing and the list has all the
-/// room. Without room for both, the chosen one comes over the list as a window.
-/// `wide` is what `sized` told last. The second node goes after the page.
-pub fn beside<M: Clone + 'static>(locale: &Locale, wide: f64, list: Node<M>, chosen: Option<Window<M>>, is: bool, sized: impl Fn(f64) -> M + 'static, close: M) -> (Node<M>, Option<Node<M>>) {
+/// A list, and beside it what was chosen from it. Until then `rest` stands there,
+/// or there is nothing and the list has all the room. Without room for both, the
+/// chosen one comes over the list from the edge; nothing else opens like that.
+/// `wide` is what `sized` told last.
+/// The second node goes after the page.
+pub fn beside<M: Clone + 'static>(locale: &Locale, wide: f64, list: Node<M>, rest: Option<Node<M>>, chosen: Option<Window<M>>, sized: impl Fn(f64) -> M + 'static, close: M) -> (Node<M>, Option<Node<M>>) {
     let narrow = wide > 0.0 && wide <= TWO;
     let (shown, over) = match chosen {
-        Some(chosen) if narrow => (None, is.then(|| chosen.size(Size::Side).node(locale, close))),
+        Some(chosen) if narrow => (rest, Some(chosen.above("tv-window is-side", "tv-over is-side", locale, close))),
         Some(chosen) => {
             let key = chosen.key;
-            (Some(chosen.frame("tv-window is-beside", locale, is.then_some(close)).key(key).attr("role", "complementary")), None)
+            (Some(chosen.frame("tv-window is-beside", locale, Some(close)).key(key).attr("role", "complementary")), None)
         }
-        None => (None, None),
+        None => (rest, None),
     };
     // The list stays the same node whatever is beside it, so it stays where it was scrolled.
     let place = boxed(if shown.is_some() { "tv-split-box" } else { "tv-split-box is-alone" }).child(boxed("tv-split").child(list).maybe(shown));

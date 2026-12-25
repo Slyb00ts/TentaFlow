@@ -64,6 +64,8 @@ pub enum Look {
     /// A moment as people say it, `dziś 13:57`; inside a branch the hour with its
     /// seconds.
     When,
+    /// The same with its day in every branch: when a thing changed, not when it ran.
+    Moment,
     /// The value with another field, small, under it.
     Over { note: Str },
     /// The owner draws the cell.
@@ -223,6 +225,9 @@ pub struct Options {
     pub quiet: bool,
     /// Name of one row in the words of its owner, as forms: `badanie|badania|badań`.
     pub noun: Option<Str>,
+    /// How many there are is not said: the top rows are places, and the owner
+    /// says at each what is in it.
+    pub uncounted: bool,
     /// A switch in front of the search between tables of one kind, with the place
     /// of the present one. The grid emits `turn` with the id; the owner brings the
     /// other table.
@@ -258,6 +263,7 @@ impl Default for Options {
             tops: false,
             quiet: false,
             noun: None,
+            uncounted: false,
             turns: (Vec::new(), 0),
         }
     }
@@ -539,6 +545,7 @@ pub struct Grid {
     active: Option<(usize, usize)>,
     by_keys: bool,
     picked: Picked,
+    stands: Option<Id>,
     anchor: Option<usize>,
     /// On the way to a row that is to be shown: what is above it and the row. A
     /// branch is only read when it comes to the screen, one after another.
@@ -589,6 +596,7 @@ impl Grid {
             active: None,
             by_keys: false,
             picked: Picked::default(),
+            stands: None,
             anchor: None,
             sought: Vec::new(),
             popup: None,
@@ -616,6 +624,11 @@ impl Grid {
     pub fn start_with(&mut self, view: View) {
         self.view = view;
         self.view_chosen = true;
+    }
+
+    /// The row the owner tells about beside the grid, chosen or not.
+    pub fn stands(&mut self, id: Option<Id>) {
+        self.stands = id;
     }
 
     pub fn choose(&mut self, id: &Id) {
@@ -1678,10 +1691,12 @@ impl Grid {
                     self.view = if self.narrow() { self.options.on_phone.unwrap_or(wide) } else { wide };
                 }
                 self.arrange();
-                if first > 0 && shape != (self.tiles_in_row(), self.row_height()) {
-                    // The same rows stay on the screen when a tile row gets another length.
-                    let (full, seen) = (self.full_height(), self.seen());
-                    let y = self.window.go(self.y_of(first), full, seen);
+                let (full, seen) = (self.full_height(), self.seen());
+                // The same rows stay on the screen when a tile row gets another length, and
+                // with more room no empty place is left under the last one.
+                let top = if first > 0 && shape != (self.tiles_in_row(), self.row_height()) { self.y_of(first) } else { self.window.top.min((full - seen).max(0.0)) };
+                if top != self.window.top {
+                    let y = self.window.go(top, full, seen);
                     cx.effects.push(Effect::Scroll { key: "rows".into(), x: None, y: Some(y) });
                     self.arrange();
                 }
@@ -1879,7 +1894,7 @@ impl Grid {
                     self.pick(line, shift, command);
                     self.tell_picked(cx);
                 }
-                let leads = self.options.select == Select::None || self.view != View::Table;
+                let leads = self.options.select != Select::One || self.view != View::Table;
                 if leads && !shift && !command && !self.may_edit() {
                     self.open_row(line, cx);
                 }

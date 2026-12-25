@@ -14,6 +14,9 @@ use super::cells::{field_icon, is_right, share_of};
 use super::window::{Holder, Window};
 use super::{heights, key_of, view_name, Drag, Grid, Msg, OpenPopup, Popup, Rows, Select, View};
 
+/// Under this width the bar has no room for a switch, the search and words on its buttons.
+const TIGHT: f64 = 760.0;
+
 impl Grid {
     pub(super) fn draw(&self) -> Node<Msg> {
         let narrow = self.narrow();
@@ -62,7 +65,8 @@ impl Grid {
         if fields {
             let on = self.feed.filters().len();
             let mut button = Button::new(t(if options.filter { "filters" } else { "order" })).icon("sliders").on(matches!(self.popup, Some(Popup::Fields)));
-            button.bare = narrow;
+            // Next to a switch there is less room for words.
+            button.bare = narrow || (!turns.is_empty() && self.width > 0.0 && self.width < TIGHT);
             bar = bar.child(button.sends(Msg::Open(OpenPopup::Fields)).key("b:fields").maybe((on > 0).then(|| text("tv-count", on.to_string()))));
         }
         bar = bar.child(boxed("tv-space")).maybe(self.sum().filter(|_| !narrow));
@@ -82,7 +86,7 @@ impl Grid {
 
     /// How many rows there are, in the words of the owner.
     fn total_says(&self) -> Option<String> {
-        let tops = self.feed.total()?;
+        let tops = self.feed.total().filter(|_| !self.options.uncounted)?;
         let total = if self.options.sections { self.feed.len() - tops } else { tops };
         Some(match &self.options.noun {
             Some(noun) => self.locale.count_of(noun, total),
@@ -295,6 +299,11 @@ impl Grid {
         if let Some(grow) = grow {
             body = body.place(grow);
         }
+        if self.options.detail {
+            // What a row opens to stays in sight while a wide table is moved sideways. Asking the
+            // surface for this width, with a container, leaves a scrolled list too low in Chrome.
+            scroll = scroll.place(Place::Var("--seen", format!("{}px", self.width)));
+        }
         scroll.place(Place::Var("--head", format!("{}px", self.head_height()))).child(body.child(boxed("tv-window-of-rows").child(sheet)))
     }
 
@@ -479,6 +488,7 @@ impl Grid {
         let mut class = String::from("tv-row");
         for (on, name) in [
             (picked, " is-picked"),
+            (self.stands.as_ref() == Some(&record.id), " is-told"),
             (self.active.is_some_and(|(line, _)| line == at), " is-here"),
             (record.only_path, " is-path"),
             (self.fresh.as_ref() == Some(&record.id), " is-new"),
