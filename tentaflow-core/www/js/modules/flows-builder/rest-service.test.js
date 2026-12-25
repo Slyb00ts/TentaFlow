@@ -111,7 +111,7 @@ test('a new description of the data leaves the SOAP side and the description of 
 /** The rows of a table of fields as text, and what a person does with it. */
 function table(part, which) {
   const el = part.querySelectorAll('.fb-described-fields')[which];
-  const rows = () => el.querySelector('tf-table').rows.map((row) => [row.name.textContent, row.kind, row.required].join(' '));
+  const rows = () => el.querySelector('tf-table').rows.map((row) => [row.name.getAttribute('label'), row.kind, row.required].join(' '));
   const fill = async (name, kind, required) => {
     const win = [...document.querySelectorAll('tf-window')].at(-1);
     if (name !== undefined) win.querySelector('tf-input').value = name;

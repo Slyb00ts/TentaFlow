@@ -67,7 +67,7 @@ function openWindow(field, taken, save, anchor) {
   must.className = 'tf-act__field tf-act__field--wide';
   must.append(required);
   const win = openFormWindow({
-    title: T(field ? 'edit' : 'add'), icon: 'list', width: 420, sections: [name.el, kind.el, must], fields: [name, kind], anchor,
+    title: T(field ? 'edit' : 'add'), icon: 'list', width: 420, cls: 'os-window', sections: [name.el, kind.el, must], fields: [name, kind], anchor,
     submitLabel: I18n.t(field ? 'common.save' : 'common.add'),
     extras: field ? [{ id: 'remove', label: T('remove'), icon: 'trash', run: () => { win.close(true); save(null); } }] : [],
     validate() {
@@ -87,7 +87,7 @@ function openWindow(field, taken, save, anchor) {
 export function buildDescribedFields({ title, hint, changed }) {
   const el = document.createElement('div');
   el.className = 'tf-act__field tf-act__field--wide fb-described-fields';
-  el.innerHTML = '<div class="tf-act__label"></div><div class="fb-field-hint"></div><tf-table variant="flush"><tf-column key="name" renderer="node" fill></tf-column><tf-column key="kind" width="28%"></tf-column><tf-column key="required" width="22%"></tf-column></tf-table><div class="fb-field-hint" data-none></div><tf-button variant="ghost" size="sm" icon="plus"></tf-button>';
+  el.innerHTML = '<div class="tf-act__label"></div><div class="fb-field-hint"></div><tf-table><tf-column key="name" renderer="node" fill></tf-column><tf-column key="kind" width="28%"></tf-column><tf-column key="required" width="22%"></tf-column></tf-table><div class="fb-field-hint" data-none></div><tf-button variant="ghost" size="sm" icon="plus"></tf-button>';
   const [heading, note, table, none, add] = el.children;
   heading.textContent = title;
   note.textContent = hint;
@@ -106,11 +106,8 @@ export function buildDescribedFields({ title, hint, changed }) {
     none.textContent = T(fields ? 'none' : 'not_fields');
     add.hidden = !fields;
     table.rows = (fields ?? []).map((field) => {
-      const name = document.createElement('button');
-      name.type = 'button';
-      name.className = 'fb-described-field';
-      name.textContent = field.name;
-      name.setAttribute('aria-label', T('edit_named', { name: field.name }));
+      const name = document.createElement('tf-button');
+      for (const [key, value] of Object.entries({ variant: 'link', size: 'sm', label: field.name, 'aria-label': T('edit_named', { name: field.name }) })) name.setAttribute(key, value);
       return { name, kind: T(`kind_${field.kind}`), required: I18n.t(field.required ? 'common.yes' : 'common.no').toLowerCase(), field };
     });
   };
