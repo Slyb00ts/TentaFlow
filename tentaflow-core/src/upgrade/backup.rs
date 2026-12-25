@@ -19,7 +19,7 @@ use std::time::Duration;
 use anyhow::{anyhow, bail, Context, Result};
 use serde::{Deserialize, Serialize};
 
-use super::{give_to, human_bytes, owner_of, sync_dir, write_durably};
+use super::{give_to, human_bytes, owner_of, sync_dir, sync_file, write_durably};
 
 /// File name endings a database may have; anything else is not opened to check.
 const DB_EXTENSIONS: [&str; 3] = ["db", "sqlite", "sqlite3"];
@@ -28,7 +28,7 @@ const MANIFEST: &str = "manifest.json";
 
 /// Room kept free beyond the copy itself: the databases may grow between the
 /// check and the copy, and a disk filled to the last byte breaks the server too.
-const SPARE_BYTES: u64 = 64 * 1024 * 1024;
+pub const SPARE_BYTES: u64 = 64 * 1024 * 1024;
 
 /// Where the data an update must be able to put back lives.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -179,10 +179,14 @@ pub fn take(set: &DataSet, dir: &Path, owner: Option<(u32, u32)>) -> Result<Mani
     if dir.exists() {
         std::fs::remove_dir_all(dir).with_context(|| format!("removing {}", dir.display()))?;
     }
-    std::fs::create_dir_all(dir.join("db"))
-        .with_context(|| format!("creating {}", dir.display()))?;
+    // All of it goes to the service at once: after a power cut it is the
+    // service that puts the copy back, or removes one that is not complete.
+    for part in ["db", "dirs", "added"] {
+        std::fs::create_dir_all(dir.join(part))
+            .with_context(|| format!("creating {}", dir.display()))?;
+        give_to(&dir.join(part), owner)?;
+    }
     give_to(dir, owner)?;
-    give_to(&dir.join("db"), owner)?;
 
     let mut databases = Vec::new();
     for (index, original) in set.databases(dir).into_iter().enumerate() {
@@ -257,7 +261,6 @@ pub fn restore(manifest: &Manifest, dir: &Path) -> Result<()> {
         .filter(|db| !known.contains(db.as_path()))
         .enumerate()
     {
-        std::fs::create_dir_all(&added)?;
         let name = extra
             .file_name()
             .map(|n| n.to_string_lossy().to_string())
@@ -300,8 +303,10 @@ fn restore_database(file: &CopiedFile, dir: &Path) -> Result<()> {
         std::fs::create_dir_all(parent)?;
     }
     let staged = sidecar(&file.original, ".restoring");
+    // One that a power cut left may be root's, which the service cannot write.
+    let _ = std::fs::remove_file(&staged);
     std::fs::copy(&copy, &staged).with_context(|| format!("copying {}", copy.display()))?;
-    std::fs::File::open(&staged)?.sync_all()?;
+    sync_file(&staged)?;
     set_mode(&staged, file.mode)?;
     give_to(&staged, file.owner)?;
     std::fs::rename(&staged, &file.original)?;
@@ -356,7 +361,7 @@ fn copy_database(source_path: &Path, dest: &Path) -> Result<()> {
             None,
         )?;
     }
-    std::fs::File::open(dest)?.sync_all()?;
+    sync_file(dest)?;
     // Should the files outlive the connection, they must stay the service's.
     for suffix in ["-wal", "-shm"] {
         let side = sidecar(source_path, suffix);
@@ -378,7 +383,7 @@ fn copy_tree(from: &Path, to: &Path, owner: Option<(u32, u32)>) -> Result<()> {
             copy_tree(&entry.path(), &target, owner)?;
         } else if kind.is_file() {
             std::fs::copy(entry.path(), &target)?;
-            std::fs::File::open(&target)?.sync_all()?;
+            sync_file(&target)?;
             give_to(&target, owner)?;
         } else if kind.is_symlink() {
             #[cfg(unix)]

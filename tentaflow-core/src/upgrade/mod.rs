@@ -77,6 +77,9 @@ pub(crate) fn give_to(_path: &Path, _owner: Option<(u32, u32)>) -> std::io::Resu
 pub(crate) fn write_durably(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
     let tmp = path.with_extension("tmp");
+    // One that a power cut left may be root's, and the service could not write
+    // to it; the directory is the service's, so it may remove it.
+    let _ = std::fs::remove_file(&tmp);
     {
         let mut file = std::fs::File::create(&tmp)?;
         file.write_all(bytes)?;
@@ -87,9 +90,39 @@ pub(crate) fn write_durably(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     Ok(())
 }
 
+/// Flushes one file to disk. Windows flushes only through a handle that may
+/// write; on Unix a program that runs cannot be opened for writing.
+pub(crate) fn sync_file(path: &Path) -> std::io::Result<()> {
+    std::fs::OpenOptions::new()
+        .read(true)
+        .write(cfg!(windows))
+        .open(path)?
+        .sync_all()
+}
+
+/// Flushes every file under `dir` to disk, and the entry of `dir` itself.
+/// Without it a power cut after the switch to a new version leaves its program
+/// cut short on the disk: neither that version nor the way back would start.
+pub(crate) fn sync_tree(dir: &Path) -> std::io::Result<()> {
+    for entry in std::fs::read_dir(dir)? {
+        let entry = entry?;
+        let kind = entry.file_type()?;
+        if kind.is_dir() {
+            sync_tree(&entry.path())?;
+        } else if kind.is_file() {
+            sync_file(&entry.path())?;
+        }
+    }
+    sync_dir(dir);
+    if let Some(parent) = dir.parent() {
+        sync_dir(parent);
+    }
+    Ok(())
+}
+
 /// Flushes a directory entry change (a rename, a new file) to disk. Windows has
 /// no handle for a directory to flush; NTFS journals the rename itself.
-pub(crate) fn sync_dir(dir: &Path) {
+pub fn sync_dir(dir: &Path) {
     #[cfg(unix)]
     if let Ok(handle) = std::fs::File::open(dir) {
         let _ = handle.sync_all();

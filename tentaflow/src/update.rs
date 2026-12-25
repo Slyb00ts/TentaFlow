@@ -208,6 +208,64 @@ fn unpack(archive: &Path, into: &Path) -> Result<PathBuf> {
     release_dir(into)
 }
 
+/// What the files of a release archive take on disk once unpacked.
+#[cfg(unix)]
+fn unpacked_bytes(archive: &Path) -> Result<u64> {
+    let decoder = flate2::read::GzDecoder::new(std::fs::File::open(archive)?);
+    let mut total = 0;
+    for entry in tar::Archive::new(decoder).entries()? {
+        total += entry?.size();
+    }
+    Ok(total)
+}
+
+#[cfg(windows)]
+fn unpacked_bytes(archive: &Path) -> Result<u64> {
+    let mut zip = zip::ZipArchive::new(std::fs::File::open(archive)?)?;
+    let mut total = 0;
+    for index in 0..zip.len() {
+        total += zip.by_index(index)?.size();
+    }
+    Ok(total)
+}
+
+/// Refuses a release that would fill the disk: the service that still runs
+/// writes its databases to the same one.
+fn check_room(unpacked: u64, prefix: &Path, free: Option<u64>) -> Result<()> {
+    use tentaflow_core::upgrade::{backup::SPARE_BYTES, human_bytes};
+    let needed = unpacked + SPARE_BYTES;
+    match free {
+        Some(free) if free < needed => bail!(
+            "Not enough free disk space to unpack the new version: it needs {} and {} is free on \
+             the disk of {}. Nothing was changed; free up space and run the update again.",
+            human_bytes(needed),
+            human_bytes(free),
+            prefix.display()
+        ),
+        _ => Ok(()),
+    }
+}
+
+/// The updater's own directory in the prefix, gone however the update ends.
+struct Scratch(PathBuf);
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        std::fs::remove_dir_all(&self.0).ok();
+    }
+}
+
+/// Removes a new version that an update stopped before switching to; one that
+/// `current` names, or that an unfinished update still needs, stays.
+fn remove_if_unused(receipt: &InstallReceipt, version_dir: &Path) {
+    use tentaflow_core::upgrade::journal::Journal;
+    let settled = matches!(Journal::load(&receipt.home), Ok(journal)
+        if journal.as_ref().is_none_or(Journal::finished));
+    if settled && current_version_dir(receipt) != version_dir {
+        std::fs::remove_dir_all(version_dir).ok();
+    }
+}
+
 #[cfg(unix)]
 fn extract(archive: &Path, into: &Path) -> Result<()> {
     let decoder = flate2::read::GzDecoder::new(std::fs::File::open(archive)?);
@@ -238,6 +296,26 @@ fn release_dir(into: &Path) -> Result<PathBuf> {
     bail!("the archive has an unexpected structure - no tentaflow-* directory")
 }
 
+/// Starts the program of `version_dir` only to say its version.
+#[cfg(unix)]
+fn runs_here(version_dir: &Path) -> Result<()> {
+    let binary = version_dir.join("tentaflow");
+    let said = std::process::Command::new(&binary)
+        .arg("--version")
+        .stdin(std::process::Stdio::null())
+        .output()
+        .with_context(|| format!("starting {}", binary.display()))?;
+    if !said.status.success() {
+        bail!(
+            "{} --version ended with {}: {}",
+            binary.display(),
+            said.status,
+            String::from_utf8_lossy(&said.stderr).trim()
+        );
+    }
+    Ok(())
+}
+
 /// Points `<prefix>/current` at `target` without ever unlinking it: a reader
 /// that opens the path mid-update sees the old version or the new one, never a
 /// missing symlink.
@@ -247,7 +325,11 @@ fn swap_current(prefix: &Path, target: &Path) -> Result<()> {
     let _ = std::fs::remove_file(&staged);
     std::os::unix::fs::symlink(target, &staged)
         .with_context(|| format!("symlink {}", staged.display()))?;
-    std::fs::rename(&staged, prefix.join("current")).context("swapping the current symlink")
+    std::fs::rename(&staged, prefix.join("current")).context("swapping the current symlink")?;
+    // On disk before the service starts: after a power cut `current` must name
+    // the version the databases belong to, also when they are on another disk.
+    tentaflow_core::upgrade::sync_dir(prefix);
+    Ok(())
 }
 
 /// Points `<prefix>\current` at `target`. install.ps1 makes `current` an NTFS
@@ -487,7 +569,8 @@ pub fn run(check_only: bool, force: bool, file: Option<&Path>, recover: bool) ->
     let (owner, name) = repo();
     let base = format!("https://github.com/{owner}/{name}/releases/download/{tag}/{asset}");
 
-    let work = receipt.prefix.join(".update");
+    let scratch = Scratch(receipt.prefix.join(".update"));
+    let work = scratch.0.clone();
     if work.exists() {
         std::fs::remove_dir_all(&work).ok();
     }
@@ -528,6 +611,11 @@ pub fn run(check_only: bool, force: bool, file: Option<&Path>, recover: bool) ->
     verify_checksum(&archive, &sums)?;
     println!("Checksum OK");
 
+    check_room(
+        unpacked_bytes(&archive).with_context(|| format!("reading {}", archive.display()))?,
+        &receipt.prefix,
+        tentaflow_core::upgrade::backup::free_bytes(&receipt.prefix),
+    )?;
     let unpacked = unpack(&archive, &work)?;
     let new_version = tag.trim_start_matches('v').to_string();
     let version_dir = receipt.prefix.join("versions").join(&new_version);
@@ -546,6 +634,17 @@ pub fn run(check_only: bool, force: bool, file: Option<&Path>, recover: bool) ->
     std::fs::rename(&unpacked, &version_dir)
         .with_context(|| format!("moving {} -> {}", unpacked.display(), version_dir.display()))?;
 
+    // A release this computer cannot run (a library or an instruction it does
+    // not have) is refused while the old version still works. On Windows it may
+    // need the GStreamer that is installed only once the service is stopped.
+    #[cfg(unix)]
+    if let Err(err) = runs_here(&version_dir) {
+        std::fs::remove_dir_all(&version_dir).ok();
+        return Err(err.context(format!(
+            "{new_version} does not run on this computer; nothing was changed"
+        )));
+    }
+
     // From here on the update copies the databases first, checks the new
     // version once it runs, and goes back when it does not come up or loses
     // something; the service is stopped only now that the new tree is complete
@@ -561,8 +660,8 @@ pub fn run(check_only: bool, force: bool, file: Option<&Path>, recover: bool) ->
         &plan,
         &mut host,
         &tentaflow_core::upgrade::backup::free_bytes,
-    )?;
-    std::fs::remove_dir_all(&work).ok();
+    )
+    .inspect_err(|_| remove_if_unused(&receipt, &version_dir))?;
 
     match outcome {
         tentaflow_core::upgrade::apply::Outcome::Updated { checked_by_server } => {
@@ -947,6 +1046,83 @@ mod tests {
         let into = tmp.path().join("out");
         fs::create_dir_all(&into).unwrap();
         assert!(unpack(&archive, &into).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_release_that_would_fill_the_disk_is_refused() {
+        let tmp = tempfile::tempdir().unwrap();
+        let release = tmp.path().join("tentaflow-v0.7.0");
+        fs::create_dir_all(&release).unwrap();
+        fs::write(release.join("tentaflow"), vec![0u8; 3_000_000]).unwrap();
+        fs::write(release.join("LICENSE"), b"text").unwrap();
+        let archive = tmp.path().join("release.tar.gz");
+        let packer = flate2::write::GzEncoder::new(
+            fs::File::create(&archive).unwrap(),
+            flate2::Compression::fast(),
+        );
+        let mut tar = tar::Builder::new(packer);
+        tar.append_dir_all("tentaflow-v0.7.0", &release).unwrap();
+        tar.into_inner().unwrap().finish().unwrap();
+
+        let bytes = unpacked_bytes(&archive).unwrap();
+
+        assert_eq!(bytes, 3_000_004);
+        let err = check_room(bytes, tmp.path(), Some(bytes)).unwrap_err();
+        assert!(err.to_string().contains("Nothing was changed"), "{err}");
+        check_room(bytes, tmp.path(), Some(u64::MAX)).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn only_a_version_nobody_needs_is_removed() {
+        use tentaflow_core::upgrade::journal::{Journal, Phase};
+        let tmp = tempfile::tempdir().unwrap();
+        let receipt = InstallReceipt {
+            prefix: tmp.path().join("prefix"),
+            home: tmp.path().join("home"),
+            ..receipt()
+        };
+        fs::create_dir_all(&receipt.home).unwrap();
+        let old = receipt.prefix.join("versions/0.6.0-beta");
+        let new = receipt.prefix.join("versions/0.7.0");
+        fs::create_dir_all(&old).unwrap();
+        fs::create_dir_all(&new).unwrap();
+        swap_current(&receipt.prefix, &old).unwrap();
+
+        remove_if_unused(&receipt, &old);
+        assert!(old.exists(), "`current` names it");
+
+        let mut journal = Journal::new("0.6.0-beta", &old, "0.7.0", &new, &receipt.prefix);
+        journal.enter(&receipt.home, Phase::RollingBack).unwrap();
+        remove_if_unused(&receipt, &new);
+        assert!(new.exists(), "the update is not finished");
+
+        journal.enter(&receipt.home, Phase::Aborted).unwrap();
+        remove_if_unused(&receipt, &new);
+        assert!(!new.exists());
+        assert!(old.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_program_this_computer_cannot_run_is_told_apart() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let program = tmp.path().join("tentaflow");
+        let put = |text: &str| {
+            let staged = tmp.path().join("staged");
+            fs::write(&staged, text).unwrap();
+            fs::set_permissions(&staged, fs::Permissions::from_mode(0o755)).unwrap();
+            fs::rename(&staged, &program).unwrap();
+        };
+        put("#!/bin/sh\necho tentaflow 0.7.0\n");
+        runs_here(tmp.path()).unwrap();
+        put("#!/bin/sh\necho 'libwhisper_tf.so: cannot open shared object file' >&2\nexit 127\n");
+        let err = runs_here(tmp.path()).unwrap_err().to_string();
+        assert!(err.contains("libwhisper_tf.so"), "{err}");
+        fs::remove_file(&program).unwrap();
+        assert!(runs_here(tmp.path()).is_err());
     }
 
     #[test]

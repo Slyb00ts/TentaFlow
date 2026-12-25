@@ -477,6 +477,8 @@ install_files() {
   $SUDO mkdir -p "$PREFIX/versions" "$CONFIG_DIR" "$DATA_DIR" "$BIN_DIR"
   $SUDO rm -rf "$VERSION_DIR"
   $SUDO cp -r "$inner" "$VERSION_DIR"
+  # On disk before `current` names it: a power cut must not leave half of it.
+  sync
 
   # Atomic swap: rename over the symlink, never unlink-then-link, so a reader
   # never sees a missing `current`.

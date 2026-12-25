@@ -300,6 +300,43 @@ fn without_room_for_the_copy_the_update_does_not_start() {
 }
 
 #[test]
+fn a_new_version_that_is_not_all_on_disk_does_not_stop_the_service() {
+    let node = Node::new();
+    let mut host = node.host(NewVersion::Good);
+    std::fs::remove_dir_all(node.prefix.join("versions/0.7.0")).unwrap();
+
+    let err = run(&node.plan(), &mut host, &plenty).unwrap_err();
+
+    assert!(err.to_string().contains("nothing was changed"), "{err}");
+    assert!(host.running, "the service was never stopped");
+    assert_eq!(host.current(), "0.6.0");
+    assert!(Journal::load(&node.home).unwrap().is_none());
+}
+
+#[test]
+fn files_a_power_cut_left_half_written_are_not_in_the_way() {
+    use std::os::unix::fs::PermissionsExt;
+    let node = Node::new();
+    updater_gone_while_checking(&node, NewVersion::BreaksAFlow);
+    // The updater runs as root and the service does not: what it was writing
+    // when the power went, the service can remove but not write to.
+    for half in [
+        node.home.join("update/journal.tmp"),
+        node.home.join("data/tentaflow.db.restoring"),
+    ] {
+        std::fs::write(&half, b"half").unwrap();
+        std::fs::set_permissions(&half, std::fs::Permissions::from_mode(0o444)).unwrap();
+    }
+
+    recover_at_boot(&node.home, &node.prefix.join("versions/0.7.0")).unwrap();
+
+    assert_eq!(node.journal().phase, Phase::RolledBack);
+    assert_eq!(node.schema_version(), 271);
+    assert_eq!(node.flow_json(), GOOD_FLOW);
+    assert!(!node.home.join("data/tentaflow.db.restoring").exists());
+}
+
+#[test]
 fn a_power_cut_while_the_new_version_starts_is_undone_at_the_next_start() {
     let node = Node::new();
     let mut host = node.host(NewVersion::PowerCutAfterMigrating);
@@ -507,4 +544,69 @@ fn an_unfinished_update_must_be_completed_before_the_next_one() {
         "{err}"
     );
     assert!(host.starts.is_empty());
+}
+
+/// The journal and the copy an updater leaves when it is cut off in `phase`,
+/// and what the old version, which knows no journal, wrote after the restart.
+fn cut_off_and_used_since(node: &Node, phase: Phase) {
+    let plan = node.plan();
+    let mut journal = Journal::new("0.6.0", &plan.from_dir, "0.7.0", &plan.to_dir, &node.prefix);
+    journal.was_running = true;
+    if phase != Phase::Stopping {
+        backup::take(&plan.data, &backup_dir(&node.home), owner_of(&node.home)).unwrap();
+    }
+    journal.databases_restored = phase == Phase::RollingBack;
+    journal.enter(&node.home, phase).unwrap();
+    Connection::open(&plan.main_db)
+        .unwrap()
+        .execute("INSERT INTO settings VALUES ('written_later', '1')", [])
+        .unwrap();
+}
+
+fn written_later(node: &Node) -> bool {
+    Connection::open(node.home.join("data/tentaflow.db"))
+        .unwrap()
+        .query_row(
+            "SELECT COUNT(*) FROM settings WHERE key = 'written_later'",
+            [],
+            |r| r.get::<_, i64>(0),
+        )
+        .unwrap()
+        == 1
+}
+
+#[test]
+fn an_update_cut_off_before_it_changed_anything_is_started_anew() {
+    for phase in [Phase::Stopping, Phase::BackingUp, Phase::BackedUp] {
+        let node = Node::new();
+        cut_off_and_used_since(&node, phase);
+        let mut host = node.host(NewVersion::Good);
+        // The updater was killed with the service already stopped.
+        host.running = false;
+
+        let outcome = run(&node.plan(), &mut host, &plenty).unwrap();
+
+        assert!(matches!(outcome, Outcome::Updated { .. }), "{phase:?}");
+        assert_eq!(node.journal().phase, Phase::Done, "{phase:?}");
+        assert!(written_later(&node), "{phase:?}");
+        assert!(host.running, "the service ran before the first try");
+    }
+}
+
+#[test]
+fn the_copy_is_not_put_back_over_what_the_old_version_wrote_since() {
+    for (phase, end) in [
+        (Phase::BackedUp, Phase::Aborted),
+        (Phase::RollingBack, Phase::RolledBack),
+    ] {
+        let node = Node::new();
+        cut_off_and_used_since(&node, phase);
+        let mut host = node.host(NewVersion::Good);
+
+        recover(&node.home, &node.prefix.join("versions/0.6.0"), &mut host).unwrap();
+
+        assert_eq!(node.journal().phase, end);
+        assert!(written_later(&node), "{phase:?}");
+        assert_eq!(host.starts, ["0.6.0"], "{phase:?}");
+    }
 }

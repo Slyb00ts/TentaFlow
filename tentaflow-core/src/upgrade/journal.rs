@@ -90,6 +90,10 @@ pub struct Journal {
     /// What the check after the start found missing or changed.
     #[serde(default)]
     pub differences: Vec<String>,
+    /// While going back: the databases are the ones from before the update. The
+    /// old version may have written to them since, so they are not replaced twice.
+    #[serde(default)]
+    pub databases_restored: bool,
     /// After going back: whether `current` points at the old version again.
     #[serde(default)]
     pub current_restored: bool,
@@ -117,6 +121,7 @@ impl Journal {
             updated_at: now,
             reason: None,
             differences: Vec::new(),
+            databases_restored: false,
             current_restored: false,
         }
     }
@@ -155,6 +160,21 @@ impl Journal {
     /// Whether the update reached an end, good or bad.
     pub fn finished(&self) -> bool {
         matches!(self.phase, Phase::Done | Phase::RolledBack | Phase::Aborted)
+    }
+
+    /// Whether an update cut off here left the databases as they were, on a node
+    /// that runs from `own_dir`. `current` is swapped only after the copy is
+    /// complete, and with `current` still at the old version the new one never
+    /// opened them. An old version that knows no journal may have run since, so
+    /// the copy must not be put back over what it wrote.
+    pub fn changed_nothing(&self, own_dir: &Path) -> bool {
+        match self.phase {
+            Phase::Preparing | Phase::Stopping | Phase::BackingUp => true,
+            Phase::BackedUp => {
+                same_dir(own_dir, &self.from_dir) && !same_dir(&self.from_dir, &self.to_dir)
+            }
+            _ => false,
+        }
     }
 
     /// Whether the node runs the old version from the old databases while
@@ -254,31 +274,37 @@ pub fn complete_interrupted(home: &Path, own_dir: &Path) -> Result<BootAction> {
     if journal.finished() {
         return Ok(run_old_if_new(&journal, own_dir));
     }
-    match journal.phase {
-        Phase::Preparing | Phase::Stopping | Phase::BackingUp => {
-            // `current` is swapped only after the copy is complete, so it still
-            // points at the old version, and no database was touched.
-            let partial = backup_dir(home);
-            if partial.exists() {
-                std::fs::remove_dir_all(&partial)
-                    .with_context(|| format!("removing {}", partial.display()))?;
+    if journal.changed_nothing(own_dir) {
+        let copy = backup_dir(home);
+        if copy.exists() {
+            // A part the updater did not hand over yet is root's. It stays
+            // for the next update to remove: the node must start.
+            if let Err(e) = std::fs::remove_dir_all(&copy) {
+                tracing::warn!("update: {} was not removed: {e}", copy.display());
             }
-            journal.reason = Some(format!(
-                "the update was cut off while {} and did not change anything",
-                describe(journal.phase)
-            ));
-            journal.enter(home, Phase::Aborted)?;
-            tracing::warn!(
-                "update {} -> {}: {}",
-                journal.from_version,
-                journal.to_version,
-                journal.reason.as_deref().unwrap_or_default()
-            );
-            Ok(BootAction::Continue)
         }
+        journal.reason = Some(format!(
+            "the update was cut off while {} and did not change anything",
+            describe(journal.phase)
+        ));
+        journal.enter(home, Phase::Aborted)?;
+        tracing::warn!(
+            "update {} -> {}: {}",
+            journal.from_version,
+            journal.to_version,
+            journal.reason.as_deref().unwrap_or_default()
+        );
+        return Ok(BootAction::Continue);
+    }
+    match journal.phase {
         Phase::Verified => {
             journal.enter(home, Phase::Done)?;
             Ok(BootAction::Continue)
+        }
+        Phase::RollingBack if journal.databases_restored => {
+            journal.current_restored = same_dir(own_dir, &journal.from_dir);
+            journal.enter(home, Phase::RolledBack)?;
+            Ok(run_old_if_new(&journal, own_dir))
         }
         Phase::BackedUp | Phase::Swapped | Phase::Verifying | Phase::RollingBack => {
             let dir = backup_dir(home);
@@ -299,6 +325,7 @@ pub fn complete_interrupted(home: &Path, own_dir: &Path) -> Result<BootAction> {
             }
             journal.enter(home, Phase::RollingBack)?;
             backup::restore(&manifest, &dir)?;
+            journal.databases_restored = true;
             journal.current_restored = same_dir(own_dir, &journal.from_dir);
             journal.enter(home, Phase::RolledBack)?;
             tracing::warn!(
@@ -308,6 +335,9 @@ pub fn complete_interrupted(home: &Path, own_dir: &Path) -> Result<BootAction> {
                 journal.reason.as_deref().unwrap_or_default()
             );
             Ok(run_old_if_new(&journal, own_dir))
+        }
+        Phase::Preparing | Phase::Stopping | Phase::BackingUp => {
+            unreachable!("these changed nothing")
         }
         Phase::Done | Phase::RolledBack | Phase::Aborted => unreachable!("finished above"),
     }

@@ -5,6 +5,7 @@
 // The order, each phase entered in the journal before its work starts:
 //
 //   check the free space        (no room: stop here, nothing changed)
+//   flush the new version       (a power cut later must not leave half of it)
 //   stop the service            (the old version writes its inventory)
 //   copy the databases
 //   point `current` at the new version
@@ -26,7 +27,7 @@ use super::backup::{self, DataSet};
 use super::inventory::{self, Inventory};
 use super::journal::{backup_dir, Journal, Phase, UpdateLock};
 use super::server::{self, Moment};
-use super::{give_to, human_bytes, owner_of, update_dir};
+use super::{give_to, human_bytes, owner_of, sync_tree, update_dir};
 
 /// The service manager and the install prefix, as the update needs them.
 pub trait Host {
@@ -85,8 +86,10 @@ pub fn run(
     let home = plan.home.as_path();
     let owner = owner_of(home);
     let _lock = UpdateLock::acquire(home)?;
-    if let Some(earlier) = Journal::load(home)? {
-        if !earlier.finished() {
+    // Whether an update that was cut off left the service stopped.
+    let mut left_stopped = false;
+    if let Some(earlier) = Journal::load(home)?.filter(|j| !j.finished()) {
+        if !earlier.changed_nothing(&plan.from_dir) {
             bail!(
                 "An earlier update ({} -> {}) did not finish; it stopped while at '{}'. Run \
                  `tentaflow update --recover` to complete it first.",
@@ -95,6 +98,13 @@ pub fn run(
                 earlier.phase.as_str()
             );
         }
+        // The installed version may be one that knows no `--recover`.
+        super::journal::complete_interrupted(home, &plan.from_dir)?;
+        host.say(&format!(
+            "An earlier update ({} -> {}) was cut off before it changed anything; starting anew",
+            earlier.from_version, earlier.to_version
+        ));
+        left_stopped = earlier.was_running;
     }
 
     // What an earlier update left belongs to it; its copy is of a database
@@ -116,6 +126,12 @@ pub fn run(
         "The copy of the databases needs up to {}; the disk has room for it",
         human_bytes(needed)
     ));
+    sync_tree(&plan.to_dir).with_context(|| {
+        format!(
+            "writing {} to disk; nothing was changed",
+            plan.to_dir.display()
+        )
+    })?;
 
     let mut journal = Journal::new(
         &plan.from_version,
@@ -125,10 +141,11 @@ pub fn run(
         &plan.prefix,
     );
     journal.save(home)?;
-    let was_running = host.service_running();
+    let running = host.service_running();
+    let was_running = running || left_stopped;
     journal.was_running = was_running;
     journal.enter(home, Phase::Stopping)?;
-    if was_running {
+    if running {
         if let Err(e) = host.stop_service() {
             journal.reason = Some(format!("the service did not stop: {e:#}"));
             journal.enter(home, Phase::Aborted)?;
@@ -334,6 +351,8 @@ fn roll_back(
              service tries again, or run `tentaflow update --recover`"
         )
     })?;
+    journal.databases_restored = true;
+    journal.save(home)?;
     let current_restored = match host.point_current(&plan.from_dir) {
         Ok(()) => true,
         Err(e) => {
