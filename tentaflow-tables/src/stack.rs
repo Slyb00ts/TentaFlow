@@ -24,7 +24,7 @@ use crate::gate::{JOBS, QUERIES};
 use crate::issuer::{FOR_QUERIES, ISSUER};
 use crate::secrets::{Secrets, StoreKey};
 use crate::trouble::{Because, Trouble};
-use crate::{catalog, trino};
+use crate::{catalog, jobs, trino};
 
 const STACK: &str = include_str!("../../tentaflow-containers/tools/docker/tables/stack.yml");
 const DOOR: &str = include_str!("../../tentaflow-containers/tools/docker/tables/door.py");
@@ -37,6 +37,19 @@ const COMMAND_WITHIN: Duration = Duration::from_secs(5 * 60);
 const IMAGES_WITHIN: Duration = Duration::from_secs(2 * 3600);
 /// Whose files and processes these are when TentaFlow runs as root: nobody's.
 const NOBODY: (u32, u32) = (65532, 65532);
+/// The directories of the jobs, beside the database of the list.
+const INCOMING: &str = "incoming";
+/// The service of the jobs.
+const JOBS_SERVICE: &str = "jobs";
+/// Spark tells only what goes wrong; what it does would fill the memory of a
+/// long job.
+const SPARK_LOG: &str = "rootLogger.level = warn\n\
+                         rootLogger.appenderRef.stderr.ref = console\n\
+                         appender.console.type = Console\n\
+                         appender.console.name = console\n\
+                         appender.console.target = SYSTEM_ERR\n\
+                         appender.console.layout.type = PatternLayout\n\
+                         appender.console.layout.pattern = %d{HH:mm:ss} %p %c{1}: %m%n%ex\n";
 
 /// The programs, by version and digest.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -169,6 +182,7 @@ impl Stack {
             self.own_dir(&self.run.join(sub))?;
         }
         self.own_dir(&self.data.join("database"))?;
+        self.own_dir(&self.data.join(INCOMING))?;
         let mut all = Sha256::new();
         for (name, text) in files {
             all.update(name.as_bytes());
@@ -253,6 +267,8 @@ impl Stack {
                 format!("{}{}", s.certificate_key, s.certificate),
             ),
             ("jobs/spark-defaults.conf", self.spark_defaults(s, region)),
+            ("jobs/log4j2.properties", SPARK_LOG.to_string()),
+            ("jobs/append.py", jobs::SCRIPT.to_string()),
             // Spark does not run as a user without a name.
             (
                 "jobs/passwd",
@@ -512,6 +528,99 @@ impl Stack {
     }
 }
 
+/// The directory of one job beside the database of the list. It goes, with
+/// what the job left in it, when this is dropped.
+pub struct Staged {
+    pub dir: PathBuf,
+}
+
+impl Drop for Staged {
+    fn drop(&mut self) {
+        if let Err(e) = fs::remove_dir_all(&self.dir) {
+            tracing::warn!("tables: {} stays: {e}", self.dir.display());
+        }
+    }
+}
+
+impl Stack {
+    /// A directory for the job `id`, with room for what Spark puts aside.
+    pub fn stage(&self, id: &str) -> std::io::Result<Staged> {
+        let incoming = self.data.join(INCOMING);
+        for dir in [&self.data, &incoming] {
+            self.own_dir(dir)?;
+        }
+        let staged = Staged {
+            dir: incoming.join(id),
+        };
+        self.own_dir(&staged.dir)?;
+        self.own_dir(&staged.dir.join("work"))?;
+        Ok(staged)
+    }
+
+    /// A new file of the job, which only the job's container reads.
+    pub fn create_in(&self, staged: &Staged, name: &str) -> std::io::Result<fs::File> {
+        let path = staged.dir.join(name);
+        let file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&path)?;
+        self.give(&path)?;
+        Ok(file)
+    }
+
+    /// Takes away what jobs cut off by a stop left behind.
+    pub fn forget_jobs(&self) -> std::io::Result<()> {
+        let found = match fs::read_dir(self.data.join(INCOMING)) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            found => found?,
+        };
+        for entry in found {
+            let path = entry?.path();
+            match fs::symlink_metadata(&path)?.is_dir() {
+                true => fs::remove_dir_all(&path)?,
+                false => fs::remove_file(&path)?,
+            }
+        }
+        Ok(())
+    }
+
+    /// `docker compose run` of a job with these arguments of `spark-submit`.
+    pub fn job(&self, images: &Images, settings: &str, args: &[String]) -> Command {
+        let mut all = vec!["run", "--rm", "-T", "--no-deps", JOBS_SERVICE];
+        all.extend(args.iter().map(String::as_str));
+        self.compose(images, settings, &all)
+    }
+
+    /// Runs a job to its end: its exit code, and what it wrote out and to its
+    /// errors. A job that takes too long is ended with its container.
+    pub async fn run_job(
+        &self,
+        mut c: Command,
+        within: Duration,
+    ) -> Result<(i64, String, String), Trouble> {
+        c.stdin(Stdio::null()).kill_on_drop(true);
+        let out = match tokio::time::timeout(within, c.output()).await {
+            Ok(Ok(out)) => out,
+            Ok(Err(e)) => return Err(Trouble::new("docker", e)),
+            Err(_) => {
+                // One job at a time: the container of the service is its own.
+                let label = format!("label=com.docker.compose.service={JOBS_SERVICE}");
+                let left = self.ids(&["--filter", &label]).await?;
+                if !left.is_empty() {
+                    let mut rm = Command::new("docker");
+                    rm.args(["rm", "-f"]).args(left);
+                    finished(rm, COMMAND_WITHIN).await?;
+                }
+                return Err(Trouble::new("too_long", "the job"));
+            }
+        };
+        let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+        let code = out.status.code().map_or(-1, i64::from);
+        Ok((code, text(&out.stdout), text(&out.stderr)))
+    }
+}
+
 fn trino_tables(s: &Secrets, region: &str) -> String {
     let StoreKey { id, secret } = &s.store.queries;
     format!(
@@ -680,6 +789,56 @@ mod tests {
         for image in Images::current().fetched() {
             assert!(image.contains("@sha256:"), "{image}");
         }
+    }
+
+    #[test]
+    fn spark_gets_our_job_and_nothing_a_person_wrote() {
+        let dir = tempfile::tempdir().unwrap();
+        let (stack, s) = (stack(dir.path()), secrets());
+        let files = stack.files(&s, "us-east-1");
+        assert_eq!(files["jobs/append.py"], jobs::SCRIPT);
+        assert!(files["jobs/log4j2.properties"].contains("rootLogger.level = warn"));
+        let args = ["--conf".to_string(), "x".to_string()];
+        let c = stack.job(&Images::current(), "s", &args);
+        let args: Vec<String> = c
+            .as_std()
+            .get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        let at = args.iter().position(|a| a == "run").expect("run");
+        assert_eq!(
+            args[at..],
+            ["run", "--rm", "-T", "--no-deps", "jobs", "--conf", "x"]
+        );
+        assert!(STACK.contains("${TABLES_DATA}/incoming:/in:Z"));
+    }
+
+    #[test]
+    fn a_job_has_a_directory_of_its_own_that_goes_with_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut stack = stack(dir.path());
+        // Root in a namespace of one user can give nobody else anything, so
+        // what the job gets stays with whoever runs the test.
+        // SAFETY: both only read the identity of the process.
+        stack.user = unsafe { (libc::geteuid(), libc::getegid()) };
+        let incoming = dir.path().join("data/incoming");
+        let staged = stack.stage("j1").unwrap();
+        assert_eq!(staged.dir, incoming.join("j1"));
+        assert!(staged.dir.join("work").is_dir());
+        for at in [&incoming, &staged.dir] {
+            let mode = fs::metadata(at).unwrap().permissions().mode();
+            assert_eq!(mode & 0o077, 0, "{}", at.display());
+        }
+        fs::write(staged.dir.join("source.csv"), "data;pacjent\n").unwrap();
+        drop(staged);
+        assert!(!incoming.join("j1").exists());
+
+        // What a job cut off by a stop left behind.
+        fs::create_dir_all(incoming.join("j2/work")).unwrap();
+        fs::write(incoming.join("j2/source.csv"), "a").unwrap();
+        stack.forget_jobs().unwrap();
+        assert!(incoming.is_dir());
+        assert_eq!(fs::read_dir(&incoming).unwrap().count(), 0);
     }
 
     #[test]

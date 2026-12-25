@@ -66,6 +66,7 @@ fn why_to_wire(p: &Problem) -> ErrorReason {
         Why::NameTooLong => "copy_name_too_long",
         Why::CameBack => "file_came_back",
         Why::Refused => "copy_refused",
+        Why::NamedElsewhere => return reason("file_in_table", [("table", p.code.clone())]),
     };
     reason(code, [("code", p.code.clone())])
 }

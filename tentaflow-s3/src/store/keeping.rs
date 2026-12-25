@@ -307,6 +307,8 @@ pub enum Why {
     CameBack,
     /// The archive did not take it.
     Refused,
+    /// Something beyond the store names it ([`crate::platform::Platform::named_elsewhere`]).
+    NamedElsewhere,
 }
 
 impl Why {
@@ -328,7 +330,8 @@ impl Why {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Problem {
     pub why: Why,
-    /// The code the archive refused the file with.
+    /// The code the archive refused the file with; of a file named
+    /// elsewhere, what names it.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub code: String,
 }

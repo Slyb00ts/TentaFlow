@@ -13,7 +13,7 @@ use tentaflow_protocol::tables::{
     TablesAbout, TablesChange, TablesCollection, TablesColumn, TablesGrant, TablesPayload as P,
     TablesTable, TablesWho,
 };
-use tentaflow_tables::catalog::{self, Described, Kind};
+use tentaflow_tables::catalog::{self, Described, Dropped, Kind};
 use unicode_normalization::char::is_combining_mark;
 use unicode_normalization::UnicodeNormalization;
 
@@ -71,7 +71,7 @@ impl<'a> Who<'a> {
         })
     }
 
-    fn level(&self, collection: &Collection) -> Result<Option<Level>, ProtocolError> {
+    pub(super) fn level(&self, collection: &Collection) -> Result<Option<Level>, ProtocolError> {
         records::level_of(
             &self.ctx.state.db,
             collection,
@@ -122,7 +122,7 @@ pub(super) fn answering() -> Result<std::sync::Arc<Service>, ProtocolError> {
     Err(trouble(why.unwrap_or_else(|| Trouble::new("starting", ""))))
 }
 
-fn of_catalog(e: anyhow::Error) -> ProtocolError {
+pub(super) fn of_catalog(e: anyhow::Error) -> ProtocolError {
     trouble(Trouble::new("catalog", format!("{e:#}")))
 }
 
@@ -268,6 +268,20 @@ pub(super) fn change(
     Ok(P::DoneResponse {})
 }
 
+/// Until when (Unix ms) a collection without tables keeps its schema: a table
+/// dropped from it can be taken back for a week, and the catalog keeps the
+/// schema for it till then. `None`: nothing holds it.
+fn held_until(schema: &str, dropped: &[Dropped], now_ms: i64) -> Option<i64> {
+    // A time that does not read holds it at most a week from now.
+    let longest = now_ms + catalog::DROPPED_KEPT_SECS as i64 * 1000;
+    let until = |d: &Dropped| d.kept_until_ms().unwrap_or(longest);
+    dropped
+        .iter()
+        .filter(|d| d.schema == schema)
+        .map(until)
+        .max()
+}
+
 pub(super) async fn remove(ctx: &HandlerContext, id: &str) -> Result<P, ProtocolError> {
     let who = Who::of(ctx)?;
     let there = who.decides(id)?;
@@ -282,6 +296,16 @@ pub(super) async fn remove(ctx: &HandlerContext, id: &str) -> Result<P, Protocol
             ProtocolError::new(ProtocolErrorCode::Conflict, "the collection has tables")
                 .because("tables_collection_full", NOTHING),
         );
+    }
+    let dropped = catalog.dropped().await.map_err(of_catalog)?;
+    let now = chrono::Utc::now().timestamp_millis();
+    if let Some(until) = held_until(&there.schema, &dropped, now) {
+        let until = until.to_string();
+        return Err(ProtocolError::new(
+            ProtocolErrorCode::Conflict,
+            "a table dropped from the collection can still be taken back",
+        )
+        .because("tables_collection_dropped", [("until_ms", until.as_str())]));
     }
     let gone = catalog.remove_schema(&there.schema).await;
     gone.map_err(of_catalog)?;
@@ -438,17 +462,20 @@ pub(super) async fn described(
 pub(super) async fn table(ctx: &HandlerContext, id: &str, name: &str) -> Result<P, ProtocolError> {
     let (_, told) = described(&Who::of(ctx)?, id, name).await?;
     let column = |c: catalog::Column| {
+        let file = c.kind == Kind::File;
         let (kind, plain) = match c.kind {
             Kind::Text => ("varchar".to_string(), true),
             Kind::Plain(kind) => (kind, true),
             Kind::Bytes => ("varbinary".to_string(), false),
             Kind::Nested(kind) => (kind.to_string(), false),
+            Kind::File => ("row".to_string(), false),
         };
         TablesColumn {
             name: c.name,
             kind,
             description: c.comment,
             plain,
+            file,
         }
     };
     let change = |c: &catalog::Change| TablesChange {
@@ -534,6 +561,35 @@ mod tests {
             "osoba",
         );
         assert_eq!((found.len(), more), (3, false));
+    }
+
+    #[test]
+    fn a_collection_is_held_while_a_table_dropped_from_it_can_come_back() {
+        let dropped = |schema: &str, at: &str| Dropped {
+            id: format!("{schema}-{at}"),
+            schema: schema.into(),
+            name: "ekg".into(),
+            at: at.into(),
+        };
+        let week = 7 * 24 * 3600 * 1000;
+        let all = [
+            dropped("kardiologia", "2026-12-20T10:00:00Z"),
+            dropped("kardiologia", "2026-12-24T10:00:00Z"),
+            dropped("onkologia", "2026-12-25T10:00:00Z"),
+        ];
+        let last = 1_798_106_400_000;
+        assert_eq!(
+            held_until("kardiologia", &all, 0),
+            Some(last + week),
+            "the last one dropped"
+        );
+        assert_eq!(held_until("neurologia", &all, 0), None);
+        let unreadable = [dropped("kardiologia", "wczoraj")];
+        assert_eq!(
+            held_until("kardiologia", &unreadable, 5),
+            Some(5 + week),
+            "at most a week from now"
+        );
     }
 
     /// Whoever gives a right picks a person by name, so the list of rights

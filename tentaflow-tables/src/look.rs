@@ -51,7 +51,7 @@ pub struct Sort {
 }
 
 /// A name in quotes, when it needs them.
-fn name(name: &str) -> String {
+pub(crate) fn name(name: &str) -> String {
     let mut letters = name.chars();
     let plain = letters.next().is_some_and(|c| c.is_ascii_lowercase())
         && letters.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_');
@@ -142,7 +142,7 @@ const RESERVED: [&str; 76] = [
     "with",
 ];
 
-fn text(value: &str) -> String {
+pub(crate) fn text(value: &str) -> String {
     format!("'{}'", value.replace('\'', "''"))
 }
 
@@ -164,7 +164,7 @@ fn has(column: &Column, value: &str) -> Option<String> {
     let shown = match &column.kind {
         Kind::Text => at,
         Kind::Plain(_) => format!("CAST({at} AS varchar)"),
-        Kind::Bytes | Kind::Nested(_) => return None,
+        Kind::Bytes | Kind::Nested(_) | Kind::File => return None,
     };
     let pattern = inside(value);
     let escape = if pattern.contains('\\') {
@@ -190,7 +190,7 @@ impl Filter {
         let value = |value: &str| match &column.kind {
             Kind::Text => Some(text(value)),
             Kind::Plain(kind) => Some(format!("CAST({} AS {kind})", text(value))),
-            Kind::Bytes | Kind::Nested(_) => None,
+            Kind::Bytes | Kind::Nested(_) | Kind::File => None,
         };
         let moment = matches!(&column.kind, Kind::Plain(k) if k.starts_with("timestamp"));
         Some(match &self.is {

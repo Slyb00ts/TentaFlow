@@ -1,7 +1,7 @@
 //! The bucket of the tables beside a store that really runs. The programs
 //! themselves need Docker; `tentaflow-tables/examples/devstack.rs` tries them.
 
-use tentaflow_protocol::s3::{S3AclGrant, S3Payload};
+use tentaflow_protocol::s3::{S3AclGrant, S3CleanupRule, S3Keeping, S3Payload};
 use tentaflow_protocol::tables::{TablesPayload, TablesStatus};
 use tentaflow_protocol::{MessageBody, ProtocolError};
 use tentaflow_s3::sign::Unsigned;
@@ -139,6 +139,29 @@ async fn the_bucket_of_the_tables_is_for_the_programs_only() {
         S3Payload::KeyDeleteRequest {
             instance_id: inst.clone(),
             access_key_id: keys.queries.id.clone(),
+        },
+        // How long files stay, and the rules that clean up, would take away
+        // files of the tables nobody of them knows of.
+        S3Payload::BucketKeepingSetRequest {
+            instance_id: inst.clone(),
+            bucket: bucket.into(),
+            keeping: Some(S3Keeping {
+                days: 30,
+                ..Default::default()
+            }),
+            understood: true,
+            revision: None,
+        },
+        S3Payload::BucketCleanupSetRequest {
+            instance_id: inst.clone(),
+            bucket: bucket.into(),
+            rules: vec![S3CleanupRule {
+                id: "stare".into(),
+                enabled: true,
+                noncurrent_days: Some(1),
+                ..Default::default()
+            }],
+            revision: None,
         },
     ];
     for p in refused {

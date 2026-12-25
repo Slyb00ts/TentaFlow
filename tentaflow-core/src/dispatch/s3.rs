@@ -101,6 +101,7 @@ mod keys_tests;
 #[cfg(test)]
 pub(crate) mod live;
 mod objects;
+pub(crate) use objects::{give_file, may_read, GivenFile};
 #[cfg(test)]
 mod objects_tests;
 mod occupancy;

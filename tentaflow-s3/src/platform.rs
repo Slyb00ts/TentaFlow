@@ -500,6 +500,17 @@ pub trait Platform: Send + Sync + 'static {
         SecuritySettings::default()
     }
 
+    /// Which of these files of `bucket` something beyond the store names, a
+    /// table of the host for one, and what does: their time does not take
+    /// them away ([`crate::carry`]). An error keeps every file of the pass.
+    async fn named_elsewhere(
+        &self,
+        _bucket: &str,
+        _keys: &[String],
+    ) -> Result<HashMap<String, String>> {
+        Ok(HashMap::new())
+    }
+
     /// The quotas a write to `bucket` falls under (its own, its project's,
     /// the instance's), each with the buckets it sums. Empty = no quota.
     async fn quota_scopes(&self, _bucket: &str) -> Result<Vec<QuotaScope>> {
@@ -535,6 +546,9 @@ pub struct StaticPlatform {
     audit_fails: std::sync::atomic::AtomicBool,
     keks_unreadable: std::sync::atomic::AtomicBool,
     registry_fails: std::sync::atomic::AtomicBool,
+    /// `(bucket, key)` and what names the file beyond the store.
+    named: parking_lot::Mutex<HashMap<(String, String), String>>,
+    named_fails: std::sync::atomic::AtomicBool,
     /// The latest audit entries, newest last (at most [`AUDIT_KEPT`]).
     audited: parking_lot::Mutex<std::collections::VecDeque<AuditEvent>>,
 }
@@ -644,6 +658,8 @@ impl StaticPlatform {
             audit_fails: std::sync::atomic::AtomicBool::new(false),
             keks_unreadable: std::sync::atomic::AtomicBool::new(false),
             registry_fails: std::sync::atomic::AtomicBool::new(false),
+            named: Default::default(),
+            named_fails: std::sync::atomic::AtomicBool::new(false),
             audited: Default::default(),
         })
     }
@@ -656,6 +672,22 @@ impl StaticPlatform {
     /// Makes every audit entry fail (tests of "never unrecorded").
     pub fn fail_audit(&self, on: bool) {
         self.audit_fails
+            .store(on, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// Says that something beyond the store names the file, or no longer.
+    pub fn name_elsewhere(&self, bucket: &str, key: &str, by: Option<&str>) {
+        let at = (bucket.to_string(), key.to_string());
+        let mut named = self.named.lock();
+        match by {
+            Some(by) => named.insert(at, by.to_string()),
+            None => named.remove(&at),
+        };
+    }
+
+    /// Makes every question about files named elsewhere fail.
+    pub fn fail_named(&self, on: bool) {
+        self.named_fails
             .store(on, std::sync::atomic::Ordering::SeqCst);
     }
 
@@ -1005,5 +1037,21 @@ impl Platform for StaticPlatform {
             })
             .into_iter()
             .collect())
+    }
+
+    async fn named_elsewhere(
+        &self,
+        bucket: &str,
+        keys: &[String],
+    ) -> Result<HashMap<String, String>> {
+        if self.named_fails.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(Error::Internal("nobody says what is named".into()));
+        }
+        let named = self.named.lock();
+        let by = |key: &String| named.get(&(bucket.to_string(), key.clone()));
+        let found = keys
+            .iter()
+            .filter_map(|k| Some((k.clone(), by(k)?.clone())));
+        Ok(found.collect())
     }
 }

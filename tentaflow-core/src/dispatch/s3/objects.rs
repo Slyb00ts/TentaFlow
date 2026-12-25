@@ -171,6 +171,55 @@ async fn ask_if(
     }
 }
 
+/// A file a person hands to another app of theirs, read with their rights.
+/// The instance waits for the end of the reading before it stops.
+pub(crate) struct GivenFile {
+    pub size: Option<u64>,
+    pub body: crate::s3::console::FileBody,
+    pub reader: Person,
+}
+
+/// Opens a file of a bucket of this node for the person, with the gate and
+/// the refusals of the console.
+pub(crate) async fn give_file(
+    ctx: &HandlerContext,
+    instance_id: &str,
+    bucket: &str,
+    key: &str,
+    version_id: Option<&str>,
+) -> Result<GivenFile, ProtocolError> {
+    let reader = person(ctx, instance_id, bucket)?;
+    let call = Unsigned {
+        method: "GET",
+        bucket,
+        key: Some(key),
+        query: version_query(version_id),
+        ..Default::default()
+    };
+    match reader.open_file(call).await.map_err(engine_err)? {
+        Ok((size, body)) => Ok(GivenFile { size, body, reader }),
+        Err(r) => Err(error_of(refused(&r, "GetObject"))),
+    }
+}
+
+/// Refuses unless the person may read the file, as the console would.
+pub(crate) async fn may_read(
+    ctx: &HandlerContext,
+    instance_id: &str,
+    bucket: &str,
+    key: &str,
+) -> Result<(), ProtocolError> {
+    let reader = person(ctx, instance_id, bucket)?;
+    let may = reader.may("GetObject", bucket, Some(key), None).await;
+    match may.map_err(engine_err)? {
+        true => Ok(()),
+        false => Err(error_of(reason(
+            "access_denied",
+            [("operation", "GetObject".to_string())],
+        ))),
+    }
+}
+
 /// An ETag as the store keeps it: without its quotes.
 fn bare_etag(etag: &str) -> Option<String> {
     let bare = etag

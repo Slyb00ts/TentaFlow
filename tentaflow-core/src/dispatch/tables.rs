@@ -10,6 +10,8 @@
 // =============================================================================
 
 mod collections;
+mod files;
+mod jobs;
 mod queries;
 
 use tentaflow_macros::{handler, observed, policy};
@@ -353,6 +355,17 @@ pub async fn tables_dispatch(
         P::LimitsRequest {} => queries::limits(ctx)?,
         P::LimitsSetRequest { limits } => queries::set_limits(ctx, limits).await?,
         P::WhoFindRequest { text } => collections::who_find(ctx, text)?,
+        P::AppendRequest {
+            collection_id,
+            table,
+            file,
+            format,
+            header,
+        } => jobs::append(ctx, collection_id, table, file, format, *header).await?,
+        P::JobRequest { job_id } => jobs::job(ctx, job_id)?,
+        P::FilesCheckRequest {} => files::check(ctx)?,
+        P::FilesRequest { collection_id, all } => files::list(ctx, collection_id.as_deref(), *all)?,
+        P::FileUsesRequest { file } => files::uses(ctx, file).await?,
         P::StatusResponse { .. }
         | P::CopyListResponse { .. }
         | P::DoneResponse {}
@@ -367,7 +380,11 @@ pub async fn tables_dispatch(
         | P::SavedPutResponse { .. }
         | P::JournalResponse { .. }
         | P::LimitsResponse { .. }
-        | P::WhoFindResponse { .. } => {
+        | P::WhoFindResponse { .. }
+        | P::AppendResponse { .. }
+        | P::JobResponse { .. }
+        | P::FilesResponse { .. }
+        | P::FileUsesResponse { .. } => {
             return Err(ProtocolError::bad_request("an answer is no request"));
         }
     };
@@ -491,4 +508,15 @@ tables_handler_entry!(
 tables_handler_entry!(
     "TablesWhoFindRequest",
     "tentaflow_ws_handler_tables_who_find"
+);
+tables_handler_entry!("TablesAppendRequest", "tentaflow_ws_handler_tables_append");
+tables_handler_entry!("TablesJobRequest", "tentaflow_ws_handler_tables_job");
+tables_handler_entry!(
+    "TablesFilesCheckRequest",
+    "tentaflow_ws_handler_tables_files_check"
+);
+tables_handler_entry!("TablesFilesRequest", "tentaflow_ws_handler_tables_files");
+tables_handler_entry!(
+    "TablesFileUsesRequest",
+    "tentaflow_ws_handler_tables_file_uses"
 );
