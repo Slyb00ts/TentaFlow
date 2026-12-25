@@ -147,13 +147,12 @@ pub fn beside<M: Clone + 'static>(locale: &Locale, wide: f64, list: Node<M>, res
 /// `does` is the verb on the button.
 pub fn question<M: Clone + 'static>(locale: &Locale, title: impl Into<Str>, says: impl Into<Str>, does: impl Into<Str>, danger: bool, yes: M, no: M) -> Node<M> {
     Window::new("question", title)
-        .size(Size::Small)
         .child(text("tv-window__says", says))
         .foot([
             Button::new(locale.t("cancel")).weight(Weight::Quiet).sends(no.clone()),
             Button::new(does).weight(if danger { Weight::Final } else { Weight::Main }).sends(yes),
         ])
-        .node(locale, no)
+        .above("tv-window is-small", "tv-over is-question", locale, no)
 }
 
 /// A short list of things to do, under the button that has the key `anchor`.

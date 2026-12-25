@@ -484,8 +484,8 @@ fn accounts(now: i64, locale: &Locale) -> Grid {
     let columns = vec![
         Column::new("who", 200.0).grow(1.2).role(Role::Title),
         Column::new("account", 220.0).grow(1.2).role(Role::Note),
-        Column::new("since", 130.0),
-        Column::new("used", 150.0),
+        Column::new("since", 130.0).look(Look::Moment),
+        Column::new("used", 150.0).look(Look::Moment),
         Column::new("state", 140.0).role(Role::State),
     ];
     let options = Options {
@@ -527,7 +527,7 @@ fn log(now: i64, locale: &Locale) -> Grid {
         memory.push(Id::Number(at as u64), vec![Value::Time(now - (3 + at as i64 * 13) * MINUTE), Value::Text(what.into()), Value::Text(who.into()), Value::Text(says.into()), Value::Text(state.into())]);
     }
     let columns = vec![
-        Column::new("when", 160.0),
+        Column::new("when", 130.0).look(Look::Moment),
         Column::new("what", 170.0).role(Role::Title),
         Column::new("who", 170.0),
         Column::new("says", 260.0).grow(1.0).role(Role::Note),

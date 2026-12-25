@@ -166,7 +166,7 @@ impl Usage {
             Column::new("speech", 120.0).aside().role(Role::Extra),
             Column::new("errors", 90.0).aside().role(Role::Extra),
             Column::new("cost", 100.0).aside(),
-            Column::new("last", 150.0).aside().role(Role::Extra),
+            Column::new("last", 130.0).look(Look::Moment).aside().role(Role::Extra),
         ]);
         let turns = [(Who::People, "people", "Osoby"), (Who::Groups, "groups", "Grupy"), (Who::Accounts, "accounts", "Konta techniczne")];
         let turns = (turns.iter().map(|(_, id, says)| ((*id).into(), (*says).into())).collect(), turns.iter().position(|(who, ..)| *who == self.who).unwrap_or(0));
@@ -276,7 +276,7 @@ impl Usage {
             Column::new("asks", 120.0).aside(),
             Column::new("first", 140.0).aside().role(Role::Extra),
             Column::new("errors", 100.0).aside().role(Role::Extra),
-            Column::new("last", 150.0).hidden().role(Role::Extra),
+            Column::new("last", 130.0).look(Look::Moment).hidden().role(Role::Extra),
         ];
         let mut grid = Grid::new(Rc::new(memory), columns, Options { on_phone: Some(View::Tree), ..options("Serwery", "serwer|serwery|serwerów") }, self.locale.clone());
         grid.feed().open_at_first([Id::Text("szpital-gpu".into())]);

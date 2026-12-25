@@ -197,7 +197,7 @@ impl Grid {
                 boxed(if *yes { "tv-yes is-on" } else { "tv-yes" }).attr("aria-label", says).child(icon(if *yes { "check" } else { "minus" }))
             }
             (Look::Mono, ..) => text("tv-mono", says),
-            (Look::Moment, _, Value::Time(at)) => text("tv-says-it", self.locale.when(*at, true)),
+            (Look::Moment, FieldKind::Time { clock }, Value::Time(at)) => text("tv-says-it", self.locale.when(*at, *clock)),
             (Look::When, _, Value::Time(at)) => text("tv-says-it", if line.depth == 0 { self.locale.when(*at, true) } else { self.locale.hour(*at as f64, 1e3) }),
             (_, FieldKind::Time { .. }, _) => text(if table { "tv-mono" } else { "tv-says-it" }, says),
             _ if column.role == Role::Title => self.found_in(says, "tv-name"),

@@ -294,7 +294,10 @@ impl Away {
             window = window.child(parts::part("Przekazana praca", time.note.clone(), work));
         }
         window
-            .apart(Button::new(if is_away { "Usuń" } else { "Zakończ" }).weight(Weight::Quiet).sends(AwayMsg::Leave(is_away, at)))
+            .apart({
+                let out = if is_away { Button::new("Usuń").icon("trash") } else { Button::new("Zakończ") };
+                out.weight(Weight::Quiet).sends(AwayMsg::Leave(is_away, at))
+            })
             .foot([Button::new("Zmień").icon("edit").sends(AwayMsg::Edit(is_away, at))])
             .node(&self.locale, AwayMsg::Close)
     }

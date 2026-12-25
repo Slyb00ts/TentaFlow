@@ -271,6 +271,8 @@
 .tv-over:has(> .tv-window > .tv-window__body > .tv-switcher) { place-items: start center; --top: clamp(24px, 9dvh, 96px); }
 .tv-over > .tv-window:has(> .tv-window__body > .tv-switcher) { max-height: min(860px, calc(100dvh - var(--top) - 24px)); margin-top: var(--top); }
 .tv-over.is-side { place-items: stretch end; background: rgba(3, 5, 16, 0.4); }
+/* A window opened from the details takes their place, and gives it back. Only a question stands over them. */
+.tv-over.is-side:has(~ .tv-over:not(.is-leaving, .is-question)) { display: none; }
 /* What was chosen from a list, beside it. */
 .tv-window.is-beside { width: auto; max-height: none; min-width: 0; border-color: var(--tf-border); border-radius: var(--tf-radius-lg); background: var(--tf-surface); box-shadow: var(--tf-surface-edge); animation: none; }
 .tv-window.is-side { max-height: none; border-width: 0 0 0 1px; border-radius: 16px 0 0 16px; animation-name: tv-side; }

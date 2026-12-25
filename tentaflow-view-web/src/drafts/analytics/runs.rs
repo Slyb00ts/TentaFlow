@@ -96,7 +96,7 @@ fn table(source: Memory, locale: &Locale) -> Grid {
     let columns = vec![
         Column::new("name", 260.0).grow(1.3).look(Look::Over { note: "what".into() }).role(Role::Title),
         Column::new("server", 120.0).role(Role::Note),
-        Column::new("when", 160.0),
+        Column::new("when", 130.0).look(Look::Moment),
         Column::new("long", 110.0),
         Column::new("who", 170.0).role(Role::Extra),
         Column::new("size", 100.0).role(Role::Extra),

@@ -94,7 +94,8 @@ Jeśli jej nie ma, dopisz zasadę, zamiast robić wyjątek na swoim ekranie.
 - W szczegółach obok się czyta i zaczyna działania; samo zmienianie jest w oknie. Jedyny wyjątek to
   kolejka, w której o każdej rzeczy podejmuje się tę samą krótką decyzję, jak ocena w Katalogu
   danych: decyzja stoi w szczegółach, a „Zapisz i następny” przechodzi dalej.
-- Nad oknem może stanąć tylko pytanie. Okno nie otwiera drugiego okna.
+- Nad oknem może stanąć tylko pytanie. Okno nie otwiera drugiego okna. Na telefonie okno otwarte ze
+  szczegółów zajmuje ich miejsce, a po zamknięciu szczegóły wracają; robi to kontrolka.
 - Rzeczy, które mają w sobie następne, są drzewkiem (`Memory::tree`), a nie kolejnymi stronami.
 
 ### Gdzie się zapisuje
@@ -123,6 +124,7 @@ naciśnięcie obok okna nie zamyka go, gdy coś już wpisano (`Window::keeps`).
 | coś, czego prawie nikt nie potrzebuje | zwinięta część (`parts::fold`), na przykład „Dane techniczne” |
 | to, co dotyczy całego ekranu: okres, serwer, dodawanie | przyciski w nagłówku |
 | szukanie i filtry listy | pasek nad tą listą |
+| kiedy coś się stało | „dziś 13:58”, „17 gru 13:55” (`Look::Moment`); pełna data z cyframi tylko w polu do wpisania i w tabeli z danymi |
 
 ### Jak się o czymś mówi
 

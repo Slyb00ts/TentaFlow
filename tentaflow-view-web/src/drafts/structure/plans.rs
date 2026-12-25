@@ -88,7 +88,7 @@ impl Plans {
         for (at, (days, what, who, how)) in PAST.into_iter().enumerate() {
             memory.push(Id::Number(at as u64), vec![Value::Text(what.into()), Value::Text(who.into()), Value::Text(how.into()), Value::Time(now - days * super::super::DAY - at as i64 * 47 * 60_000)]);
         }
-        let columns = vec![Column::new("what", 380.0).grow(2.0).role(Role::Title), Column::new("who", 190.0).grow(0.6).role(Role::Note), Column::new("how", 120.0).look(Look::Auto).role(Role::State), Column::new("at", 170.0)];
+        let columns = vec![Column::new("what", 380.0).grow(2.0).role(Role::Title), Column::new("who", 190.0).grow(0.6).role(Role::Note), Column::new("how", 120.0).look(Look::Auto).role(Role::State), Column::new("at", 130.0).look(Look::Moment)];
         let options = Options { label: "Historia zmian".into(), on_phone: Some(View::List), search: true, sort: true, filter: true, noun: Some("zmiana|zmiany|zmian".into()), ..Options::default() };
         Plans { past: Nested::new("past", Grid::new(Rc::new(memory), columns, options, locale.clone())), one: state.split(',').any(|word| word == "past").then_some(5), locale }
     }
