@@ -89,7 +89,18 @@ impl Button {
         self.node(move || message.clone())
     }
 
+    /// Sends the `Form` it stands in; the form knows with what.
+    pub fn submits<M: 'static>(self) -> Node<M> {
+        self.bones().attr("type", "submit")
+    }
+
     pub fn node<M: 'static>(self, message: impl Fn() -> M + 'static) -> Node<M> {
+        let works = !self.off && !self.busy;
+        let node = self.bones();
+        if works { node.on(On::Press, move |_| Some(message())) } else { node }
+    }
+
+    fn bones<M: 'static>(self) -> Node<M> {
         let class = format!(
             "tv-btn tv-btn--{}{}{}{}",
             match self.weight {
@@ -110,12 +121,7 @@ impl Button {
             .attr_if(self.bare, "title", self.label.clone())
             .attr_if(self.off, "disabled", "");
         let node = if self.bare { node } else { node.child(text("tv-btn__label", self.label)) };
-        let node = node.maybe(self.after.map(icon));
-        if self.off || self.busy {
-            node
-        } else {
-            node.on(On::Press, move |_| Some(message()))
-        }
+        node.maybe(self.after.map(icon))
     }
 }
 
@@ -170,6 +176,10 @@ pub fn face<M: 'static>(name: &str) -> Node<M> {
     if letters.len() > 2 {
         letters = vec![letters[0], letters[letters.len() - 1]];
     }
+    // The name of an account, `admin`, has no capitals.
+    if letters.is_empty() {
+        letters = name.chars().filter(|letter| letter.is_alphanumeric()).take(2).flat_map(char::to_uppercase).collect();
+    }
     let hue = name.bytes().fold(7u32, |sum, byte| sum.wrapping_mul(31).wrapping_add(u32::from(byte))) % 5 + 1;
     text("tv-face", letters.into_iter().collect::<String>()).attr("data-tone", format!("data-{hue}")).attr("aria-hidden", "true")
 }
@@ -199,12 +209,17 @@ pub fn spinner<M: 'static>() -> Node<M> {
 /// Something to know about the screen: a picture of its tone, a sentence, and
 /// maybe what can be done about it.
 pub fn note<M: 'static>(tone: Tone, title: Str, says: Str, does: Option<Node<M>>) -> Node<M> {
-    let glyph = match tone {
+    noted(None, tone, title, says, does)
+}
+
+/// The same with a picture of its own.
+pub fn noted<M: 'static>(glyph: Option<&'static str>, tone: Tone, title: Str, says: Str, does: Option<Node<M>>) -> Node<M> {
+    let glyph = glyph.unwrap_or(match tone {
         Tone::Good => "check-circle",
         Tone::Warn => "warning",
         Tone::Bad => "alert",
         _ => "info",
-    };
+    });
     boxed("tv-notice")
         .attr("data-tone", tone.name())
         .attr("role", if tone == Tone::Bad { "alert" } else { "status" })

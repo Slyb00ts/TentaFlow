@@ -49,6 +49,8 @@ fn take(blocks: Vec<prose::Block>, deep: u8, under: Option<&Shape>, all: &mut Ve
             prose::Block::Head(level, runs) => all.push(Block::new(Shape::Head(level.min(3)), text(&runs))),
             prose::Block::Code { language, text } => all.push(Block::new(Shape::Code(language), Text::plain(&text))),
             prose::Block::Rule => all.push(Block::new(Shape::Rule, Text::default())),
+            // What a model thought first is not what it wrote.
+            prose::Block::Thought(_) => {}
             prose::Block::Quote(inside) => take(inside, 0, Some(&Shape::Quote), all),
             prose::Block::Table { head, rows, .. } => {
                 let wide = head.len().max(1);

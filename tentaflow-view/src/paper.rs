@@ -4,7 +4,12 @@
 //          the way a real surface would, so a mistake of `Live` shows up in it.
 // =============================================================================
 
-use std::collections::{BTreeMap, HashMap};
+use std::cell::RefCell;
+use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::future::Future;
+use std::pin::Pin;
+use std::rc::Rc;
+use std::task::{Context, Waker};
 
 use crate::data::Value;
 use crate::live::{Live, Surface};
@@ -174,16 +179,21 @@ pub struct Desk<C: Control> {
     /// The words and numbers that were told with it.
     pub given: Vec<(&'static str, String)>,
     pub copied: Vec<String>,
+    /// Files that were given to keep: the name and the text.
+    pub saved: Vec<(String, String)>,
     /// News nobody around gathered.
     pub news: Vec<Str>,
     pub forgotten: Vec<u32>,
     /// Where the keyboard was put last.
     pub keyboard: Option<Key>,
+    /// Work that goes on, and what it said.
+    works: Vec<Pin<Box<dyn Future<Output = ()>>>>,
+    said: Rc<RefCell<VecDeque<C::Msg>>>,
 }
 
 impl<C: Control> Desk<C> {
     pub fn new(control: C) -> Desk<C> {
-        let mut desk = Desk { control, live: Live::default(), paper: Paper::default(), later: Vec::new(), told: Vec::new(), given: Vec::new(), copied: Vec::new(), news: Vec::new(), forgotten: Vec::new(), keyboard: None };
+        let mut desk = Desk { control, live: Live::default(), paper: Paper::default(), later: Vec::new(), told: Vec::new(), given: Vec::new(), copied: Vec::new(), saved: Vec::new(), news: Vec::new(), forgotten: Vec::new(), keyboard: None, works: Vec::new(), said: Rc::default() };
         desk.draw();
         desk
     }
@@ -219,13 +229,39 @@ impl<C: Control> Desk<C> {
                     self.given.push((name, data.iter().map(|(_, value)| said(value)).collect::<Vec<_>>().join("x")));
                 }
                 Effect::Copy(text) => self.copied.push(text),
+                Effect::Save { name, text } => self.saved.push((name, text)),
                 Effect::Clip { text, marks, .. } => self.copied.push(if marks.is_empty() { text } else { marks }),
                 Effect::Focus { key, .. } => self.keyboard = Some(key),
                 Effect::Say(say) => self.news.push(say.title),
                 Effect::Forget(ticket) => self.forgotten.push(ticket),
+                Effect::Work(work) => {
+                    let said = self.said.clone();
+                    self.works.push(Box::pin(work.begin(move |message| said.borrow_mut().push_back(message))));
+                }
                 Effect::Scroll { .. } | Effect::Reveal(_) | Effect::Begin { .. } | Effect::Choose(_) => {}
             }
         }
+    }
+
+    /// Lets the work go as far as it can now, and what it said come.
+    pub fn settle(&mut self) {
+        loop {
+            let mut works = std::mem::take(&mut self.works);
+            works.retain_mut(|work| work.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_pending());
+            self.works.append(&mut works);
+            let said: Vec<C::Msg> = self.said.borrow_mut().drain(..).collect();
+            if said.is_empty() {
+                return;
+            }
+            for message in said {
+                self.send(message);
+            }
+        }
+    }
+
+    /// Pieces of work that are not over.
+    pub fn works(&self) -> usize {
+        self.works.len()
     }
 
     /// Lets the waiting messages come, as they would after a while.

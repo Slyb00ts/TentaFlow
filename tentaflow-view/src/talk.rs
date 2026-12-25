@@ -1,13 +1,16 @@
 // =============================================================================
 // File: tentaflow-view/src/talk.rs
 // Purpose: A conversation: what was said, the answer while it is written, a
-//          question of an agent, and the place to write. The owner gets `say`
-//          with the number of the answer it is to write, and writes it with
-//          `Doing`, `More` and `Over`; besides that `stop`, `again`, `answer`,
-//          `open`, and everything `Compose` tells.
+//          question of an agent, and the place to write. It goes one of two ways.
+//          On its own it puts the messages in itself: the owner gets `say` with
+//          the number of the answer it is to write, and writes it with `Doing`,
+//          `More` and `Over`. `led` it shows only what the owner gives with `set`,
+//          `put` and `cut`. Besides `say` the owner gets `stop`, `again`,
+//          `answer`, `open`, `act` with what was pressed beside a message, and
+//          everything `Compose` tells.
 // =============================================================================
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use crate::agents::{asked, Ask, LEAVES};
@@ -18,7 +21,7 @@ use crate::locale::Locale;
 use crate::node::{boxed, icon, text, Kind, Node, On, Str};
 use crate::parts::{self, Button, Weight};
 use crate::prose::{self, Block, Prose};
-use crate::run::{Control, Cx, Effect, Nested};
+use crate::run::{Control, Cx, Effect, Given, Nested};
 
 /// Messages in the tree at first, and how many more come when somebody scrolls
 /// up to the oldest of them.
@@ -44,6 +47,120 @@ pub struct Source {
     pub label: Str,
 }
 
+/// A short thing about an answer: how fast it was, how long.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Chip {
+    pub glyph: Option<&'static str>,
+    pub tone: Tone,
+    pub says: Str,
+}
+
+/// Something a person can do about a message. The owner gets `act` with the
+/// number of the message (`said`) and the `id` of what was pressed.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Act {
+    pub id: Str,
+    pub glyph: &'static str,
+    pub label: Str,
+    /// More about it, for the pointer that rests on it.
+    pub why: Str,
+    /// Only the picture is seen.
+    pub bare: bool,
+    pub off: bool,
+    pub main: bool,
+}
+
+impl Act {
+    pub fn new(id: &str, glyph: &'static str, label: &str) -> Act {
+        Act { id: id.into(), glyph, label: label.into(), why: "".into(), bare: false, off: false, main: false }
+    }
+
+    pub fn why(mut self, why: &str) -> Act {
+        self.why = why.into();
+        self
+    }
+
+    pub fn bare(mut self) -> Act {
+        self.bare = true;
+        self
+    }
+
+    pub fn off(mut self) -> Act {
+        self.off = true;
+        self
+    }
+
+    pub fn main(mut self) -> Act {
+        self.main = true;
+        self
+    }
+
+    fn node(&self, said: u64, weight: Weight) -> Node<TalkMsg> {
+        let button = Button::new(self.label.clone()).icon(self.glyph).small().weight(if self.main { Weight::Main } else { weight }).off(self.off);
+        let node = (if self.bare { button.bare() } else { button }).sends(TalkMsg::Act(said, self.id.clone()));
+        if self.why.is_empty() {
+            return node;
+        }
+        if !self.off {
+            return node.attr("title", self.why.clone());
+        }
+        // Nobody can point at a button that is off; what is around it can say why.
+        boxed("tv-said__off").attr("title", self.why.clone()).attr("tabindex", "0").attr("role", "note").attr("aria-label", self.why.clone()).child(node)
+    }
+}
+
+/// Something to know about an answer that is not simply there.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Remark {
+    pub tone: Tone,
+    pub glyph: Option<&'static str>,
+    pub title: Str,
+    pub says: Str,
+    pub acts: Vec<Act>,
+}
+
+impl Remark {
+    pub fn new(tone: Tone, title: &str, says: &str) -> Remark {
+        Remark { tone, glyph: None, title: title.into(), says: says.into(), acts: Vec::new() }
+    }
+
+    pub fn glyph(mut self, glyph: &'static str) -> Remark {
+        self.glyph = Some(glyph);
+        self
+    }
+
+    pub fn act(mut self, act: Act) -> Remark {
+        self.acts.push(act);
+        self
+    }
+
+    fn node(&self, said: u64) -> Node<TalkMsg> {
+        let does = (!self.acts.is_empty()).then(|| boxed("tv-said__do").all(self.acts.iter().map(|act| act.node(said, Weight::Plain))));
+        parts::noted(self.glyph, self.tone, self.title.clone(), self.says.clone(), does)
+    }
+}
+
+/// A text that belongs to the answer and is folded away: tools a model wrote down.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Aside {
+    pub id: Str,
+    pub title: Str,
+    pub about: Str,
+    pub text: Str,
+    /// Until somebody folds it himself.
+    pub open: bool,
+}
+
+/// A file the answer made.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Paper {
+    /// The end of its name: `pdf`.
+    pub kind: Str,
+    pub name: Str,
+    pub about: Str,
+    pub acts: Vec<Act>,
+}
+
 #[derive(Clone, Debug)]
 pub struct Speech {
     pub id: u64,
@@ -53,18 +170,66 @@ pub struct Speech {
     text: String,
     blocks: Vec<Block>,
     files: Vec<Rc<Taken>>,
-    /// What the agent did on the way, the last one being done now.
+    /// What was done on the way, the last one being done now.
     steps: Vec<Str>,
     end: Option<End>,
     from: Vec<Source>,
-    /// Short things about the answer: the model, the time.
-    facts: Vec<Str>,
+    chips: Vec<Chip>,
+    asides: Vec<Aside>,
+    /// What to know before the files the answer made, and after them.
+    before: Vec<Remark>,
+    after: Vec<Remark>,
+    papers: Vec<Paper>,
+    /// Beside the short things on the left, and at the right edge.
+    leads: Vec<Act>,
+    acts: Vec<Act>,
+    /// One quiet line under a message, and what can be done about it.
+    under: Option<(Str, Vec<Act>)>,
 }
 
 impl Speech {
     fn new(id: u64, mine: bool, who: Str, at: Option<i64>, text: &str) -> Speech {
         let blocks = if mine { Vec::new() } else { prose::read(text, false) };
-        Speech { id, mine, who, at, text: text.to_owned(), blocks, files: Vec::new(), steps: Vec::new(), end: Some(End::Done), from: Vec::new(), facts: Vec::new() }
+        Speech {
+            id,
+            mine,
+            who,
+            at,
+            text: text.to_owned(),
+            blocks,
+            files: Vec::new(),
+            steps: Vec::new(),
+            end: Some(End::Done),
+            from: Vec::new(),
+            chips: Vec::new(),
+            asides: Vec::new(),
+            before: Vec::new(),
+            after: Vec::new(),
+            papers: Vec::new(),
+            leads: Vec::new(),
+            acts: Vec::new(),
+            under: None,
+        }
+    }
+
+    /// Something the person here said. The number names it for ever: no other
+    /// message, in any conversation shown in the same place, may have it.
+    pub fn mine(id: u64, who: &str, at: i64, text: &str) -> Speech {
+        Speech::new(id, true, who.into(), Some(at), text)
+    }
+
+    pub fn theirs(id: u64, who: &str, at: i64, text: &str) -> Speech {
+        Speech::new(id, false, who.into(), Some(at), text)
+    }
+
+    /// More of it is coming. `now` says what is being done; it may be empty.
+    pub fn writes(mut self, now: &str) -> Speech {
+        self.blocks = prose::read(&self.text, true);
+        self.end = None;
+        if !now.is_empty() {
+            self.steps.push(now.into());
+        }
+        self
     }
 
     pub fn from(mut self, id: &str, label: &str) -> Speech {
@@ -72,8 +237,12 @@ impl Speech {
         self
     }
 
-    pub fn fact(mut self, says: &str) -> Speech {
-        self.facts.push(says.into());
+    pub fn fact(self, says: &str) -> Speech {
+        self.chip(None, Tone::Plain, says)
+    }
+
+    pub fn chip(mut self, glyph: Option<&'static str>, tone: Tone, says: &str) -> Speech {
+        self.chips.push(Chip { glyph, tone, says: says.into() });
         self
     }
 
@@ -87,7 +256,45 @@ impl Speech {
         self
     }
 
-    fn writes(&self) -> bool {
+    pub fn aside(mut self, aside: Aside) -> Speech {
+        self.asides.push(aside);
+        self
+    }
+
+    /// Under the words, before the files it made.
+    pub fn hint(mut self, remark: Remark) -> Speech {
+        self.before.push(remark);
+        self
+    }
+
+    pub fn remark(mut self, remark: Remark) -> Speech {
+        self.after.push(remark);
+        self
+    }
+
+    pub fn paper(mut self, paper: Paper) -> Speech {
+        self.papers.push(paper);
+        self
+    }
+
+    /// Beside the short things about it.
+    pub fn lead(mut self, act: Act) -> Speech {
+        self.leads.push(act);
+        self
+    }
+
+    /// At the right edge, after the button that copies.
+    pub fn act(mut self, act: Act) -> Speech {
+        self.acts.push(act);
+        self
+    }
+
+    pub fn under(mut self, says: &str, acts: Vec<Act>) -> Speech {
+        self.under = Some((says.into(), acts));
+        self
+    }
+
+    fn is_writing(&self) -> bool {
         self.end.is_none()
     }
 }
@@ -109,10 +316,15 @@ pub enum TalkMsg {
     CopyCode(Str),
     Uncopied(u32),
     Again(u64),
-    Steps(u64),
+    /// Something beside a message was pressed.
+    Act(u64, Str),
+    /// A file of a message, by its place.
+    File(u64, usize),
+    /// A part of a message that folds; whether it is open now.
+    Fold(u64, Str, bool),
     Open(Str),
-    /// A message that was offered to begin with.
-    Begin(Str),
+    /// An offer to begin with, by its place.
+    Begin(usize),
     Scrolled { y: f64, left: f64 },
     ToEnd,
 }
@@ -123,15 +335,34 @@ pub struct Offer {
     pub glyph: &'static str,
     pub about: Str,
     pub says: Str,
+    /// It is not said but done: the owner gets `begin` with this name.
+    pub does: Option<Str>,
+}
+
+impl Offer {
+    pub fn new(glyph: &'static str, about: &str, says: &str) -> Offer {
+        Offer { glyph, about: about.into(), says: says.into(), does: None }
+    }
+
+    pub fn does(mut self, id: &str) -> Offer {
+        self.does = Some(id.into());
+        self
+    }
 }
 
 pub struct Talk {
     locale: Locale,
     me: Str,
     agent: Str,
+    /// The first letters of the person, when the name does not say them.
+    letters: Option<Str>,
+    hello: Str,
+    about: Str,
     all: Vec<Speech>,
     next: u64,
     shown: usize,
+    /// What is said comes only from the owner.
+    led: bool,
     pub compose: Nested<Compose>,
     ask: Option<Ask>,
     offers: Vec<Offer>,
@@ -140,18 +371,56 @@ pub struct Talk {
     missed: bool,
     copied: Option<u64>,
     turn: u32,
-    steps: HashSet<u64>,
+    /// Folds somebody turned himself, by the number of the message and the name.
+    folds: HashMap<(u64, Str), bool>,
 }
 
 impl Talk {
     pub fn new(me: &str, agent: &str, locale: Locale) -> Talk {
         let compose = Nested::new("write", Compose::new(locale.clone()));
-        Talk { locale, me: me.into(), agent: agent.into(), all: Vec::new(), next: 0, shown: PAGE, compose, ask: None, offers: Vec::new(), away: false, missed: false, copied: None, turn: 0, steps: HashSet::new() }
+        Talk {
+            me: me.into(),
+            agent: agent.into(),
+            letters: None,
+            hello: agent.into(),
+            about: locale.t("talk.none").into(),
+            all: Vec::new(),
+            next: 0,
+            shown: PAGE,
+            led: false,
+            compose,
+            ask: None,
+            offers: Vec::new(),
+            away: false,
+            missed: false,
+            copied: None,
+            turn: 0,
+            folds: HashMap::new(),
+            locale,
+        }
     }
 
     pub fn compose(mut self, change: impl FnOnce(Compose) -> Compose) -> Talk {
         let own = self.compose.control;
         self.compose = Nested::new("write", change(own));
+        self
+    }
+
+    /// The owner keeps the conversation and says what stands in it. What a person
+    /// writes is told with `say` and is not shown until the owner puts it here.
+    pub fn led(mut self) -> Talk {
+        self.led = true;
+        self
+    }
+
+    /// The letters on the round picture of the person.
+    pub fn letters(&mut self, letters: &str) {
+        self.letters = Some(letters.into());
+    }
+
+    /// What stands in a conversation where nothing was said yet.
+    pub fn hello(mut self, title: &str, about: &str) -> Talk {
+        (self.hello, self.about) = (title.into(), about.into());
         self
     }
 
@@ -180,9 +449,43 @@ impl Talk {
         self
     }
 
+    // ---- what the owner of a led conversation says ----------------------------
+
+    /// Another conversation: all of it, seen from its end.
+    pub fn set(&mut self, all: Vec<Speech>, cx: &mut Cx<TalkMsg>) {
+        self.all = all;
+        self.shown = PAGE;
+        self.compose.control.answers = self.writing().is_some();
+        self.to_end(cx);
+    }
+
+    /// The message with this number is like this now; one that is not here yet
+    /// comes at the end.
+    pub fn put(&mut self, speech: Speech) {
+        let more = match self.at(speech.id) {
+            Some(own) => {
+                let more = speech.text.len() > own.text.len() || (own.is_writing() && !speech.is_writing());
+                *own = speech;
+                more
+            }
+            None => {
+                self.all.push(speech);
+                true
+            }
+        };
+        self.missed |= more && self.away;
+        self.compose.control.answers = self.writing().is_some();
+    }
+
+    /// Takes a message away.
+    pub fn cut(&mut self, id: u64) {
+        self.all.retain(|speech| speech.id != id);
+        self.compose.control.answers = self.writing().is_some();
+    }
+
     /// The number of the answer that is being written.
     pub fn writing(&self) -> Option<u64> {
-        self.all.last().filter(|speech| speech.writes()).map(|speech| speech.id)
+        self.all.last().filter(|speech| speech.is_writing()).map(|speech| speech.id)
     }
 
     fn begin_answer(&mut self, at: Option<i64>) {
@@ -206,21 +509,22 @@ impl Talk {
 
     fn compose_told(&mut self, message: ComposeMsg, cx: &mut Cx<TalkMsg>) {
         for (name, data) in self.compose.update(message, cx, TalkMsg::Compose) {
-            let word = |field: &str| data.iter().find(|(own, _)| &**own == field).map(|(_, value)| value.clone());
             match name {
                 "say" => {
-                    let text = word("text").and_then(|text| text.text().map(str::to_owned)).unwrap_or_default();
+                    let text = data.text("text").to_owned();
                     if self.ask.is_some() {
                         self.answer(&text, cx);
                     } else {
                         let sent = std::mem::take(&mut self.compose.control.sent);
-                        self.say(&text, word("files").unwrap_or(Value::Missing), sent, cx);
+                        self.say(&text, data.given("files").clone(), sent, cx);
                     }
                 }
                 "stop" => {
                     if let Some(id) = self.writing() {
                         cx.emit("stop", vec![("answer".into(), Value::Number(id as f64))]);
-                        self.over(id, End::Stopped);
+                        if !self.led {
+                            self.over(id, End::Stopped);
+                        }
                     }
                 }
                 name => cx.emit(name, data),
@@ -229,6 +533,10 @@ impl Talk {
     }
 
     fn say(&mut self, says: &str, files: Value, sent: Vec<Rc<Taken>>, cx: &mut Cx<TalkMsg>) {
+        if self.led {
+            cx.emit("say", vec![("text".into(), Value::Text(says.into())), ("files".into(), files)]);
+            return;
+        }
         let now = self.locale.present();
         self.next += 1;
         let mut mine = Speech::new(self.next, true, self.me.clone(), now, says);
@@ -256,7 +564,7 @@ impl Talk {
         self.compose.control.answers = self.writing().is_some();
     }
 
-    fn to_end(&mut self, cx: &mut Cx<TalkMsg>) {
+    pub fn to_end(&mut self, cx: &mut Cx<TalkMsg>) {
         (self.away, self.missed) = (false, false);
         cx.effects.push(Effect::Scroll { key: "all".into(), x: None, y: Some(f64::INFINITY) });
     }
@@ -265,29 +573,42 @@ impl Talk {
 
     /// `Anna Kowalska · 14:32`
     fn who(&self, speech: &Speech) -> Node<TalkMsg> {
-        let clock = speech.at.map(|at| self.locale.day_and_clock(at).1);
-        boxed("tv-said__who").child(text("tv-said__name", speech.who.clone())).maybe(clock.map(|clock| text("tv-said__time", clock)))
+        let says = match speech.at {
+            Some(at) => format!("{} · {}", speech.who, self.locale.day_and_clock(at).1).into(),
+            None => speech.who.clone(),
+        };
+        text("tv-said__who", says)
     }
 
     fn mine(&self, speech: &Speech) -> Node<TalkMsg> {
-        let files = (!speech.files.is_empty()).then(|| {
-            boxed("tv-said__files").all(speech.files.iter().map(|file| {
-                if file.picture.is_some() {
-                    return boxed("tv-said__picture").attr("title", file.name.clone()).child(Node::new(Kind::Picture, "").attr("src", file.picture.clone().unwrap_or_default()).attr("alt", file.name.clone()));
-                }
-                boxed("tv-piece__in").child(files::face(file, Tone::Accent)).child(boxed("tv-words").child(text("tv-piece__name", file.name.clone())).child(text("tv-piece__says", self.locale.bytes(file.size))))
-            }))
+        let id = speech.id;
+        let pictures = speech.files.iter().filter_map(|file| file.picture.as_ref().map(|address| (file, address))).map(|(file, address)| {
+            boxed("tv-said__picture").attr("title", file.name.clone()).child(Node::new(Kind::Picture, "").attr("src", address.clone()).attr("alt", file.name.clone()))
         });
+        let files: Vec<Node<TalkMsg>> = speech.files.iter().enumerate().filter(|(_, file)| file.picture.is_none()).map(|(nth, file)| {
+            Node::new(Kind::Button, "tv-filed")
+                .attr("title", self.locale.with("talk.file.show", &[&file.name]))
+                .child(icon(files::glyph(&file.name)))
+                .child(files::clipped(&file.name))
+                .sends(On::Press, TalkMsg::File(id, nth))
+        }).collect();
+        let under = speech.under.as_ref().map(|(says, acts)| boxed("tv-said__under").child(text("", says.clone())).all(acts.iter().map(|act| act.node(id, Weight::Quiet))));
+        let face = match &self.letters {
+            Some(letters) => text("tv-face", letters.clone()).attr("aria-hidden", "true"),
+            None => parts::face(&speech.who),
+        };
         boxed("tv-said is-mine")
-            .key(speech.id)
+            .key(id)
             .attr("role", "article")
             .child(
                 boxed("tv-said__body")
                     .child(self.who(speech))
-                    .maybe(files)
-                    .maybe((!speech.text.is_empty()).then(|| boxed("tv-said__own").child(self.copy_button(speech.id)).child(boxed("tv-said__bubble").child(text("", speech.text.as_str()))))),
+                    .all(pictures)
+                    .maybe((!files.is_empty()).then(|| boxed("tv-said__files").all(files)))
+                    .maybe((!speech.text.is_empty()).then(|| boxed("tv-said__own").child(self.copy_button(id)).child(boxed("tv-said__bubble").child(text("", speech.text.as_str())))))
+                    .maybe(under),
             )
-            .child(parts::face(&speech.who))
+            .child(face)
     }
 
     fn copy_button(&self, id: u64) -> Node<TalkMsg> {
@@ -295,16 +616,16 @@ impl Talk {
         Button::new(self.locale.t(if done { "copied.it" } else { "copy" })).icon(if done { "check" } else { "copy" }).bare().small().weight(Weight::Quiet).sends(TalkMsg::Copy(id))
     }
 
-    /// The way the answer was made: now, or folded into one line when it is over.
+    fn is_open(&self, id: u64, name: &str, else_: bool) -> bool {
+        self.folds.get(&(id, Str::from(name))).copied().unwrap_or(else_)
+    }
+
+    /// The way the answer was made, folded into one line when it is over.
     fn way(&self, speech: &Speech) -> Option<Node<TalkMsg>> {
-        if speech.writes() {
-            let says = speech.steps.last().cloned().or_else(|| speech.text.is_empty().then(|| self.locale.t("talk.thinks").into()))?;
-            return Some(boxed("tv-way is-live").attr("role", "status").child(boxed("tv-way__dot").attr("aria-hidden", "true")).child(text("tv-way__says", says)));
-        }
-        if speech.steps.is_empty() {
+        if speech.is_writing() || speech.steps.is_empty() {
             return None;
         }
-        let open = self.steps.contains(&speech.id);
+        let open = self.is_open(speech.id, "steps", false);
         Some(
             boxed(if open { "tv-way is-open" } else { "tv-way" })
                 .child(
@@ -313,38 +634,87 @@ impl Talk {
                         .child(icon("check"))
                         .child(text("", self.locale.count("talk.steps", speech.steps.len())))
                         .child(icon("chevron-right"))
-                        .sends(On::Press, TalkMsg::Steps(speech.id)),
+                        .sends(On::Press, TalkMsg::Fold(speech.id, "steps".into(), !open)),
                 )
                 .child(boxed("tv-way__fold").child(boxed("tv-way__in").all(speech.steps.iter().map(|says| boxed("tv-way__one").child(text("", says.clone())))))),
         )
     }
 
+    /// What the answer waits for: dots until its first word, and beside them what
+    /// is being done.
+    fn waits(&self, speech: &Speech) -> Option<Node<TalkMsg>> {
+        let has_words = speech.blocks.iter().any(|block| !matches!(block, Block::Thought(_)));
+        let now = speech.steps.last();
+        if !speech.is_writing() || (has_words && now.is_none()) {
+            return None;
+        }
+        let dots = (!has_words).then(|| boxed("tv-typing").attr("aria-hidden", "true").child(boxed("")).child(boxed("")).child(boxed("")));
+        let says = now.cloned().or_else(|| (!self.led).then(|| self.locale.t("talk.thinks").into()));
+        Some(boxed("tv-said__now").attr("role", "status").maybe(dots).maybe(says.map(|says| text("tv-said__doing", says))))
+    }
+
+    fn aside(&self, id: u64, aside: &Aside) -> Node<TalkMsg> {
+        let open = self.is_open(id, &aside.id, aside.open);
+        boxed(if open { "tv-aside is-open" } else { "tv-aside" })
+            .child(
+                Node::new(Kind::Button, "tv-aside__head")
+                    .attr("aria-expanded", if open { "true" } else { "false" })
+                    .child(icon("chevron-right"))
+                    .child(text("", aside.title.clone()))
+                    .sends(On::Press, TalkMsg::Fold(id, aside.id.clone(), !open)),
+            )
+            .child(
+                boxed("tv-aside__fold").child(
+                    boxed("tv-aside__in").attr_if(!open, "inert", "")
+                        .maybe((!aside.about.is_empty()).then(|| text("tv-aside__about", aside.about.clone())))
+                        .child(text("tv-aside__text", aside.text.clone())),
+                ),
+            )
+    }
+
+    fn paper(id: u64, paper: &Paper) -> Node<TalkMsg> {
+        boxed("tv-made")
+            .child(
+                boxed("tv-made__what")
+                    .child(boxed("tv-made__name").child(text("tv-made__kind", paper.kind.clone()).attr("data-kind", paper.kind.clone())).child(text("", paper.name.clone())))
+                    .maybe((!paper.about.is_empty()).then(|| text("tv-made__about", paper.about.clone()))),
+            )
+            .child(boxed("tv-made__does").all(paper.acts.iter().map(|act| act.node(id, Weight::Plain))))
+    }
+
     fn theirs(&self, speech: &Speech, is_last: bool) -> Node<TalkMsg> {
         let t = |key| self.locale.t(key);
         let id = speech.id;
-        let writes = speech.writes();
+        let writes = speech.is_writing();
         let from = (!speech.from.is_empty()).then(|| {
             boxed("tv-said__from").child(text("tv-said__label", t("talk.from"))).all(speech.from.iter().enumerate().map(|(at, source)| {
                 Node::new(Kind::Button, "tv-from").child(text("tv-from__nth", (at + 1).to_string())).child(text("tv-from__label", source.label.clone())).sends(On::Press, TalkMsg::Open(source.id.clone()))
             }))
         });
-        let again = |weight| Button::new(t("talk.again")).icon("refresh").small().weight(weight);
+        let again = || Button::new(t("talk.again")).icon("refresh").small();
         let trouble = match &speech.end {
-            Some(End::Failed(why)) => Some(parts::note(Tone::Bad, t("talk.failed").into(), why.clone(), Some(again(Weight::Plain).sends(TalkMsg::Again(id))))),
-            Some(End::Stopped) => Some(boxed("tv-said__note").child(icon("stop")).child(text("", t("talk.stopped")))),
+            Some(End::Failed(why)) => {
+                let does = boxed("tv-said__do").child(again().sends(TalkMsg::Again(id)));
+                Some(parts::note(Tone::Bad, t("talk.failed").into(), why.clone(), Some(does)))
+            }
+            Some(End::Stopped) => Some(parts::note(Tone::Info, t("talk.stopped").into(), "".into(), None)),
             _ => None,
         };
-        let failed = matches!(speech.end, Some(End::Failed(_)));
-        let has_does = !speech.text.is_empty() || is_last || !speech.facts.is_empty();
-        let does = (!writes && !failed && has_does).then(|| {
-            boxed("tv-said__does")
-                .maybe((!speech.text.is_empty()).then(|| self.copy_button(id)))
-                // Only the last answer can be written once more; the others were
-                // answered already.
-                .maybe(is_last.then(|| again(Weight::Quiet).bare().sends(TalkMsg::Again(id))))
-                .maybe((!speech.facts.is_empty()).then(|| text("tv-said__facts", speech.facts.iter().map(|says| &**says).collect::<Vec<_>>().join(" · "))))
+        let has_words = !speech.text.is_empty();
+        // Only the last answer can be written once more; the others were answered
+        // already. In a led conversation the owner knows what can be done.
+        let once_more = (!self.led && is_last && !matches!(speech.end, Some(End::Failed(_)))).then(|| again().bare().weight(Weight::Quiet).sends(TalkMsg::Again(id)));
+        let does = (!writes && (has_words || once_more.is_some() || !speech.chips.is_empty() || !speech.leads.is_empty() || !speech.acts.is_empty())).then(|| {
+            let acts: Vec<Node<TalkMsg>> = once_more.into_iter().chain(speech.acts.iter().map(|act| act.node(id, Weight::Quiet))).collect();
+            boxed("tv-said__about")
+                .all(speech.chips.iter().map(|chip| boxed("tv-gist").attr("data-tone", chip.tone.name()).maybe(chip.glyph.map(icon)).child(text("", chip.says.clone()))))
+                .all(speech.leads.iter().map(|act| act.node(id, Weight::Quiet)))
+                // With nothing after it, the button that copies still stands where it
+                // does in the answers that have more.
+                .child(boxed(if acts.is_empty() { "tv-said__does is-alone" } else { "tv-said__does" }).maybe(has_words.then(|| self.copy_button(id))).all(acts))
         });
-        let body = Prose::new(&self.locale, TalkMsg::CopyCode);
+        let folds: HashMap<usize, bool> = self.folds.iter().filter(|((own, _), _)| *own == id).filter_map(|((_, name), open)| name.strip_prefix("thought ").and_then(|nth| nth.parse().ok()).map(|nth| (nth, *open))).collect();
+        let body = Prose::new(&self.locale, TalkMsg::CopyCode).thoughts(folds, move |nth, open| TalkMsg::Fold(id, format!("thought {nth}").into(), open));
         boxed(if writes { "tv-said is-live" } else { "tv-said" })
             .key(id)
             .attr("role", "article")
@@ -354,9 +724,14 @@ impl Talk {
                 boxed("tv-said__body")
                     .child(self.who(speech))
                     .maybe(self.way(speech))
+                    .all(speech.asides.iter().map(|aside| self.aside(id, aside)))
                     .maybe((!speech.blocks.is_empty()).then(|| body.node(&speech.blocks, writes)))
-                    .maybe(trouble)
+                    .maybe(self.waits(speech))
+                    .all(speech.before.iter().map(|remark| remark.node(id)))
                     .maybe(from)
+                    .maybe((!speech.papers.is_empty()).then(|| boxed("tv-said__made").all(speech.papers.iter().map(|paper| Talk::paper(id, paper)))))
+                    .maybe(trouble)
+                    .all(speech.after.iter().map(|remark| remark.node(id)))
                     .maybe(does),
             )
     }
@@ -369,7 +744,7 @@ impl Talk {
         for (at, speech) in self.all.iter().enumerate().skip(from) {
             let own = speech.at.map(|at| self.locale.day_of(at));
             // The day is named only when there is more than one.
-            if own.is_some() && own != day {
+            if !self.led && own.is_some() && own != day {
                 if day.is_some() || at > 0 {
                     nodes.push(boxed("tv-daybreak").key(format!("day {}", own.unwrap_or(0)).as_str()).child(text("", self.locale.when(speech.at.unwrap_or(0), false))));
                 }
@@ -381,16 +756,16 @@ impl Talk {
     }
 
     fn empty(&self) -> Node<TalkMsg> {
-        let offers = self.offers.iter().map(|offer| {
-            Node::new(Kind::Button, "tv-offer is-start")
-                .child(boxed("tv-offer__title").child(icon(offer.glyph)).child(text("", offer.about.clone())))
-                .child(text("tv-offer__about", offer.says.clone()))
-                .sends(On::Press, TalkMsg::Begin(offer.says.clone()))
+        let offers = self.offers.iter().enumerate().map(|(nth, offer)| {
+            Node::new(Kind::Button, "tv-start")
+                .child(boxed("tv-start__about").child(icon(offer.glyph)).child(text("", offer.about.clone())))
+                .child(text("tv-start__says", offer.says.clone()))
+                .sends(On::Press, TalkMsg::Begin(nth))
         });
         boxed("tv-talk__none")
-            .child(boxed("tv-agent is-big").attr("aria-hidden", "true").child(icon("sparkles")))
-            .child(text("tv-talk__hello", self.agent.clone()))
-            .child(text("tv-talk__what", self.locale.t("talk.none")))
+            .child(boxed("tv-talk__sign").attr("aria-hidden", "true").child(icon("sparkles")))
+            .child(text("tv-talk__hello", self.hello.clone()))
+            .child(text("tv-talk__what", self.about.clone()))
             .maybe((!self.offers.is_empty()).then(|| boxed("tv-talk__offers").all(offers)))
     }
 }
@@ -402,7 +777,10 @@ impl Control for Talk {
         let t = |key| self.locale.t(key);
         let compose = &self.compose.control;
         let digits = self.ask.as_ref().filter(|_| compose.is_empty()).map_or(0, |ask| if ask.leave.is_some() { LEAVES.len() } else { ask.choices.len() });
-        let scroll = boxed("tv-talk__all")
+        // The way back to the end is offered when something came there; where the
+        // conversation is on its own, also when the end is only far away.
+        let calls = self.missed || (self.away && !self.led);
+        let scroll = boxed(if calls { "tv-talk__all is-called" } else { "tv-talk__all" })
             .key("all")
             // The end stays in sight while the answer grows.
             .attr_if(!self.all.is_empty(), "follows", "end")
@@ -411,10 +789,10 @@ impl Control for Talk {
             .attr("aria-label", t("talk"))
             .on(On::Scroll, |event| Some(TalkMsg::Scrolled { y: event.y, left: event.dy }))
             .child(if self.all.is_empty() { self.empty() } else { boxed("tv-talk__frame").child(self.list()) });
-        let end = Button::new(t(if self.missed { "talk.new" } else { "talk.end" })).icon("arrow-down").small().sends(TalkMsg::ToEnd);
+        let end = Button::new(t(if self.missed { "talk.new" } else { "talk.end" })).icon("chevron-down").sends(TalkMsg::ToEnd);
         let foot = boxed("tv-talk__foot")
             .on(On::Key, move |event| event.text.parse::<usize>().ok().filter(|nth| (1..=digits).contains(nth) && !event.command && !event.alt).map(|nth| TalkMsg::Choose(nth - 1)))
-            .child(boxed(if self.away { "tv-talk__end is-on" } else { "tv-talk__end" }).attr_if(!self.away, "inert", "").child(end))
+            .child(boxed(if calls { "tv-talk__end is-on" } else { "tv-talk__end" }).attr_if(!calls, "inert", "").child(end))
             .maybe(self.ask.as_ref().map(|ask| asked(&self.locale, ask, TalkMsg::Choose, None)))
             .child(self.compose.view(TalkMsg::Compose));
         let node = boxed("tv-talk").child(scroll).child(foot);
@@ -430,7 +808,7 @@ impl Control for Talk {
         match message {
             TalkMsg::Compose(message) => self.compose_told(message, cx),
             TalkMsg::Doing(id, says) => {
-                if let Some(speech) = self.at(id).filter(|speech| speech.writes()) {
+                if let Some(speech) = self.at(id).filter(|speech| speech.is_writing()) {
                     if speech.steps.last() != Some(&says) {
                         speech.steps.push(says);
                     }
@@ -438,7 +816,7 @@ impl Control for Talk {
             }
             TalkMsg::More(id, more) => {
                 let away = self.away;
-                match self.at(id).filter(|speech| speech.writes()) {
+                match self.at(id).filter(|speech| speech.is_writing()) {
                     Some(speech) => {
                         speech.text.push_str(&more);
                         speech.blocks = prose::read(&speech.text, true);
@@ -449,7 +827,7 @@ impl Control for Talk {
                 }
             }
             TalkMsg::Over(id, end) => {
-                if self.at(id).is_some_and(|speech| speech.writes()) {
+                if self.at(id).is_some_and(|speech| speech.is_writing()) {
                     self.over(id, end);
                 }
             }
@@ -460,7 +838,7 @@ impl Control for Talk {
             }
             TalkMsg::Facts(id, facts) => {
                 if let Some(speech) = self.at(id) {
-                    speech.facts = facts;
+                    speech.chips = facts.into_iter().map(|says| Chip { glyph: None, tone: Tone::Plain, says }).collect();
                 }
             }
             TalkMsg::Ask(ask) => self.set_ask(ask),
@@ -471,7 +849,9 @@ impl Control for Talk {
                 }
             }
             TalkMsg::Copy(id) => {
-                if let Some(text) = self.at(id).map(|speech| speech.text.clone()) {
+                // What a model thinks on the way is not a part of what it says.
+                let text = self.at(id).map(|speech| if speech.mine { speech.text.clone() } else { prose::spoken(&speech.text) });
+                if let Some(text) = text {
                     cx.effects.push(Effect::Copy(text));
                     self.copied = Some(id);
                     self.turn += 1;
@@ -497,20 +877,24 @@ impl Control for Talk {
                     let who = speech.who.clone();
                     *speech = Speech::new(id, false, who, at, "");
                     speech.end = None;
-                    self.steps.remove(&id);
+                    self.folds.retain(|(own, _), _| *own != id);
                     self.compose.control.answers = true;
                     cx.emit("again", vec![("answer".into(), Value::Number(id as f64))]);
                     self.to_end(cx);
                 }
             }
-            TalkMsg::Steps(id) => {
-                if !self.steps.remove(&id) {
-                    self.steps.insert(id);
-                }
+            TalkMsg::Act(id, act) => cx.emit("act", vec![("said".into(), Value::Number(id as f64)), ("id".into(), Value::Text(act))]),
+            TalkMsg::File(id, nth) => cx.emit("file-open", vec![("said".into(), Value::Number(id as f64)), ("nth".into(), Value::Number(nth as f64))]),
+            TalkMsg::Fold(id, name, open) => {
+                self.folds.insert((id, name), open);
             }
             TalkMsg::Open(id) => cx.emit("open", vec![("source".into(), Value::Text(id))]),
-            TalkMsg::Begin(says) => {
-                self.say(&says, Value::Many(Vec::new().into()), Vec::new(), cx);
+            TalkMsg::Begin(nth) => {
+                let Some(offer) = self.offers.get(nth).cloned() else { return };
+                match offer.does {
+                    Some(id) => cx.emit("begin", vec![("id".into(), Value::Text(id))]),
+                    None => self.say(&offer.says, Value::Many(Vec::new().into()), Vec::new(), cx),
+                }
                 cx.focus("write/text");
             }
             TalkMsg::Scrolled { y, left } => {

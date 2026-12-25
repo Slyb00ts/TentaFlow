@@ -1,0 +1,79 @@
+/* =============================================================================
+   File: tentaflow-view/style/login.css
+   Purpose: The way into the program: the card before the face, what it asks for,
+            and the screen behind that comes out of the eye.
+   ============================================================================= */
+
+.tv-entry { position: relative; height: 100%; min-height: 0; overflow: hidden; background: var(--tf-bg); }
+.tv-behind { height: 100%; min-height: 0; }
+.tv-behind.is-shut { visibility: hidden; }
+/* The face comes nearer 13 times, slowly at first and at the end; what is behind
+   grows with it, and is clear long before it is whole. */
+.tv-behind.is-coming { animation: tv-login-near 1.6s both, tv-login-clear 1.6s both; will-change: transform, opacity; }
+@keyframes tv-login-near {
+  from { transform: translate(14.7px, 24.4px) scale(0.0223); animation-timing-function: cubic-bezier(0.333, 0, 0.667, 0); }
+  50% { transform: translate(7.3px, 12.2px) scale(0.511); animation-timing-function: cubic-bezier(0.333, 1, 0.667, 1); }
+}
+@keyframes tv-login-clear {
+  from { opacity: 0.11; animation-timing-function: cubic-bezier(0.333, 0, 0.667, 0); }
+  35.7%, to { opacity: 1; }
+}
+
+.tv-login { position: absolute; inset: 0; overflow: hidden; animation: tv-fade 600ms ease; }
+.tv-login.is-away { display: none; }
+.tv-login.is-open { pointer-events: none; }
+.tv-login__face { position: absolute; inset: 0; }
+.tv-login__face > .tv-scene__glow { filter: blur(8px); }
+.tv-login__room { position: relative; display: grid; height: 100%; padding: 24px; overflow: hidden auto; place-items: center; }
+
+.tv-login__card { width: 100%; max-width: 380px; padding: 32px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius-lg); background: rgba(20, 24, 54, 0.72); box-shadow: 0 16px 48px rgba(0, 0, 0, 0.7); -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px); }
+.tv-login.is-open .tv-login__card { animation: tv-login-out 500ms cubic-bezier(0.7, 0, 0.3, 1) forwards; }
+@keyframes tv-login-out { to { opacity: 0; filter: blur(8px); } }
+
+.tv-login__brand { display: flex; flex-direction: column; align-items: center; gap: 8px; margin-bottom: 24px; }
+.tv-login__logo { width: 64px; }
+.tv-login__product { background: var(--tf-gradient-logo); -webkit-background-clip: text; background-clip: text; color: transparent; font: 800 22px/33px Manrope, system-ui, sans-serif; }
+.tv-login__tagline { color: var(--tf-text-3); font: 400 12px/18px Manrope, system-ui, sans-serif; }
+
+.tv-login__form { display: flex; flex-direction: column; gap: 14px; }
+.tv-login__title { font: 700 17px/24px Manrope, system-ui, sans-serif; }
+.tv-login__about { color: var(--tf-text); font: 400 13px/20px Manrope, system-ui, sans-serif; }
+.tv-login__row { display: flex; flex-direction: column; gap: 6px; }
+.tv-login__label { align-self: flex-start; color: var(--tf-text-2); font: 600 11px/16.5px Manrope, system-ui, sans-serif; letter-spacing: 0.04em; text-transform: uppercase; transform-origin: left center; transition: color 200ms ease, transform 200ms var(--tf-spring-smooth); }
+.tv-login__row:focus-within > .tv-login__label { color: var(--tf-accent-1); transform: scale(0.95); }
+.tv-login__input { width: 100%; height: 36px; padding: 0 14px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius); background: var(--tf-bg-input); font-size: var(--tf-field-font); font-weight: 400; transition: border-color var(--tf-quick), background var(--tf-quick), box-shadow var(--tf-calm); }
+.tv-login__input:hover { border-color: var(--tf-border-hover); }
+.tv-login__input:focus, .tv-login__lang[aria-expanded="true"] { border-color: var(--tf-accent-1); outline: none; background: var(--tf-bg-card); box-shadow: 0 0 0 1px var(--tf-accent-1), 0 0 22px rgba(99, 102, 241, 0.35); }
+.tv-login__row.is-wrong > .tv-login__input { border-color: var(--tf-danger); }
+.tv-login__row.is-wrong > .tv-login__input:focus { box-shadow: 0 0 0 1px var(--tf-danger), 0 0 22px rgba(239, 68, 68, 0.3); }
+.tv-login__hint { color: var(--tf-text-3); font: 400 11px/16.5px Manrope, system-ui, sans-serif; }
+.tv-login__lang { display: flex; font-size: 13px; align-items: center; justify-content: space-between; margin-bottom: 8px; cursor: pointer; }
+.tv-login__lang > .tv-icon { width: 17px; height: 17px; margin-right: -4px; color: var(--tf-text-3); transition: transform var(--tf-calm) var(--tf-spring-smooth); }
+.tv-login__lang[aria-expanded="true"] > .tv-icon { color: var(--tf-accent-1); transform: rotate(180deg); }
+
+.tv-login__form > .tv-btn { height: 36px; }
+.tv-login__form > .tv-btn--main { margin-top: 4px; box-shadow: 0 4px 14px rgba(99, 102, 241, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.18); }
+.tv-login__trouble { color: var(--tf-danger-text); font: 400 12px/18px Manrope, system-ui, sans-serif; animation: tv-login-says var(--tf-calm) var(--tf-ease-out); }
+@keyframes tv-login-says { from { opacity: 0; translate: 0 -4px; } }
+.tv-login__why { padding: 10px 12px; border: 1px solid rgba(96, 165, 250, 0.2); border-radius: 10px; background: rgba(96, 165, 250, 0.06); color: var(--tf-text-2); font: 400 12px/18px Manrope, system-ui, sans-serif; }
+
+.tv-login__steps { display: flex; flex-direction: column; gap: 14px; font: 400 13px/20px Manrope, system-ui, sans-serif; }
+.tv-login__step { display: grid; grid-template-columns: 20px minmax(0, 1fr); }
+.tv-login__nth { color: var(--tf-text-3); }
+.tv-login__scan { grid-column: 2; margin-top: 10px; }
+.tv-qr { width: 200px; max-width: 100%; aspect-ratio: 1; overflow: hidden; border-radius: var(--tf-radius-sm); background: #fff; }
+.tv-qr__in { display: block; width: 100%; height: 100%; fill: #000; shape-rendering: crispEdges; }
+.tv-login__hand { margin-top: 10px; }
+.tv-login__fold { display: inline-flex; align-items: center; gap: 6px; color: var(--tf-text-2); font: inherit; text-align: left; }
+.tv-login__fold:hover { color: var(--tf-text); }
+.tv-login__fold > .tv-icon { flex: none; width: 14px; height: 14px; transition: transform var(--tf-calm) var(--tf-spring-smooth); }
+.tv-login__hand.is-open .tv-login__fold > .tv-icon { transform: rotate(90deg); }
+.tv-login__secret { display: block; margin-top: 8px; font: var(--tf-font-mono); overflow-wrap: anywhere; user-select: all; }
+
+.tv-login__codes { display: grid; grid-template-columns: repeat(2, max-content); gap: 8px 28px; font: 500 15px/22px 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace; user-select: text; }
+.tv-login__does { display: flex; flex-wrap: wrap; gap: 10px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .tv-behind.is-coming { animation: none; }
+  .tv-login.is-open .tv-login__card { animation: none; opacity: 0; }
+}

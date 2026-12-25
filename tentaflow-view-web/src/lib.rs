@@ -17,6 +17,7 @@ mod paint;
 mod quantum;
 mod remote;
 mod demo;
+mod entries;
 mod calls;
 mod gallery;
 mod host;

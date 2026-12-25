@@ -3,7 +3,8 @@
 // Purpose: The place where a message is written: text, files, speaking, and one
 //          button that sends or, while somebody answers, stops. The owner gets
 //          `say` with the text and the numbers of the files, `stop`, `speak`,
-//          `hush`, and for the files `file`, `file-stop`, `file-remove`.
+//          `hush`, and for the files `file`, `file-stop`, `file-remove`. A
+//          button of the owner under the field tells `lead`.
 // =============================================================================
 
 use std::rc::Rc;
@@ -18,8 +19,8 @@ use crate::voice::{Dictation, VoiceMsg};
 
 /// Longest message when the owner says nothing else.
 const LONGEST: usize = 4096;
-/// The counter turns yellow in the last tenth.
-const NEAR: f64 = 0.9;
+/// The counter turns yellow in the last quarter.
+const NEAR: f64 = 0.75;
 
 #[derive(Clone, Debug)]
 pub enum ComposeMsg {
@@ -32,6 +33,26 @@ pub enum ComposeMsg {
     Voice(VoiceMsg),
     /// A sentence that was spoken.
     Said(String),
+    Lead,
+}
+
+/// A message that was begun and not sent: its words and its files.
+#[derive(Default)]
+pub struct Draft {
+    pub text: String,
+    files: Option<Files>,
+}
+
+impl Draft {
+    pub fn is_empty(&self) -> bool {
+        self.text.trim().is_empty() && self.files.as_ref().is_none_or(Files::is_empty)
+    }
+
+    /// Files of a message that is not on the screen now, for what happens to them
+    /// meanwhile.
+    pub fn files(&mut self) -> Option<&mut Files> {
+        self.files.as_mut()
+    }
 }
 
 pub struct Compose {
@@ -52,12 +73,16 @@ pub struct Compose {
     line: bool,
     /// Files of the message sent last, for the one who shows it.
     pub sent: Vec<Rc<Taken>>,
+    /// What is to be known before writing: how many files, how large.
+    about: Option<(&'static str, Str)>,
+    /// A button of the owner, at the beginning of the line under the field.
+    lead: Option<(&'static str, Str)>,
 }
 
 impl Compose {
     pub fn new(locale: Locale) -> Compose {
         let hint = locale.t("compose.hint").into();
-        Compose { locale, text: String::new(), hint, longest: LONGEST, files: None, speaks: false, voice: None, said: Vec::new(), answers: false, asked: false, line: false, sent: Vec::new() }
+        Compose { locale, text: String::new(), hint, longest: LONGEST, files: None, speaks: false, voice: None, said: Vec::new(), answers: false, asked: false, line: false, sent: Vec::new(), about: None, lead: None }
     }
 
     pub fn hint(mut self, hint: &str) -> Compose {
@@ -84,6 +109,36 @@ impl Compose {
     pub fn line(mut self) -> Compose {
         self.line = true;
         self
+    }
+
+    /// One line under the field.
+    pub fn about(mut self, glyph: &'static str, says: &str) -> Compose {
+        self.about = Some((glyph, says.into()));
+        self
+    }
+
+    pub fn lead(mut self, glyph: &'static str, label: &str) -> Compose {
+        self.lead = Some((glyph, label.into()));
+        self
+    }
+
+    /// Puts another begun message here and gives away the one that was.
+    pub fn swap(&mut self, draft: Draft) -> Draft {
+        self.said.clear();
+        let text = std::mem::replace(&mut self.text, draft.text);
+        let files = self.files.as_mut().map(|own| {
+            let empty = own.control.another();
+            std::mem::replace(&mut own.control, draft.files.unwrap_or(empty))
+        });
+        Draft { text, files }
+    }
+
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    pub fn set_hint(&mut self, hint: &str) {
+        self.hint = hint.into();
     }
 
     pub fn with(mut self, text: &str) -> Compose {
@@ -200,7 +255,8 @@ impl Compose {
     fn go(&self) -> Node<ComposeMsg> {
         let t = |key| self.locale.t(key);
         if self.answers {
-            return Button::new(t("compose.stop")).icon("stop").bare().sends(ComposeMsg::Stop).key("stop");
+            let button = Button::new(t("compose.stop")).icon("stop").bare().weight(Weight::Main).sends(ComposeMsg::Stop);
+            return Compose::last(button).key("stop");
         }
         let keeps = self.keeps();
         let label = t(if self.asked { "compose.answer" } else { "compose.send" });
@@ -208,10 +264,17 @@ impl Compose {
         let button = if self.line || self.asked { button } else { button.bare() };
         let button = if self.asked { button } else { button.icon("send") };
         let node = button.sends(ComposeMsg::Send).key("send");
+        let node = if self.line { node } else { Compose::last(node) };
         match keeps.filter(|why| *why != "compose.empty") {
             Some(why) => node.attr("title", t(why)),
             None => node,
         }
+    }
+
+    /// The button at the end of the line has a size of its own.
+    fn last(button: Node<ComposeMsg>) -> Node<ComposeMsg> {
+        let class = format!("{} tv-write__go", button.class);
+        button.with_class(class)
     }
 
     fn below(&self) -> Node<ComposeMsg> {
@@ -220,9 +283,12 @@ impl Compose {
         let share = letters as f64 / self.longest as f64;
         let tone = if letters > self.longest { " is-over" } else if share >= NEAR { " is-near" } else { "" };
         let key = |name: &'static str| text("tv-key", name);
+        let lead = self.lead.as_ref().map(|(glyph, label)| Node::new(Kind::Button, "tv-write__lead").child(icon(glyph)).child(text("", label.clone())).sends(On::Press, ComposeMsg::Lead));
         boxed("tv-write__below")
-            .child(boxed("tv-write__keys").child(key("Enter")).child(text("", t("compose.key.send"))).child(key("Shift")).child(key("Enter")).child(text("", t("compose.key.line"))))
-            .child(text(format!("tv-write__count{tone}"), format!("{} / {}", self.locale.number(letters as f64, 0), self.locale.number(self.longest as f64, 0))))
+            .maybe(lead)
+            .child(boxed("tv-write__key").child(key("Enter")).child(text("", format!(" {}", t("compose.key.send")))))
+            .child(boxed("tv-write__key").child(key("Shift")).child(text("", "+")).child(key("Enter")).child(text("", format!(" {}", t("compose.key.line")))))
+            .child(text(format!("tv-write__count{tone}"), self.locale.with("compose.count", &[&letters.to_string(), &self.longest.to_string()])))
     }
 }
 
@@ -244,12 +310,13 @@ impl Control for Compose {
             Some((wants, _)) => taking(boxed("tv-write-all"), wants, |held| ComposeMsg::Files(FilesMsg::Held(held)), |files| ComposeMsg::Files(FilesMsg::Take(files))),
             None => boxed("tv-write-all"),
         };
-        all.child(
+        all.maybe(self.files.as_ref().and_then(|files| files.control.pieces()).map(|pieces| pieces.named("files").map(ComposeMsg::Files)))
+            .child(
                 boxed(class)
-                    .maybe(self.files.as_ref().and_then(|files| files.control.pieces()).map(|pieces| pieces.named("files").map(ComposeMsg::Files)))
                     .maybe(self.voice.as_ref().map(|voice| voice.view(ComposeMsg::Voice)))
                     .child(boxed("tv-write__line").maybe(attach).child(self.area()).maybe(speak).child(self.go())),
             )
+            .maybe(self.about.as_ref().map(|(glyph, says)| boxed("tv-write__about").child(icon(glyph)).child(text("", says.clone()))))
             .child(self.below())
     }
 
@@ -265,6 +332,7 @@ impl Control for Compose {
             }
             ComposeMsg::Send => self.send(cx),
             ComposeMsg::Stop => cx.emit("stop", Vec::new()),
+            ComposeMsg::Lead => cx.emit("lead", Vec::new()),
             ComposeMsg::Files(message) => self.files_told(message, cx),
             ComposeMsg::Speak => {
                 if self.voice.take().is_some() {

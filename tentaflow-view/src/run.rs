@@ -3,6 +3,12 @@
 // Purpose: What a control is, and what it may ask of the place it lives in.
 // =============================================================================
 
+use std::cell::{Cell, RefCell};
+use std::future::Future;
+use std::pin::Pin;
+use std::rc::Rc;
+use std::task::{Context, Poll, Waker};
+
 use crate::data::Value;
 use crate::node::{Key, Node, Str};
 use crate::toasts::Say;
@@ -28,6 +34,8 @@ pub enum Effect<M> {
     /// The message comes back after this time.
     After { ms: u32, message: M },
     Copy(String),
+    /// A file for the person to keep.
+    Save { name: String, text: String },
     /// What was marked, for the clipboard: as it is, for other programs, and with
     /// all of its structure for this one.
     Clip { text: String, html: String, marks: String },
@@ -37,6 +45,110 @@ pub enum Effect<M> {
     Forget(u32),
     /// Opens the window for files of the node with this key (`On::Files`).
     Choose(Key),
+    /// Something that takes time; see `Cx::run`.
+    Work(Work<M>),
+}
+
+/// Work that takes time: a question to the server, an answer that comes in
+/// pieces, a microphone.
+pub struct Work<M> {
+    begin: Box<dyn FnOnce(Tell<M>) -> Pin<Box<dyn Future<Output = ()>>>>,
+    life: Rc<Life>,
+}
+
+/// How the work says what came of it. The screen may be gone by then: what is
+/// told after the end of the work goes nowhere.
+pub struct Tell<M>(Rc<dyn Fn(M)>);
+
+impl<M> Clone for Tell<M> {
+    fn clone(&self) -> Self {
+        Tell(self.0.clone())
+    }
+}
+
+impl<M: 'static> Tell<M> {
+    pub fn say(&self, message: M) {
+        (self.0)(message);
+    }
+
+    pub fn map<I: 'static>(self, wrap: impl Fn(I) -> M + 'static) -> Tell<I> {
+        Tell(Rc::new(move |message| (self.0)(wrap(message))))
+    }
+}
+
+#[derive(Default)]
+struct Life {
+    over: Cell<bool>,
+    waker: RefCell<Option<Waker>>,
+}
+
+/// Work that goes on. Whoever began it holds this: when it is dropped, with the
+/// screen or for something newer, the work ends where it is.
+#[must_use = "the work ends when this is dropped; `keep` lets it go to its own end"]
+pub struct Task {
+    life: Option<Rc<Life>>,
+}
+
+impl Task {
+    /// Nobody will stop it.
+    pub fn keep(mut self) {
+        self.life = None;
+    }
+
+    pub fn is_over(&self) -> bool {
+        self.life.as_ref().is_some_and(|life| life.over.get())
+    }
+}
+
+impl Drop for Task {
+    fn drop(&mut self) {
+        let Some(life) = self.life.take() else { return };
+        life.over.set(true);
+        // Whoever runs the work looks at it once more, and lets go of what it holds.
+        let waker = life.waker.borrow_mut().take();
+        if let Some(waker) = waker {
+            waker.wake();
+        }
+    }
+}
+
+impl<M: 'static> Work<M> {
+    /// For the surface: the work, to be run where the surface runs such things.
+    pub fn begin(self, tell: impl Fn(M) + 'static) -> impl Future<Output = ()> {
+        let life = self.life.clone();
+        let tell = Tell(Rc::new(move |message| {
+            if !life.over.get() {
+                tell(message);
+            }
+        }));
+        Running { work: Some((self.begin)(tell)), life: self.life }
+    }
+
+    pub fn map<T: 'static>(self, wrap: impl Fn(M) -> T + 'static) -> Work<T> {
+        let begin = self.begin;
+        Work { begin: Box::new(move |tell| begin(tell.map(wrap))), life: self.life }
+    }
+}
+
+struct Running {
+    work: Option<Pin<Box<dyn Future<Output = ()>>>>,
+    life: Rc<Life>,
+}
+
+impl Future for Running {
+    type Output = ();
+
+    fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
+        if !self.life.over.get() {
+            *self.life.waker.borrow_mut() = Some(cx.waker().clone());
+            if self.work.as_mut().is_some_and(|work| work.as_mut().poll(cx).is_pending()) && !self.life.over.get() {
+                return Poll::Pending;
+            }
+        }
+        self.work = None;
+        self.life.over.set(true);
+        Poll::Ready(())
+    }
 }
 
 /// A control that lives inside another one, under a name of its own.
@@ -49,6 +161,30 @@ pub struct Nested<C> {
 /// What a control told its owner: the name and the data.
 pub type Told = (&'static str, Vec<(Str, Value)>);
 
+/// Reads the data of what was told: `data.text("id")`. What is not there is
+/// empty, because the one who tells and the one who reads are one program.
+pub trait Given {
+    fn given(&self, name: &str) -> &Value;
+
+    fn text(&self, name: &str) -> &str {
+        self.given(name).text().unwrap_or("")
+    }
+
+    fn number(&self, name: &str) -> f64 {
+        self.given(name).number().unwrap_or(0.0)
+    }
+
+    fn is(&self, name: &str) -> bool {
+        matches!(self.given(name), Value::Bool(true))
+    }
+}
+
+impl Given for [(Str, Value)] {
+    fn given(&self, name: &str) -> &Value {
+        self.iter().find(|(own, _)| &**own == name).map_or(&Value::Missing, |(_, value)| value)
+    }
+}
+
 impl<C: Control> Nested<C> {
     pub fn new(name: &'static str, control: C) -> Nested<C> {
         Nested { control, name }
@@ -59,10 +195,15 @@ impl<C: Control> Nested<C> {
     }
 
     /// What the control tells comes back here: its owner is the control around it.
-    pub fn update<M>(&mut self, message: C::Msg, cx: &mut Cx<M>, wrap: impl Fn(C::Msg) -> M) -> Vec<Told> {
+    pub fn update<M: 'static>(&mut self, message: C::Msg, cx: &mut Cx<M>, wrap: impl Fn(C::Msg) -> M + 'static) -> Vec<Told> {
+        self.change(cx, wrap, |control, cx| control.update(message, cx))
+    }
+
+    /// The same for something the owner does with the control itself.
+    pub fn change<M: 'static>(&mut self, cx: &mut Cx<M>, wrap: impl Fn(C::Msg) -> M + 'static, does: impl FnOnce(&mut C, &mut Cx<C::Msg>)) -> Vec<Told> {
         let mut told = Vec::new();
         let before = cx.effects.len();
-        cx.inside(wrap, |cx| self.control.update(message, cx));
+        cx.inside(wrap, |cx| does(&mut self.control, cx));
         for effect in cx.effects.split_off(before) {
             let named = |key| match key {
                 Key::Name(own) => Key::Name(format!("{}/{own}", self.name).into()),
@@ -90,6 +231,8 @@ pub struct Cx<M> {
     pub effects: Vec<Effect<M>>,
     /// Set to false by an update that changed nothing a person can see.
     pub draw: bool,
+    /// Whether one of the controls inside has something new to show.
+    inner: Option<bool>,
 }
 
 impl<M> Default for Cx<M> {
@@ -97,11 +240,12 @@ impl<M> Default for Cx<M> {
         Cx {
             effects: Vec::new(),
             draw: true,
+            inner: None,
         }
     }
 }
 
-impl<M> Cx<M> {
+impl<M: 'static> Cx<M> {
     pub fn focus(&mut self, key: impl Into<Key>) {
         self.effects.push(Effect::Focus {
             key: key.into(),
@@ -111,7 +255,8 @@ impl<M> Cx<M> {
 
     /// Runs an update of a control that lives inside this one; what it asks for
     /// is asked for here, its messages wrapped.
-    pub fn inside<I>(&mut self, wrap: impl Fn(I) -> M, update: impl FnOnce(&mut Cx<I>)) {
+    pub fn inside<I: 'static>(&mut self, wrap: impl Fn(I) -> M + 'static, update: impl FnOnce(&mut Cx<I>)) {
+        let wrap = Rc::new(wrap);
         let mut inner = Cx::default();
         update(&mut inner);
         self.effects.extend(inner.effects.into_iter().map(|effect| match effect {
@@ -123,11 +268,16 @@ impl<M> Cx<M> {
             Effect::Emit { name, data } => Effect::Emit { name, data },
             Effect::After { ms, message } => Effect::After { ms, message: wrap(message) },
             Effect::Copy(text) => Effect::Copy(text),
+            Effect::Save { name, text } => Effect::Save { name, text },
             Effect::Clip { text, html, marks } => Effect::Clip { text, html, marks },
-            Effect::Say(say) => Effect::Say(say.map(&wrap)),
+            Effect::Say(say) => Effect::Say(say.map(&*wrap)),
+            Effect::Work(work) => {
+                let wrap = wrap.clone();
+                Effect::Work(work.map(move |message| wrap(message)))
+            }
             Effect::Forget(ticket) => Effect::Forget(ticket),
         }));
-        self.draw = inner.draw;
+        self.draw = *self.inner.insert(inner.draw || self.inner == Some(true));
     }
 
     pub fn emit(&mut self, name: &'static str, data: Vec<(Str, Value)>) {
@@ -140,5 +290,27 @@ impl<M> Cx<M> {
 
     pub fn after(&mut self, ms: u32, message: M) {
         self.effects.push(Effect::After { ms, message });
+    }
+
+    /// Begins something that takes time. It says what comes of it as often as it
+    /// likes, and goes on as long as somebody holds the task:
+    ///
+    /// ```ignore
+    /// self.answer = Some(cx.run(|tell| async move {
+    ///     let mut answer = server.ask(question).await;
+    ///     while let Some(piece) = answer.next().await {
+    ///         tell.say(ChatMsg::Piece(piece));
+    ///     }
+    /// }));
+    /// ```
+    pub fn run<F: Future<Output = ()> + 'static>(&mut self, work: impl FnOnce(Tell<M>) -> F + 'static) -> Task {
+        let life = Rc::new(Life::default());
+        self.effects.push(Effect::Work(Work { begin: Box::new(move |tell| Box::pin(work(tell))), life: life.clone() }));
+        Task { life: Some(life) }
+    }
+
+    /// The same for a question with one answer.
+    pub fn ask(&mut self, question: impl Future<Output = M> + 'static) -> Task {
+        self.run(|tell| async move { tell.say(question.await) })
     }
 }

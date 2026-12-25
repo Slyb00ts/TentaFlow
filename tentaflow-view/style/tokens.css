@@ -10,6 +10,11 @@
   --tf-bg: #050818;
   --tf-bg-input: #080b1f;
   --tf-bg-window: #0f1333;
+  --tf-bg-panel: #0a0d24;
+  --tf-bg-raised: #111535;
+  --tf-bg-card: #141836;
+  --tf-bg-card-hover: #1a1f45;
+  --tf-bg-code: #07091a;
   --tf-surface: linear-gradient(180deg, rgba(20, 24, 58, 0.78), rgba(11, 14, 38, 0.78));
   --tf-surface-edge: inset 0 1px 0 rgba(255, 255, 255, 0.045);
   --tf-border: #1c2245;
@@ -37,6 +42,7 @@
   --tf-data-4: #e0559a;
   --tf-data-5: #3f8fe0;
   --tf-gradient-accent: linear-gradient(135deg, #6366f1 0%, #9180f7 100%);
+  --tf-gradient-logo: linear-gradient(90deg, #ffffff 0%, #60a5fa 50%, #a78bfa 100%);
   --tf-gradient-accent-hover: linear-gradient(135deg, #7073f4 0%, #9d8df9 100%);
 
   /* Rows are drawn with whole colours: a pinned column covers what slides under it. */

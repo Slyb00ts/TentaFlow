@@ -74,6 +74,15 @@ pub fn taking<M: 'static>(node: Node<M>, wants: &Wants, held: impl Fn(bool) -> M
         })
 }
 
+/// Letters of a name of a file that stay at its end when it is cut.
+const TAIL: usize = 9;
+
+/// A name of a file that gives way in the middle, so its end is always seen.
+pub fn clipped<M: 'static>(name: &str) -> Node<M> {
+    let cut = name.char_indices().rev().nth(TAIL - 1).map_or(0, |(at, _)| at);
+    boxed("tv-clipped").child(text("tv-clipped__head", &name[..cut])).child(text("tv-clipped__tail", &name[cut..]))
+}
+
 /// A small picture of the file itself, or of its kind.
 pub fn face<M: 'static>(file: &Taken, tone: Tone) -> Node<M> {
     match &file.picture {
@@ -176,6 +185,16 @@ impl Files {
     /// Files are held over the place for them.
     pub fn is_held(&self) -> bool {
         self.held
+    }
+
+    /// Nothing was added, and nothing has to be said about what could not be.
+    pub fn is_empty(&self) -> bool {
+        self.lines.is_empty() && self.refused.is_none()
+    }
+
+    /// An empty one that takes the same files.
+    pub fn another(&self) -> Files {
+        Files { at_once: self.at_once, label: self.label.clone(), about: self.about.clone(), ..Files::new(self.wants.clone(), self.locale.clone()) }
     }
 
     pub fn wanted(&self) -> &Wants {
@@ -404,16 +423,23 @@ impl Files {
                 Stage::Checking => (self.locale.t("files.checking").to_owned(), false),
                 Stage::Done => (self.locale.bytes(line.file.size), false),
             };
-            let class = format!("tv-piece{}{}", if line.leaves { " is-gone" } else { "" }, if wrong { " is-wrong" } else { "" });
             let name = if line.file.path.is_empty() { line.file.name.clone() } else { line.file.path.clone() };
-            boxed(class).key(id).attr("role", "listitem").child(
-                boxed("tv-piece__in")
-                    .attr_if(wrong, "title", says.clone())
-                    .child(face(&line.file, if wrong { Tone::Bad } else { Tone::Accent }))
-                    .child(boxed("tv-words").child(text("tv-piece__name", name)).child(text("tv-piece__says", says)))
+            let out = Button::new(self.locale.with("files.out", &[&name])).icon("x").bare().small().weight(Weight::Quiet).sends(FilesMsg::Drop(id));
+            let bar = (line.stage == Stage::Sending).then(|| boxed("tv-piece__bar").child(parts::progress(share, Tone::Accent, line.file.name.clone())));
+            let class = format!("tv-piece{}{}{}", if line.leaves { " is-gone" } else { "" }, if wrong { " is-wrong" } else { "" }, if line.file.picture.is_some() && !wrong { " is-picture" } else { "" });
+            let node = boxed(class).key(id).attr("role", "listitem");
+            if let Some(address) = line.file.picture.clone().filter(|_| !wrong) {
+                return node.child(boxed("tv-pictured").attr("title", format!("{name} · {says}")).child(Node::new(Kind::Picture, "").attr("src", address).attr("alt", name)).child(out).maybe(bar));
+            }
+            node.child(
+                boxed("tv-filed")
+                    .attr("title", format!("{name} · {says}"))
+                    .child(icon(glyph(&line.file.name)))
+                    .child(clipped(&name))
+                    .maybe((line.stage != Stage::Done).then(|| text("tv-piece__says", says)))
                     .maybe(matches!(line.stage, Stage::Failed { again: true, .. }).then(|| Button::new(self.locale.t("files.again")).icon("refresh").bare().small().weight(Weight::Quiet).sends(FilesMsg::Again(id))))
-                    .child(Button::new(self.locale.t("remove")).icon("x").bare().small().weight(Weight::Quiet).sends(FilesMsg::Drop(id)))
-                    .maybe((line.stage == Stage::Sending).then(|| boxed("tv-piece__bar").child(parts::progress(share, Tone::Accent, line.file.name.clone())))),
+                    .child(out)
+                    .maybe(bar),
             )
         });
         Some(

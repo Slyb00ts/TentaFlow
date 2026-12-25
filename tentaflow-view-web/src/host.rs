@@ -202,6 +202,7 @@ impl<C: Control + 'static> Running<C> {
             ("drop", false),
             ("scroll", true),
             ("wheel", false),
+            ("submit", false),
         ] {
             self.catch(root.clone(), name, capture);
         }
@@ -363,6 +364,11 @@ impl<C: Control + 'static> Running<C> {
                 }
             }
             "keydown" => self.key(node, event),
+            // The page stays where it is.
+            "submit" => {
+                event.prevent_default();
+                self.answer(node, On::Send, Event::default());
+            }
             "wheel" => self.wheeled(node, event),
             _ => self.pointed(name, node, event),
         }
@@ -1256,6 +1262,14 @@ impl<C: Control + 'static> Running<C> {
                 }
             }
             Effect::Forget(ticket) => taken::forget(ticket),
+            Effect::Work(work) => {
+                let running = Rc::downgrade(self);
+                wasm_bindgen_futures::spawn_local(work.begin(move |message| {
+                    if let Some(running) = running.upgrade().filter(|running| !running.ended.get()) {
+                        running.send(message);
+                    }
+                }));
+            }
             // Nobody around keeps the news, so the page is told; it may show them
             // its own way. The button is a function.
             Effect::Say(say) => {
@@ -1290,12 +1304,28 @@ impl<C: Control + 'static> Running<C> {
                     }
                 }
             },
+            Effect::Save { name, text } => save(&self.root, &name, &text),
             Effect::Copy(text) => {
                 if let Some(window) = web_sys::window() {
                     let _ = window.navigator().clipboard().write_text(&text);
                 }
             }
         }
+    }
+}
+
+/// The browser puts the file where it puts everything it is given to keep.
+fn save(root: &Element, name: &str, text: &str) {
+    let parts = Array::of1(&JsValue::from_str(text));
+    let kind = web_sys::BlobPropertyBag::new();
+    kind.set_type("text/plain;charset=utf-8");
+    let made = web_sys::Blob::new_with_str_sequence_and_options(&parts, &kind).and_then(|blob| web_sys::Url::create_object_url_with_blob(&blob));
+    let link = root.owner_document().and_then(|own| own.create_element("a").ok()).and_then(|own| own.dyn_into::<HtmlElement>().ok());
+    if let (Ok(address), Some(link)) = (made, link) {
+        let _ = link.set_attribute("href", &address);
+        let _ = link.set_attribute("download", name);
+        link.click();
+        let _ = web_sys::Url::revoke_object_url(&address);
     }
 }
 

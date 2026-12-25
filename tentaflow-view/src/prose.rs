@@ -5,11 +5,12 @@
 //          it once, `Prose` shows it. Nothing in it is ever taken for HTML.
 // =============================================================================
 
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use crate::code;
 use crate::locale::Locale;
-use crate::node::{boxed, icon, text, Kind, Node, Str};
+use crate::node::{boxed, icon, text, Kind, Node, On, Str};
 use crate::parts::{Button, Weight};
 
 /// A piece of a line in one look.
@@ -36,6 +37,8 @@ pub enum Block {
     Table { head: Vec<Vec<Run>>, ends: Vec<bool>, rows: Vec<Vec<Vec<Run>>> },
     Quote(Vec<Block>),
     Rule,
+    /// What a model thinks before it says something.
+    Thought(Str),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -48,8 +51,14 @@ pub struct Item {
 /// `writes`: more is coming, so what is not closed yet is shown as if it were,
 /// and marks of a table that has only begun are not shown at all.
 pub fn read(source: &str, writes: bool) -> Vec<Block> {
-    let lines: Vec<&str> = source.lines().collect();
-    let mut blocks = read_lines(&lines, writes);
+    let mut blocks = Vec::new();
+    for (thought, part) in told_apart(source, writes) {
+        if thought {
+            blocks.push(Block::Thought(part.trim().into()));
+        } else {
+            blocks.extend(read_lines(&part.lines().collect::<Vec<_>>(), writes));
+        }
+    }
     if writes {
         let begun = matches!(blocks.last(), Some(Block::Words(runs)) if runs.first().is_some_and(|run| run.text.starts_with('|')));
         if begun {
@@ -57,6 +66,52 @@ pub fn read(source: &str, writes: bool) -> Vec<Block> {
         }
     }
     blocks
+}
+
+/// The first `<think>` or `<thinking>`, or its end, from `from` on.
+fn think_mark(source: &str, from: usize, ends: bool) -> Option<(usize, usize)> {
+    let marks = if ends { ["</think>", "</thinking>"] } else { ["<think>", "<thinking>"] };
+    source[from..].match_indices('<').find_map(|(at, _)| {
+        let rest = source[from + at..].as_bytes();
+        marks.iter().find(|mark| rest.len() >= mark.len() && rest[..mark.len()].eq_ignore_ascii_case(mark.as_bytes())).map(|mark| (from + at, from + at + mark.len()))
+    })
+}
+
+/// What a model thinks, told apart from what it says. Some models leave out the
+/// beginning of a thought; one that is not over yet goes on to the end.
+fn told_apart(source: &str, writes: bool) -> Vec<(bool, &str)> {
+    // A mark that has only begun to come is not a word.
+    let source = match source.rfind('<') {
+        Some(at) if writes && ["<thinking>", "</thinking>", "<think>", "</think>"].iter().any(|mark| mark.starts_with(&source[at..])) => &source[..at],
+        _ => source,
+    };
+    let mut parts = Vec::new();
+    let mut from = 0;
+    if let Some((end, next)) = think_mark(source, 0, true) {
+        if think_mark(&source[..end], 0, false).is_none() {
+            parts.push((true, &source[..end]));
+            from = next;
+        }
+    }
+    while let Some((begin, inside)) = think_mark(source, from, false) {
+        let (end, next) = match think_mark(source, inside, true) {
+            Some(over) => over,
+            None if writes => (source.len(), source.len()),
+            None => break,
+        };
+        parts.push((false, &source[from..begin]));
+        parts.push((true, &source[inside..end]));
+        from = next;
+    }
+    parts.push((false, &source[from..]));
+    parts.retain(|(_, part)| !part.trim().is_empty());
+    parts
+}
+
+/// The text as it was written, without what was only thought.
+pub fn spoken(source: &str) -> String {
+    let parts: Vec<&str> = told_apart(source, false).into_iter().filter(|(thought, _)| !thought).map(|(_, part)| part.trim()).collect();
+    parts.join("\n\n")
 }
 
 fn indent(line: &str) -> usize {
@@ -397,7 +452,7 @@ pub fn bare(blocks: &[Block]) -> String {
             Block::List { items, .. } => says.extend(items.iter().map(|item| bare(&item.blocks))),
             Block::Table { head, rows, .. } => says.extend(std::iter::once(head).chain(rows).map(|row| row.iter().map(|cell| line(cell)).collect::<Vec<_>>().join("\t"))),
             Block::Quote(inside) => says.push(bare(inside)),
-            Block::Rule => {}
+            Block::Rule | Block::Thought(_) => {}
         }
     }
     says.join("\n")
@@ -407,12 +462,23 @@ pub fn bare(blocks: &[Block]) -> String {
 pub struct Prose<'a, M> {
     locale: &'a Locale,
     copy: Rc<dyn Fn(Str) -> M>,
+    /// Thoughts somebody folded or opened, by their place.
+    folds: HashMap<usize, bool>,
+    turn: Option<Rc<dyn Fn(usize, bool) -> M>>,
 }
 
 impl<'a, M: 'static> Prose<'a, M> {
     /// `copy` answers the button over a piece of code.
     pub fn new(locale: &'a Locale, copy: impl Fn(Str) -> M + 'static) -> Prose<'a, M> {
-        Prose { locale, copy: Rc::new(copy) }
+        Prose { locale, copy: Rc::new(copy), folds: HashMap::new(), turn: None }
+    }
+
+    /// What was thought can be opened; `turn` hears which one, and whether it is
+    /// to be open. Without this a thought is not shown.
+    pub fn thoughts(mut self, folds: HashMap<usize, bool>, turn: impl Fn(usize, bool) -> M + 'static) -> Prose<'a, M> {
+        self.folds = folds;
+        self.turn = Some(Rc::new(turn));
+        self
     }
 
     /// With `writes` the cursor stands behind the last letter.
@@ -422,7 +488,32 @@ impl<'a, M: 'static> Prose<'a, M> {
 
     fn fill(&self, node: Node<M>, blocks: &[Block], writes: bool) -> Node<M> {
         let last = blocks.len().wrapping_sub(1);
-        node.all(blocks.iter().enumerate().map(|(at, block)| self.block(block, writes && at == last))).maybe((writes && blocks.is_empty()).then(caret))
+        let mut thoughts = 0..;
+        node.all(blocks.iter().enumerate().filter_map(|(at, block)| match block {
+            Block::Thought(says) => self.thought(thoughts.next().unwrap_or(0), says, writes),
+            block => Some(self.block(block, writes && at == last)),
+        }))
+        .maybe((writes && blocks.is_empty()).then(caret))
+    }
+
+    /// Open while the answer is written, then folded.
+    fn thought(&self, nth: usize, says: &Str, writes: bool) -> Option<Node<M>> {
+        let turn = self.turn.clone()?;
+        let open = self.folds.get(&nth).copied().unwrap_or(writes);
+        let letters = says.chars().count();
+        Some(
+            boxed(if open { "tv-thought is-open" } else { "tv-thought" })
+                .child(
+                    Node::new(Kind::Button, "tv-thought__head")
+                        .attr("aria-expanded", if open { "true" } else { "false" })
+                        .child(icon("bulb"))
+                        .child(text("tv-thought__title", self.locale.t("talk.thought")))
+                        .child(text("tv-thought__many", self.locale.count("talk.letters", letters)))
+                        .child(icon("chevron-down"))
+                        .on(On::Press, move |_| Some(turn(nth, !open))),
+                )
+                .child(boxed("tv-thought__fold").child(boxed("tv-thought__in").child(text("tv-thought__says", says.clone())))),
+        )
     }
 
     fn words(node: Node<M>, runs: &[Run], writes: bool) -> Node<M> {
@@ -452,7 +543,7 @@ impl<'a, M: 'static> Prose<'a, M> {
                     .child(
                         boxed("tv-code-box__head")
                             .child(text("tv-code-box__name", language.clone()))
-                            .child(Button::new(self.locale.t("copy")).icon("copy").small().bare().weight(Weight::Quiet).node(move || copy(own.clone()))),
+                            .child(Button::new(self.locale.t("copy")).icon("copy").small().weight(Weight::Quiet).node(move || copy(own.clone()))),
                     )
                     .child(code::block(language, code).maybe(writes.then(caret)))
             }
@@ -480,6 +571,7 @@ impl<'a, M: 'static> Prose<'a, M> {
             }
             Block::Quote(inside) => self.fill(boxed("tv-quote"), inside, writes),
             Block::Rule => boxed("tv-rule").attr("role", "separator"),
+            Block::Thought(says) => text("tv-p", says.clone()),
         }
     }
 }

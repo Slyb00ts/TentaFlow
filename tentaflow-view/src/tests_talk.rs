@@ -9,15 +9,19 @@ use std::rc::Rc;
 
 use crate::agents::{Ask, Goes, Run, Runs, RunsMsg};
 use crate::code::{self, Look};
-use crate::compose::ComposeMsg;
+use crate::compose::{Compose, ComposeMsg, Draft};
 use crate::data::{Taken, Wants};
 use crate::files::{FilesMsg, Went};
 use crate::node::{Event, On, Phase};
 use crate::paper::Desk;
 use crate::prose::{bare, read, runs, Block};
-use crate::talk::{End, Talk, TalkMsg};
+use crate::gauges::{bar, Gauge};
+use crate::node::{boxed, Node};
+use crate::run::{Control, Cx, Nested, Task};
+use crate::talk::{Act, Aside, End, Offer, Remark, Speech, Talk, TalkMsg};
+use crate::threads::{Thread, Threads, ThreadsMsg};
 use crate::voice::VoiceMsg;
-use crate::Locale;
+use crate::{Locale, Tone};
 
 // ---- text with structure -------------------------------------------------------
 
@@ -164,11 +168,11 @@ fn a_question_gets_an_answer_word_by_word() {
     let area = desk.paper.having("tv-write__area")[0];
     assert_eq!(desk.paper.attr(area, "value"), "");
     // Before the first word there is something to look at.
-    assert_eq!(desk.words("tv-way__says"), ["Myśli"]);
+    assert_eq!(desk.words("tv-said__doing"), ["Myśli"]);
     let answer = desk.control.writing().expect("an answer");
     desk.send(TalkMsg::Doing(answer, "Pytam tabelę".into()));
     desk.send(TalkMsg::More(answer, "Było **12".into()));
-    assert_eq!(desk.words("tv-way__says"), ["Pytam tabelę"]);
+    assert_eq!(desk.words("tv-said__doing"), ["Pytam tabelę"]);
     assert_eq!(desk.words("is-strong"), ["12"]);
     desk.send(TalkMsg::More(answer, "84** badania.".into()));
     desk.send(TalkMsg::Over(answer, End::Done));
@@ -191,7 +195,7 @@ fn while_somebody_answers_the_button_stops_it_and_late_words_are_dropped() {
     assert_eq!(desk.told, ["say", "stop"]);
     desk.send(TalkMsg::More(answer, "sze zdanie".into()));
     assert_eq!(desk.words("tv-p"), ["Pierw"]);
-    assert_eq!(desk.words("tv-said__note"), ["Zatrzymano"]);
+    assert_eq!(desk.words("tv-notice__title"), ["Zatrzymano"]);
     // The question that waited is still there.
     key(&mut desk, "Enter", false);
     assert_eq!(desk.words("tv-said__bubble"), ["Raz", "Dwa"]);
@@ -276,6 +280,216 @@ fn a_long_conversation_shows_its_end_first() {
     assert_eq!(desk.paper.having("tv-talk__end").iter().filter(|id| desk.paper.has(**id, "is-on")).count(), 1);
     desk.event(all, On::Scroll, Event { y: 100.0, dy: 2000.0, ..Event::default() });
     assert_eq!(desk.paper.having("tv-said").len(), 80);
+}
+
+#[test]
+fn what_a_model_thought_is_folded_and_is_not_copied() {
+    let mut desk = talk();
+    write(&mut desk, "Ile?");
+    key(&mut desk, "Enter", false);
+    let answer = desk.control.writing().expect("an answer");
+    desk.send(TalkMsg::More(answer, "<think>Najpierw **policzę".into()));
+    // Until it is closed nobody knows where the answer begins.
+    assert_eq!(desk.words("tv-thought").len(), 1);
+    assert!(desk.words("tv-p").iter().all(|says| !says.contains("<think>")), "{:?}", desk.words("tv-p"));
+    desk.send(TalkMsg::More(answer, "** wiersze.</think>\n\nByło 12.".into()));
+    desk.send(TalkMsg::Over(answer, End::Done));
+    assert_eq!(desk.words("tv-p").last().map(String::as_str), Some("Było 12."));
+    desk.send(TalkMsg::Copy(answer));
+    assert_eq!(desk.copied, ["Było 12."]);
+    // A model that begins to think without saying so.
+    assert!(matches!(&read("liczę\n</think>\nDwa", false)[..], [Block::Thought(own), Block::Words(_)] if &**own == "liczę"));
+}
+
+#[test]
+fn a_led_conversation_shows_what_its_owner_gives_and_tells_what_was_pressed() {
+    let mut desk = Desk::new(Talk::new("AK", "TentaFlow", Locale::new("pl")).led().offers(vec![Offer::new("mail", "List", "Napisz list"), Offer::new("agents", "Agenci", "Pokaż agentów").does("agents")]));
+    let offers = desk.paper.having("tv-start");
+    desk.press(offers[0]);
+    desk.press(offers[1]);
+    write(&mut desk, "Ile?");
+    key(&mut desk, "Enter", false);
+    assert_eq!(desk.told, ["say", "begin", "say"]);
+    assert!(desk.paper.having("tv-said").is_empty(), "the owner puts it there");
+    let mut cx = Cx::default();
+    let answer = || Speech::theirs(2, "TentaFlow", 0, "Było 12").chip(Some("zap"), Tone::Accent, "46,2 tok/s");
+    desk.control.set(vec![Speech::mine(1, "Ty", 0, "Ile?").under("Niewysłane", vec![Act::new("send", "refresh", "Wyślij")]), answer().writes("Pytam tabelę")], &mut cx);
+    desk.send(TalkMsg::Uncopied(0));
+    assert_eq!(desk.words("tv-said__doing"), ["Pytam tabelę"]);
+    // The owner decides when it is stopped.
+    desk.send(TalkMsg::Compose(ComposeMsg::Stop));
+    assert_eq!((desk.told.last(), desk.control.writing()), (Some(&"stop"), Some(2)));
+    desk.control.put(
+        answer()
+            .aside(Aside { id: "tools".into(), title: "Narzędzia".into(), about: "".into(), text: "{}".into(), open: false })
+            .remark(Remark::new(Tone::Warn, "Bez narzędzi", "").act(Act::new("ask", "refresh", "Zapytaj znowu")))
+            .act(Act::new("again", "refresh", "Jeszcze raz").bare()),
+    );
+    desk.send(TalkMsg::Uncopied(0));
+    assert_eq!(desk.words("tv-gist"), ["46,2 tok/s"]);
+    let fold = desk.paper.having("tv-aside__head")[0];
+    desk.press(fold);
+    assert_eq!(desk.paper.attr(desk.paper.having("tv-aside__head")[0], "aria-expanded"), "true");
+    for (message, id) in [(1, "send"), (2, "ask"), (2, "again")] {
+        desk.send(TalkMsg::Act(message, id.into()));
+        assert_eq!(desk.given.last(), Some(&("act", format!("{message}x{id}"))));
+    }
+    desk.control.cut(2);
+    desk.send(TalkMsg::Uncopied(0));
+    assert_eq!(desk.paper.having("tv-said").len(), 1);
+}
+
+#[test]
+fn each_conversation_keeps_the_words_that_were_not_sent() {
+    let mut desk = Desk::new(Compose::new(Locale::new("pl")).files(Wants::ends(&["pdf"])));
+    desk.send(ComposeMsg::Type("do jutra".into()));
+    let first = desk.control.swap(Draft::default());
+    desk.send(ComposeMsg::Send);
+    assert!(desk.told.is_empty(), "nothing is written here");
+    assert_eq!(desk.control.text(), "");
+    assert!(!first.is_empty() && desk.control.swap(first).is_empty());
+    desk.send(ComposeMsg::Send);
+    assert_eq!(desk.given, [("say", "do jutrax".to_owned())]);
+}
+
+// ---- the list of conversations ----------------------------------------------------
+
+#[test]
+fn conversations_stand_by_days_and_can_be_found_named_and_removed() {
+    let day = 86_400_000;
+    let now = 1_766_588_400_000;
+    let mut desk = Desk::new(Threads::new(Locale::new("pl").now(move || now)));
+    let thread = |id: &str, title: &str, days: i64, words: &str| Thread { words: words.into(), ..Thread::new(id, title, now - days * day) };
+    desk.control.set(vec![thread("c", "Dawki", 40, "tomografia"), thread("a", "Grafik", 0, "dyżury"), thread("b", "Umowa", 3, "")], Some("a"));
+    desk.send(ThreadsMsg::Show(false));
+    assert_eq!(desk.words("tv-threads__day"), ["Dzisiaj", "Ostatnie 7 dni", "Wcześniej"]);
+    assert_eq!(desk.words("tv-thread__name"), ["Grafik", "Umowa", "Dawki"]);
+    let find = desk.paper.having("tv-field__input")[0];
+    desk.type_in(find, "TOMOGR");
+    assert_eq!(desk.words("tv-thread__name"), ["Dawki"], "found by what was said in it");
+    desk.type_in(find, "");
+    // The one that is here does not open again.
+    desk.send(ThreadsMsg::Open("a".into()));
+    desk.send(ThreadsMsg::Open("b".into()));
+    desk.send(ThreadsMsg::More(Some("b".into())));
+    desk.send(ThreadsMsg::Rename);
+    desk.send(ThreadsMsg::Name("  ".into()));
+    desk.send(ThreadsMsg::Named);
+    desk.send(ThreadsMsg::Name(" Umowa serwisowa ".into()));
+    desk.send(ThreadsMsg::Named);
+    desk.send(ThreadsMsg::More(Some("c".into())));
+    desk.send(ThreadsMsg::Remove);
+    assert_eq!(desk.given.len(), 2, "it asks first");
+    desk.send(ThreadsMsg::Removed);
+    assert_eq!(desk.given, [("open", "b".to_owned()), ("rename", "bxUmowa serwisowa".to_owned()), ("remove", "c".to_owned())]);
+    // Where there is no room it lies over the screen and goes away by itself.
+    desk.send(ThreadsMsg::Sized(390.0));
+    assert!(!desk.control.is_beside() && !desk.control.is_shown());
+    desk.send(ThreadsMsg::Show(true));
+    assert!(desk.control.is_shown());
+    desk.send(ThreadsMsg::New);
+    assert!(!desk.control.is_shown());
+}
+
+struct Speeds(Vec<f64>);
+
+impl Control for Speeds {
+    type Msg = f64;
+
+    fn view(&self) -> Node<f64> {
+        let speed = Gauge { values: self.0.clone(), main: true, about: "Teraz **46**".into(), rows: vec![("Teraz".into(), "46".into())], ..Gauge::new("Szybkość", "46", "tok/s") };
+        bar([speed, Gauge::new("Pierwsze słowo", "—", "")], boxed("tv-x"))
+    }
+
+    fn update(&mut self, value: f64, _: &mut Cx<f64>) {
+        self.0.push(value);
+    }
+}
+
+#[test]
+fn a_gauge_draws_the_way_the_number_went() {
+    let mut desk = Desk::new(Speeds(Vec::new()));
+    assert_eq!((desk.words("tv-pace").len(), desk.paper.having("is-way").len()), (2, 0));
+    for value in [40.0, 46.0, f64::from(38_u8)] {
+        desk.send(value);
+    }
+    assert_eq!(desk.words("tv-pace__number")[0], "46");
+    assert_eq!(desk.paper.having("is-way").len(), 1);
+    assert_eq!(desk.words("is-strong"), ["46"]);
+}
+
+// ---- work that takes time ----------------------------------------------------------
+
+/// Counts what comes, until it is told to stop.
+#[derive(Default)]
+struct Counts {
+    came: Vec<u32>,
+    task: Option<Task>,
+}
+
+enum CountsMsg {
+    Begin,
+    Came(u32),
+    Stop,
+}
+
+impl Control for Counts {
+    type Msg = CountsMsg;
+
+    fn view(&self) -> Node<CountsMsg> {
+        boxed("tv-x").child(crate::node::text("", self.came.len().to_string()))
+    }
+
+    fn update(&mut self, message: CountsMsg, cx: &mut Cx<CountsMsg>) {
+        match message {
+            CountsMsg::Begin => {
+                self.task = Some(cx.run(|tell| async move {
+                    for nth in 1.. {
+                        tell.say(CountsMsg::Came(nth));
+                        // It comes back after everybody else had a word.
+                        let mut waited = false;
+                        std::future::poll_fn(|_| if std::mem::replace(&mut waited, true) { std::task::Poll::Ready(()) } else { std::task::Poll::Pending }).await;
+                    }
+                }));
+            }
+            CountsMsg::Came(nth) => {
+                self.came.push(nth);
+                if nth == 3 {
+                    self.task = None;
+                }
+            }
+            CountsMsg::Stop => self.task = None,
+        }
+    }
+}
+
+struct Holds(Nested<Counts>);
+
+impl Control for Holds {
+    type Msg = CountsMsg;
+
+    fn view(&self) -> Node<CountsMsg> {
+        self.0.view(|message| message)
+    }
+
+    fn update(&mut self, message: CountsMsg, cx: &mut Cx<CountsMsg>) {
+        self.0.update(message, cx, |message| message);
+    }
+}
+
+#[test]
+fn work_says_what_came_until_nobody_holds_it() {
+    let mut desk = Desk::new(Counts::default());
+    desk.send(CountsMsg::Begin);
+    assert_eq!(desk.works(), 1);
+    desk.settle();
+    assert_eq!((desk.control.came.as_slice(), desk.works()), ([1, 2, 3].as_slice(), 0));
+    // The same through a control around it, stopped before it began.
+    let mut desk = Desk::new(Holds(Nested::new("counts", Counts::default())));
+    desk.send(CountsMsg::Begin);
+    desk.send(CountsMsg::Stop);
+    desk.settle();
+    assert_eq!((desk.control.0.control.came.len(), desk.works()), (0, 0));
 }
 
 // ---- agents ------------------------------------------------------------------------

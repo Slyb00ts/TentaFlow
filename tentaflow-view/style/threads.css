@@ -1,0 +1,93 @@
+/* =============================================================================
+   File: tentaflow-view/style/threads.css
+   Purpose: Looks of the list of conversations beside a screen, and of the bar
+            over it that shows how fast something goes.
+   ============================================================================= */
+
+.tv-threads { container: threads / inline-size; position: relative; display: grid; grid-template-columns: 272px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); height: 100%; min-width: 0; min-height: 0; overflow: hidden; }
+.tv-threads__side { display: flex; flex-direction: column; min-width: 0; min-height: 0; border-right: 1px solid var(--tf-border); background: var(--tf-bg-panel); z-index: 20; }
+.tv-threads__shade { display: none; }
+.tv-threads.is-over { grid-template-columns: minmax(0, 1fr); }
+.tv-threads.is-over > .tv-threads__side { position: absolute; inset: 0 auto 0 0; width: 290px; max-width: 86%; transform: translateX(-104%); box-shadow: var(--tf-shadow-lg); transition: transform 280ms var(--tf-spring-smooth); }
+.tv-threads.is-over > .tv-threads__shade { position: absolute; inset: 0; z-index: 15; display: block; background: rgba(5, 8, 24, 0.6); backdrop-filter: blur(3px); opacity: 0; pointer-events: none; transition: opacity 250ms; }
+.tv-threads.is-shown > .tv-threads__side { transform: none; }
+.tv-threads.is-shown > .tv-threads__shade { opacity: 1; pointer-events: auto; }
+/* The button that brings the list is needed only where it is away. */
+@container threads (min-width: 1000px) { .tv-write__lead { display: none; } }
+
+.tv-threads__top { display: flex; flex-direction: column; gap: 8px; padding: 12px; }
+.tv-threads__top > .tv-btn { height: calc(var(--tf-control) + 1px); border-radius: 10px; font-size: 12.5px; }
+.tv-threads__top > .tv-btn > .tv-icon { width: 14px; height: 14px; }
+.tv-threads__top > .tv-field { padding: 0 13px; gap: 11px; border-color: var(--tf-border); border-radius: 10px; }
+.tv-threads__top > .tv-field:focus-within { border-color: var(--tf-accent-1); }
+.tv-threads__top > .tv-field > .tv-icon { color: var(--tf-text-2); }
+.tv-threads__top .tv-field__input::placeholder { color: var(--tf-text-2); }
+.tv-threads__list { flex: 1 1 0; min-height: 0; padding: 0 8px 10px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--tf-border) transparent; }
+.tv-threads__day { display: block; padding: 12px 8px 4px; color: var(--tf-text-2); font: 800 9.5px/14px Manrope, system-ui, sans-serif; letter-spacing: 0.12em; text-transform: uppercase; }
+.tv-threads__none { display: block; padding: 12px; color: var(--tf-text-2); font: 400 12px/18px Manrope, system-ui, sans-serif; text-align: center; }
+.tv-threads__foot { padding: 10px 12px; border-top: 1px solid var(--tf-border); color: var(--tf-text-2); font: 400 11px/16.5px 'JetBrains Mono', ui-monospace, monospace; white-space: pre-line; }
+
+.tv-thread { position: relative; display: flex; align-items: center; margin-bottom: 1px; border-radius: 6px; border-left: 3px solid transparent; transition: background var(--tf-quick), border-color var(--tf-quick); }
+.tv-thread:hover { background: var(--tf-bg-raised); }
+.tv-thread.is-on { border-left-color: var(--tf-accent-1); background: color-mix(in srgb, var(--tf-accent-1) 18%, transparent); }
+.tv-thread__open { display: flex; flex: 1 1 0; flex-direction: column; gap: 2px; min-width: 0; padding: 8px 40px 8px 10px; }
+.tv-thread__open:focus-visible { border-radius: 4px; box-shadow: inset 0 0 0 2px var(--tf-accent-1); }
+.tv-thread__title { display: flex; align-items: center; gap: 6px; min-width: 0; font: 600 12.5px/19px Manrope, system-ui, sans-serif; }
+.tv-thread__title > .tv-icon { width: 11px; height: 11px; color: var(--tf-accent-2); }
+.tv-thread__name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tv-thread__live { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--tf-success); box-shadow: 0 0 8px var(--tf-success); animation: tv-lives 1.4s ease-in-out infinite; }
+@keyframes tv-lives { 50% { opacity: 0.6; transform: scale(1.4); } }
+.tv-thread__says { overflow: hidden; color: var(--tf-text-2); font: 400 10.5px/16px 'JetBrains Mono', ui-monospace, monospace; text-overflow: ellipsis; white-space: nowrap; }
+/* Always in sight: it is the only way to rename or to take away. */
+.tv-thread > .tv-btn { position: absolute; top: 50%; right: 6px; translate: 0 -50%; }
+
+/* ---- the bar over the screen ---- */
+
+.tv-paces { position: relative; z-index: 6; display: grid; flex: none; grid-auto-columns: minmax(0, 1fr); grid-auto-flow: column; height: 62px; border-bottom: 1px solid var(--tf-border); background: linear-gradient(180deg, var(--tf-bg-panel), var(--tf-bg)); }
+.tv-paces::after { content: ''; position: absolute; right: 0; bottom: -1px; left: 0; height: 1px; background: linear-gradient(90deg, transparent, var(--tf-accent-1), transparent); opacity: 0.45; pointer-events: none; }
+.tv-paces > * + * { border-left: 1px solid var(--tf-border); }
+.tv-paces__does { display: flex; align-items: center; justify-content: center; min-width: 0; padding: 0 12px; }
+.tv-pace { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; min-width: 0; height: 100%; padding: 4px 14px; text-align: center; }
+.tv-pace:hover, .tv-pace:focus-visible { background: var(--tf-bg-raised); }
+.tv-pace:focus-visible { box-shadow: inset 0 0 0 2px var(--tf-accent-1); }
+.tv-pace__label { display: flex; align-items: center; justify-content: center; gap: 5px; color: var(--tf-text-2); font: 700 9.5px/14px Manrope, system-ui, sans-serif; letter-spacing: 0.09em; text-transform: uppercase; white-space: nowrap; }
+.tv-pace__label > .tv-icon { width: 11px; height: 11px; color: var(--tf-accent-2); }
+.tv-pace__scope { margin-left: -5px; }
+.tv-pace__value { display: flex; align-items: baseline; justify-content: center; gap: 4px; white-space: nowrap; }
+.tv-pace__number { font: 700 17px/19px 'JetBrains Mono', ui-monospace, monospace; font-variant-numeric: tabular-nums; letter-spacing: -0.02em; }
+.tv-pace__unit { color: var(--tf-text-2); font: 600 10px/11px 'JetBrains Mono', ui-monospace, monospace; }
+.tv-pace.is-main .tv-pace__number { background: linear-gradient(135deg, #6366f1 0%, #a78bfa 100%); -webkit-background-clip: text; background-clip: text; font-size: 22px; line-height: 24px; -webkit-text-fill-color: transparent; }
+.tv-pace__under { color: var(--tf-text-2); font: 600 10px/12px 'JetBrains Mono', ui-monospace, monospace; white-space: nowrap; }
+.tv-pace__under > .is-strong { color: var(--tf-text); }
+.tv-pace__way { position: absolute; top: 56%; right: 14px; width: 64px; height: 22px; overflow: visible; fill: none; stroke: var(--tf-accent-2); stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.6; translate: 0 -50%; }
+.tv-pace__way > .is-average { stroke: var(--tf-text-3); stroke-dasharray: 2 3; stroke-width: 1; opacity: 0.7; }
+.tv-pace__way > .is-now { fill: var(--tf-accent-1); stroke: none; }
+.tv-pace__tip { position: absolute; top: calc(100% + 6px); left: 8px; width: min(300px, 86vw); padding: 10px 12px; border: 1px solid var(--tf-border-control); border-radius: 10px; background: var(--tf-bg-card); box-shadow: var(--tf-shadow); color: var(--tf-text-2); font: 400 12px/18px Manrope, system-ui, sans-serif; text-align: left; opacity: 0; visibility: hidden; transform: translateY(-4px); transition: opacity var(--tf-quick), transform var(--tf-quick), visibility var(--tf-quick); pointer-events: none; }
+.tv-pace:hover > .tv-pace__tip, .tv-pace:focus-visible > .tv-pace__tip { opacity: 1; visibility: visible; transform: none; transition-delay: 120ms; }
+.tv-pace__tip .is-strong { color: var(--tf-text); }
+.tv-pace__row { display: flex; justify-content: space-between; gap: 12px; margin-top: 3px; padding: 3px 0; border-top: 1px solid var(--tf-border); font: 500 11px/17px 'JetBrains Mono', ui-monospace, monospace; }
+:not(.tv-pace__row) + .tv-pace__row { margin-top: 8px; }
+.tv-pace__row > :last-child { color: var(--tf-text); font-weight: 700; }
+.tv-paces .tv-switcher { height: 38px; padding: 3px; border-color: var(--tf-border); border-radius: 6px; background: var(--tf-bg-raised); }
+.tv-paces .tv-switcher__one { gap: 5px; padding: 0 12px; border-radius: 5px; color: var(--tf-text-2); font: 600 12px/18px Manrope, system-ui, sans-serif; }
+.tv-paces .tv-switcher__one.is-on { color: var(--tf-text); }
+.tv-paces .tv-switcher__one > .tv-icon { width: 13px; height: 13px; }
+.tv-paces .tv-switcher__pill { border-color: transparent; border-radius: 5px; background: var(--tf-bg); box-shadow: 0 2px 6px rgba(0, 0, 0, 0.4); }
+
+.tv-paced { container: gauged / inline-size; position: relative; display: flex; flex-direction: column; min-width: 0; height: 100%; min-height: 0; overflow: hidden; background: var(--tf-bg); }
+.tv-paced > :last-child { flex: 1 1 0; height: auto; min-height: 0; }
+@container gauged (max-width: 719px) {
+  .tv-paces { height: 56px; }
+  .tv-pace { padding: 6px 8px; }
+  .tv-pace.may-go, .tv-pace__under, .tv-pace__way, .tv-pace__scope { display: none; }
+  .tv-pace.is-main .tv-pace__number { font-size: 17px; line-height: 19px; }
+  .tv-paces__does { padding: 0 4px; }
+  .tv-paces .tv-switcher { height: 36.5px; }
+  .tv-paces .tv-switcher__one { gap: 4px; padding: 0 7px; font-size: 11px; }
+}
+@media (max-height: 500px) {
+  .tv-paces { height: 44px; }
+  .tv-pace { gap: 0; padding-block: 2px; }
+  .tv-pace.is-main .tv-pace__number { font-size: 17px; line-height: 19px; }
+  .tv-pace__under { display: none; }
+}

@@ -86,6 +86,10 @@ pub enum Kind {
     Writing,
     /// The end of a line inside of a written one.
     Break,
+    /// Fields that are sent together (`On::Send`): with Enter in one of them, or
+    /// with the button that has the attribute `type` = `submit`. The keeper of
+    /// passwords of a browser knows a sign-in by it.
+    Form,
 }
 
 /// Geometry worked out by the control; the look stays in the stylesheet.
@@ -176,6 +180,8 @@ pub enum On {
     Files,
     /// Something is written, or the cursor went somewhere else (`write`).
     Write,
+    /// What stands in a `Form` is ready.
+    Send,
 }
 
 /// A place between two letters of a `Writing`.

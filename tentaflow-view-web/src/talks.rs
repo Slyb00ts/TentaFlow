@@ -92,7 +92,7 @@ impl Talks {
             .said(false, ago(11), "Są dwie: **dawki** i **dawki_roczne**. Pierwsza ma jeden wiersz na badanie, druga sumę na pacjenta.", |own| own.from("d1", "Opis tabeli dawki"));
         let ask = Ask { id: "q1".into(), who: "Asystent danych".into(), what: "Który okres policzyć?".into(), choices: vec!["Grudzień 2026".into(), "Cały rok 2026".into()], leave: None };
         let asked = Talk::new("Ty", "Asystent danych", locale.clone()).compose(|compose| compose.hint(locale.t("agent.own"))).said(true, ago(1), "Policz średnią dawkę", |own| own).asks(ask);
-        let offer = |glyph, about: &str, says: &str| Offer { glyph, about: about.into(), says: says.into() };
+        let offer = Offer::new;
         let empty = Talk::new("Anna Kowalska", "Asystent danych", locale.clone()).compose(|compose| compose.files(wants()).spoken()).offers(vec![
             offer("bar-chart", "Zapytaj o dane", "Ile badań TK zrobiliśmy w grudniu?"),
             offer("file-text", "Dokumenty", "Streść procedurę przyjęcia pacjenta"),

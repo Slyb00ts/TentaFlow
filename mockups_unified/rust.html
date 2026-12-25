@@ -55,6 +55,7 @@ const KINDS = [
   ['voice', 'Dyktowanie', 'do notatki, w polu, pauza i brak mikrofonu'],
   ['news', 'Powiadomienia', 'krótkie wiadomości w rogu i podpowiedzi przy przyciskach'],
   ['heads', 'Nagłówek', 'góra ekranu, zakładki, wybór widoku, zwijana część'],
+  ['login', 'Logowanie', 'hasło, zmiana hasła, telefon z kodem, kody zapasowe i wejście przez oko'],
   ['talk', 'Rozmowa', 'pytania, odpowiedzi, pliki, praca agentów'],
   ['cards', 'Karty', 'liczby, opis rzeczy, historia, alarmy, wybór osoby, znaki'],
   ['states', 'Stany', 'wczytywanie, postęp, błąd, kroki'],
@@ -101,7 +102,7 @@ const whole = what === 'program';
 const long = rows === undefined && !whole;
 document.body.classList.toggle('is-whole', whole);
 document.body.classList.toggle('is-long', long);
-const grid = whole ? showProgram(host, document.getElementById('logo').src, asked.get('ekran') || '', language) : ['files', 'voice', 'news', 'heads', 'talk', 'charts', 'cards', 'states', 'boards', 'agenda', 'notes', 'code', 'versions', 'console', 'maps', 'quantum', 'outcomes', 'call'].includes(what) ? showGallery(host, what, language) : long ? showControls(host, what, language) : what === 'remote' ? showRemote(host, language, ask) : showGrid(host, what, language, Number(asked.get('wiersze')) || rows);
+const grid = whole ? showProgram(host, document.getElementById('logo').src, asked.get('ekran') || '', language) : ['files', 'voice', 'news', 'heads', 'talk', 'charts', 'cards', 'states', 'boards', 'agenda', 'notes', 'code', 'versions', 'console', 'maps', 'quantum', 'outcomes', 'call', 'login'].includes(what) ? showGallery(host, what, language) : long ? showControls(host, what, language) : what === 'remote' ? showRemote(host, language, ask) : showGrid(host, what, language, Number(asked.get('wiersze')) || rows);
 window.tookMs = Math.round(performance.now() - began);
 const tell = document.getElementById('tell');
 let hide;

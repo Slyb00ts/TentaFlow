@@ -23,6 +23,10 @@ type Clock = Rc<dyn Fn(i64) -> i32>;
 /// The present moment, given the same way.
 type Now = Rc<dyn Fn() -> i64>;
 
+/// The languages there are words in: the code, the flag, and the name as the people
+/// who speak it say it.
+pub const LANGUAGES: [(&str, &str, &str); 5] = [("pl", "🇵🇱", "Polski"), ("en", "🇬🇧", "English"), ("fr", "🇫🇷", "Français"), ("es", "🇪🇸", "Español"), ("de", "🇩🇪", "Deutsch")];
+
 #[derive(Clone)]
 pub struct Locale {
     pub language: &'static str,
@@ -43,6 +47,22 @@ impl Locale {
         let (language, words) = WORDS.iter().find(|(name, _)| *name == language).unwrap_or(&WORDS[1]);
         let words = words.lines().filter_map(|line| line.split_once(" = ")).collect();
         Locale { language, words: Rc::new(words), clock: Rc::new(|_| 0), now: None }
+    }
+
+    /// The same clock and other words. What `knows` added is to be added again.
+    pub fn speaks(&self, language: &str) -> Locale {
+        Locale { clock: self.clock.clone(), now: self.now.clone(), ..Locale::new(language) }
+    }
+
+    /// More words, of whoever builds with the controls: for every language its
+    /// text, a word in a line, `key = words`. English stands in for a language
+    /// that is not there.
+    pub fn knows(mut self, words: &[(&str, &'static str)]) -> Locale {
+        let own = words.iter().find(|(language, _)| *language == self.language).or_else(|| words.iter().find(|(language, _)| *language == "en"));
+        if let Some((_, text)) = own {
+            Rc::make_mut(&mut self.words).extend(text.lines().filter_map(|line| line.split_once(" = ")));
+        }
+        self
     }
 
     pub fn clock(mut self, minutes: impl Fn(i64) -> i32 + 'static) -> Locale {

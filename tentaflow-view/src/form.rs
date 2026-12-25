@@ -181,7 +181,7 @@ impl Form {
 
     /// All values, or nothing when some are wrong; then they say why and the
     /// first of them gets the keyboard.
-    pub fn read<M>(&mut self, only: Option<&[Str]>, cx: &mut Cx<M>) -> Option<Vec<(Str, Value)>> {
+    pub fn read<M: 'static>(&mut self, only: Option<&[Str]>, cx: &mut Cx<M>) -> Option<Vec<(Str, Value)>> {
         let fields = self.fields.clone();
         let mut values = Vec::new();
         let mut first = None;

@@ -263,6 +263,7 @@ impl Surface for Screen {
             Kind::Link => "a",
             Kind::Drawing => "svg",
             Kind::Path => "path",
+            Kind::Form => "form",
         };
         let made = if matches!(tag, "svg" | "path") { self.document.create_element_ns(Some(SVG), tag) } else { self.document.create_element(tag) };
         let element = made.expect("a known tag");
@@ -293,6 +294,10 @@ impl Surface for Screen {
                 for (name, value) in [("target", "_blank"), ("rel", "noopener noreferrer")] {
                     let _ = element.set_attribute(name, value);
                 }
+            }
+            // Empty fields are the business of the control, in the language of the person.
+            Kind::Form => {
+                let _ = element.set_attribute("novalidate", "");
             }
             Kind::Host => self.hosts.push(id),
             Kind::Writing => {
