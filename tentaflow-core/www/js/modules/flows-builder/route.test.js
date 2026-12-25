@@ -36,3 +36,13 @@ test('an arrow into a step close by enters it from the front', () => {
     }
   }
 });
+
+test('a step pushed against another keeps an arrow that can be drawn', () => {
+  const box = (id, x) => ({ id, x, y: 0, w: WIDTH, h: 74 });
+  for (const x of [WIDTH - 10, WIDTH, WIDTH + 1]) {
+    const { routes } = layoutDiagram({ boxes: [box('a', 0), box('b', x)], x0: -200, y0: -200, x1: 600, y1: 400,
+      edges: [{ id: 'e', from: 'a', to: 'b', a: [{ x: WIDTH, y: 30, d: 'r' }], z: [{ x, y: 30, d: 'l' }], label: '' }] });
+    assert.ok(routes.e.length >= 2, `${x}: ${JSON.stringify(routes.e)}`);
+    assert.deepEqual([routes.e[0], routes.e.at(-1)], [[WIDTH, 30], [x, 30]]);
+  }
+});

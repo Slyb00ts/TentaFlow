@@ -181,6 +181,8 @@ function narrowRoute(edge, world) {
     const points = withoutRepeats(dx
       ? [[a.x, a.y], [middle, a.y], [middle, z.y], [z.x, z.y]]
       : [[a.x, a.y], [a.x, middle], [z.x, middle], [z.x, z.y]]);
+    // A port exactly on the other leaves nothing to draw between them.
+    if (points.length < 2) continue;
     const cost = routePieces(points, '').reduce((sum, s) => sum + pieceCost(s, world, [edge.from, edge.to]), (points.length - 2) * TURN)
       + portCost(a, false, world) + portCost(z, true, world) + (a.c || 0) + (z.c || 0);
     if (cost < FORBIDDEN && (!best || cost < best.cost)) best = { cost, points };

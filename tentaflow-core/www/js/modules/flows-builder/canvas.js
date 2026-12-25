@@ -26,7 +26,9 @@ const ESCALATION_PATH_KEYS = ['terminal_before_wait', 'scope_entry', 'call_entry
 const FLOW_SCALE = 0.64;
 const MANY_LINES_IN = new Set(['combine', 'rag_accumulate', 'text_extract', 'output']);
 // Room left between a step and the one added after it.
-const GAP = { flow: 60, bpmn: 50 };
+const GAP = { flow: 80, bpmn: 50 };
+// Room above and below a block of a flow, for the arrows that pass between two rows.
+const ROW_GAP = 40;
 // An arrow out of a decision says when it is taken, and that needs its length.
 const WAY_GAP = 100;
 const LANE_ROOM = 70;
@@ -101,6 +103,7 @@ export class FlowCanvas extends CanvasView {
         const edge = { ...rest, from_node: raw.from_node ?? from ?? source, to_node: raw.to_node ?? to ?? target };
         return { ...edge, id: edge.id || `e${index}_${edge.from_node || ''}-${edge.to_node || ''}_${edge.from_port || ''}-${edge.to_port || ''}` };
       });
+      this._spread();
     }
     this._normalizeNodeLabels();
     this._normalizeEdgePorts();
@@ -688,6 +691,7 @@ export class FlowCanvas extends CanvasView {
       const place = at ?? this._middleOfView();
       this._put(node, at ? { x: place.x - w / 2, y: place.y - h / 2 } : this._freeSpot(w, h, place.x - w / 2, place.y - h / 2));
       this.nodes.push(node);
+      this._keepApart(new Set([node.id]));
     }
     this._geometryChanged();
     this.selectNode(node.id);
@@ -720,7 +724,7 @@ export class FlowCanvas extends CanvasView {
   // The nearest place right of the wanted one where a step touches nothing.
   _freeSpot(w, h, x, y, within = null) {
     const process = this.mode === 'bpmn';
-    const [mx, my, row] = process ? [14, 14, 90] : [20, 30, 120];
+    const [mx, my, row] = process ? [14, 14, 90] : [GAP.flow, 30, 120];
     const boxes = [...this.nodes.filter((node) => !processBoundaryKind(node.type)).map((node) => this._box(node)), ...this._modelingItems()];
     const taken = (left, top) => boxes.some((box) => left < box.x + box.w + mx && left + w > box.x - mx && top < box.y + box.h + my && top + h > box.y - my);
     for (let step = 0; step < 80; step += 1) {
@@ -731,6 +735,48 @@ export class FlowCanvas extends CanvasView {
       }
     }
     return { x: Math.max(...boxes.map((box) => box.x + box.w)) + GAP[this.mode], y };
+  }
+
+  // A flow written by hand, by a program or in an older editor may have its blocks side by side with no room for an
+  // arrow, or all in one place. What stands right of (or below) a crowded block moves on together, so the columns and
+  // rows of the author stay; a flow with enough room is not touched.
+  _spread() {
+    const boxes = this.nodes.map((node) => ({ node, ...this._size(node) }));
+    const across = (a, b) => a.node.x < b.node.x + b.w && b.node.x < a.node.x + a.w;
+    const level = (a, b) => a.node.y < b.node.y + b.h && b.node.y < a.node.y + a.h;
+    const same = (a, b) => a.node.x === b.node.x && a.node.y === b.node.y;
+    const pass = (axis, size, gap, crowds) => {
+      boxes.sort((a, b) => a.node[axis] - b.node[axis]);
+      boxes.forEach((box, at) => {
+        const before = boxes.slice(0, at).filter((other) => crowds(other, box));
+        const by = Math.ceil(Math.max(0, ...before.map((other) => other.node[axis] + other[size] + gap - box.node[axis])) / GRID) * GRID;
+        if (!by) return;
+        const line = box.node[axis];
+        const onward = before.some((other) => same(other, box)) ? boxes.slice(at) : boxes.filter((other) => other.node[axis] >= line);
+        for (const { node } of onward) node[axis] += by;
+      });
+    };
+    // Two in one column are told apart by their rows, unless they are in one place.
+    pass('x', 'w', GAP.flow, (a, b) => level(a, b) && (a.node.x !== b.node.x || same(a, b)));
+    pass('y', 'h', ROW_GAP, across);
+  }
+
+  // Blocks let go too close to others slide off the shortest way: under another a block cannot be read, and between
+  // two that touch an arrow has no room.
+  _keepApart(ids) {
+    if (this.mode === 'bpmn') return;
+    const boxes = this.nodes.map((node) => ({ id: node.id, ...this._box(node) }));
+    const moved = boxes.filter((box) => ids.has(box.id));
+    const others = boxes.filter((box) => !ids.has(box.id));
+    const crowded = ([dx, dy]) => moved.some((box) => others.some((other) => box.x + dx < other.x + other.w + GAP.flow && box.x + dx + box.w > other.x - GAP.flow
+      && box.y + dy < other.y + other.h + ROW_GAP && box.y + dy + box.h > other.y - ROW_GAP));
+    if (!crowded([0, 0])) return;
+    const outward = (by) => Math.sign(by) * Math.ceil(Math.abs(by) / GRID) * GRID;
+    const [dx, dy] = moved.flatMap((box) => others.flatMap((other) => [
+      [outward(other.x + other.w + GAP.flow - box.x), 0], [outward(other.x - GAP.flow - box.w - box.x), 0],
+      [0, outward(other.y + other.h + ROW_GAP - box.y)], [0, outward(other.y - ROW_GAP - box.h - box.y)],
+    ])).sort((a, b) => Math.abs(a[0] + a[1]) - Math.abs(b[0] + b[1])).find((by) => !crowded(by));
+    for (const node of this.nodes) if (ids.has(node.id)) { node.x += dx; node.y += dy; }
   }
 
   _laneOf(node) {
@@ -805,6 +851,7 @@ export class FlowCanvas extends CanvasView {
     }
     if (before.region) node.region = before.region;
     this.nodes.push(node);
+    if (at) this._keepApart(new Set([node.id]));
     this._join(before, node, port);
   }
 

@@ -1205,6 +1205,7 @@ export class CanvasView {
       end: () => {
         finish();
         if (!this.selectedIds.has(id)) this.selectNode(id, { quiet: true });
+        this._keepApart(moving);
         this._geometryChanged();
       },
     };
