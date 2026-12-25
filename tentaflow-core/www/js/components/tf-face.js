@@ -1611,7 +1611,10 @@ class TfFace extends HTMLElement {
       s.modeWeights[key] += (target - s.modeWeights[key]) * (1 - Math.exp(-dt / 0.22));
     }
 
-    if (s.blinkState === null && t >= s.nextBlinkAt) {
+    // One goes in through the open eye: a lid that shuts now would draw its lines
+    // over the program behind it.
+    if (s.transitioning) s.blinkState = null;
+    else if (s.blinkState === null && t >= s.nextBlinkAt) {
       s.blinkState = { t0: t, close: 0.055 + Math.random() * 0.025,
         hold: 0.015 + Math.random() * 0.02, open: 0.12 + Math.random() * 0.05 };
     }
