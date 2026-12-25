@@ -8874,11 +8874,15 @@ pub fn addons_list(_req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBo
             .ok()
             .and_then(|m| m.native.map(|n| n.background_on_disable))
             .unwrap_or(false);
+        let description = (a.runtime == crate::addon::NATIVE_RUNTIME)
+            .then(|| crate::addon::native_apps::description(&a.package_id))
+            .flatten()
+            .unwrap_or(a.description);
         addons.push(tentaflow_protocol::AddonInfo {
             addon_id: a.addon_id,
             name: a.name,
             version: a.version,
-            description: a.description,
+            description,
             author: a.author,
             is_enabled: a.is_enabled,
             is_system: a.is_system,

@@ -13,7 +13,7 @@
 id = "tentavm"
 name = "TentaVM"
 version = "1.0.0"
-description = "Virtual machines, containers and clusters on mesh nodes and external hypervisors."
+description = "Maszyny wirtualne, kontenery i klastry na serwerach i w zewnętrznych systemach wirtualizacji."
 category = "infrastructure"
 author = "TentaFlow"
 icon = "cluster"

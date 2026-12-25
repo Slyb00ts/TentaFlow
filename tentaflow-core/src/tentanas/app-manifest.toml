@@ -10,7 +10,7 @@
 id = "tentanas"
 name = "TentaNas"
 version = "1.0.0"
-description = "Storage: disks, ZFS pools, Elastic Array, SMB/NFS shares, iSCSI and NVMe-oF targets."
+description = "Dyski, pule ZFS, Elastic Array, udziały SMB i NFS oraz dyski sieciowe iSCSI i NVMe-oF."
 category = "storage"
 author = "TentaFlow"
 icon = "cylinder"

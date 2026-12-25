@@ -8,7 +8,7 @@
 id = "projekty"
 name = "Projekty"
 version = "1.0.0"
-description = "Software projects: sources, tests, runs, agents and chats."
+description = "Projekty zespołu: źródła, testy, uruchomienia, agenci i czaty."
 category = "productivity"
 author = "TentaFlow"
 icon = "folder"

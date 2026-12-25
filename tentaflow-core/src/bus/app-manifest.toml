@@ -11,7 +11,7 @@
 id = "tentabus"
 name = "TentaBus"
 version = "1.0.0"
-description = "Durable message bus: topics, partitions, consumer groups, DLQ, schema registry."
+description = "Trwała szyna komunikatów: topiki, partycje, grupy konsumentów, komunikaty odrzucone (DLQ) i rejestr schematów."
 category = "infrastructure"
 author = "TentaFlow"
 icon = "bus"

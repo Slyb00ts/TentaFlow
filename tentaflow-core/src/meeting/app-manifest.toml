@@ -10,7 +10,7 @@
 id = "meeting-bot"
 name = "Meeting Bot"
 version = "1.0.0"
-description = "Joins meetings, transcribes, summarizes and tracks action items."
+description = "Dołącza do spotkań, zapisuje rozmowę, streszcza ją i pilnuje ustaleń."
 category = "productivity"
 author = "TentaFlow"
 icon = "meeting"
