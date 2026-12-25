@@ -475,7 +475,7 @@ impl Grid {
             row.class = "tv-row is-section".into();
             return vec![self.on_its_way(row.child(self.found_in(self.title(record), "tv-section")), &holder)];
         }
-        let picked = self.options.select != Select::None && self.picked.has(&record.id);
+        let picked = self.is_picked(line, record);
         let mut class = String::from("tv-row");
         for (on, name) in [
             (picked, " is-picked"),
@@ -496,7 +496,10 @@ impl Grid {
             .attr_if(record.has_children, "aria-expanded", if line.open { "true" } else { "false" });
         row.class = class.into();
         if self.options.select == Select::Many {
-            row = row.child(boxed("tv-lead").child(parts::check(picked, false, self.title(record))).on(On::Press, move |event| Some(Msg::Check { line: at, shift: event.shift })));
+            row = row.child(match self.options.tops && line.depth > 0 {
+                true => boxed("tv-lead is-part"),
+                false => boxed("tv-lead").child(parts::check(picked, false, self.title(record))).on(On::Press, move |event| Some(Msg::Check { line: at, shift: event.shift })),
+            });
         }
         row = row.all(shown.iter().enumerate().map(|(place, column)| self.cell(line, record, &self.columns[*column], place)));
         if self.has_row_menu() {
@@ -567,7 +570,7 @@ impl Grid {
     /// What can be done with the chosen rows; it covers the lower edge, nothing moves.
     fn choice_bar(&self) -> Option<Node<Msg>> {
         let count = self.picked.count(self.feed.total().unwrap_or(0));
-        if count == 0 || self.options.select != Select::Many {
+        if count == 0 || self.options.select != Select::Many || self.options.quiet {
             return None;
         }
         let t = |key| self.locale.t(key);

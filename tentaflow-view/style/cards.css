@@ -44,6 +44,8 @@ button.tv-figure:focus-visible { border-color: var(--tf-accent-1); box-shadow: v
 .tv-about__name { color: var(--tf-text-3); }
 .tv-about__value { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; min-width: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 /* What leads further stands in line with what does not. */
+.tv-about__value > .tv-line { flex-wrap: nowrap; }
+.tv-about__value .tv-mono { min-width: 0; overflow-wrap: anywhere; white-space: normal; }
 .tv-about__value > .tv-btn { margin: -5px 0 -5px -10px; color: var(--tf-accent-text, var(--tf-accent-2)); }
 
 /* ---- what happened ---- */
@@ -137,6 +139,11 @@ button.tv-figure:focus-visible { border-color: var(--tf-accent-1); box-shadow: v
 .tv-doing__head { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
 .tv-doing__name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tv-doing__says { flex: 0 1 auto; min-width: 0; overflow: hidden; color: var(--tf-text-3); font: var(--tf-font-small); text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 640px) {
+  .tv-doing__head:has(> .tv-doing__says) { flex-wrap: wrap; gap: 1px 10px; }
+  .tv-doing__head > .tv-doing__name { flex-basis: calc(100% - 50px); }
+  .tv-doing__head > .tv-doing__says { flex: 1 0 100%; order: 1; }
+}
 .tv-doing__share { flex: none; min-width: 34px; color: var(--tf-text-2); font: var(--tf-font-small); font-variant-numeric: tabular-nums; text-align: right; }
 .tv-progress__run { width: 34%; height: 100%; border-radius: inherit; background: linear-gradient(90deg, transparent, var(--tone), transparent); animation: tv-run 1.5s ease-in-out infinite; }
 @keyframes tv-run { from { transform: translateX(-100%); } to { transform: translateX(294%); } }

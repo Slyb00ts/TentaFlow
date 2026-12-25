@@ -17,7 +17,7 @@ mod window;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use crate::data::{Answer, Change, Done, Facets, Feed, Field, FieldKind, Filter, Id, Record, Sort, Source, Test, Ticket, Tone, Value};
+use crate::data::{Answer, Change, Done, Facets, Feed, Field, FieldKind, Filter, Id, Line, Record, Sort, Source, Test, Ticket, Tone, Value};
 use crate::form::{Form, FormMsg};
 use crate::locale::Locale;
 use crate::node::{Event, Key, Node, Phase, Str};
@@ -217,6 +217,10 @@ pub struct Options {
     pub press_edits: bool,
     /// The top rows of a tree are names of parts and always open.
     pub sections: bool,
+    /// Only top rows are chosen; what is under them are their parts.
+    pub tops: bool,
+    /// The owner says beside the grid what was chosen and what to do with it.
+    pub quiet: bool,
     /// Name of one row in the words of its owner, as forms: `badanie|badania|badań`.
     pub noun: Option<Str>,
     /// A switch in front of the search between tables of one kind, with the place
@@ -251,6 +255,8 @@ impl Default for Options {
             bare: false,
             press_edits: false,
             sections: false,
+            tops: false,
+            quiet: false,
             noun: None,
             turns: (Vec::new(), 0),
         }
@@ -617,6 +623,10 @@ impl Grid {
         self.picked.set(id, true);
     }
 
+    pub fn choose_all(&mut self) {
+        self.picked = Picked { all: true, ids: HashSet::new() };
+    }
+
     /// Opens what is `above` a row, from the nearest up, chooses the row and
     /// brings it to the screen, at once or as soon as its branch is read.
     pub fn show(&mut self, above: impl IntoIterator<Item = Id>, id: &Id, cx: &mut Cx<Msg>) {
@@ -975,6 +985,16 @@ impl Grid {
             .or_else(|| self.feed.line(at).and_then(|line| line.record))
     }
 
+    /// The row of a line that can be chosen.
+    fn choice(&self, at: usize) -> Option<Rc<Record>> {
+        let line = self.feed.line(at)?;
+        if self.options.tops && line.depth > 0 { None } else { line.record }
+    }
+
+    fn is_picked(&self, line: &Line, record: &Record) -> bool {
+        self.options.select != Select::None && !(self.options.tops && line.depth > 0) && self.picked.has(&record.id)
+    }
+
     fn value(&self, record: &Record, field: &str) -> Value {
         self.feed.column(field).and_then(|at| record.values.get(at).cloned()).unwrap_or_default()
     }
@@ -1122,11 +1142,11 @@ impl Grid {
     }
 
     fn check(&mut self, line: usize, shift: bool) {
-        let Some(record) = self.record(line) else { return };
+        let Some(record) = self.choice(line) else { return };
         let on = !self.picked.has(&record.id);
         let from = self.anchor.filter(|_| shift).unwrap_or(line);
         for at in from.min(line)..=from.max(line) {
-            if let Some(record) = self.record(at) {
+            if let Some(record) = self.choice(at) {
                 self.picked.set(&record.id, on || shift);
             }
         }
@@ -1399,7 +1419,7 @@ impl Grid {
                 self.tell_picked(cx);
             }
             "a" if event.command && self.options.select == Select::Many => {
-                self.picked = Picked { all: true, ids: HashSet::new() };
+                self.choose_all();
                 self.tell_picked(cx);
             }
             "c" if event.command && (line >= 0 || self.picked.count(self.feed.len()) > 0) => self.copy(cx),
@@ -1432,7 +1452,7 @@ impl Grid {
                 let anchor = *self.anchor.get_or_insert(from);
                 self.picked = Picked::default();
                 for at in anchor.min(to)..=anchor.max(to) {
-                    if let Some(record) = self.record(at) {
+                    if let Some(record) = self.choice(at) {
                         self.picked.set(&record.id, true);
                     }
                 }

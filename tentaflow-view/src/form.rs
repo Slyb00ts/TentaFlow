@@ -147,9 +147,20 @@ impl Form {
         self.fields.iter().find(|field| &*field.id == id)
     }
 
+    pub fn fields(&self) -> &[Field] {
+        &self.fields
+    }
+
     /// The person changed something that would be lost.
     pub fn touched(&self) -> bool {
         self.touched
+    }
+
+    /// The fields that have something else than in `saved`, a copy of this form.
+    pub fn changes<'a>(&'a self, saved: &'a Form) -> impl Iterator<Item = &'a Field> {
+        let typed = |form: &'a Form, id: &Str| form.texts.get(id).map_or("", |text| text.trim());
+        let chosen = |form: &'a Form, id: &Str| form.values.get(id).filter(|value| !value.is_missing());
+        self.fields.iter().filter(move |field| field.editable && (typed(self, &field.id) != typed(saved, &field.id) || chosen(self, &field.id) != chosen(saved, &field.id)))
     }
 
     pub fn is_open(&self) -> bool {
@@ -428,11 +439,21 @@ impl Form {
 
     /// The fields, or some of them in the order they are named.
     pub fn view(&self, only: Option<&[Str]>) -> Node<FormMsg> {
+        self.laid("tv-form", only)
+    }
+
+    /// The same, each field in a line of its own: what it is on the left, what it
+    /// has on the right.
+    pub fn lines(&self, only: Option<&[Str]>) -> Node<FormMsg> {
+        self.laid("tv-form is-lines", only)
+    }
+
+    fn laid(&self, class: &'static str, only: Option<&[Str]>) -> Node<FormMsg> {
         let fields: Vec<&Field> = match only {
             Some(only) => only.iter().filter_map(|id| self.field(id)).filter(|field| field.editable).collect(),
             None => self.fields.iter().filter(|field| field.editable).collect(),
         };
-        boxed("tv-form").all(fields.into_iter().map(|field| self.row(field)))
+        boxed(class).all(fields.into_iter().map(|field| self.row(field)))
     }
 
     /// Says which fields may be left empty, or which may not: whichever is said

@@ -602,6 +602,36 @@ fn a_row_taken_back_from_a_server_is_there_again() {
     assert_eq!(line(&desk).as_deref(), Some(&*second));
 }
 
+#[test]
+fn parts_of_a_row_are_not_chosen_apart_from_it() {
+    let mut memory = Memory::new(vec![Field::new("name", "Nazwa", FieldKind::Text)]).tree().read_only();
+    let id = |name: &str| Id::Text(name.into());
+    for name in ["Opis badania", "Triage"] {
+        memory.push(id(name), vec![Value::Text(name.into())]);
+    }
+    for name in ["temperatura", "topik"] {
+        memory.push_under(&id("Opis badania"), id(name), vec![Value::Text(name.into())]);
+    }
+    let options = Options { select: Select::Many, tops: true, quiet: true, on_phone: Some(View::Tree), ..Options::default() };
+    let mut grid = Grid::new(Rc::new(memory), vec![Column::new("name", 200.0).role(Role::Title)], options, Locale::new("pl"));
+    grid.feed().open_at_first([id("Opis badania")]);
+    grid.choose_all();
+    let mut desk = Desk::new(grid);
+    desk.send(Msg::Sized { width: 1000.0, height: 600.0 });
+    let picked = |desk: &Desk<Grid>| (desk.control.picked().count(2), desk.paper.having("is-picked").len());
+    assert_eq!((desk.paper.having("tv-row").len(), picked(&desk)), (4, (2, 2)));
+    // From the first to the last, over the parts of the first.
+    desk.send(Msg::Unpick);
+    desk.send(Msg::Check { line: 0, shift: false });
+    desk.send(Msg::Check { line: 3, shift: true });
+    assert_eq!(desk.control.picked().ids(), Some(vec![id("Opis badania"), id("Triage")]));
+    // A part does nothing by itself, and nothing floats over the rows.
+    desk.send(Msg::Check { line: 1, shift: false });
+    assert_eq!((picked(&desk), desk.paper.having("tv-float").len()), ((2, 2), 0));
+    desk.send(Msg::Sized { width: 360.0, height: 600.0 });
+    assert_eq!((desk.paper.having("tv-pick").len(), desk.paper.having("is-part").len()), (4, 2));
+}
+
 // ---- rights -------------------------------------------------------------------
 
 /// Two parts; `Lekarze` take what is not set from `Wszyscy`, `Nowak` from

@@ -33,7 +33,7 @@ impl Grid {
             card.class = "tv-card is-section".into();
             return self.on_its_way(card.child(self.found_in(self.title(record), "tv-section")), &holder);
         }
-        let picked = self.options.select != Select::None && self.picked.has(&record.id);
+        let picked = self.is_picked(line, record);
         let mut class = String::from("tv-card");
         for (on, name) in [
             (picked, " is-picked"),
@@ -69,8 +69,8 @@ impl Grid {
 
     fn pick_box(&self, line: &Line, record: &Record) -> Option<Node<Msg>> {
         let at = line.at;
-        (self.options.select == Select::Many)
-            .then(|| boxed("tv-pick").child(parts::check(self.picked.has(&record.id), false, self.title(record))).on(On::Press, move |event| Some(Msg::Check { line: at, shift: event.shift })))
+        (self.options.select == Select::Many && !(self.options.tops && line.depth > 0))
+            .then(|| boxed("tv-pick").child(parts::check(self.is_picked(line, record), false, self.title(record))).on(On::Press, move |event| Some(Msg::Check { line: at, shift: event.shift })))
     }
 
     fn value_of(&self, line: &Line, record: &Record, column: &Column) -> Option<Node<Msg>> {
@@ -210,6 +210,7 @@ impl Grid {
         });
         card.attr("aria-level", (line.depth + 1).to_string())
             .attr_if(record.has_children, "aria-expanded", if line.open { "true" } else { "false" })
+            .maybe(self.options.tops.then(|| self.pick_box(line, record).unwrap_or_else(|| boxed("tv-pick is-part"))))
             .all(self.branch(line, record))
             .maybe(self.options.icon.as_ref().and_then(|name| self.row_icon(record, name, "is-small")))
             .child(self.name(record))

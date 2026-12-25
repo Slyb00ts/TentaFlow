@@ -65,7 +65,7 @@ zakładki.
 | Rzecz i jej szczegóły | wybrałem jedną | `head::page` z zakładkami, `parts::card`, `parts::beside` |
 | Kilka rzeczy | jest ich najwyżej kilkanaście | `things` w `parts::card` |
 | Przegląd | chcę wiedzieć, czy jest dobrze | liczby i alarmy z `cards`, `chart`, `agents` |
-| Ustawienia | zmieniam, jak coś działa | `form` w kartach `parts::named_card` |
+| Ustawienia | zmieniam, jak coś działa | `settings`: lista działów, wyszukiwarka i jeden pasek zapisu dla wszystkich zmian, bez „Zapisz” przy pozycjach; w kartach `Form::lines` |
 | Nowa rzecz | zakładam coś krok po kroku | `wizard` |
 | Praca | piszę, rozmawiam, programuję | `talk`, `writer`, `editor`, `terminal`, `org` na całą wysokość z `Head::tall()` |
 | Plan | układam w czasie albo po kolei | `calendar`, `board` |
@@ -106,6 +106,8 @@ zakładki.
 | Wynik komórki notatnika | `outcome` | `outcomes` |
 | Rozmowa głosowa, twarz asystenta | `call`, `face` | `call` |
 | Nowa rzecz w krokach | `wizard` | `steps` |
+| Działy ustawień, pasek niezapisanych zmian | `settings::{Sections, saves}` | `program` („Ustawienia”) |
+| Ustawienie w wierszu: nazwa i opis z lewej, kontrolka z prawej | `Form::lines`, `settings::{line, lines}` | `program` („Ustawienia”) |
 | Uprawnienia | `FieldKind::Right` w `grid` i `form` | `rights` |
 | Tabela, lista, kafle, drzewo | `grid` | `scans`, `slow`, `events`, `buckets`, `detail`, `plain` |
 

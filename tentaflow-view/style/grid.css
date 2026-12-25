@@ -176,6 +176,7 @@
 @keyframes tv-new { from { background: color-mix(in srgb, var(--tf-accent-1) 46%, var(--tv-row)); } }
 .tv-row:has(> .is-editing), .tv-row:has(> .is-refused) { z-index: 2; contain: none; }
 
+.tv-lead.is-part { cursor: default; }
 .tv-lead { display: grid; place-items: center; position: sticky; left: 0; z-index: 1; background: inherit; box-shadow: inherit; cursor: pointer; }
 .tv-td {
   position: relative;
@@ -280,6 +281,8 @@
 .tv-card.is-new { animation: tv-new 1600ms var(--tf-ease-out); }
 .tv-scroll[data-keys] .tv-card.is-here { box-shadow: inset 0 0 0 1.5px var(--tf-accent-1); }
 .tv-pick { display: grid; flex: none; place-items: center; align-self: stretch; cursor: pointer; }
+.tv-pick.is-part { cursor: default; }
+.is-tree .tv-pick { width: 34px; margin: 0 -6px 0 -8px; }
 .is-list .tv-pick { width: 34px; margin: 0 -10px 0 -12px; }
 .tv-words { display: flex; flex: 1 1 0; flex-direction: column; min-width: 0; }
 .tv-words > .tv-name { line-height: 19px; }

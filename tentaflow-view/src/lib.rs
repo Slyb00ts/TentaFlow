@@ -76,11 +76,14 @@ mod tests_outcome;
 #[cfg(test)]
 mod tests_quantum;
 #[cfg(test)]
+mod tests_settings;
+#[cfg(test)]
 mod tests_talk;
 #[cfg(test)]
 mod tests_work;
 #[cfg(test)]
 mod tests_writer;
+pub mod settings;
 pub mod talk;
 pub mod terminal;
 pub mod things;
@@ -99,7 +102,7 @@ pub use run::{Control, Cx, Effect, Given, Nested, Task, Tell, Told, Work};
 pub use toasts::Say;
 
 /// Looks of everything in this crate, for a surface that understands CSS.
-pub const STYLE: &str = concat!(include_str!("../style/tokens.css"), include_str!("../style/parts.css"), include_str!("../style/grid.css"), include_str!("../style/frame.css"), include_str!("../style/work.css"), include_str!("../style/talk.css"), include_str!("../style/chart.css"), include_str!("../style/cards.css"), include_str!("../style/board.css"), include_str!("../style/calendar.css"), include_str!("../style/writer.css"), include_str!("../style/find.css"), include_str!("../style/editor.css"), include_str!("../style/changes.css"), include_str!("../style/console.css"), include_str!("../style/plane.css"), include_str!("../style/quantum.css"), include_str!("../style/outcome.css"), include_str!("../style/call.css"), include_str!("../style/threads.css"), include_str!("../style/login.css"));
+pub const STYLE: &str = concat!(include_str!("../style/tokens.css"), include_str!("../style/parts.css"), include_str!("../style/grid.css"), include_str!("../style/frame.css"), include_str!("../style/work.css"), include_str!("../style/talk.css"), include_str!("../style/chart.css"), include_str!("../style/cards.css"), include_str!("../style/board.css"), include_str!("../style/calendar.css"), include_str!("../style/writer.css"), include_str!("../style/find.css"), include_str!("../style/editor.css"), include_str!("../style/changes.css"), include_str!("../style/console.css"), include_str!("../style/plane.css"), include_str!("../style/quantum.css"), include_str!("../style/outcome.css"), include_str!("../style/call.css"), include_str!("../style/threads.css"), include_str!("../style/login.css"), include_str!("../style/settings.css"));
 
 /// The example in the description of the design is built, so it stays true.
 #[cfg(doctest)]

@@ -1,0 +1,62 @@
+/* =============================================================================
+   File: tentaflow-view/style/settings.css
+   Purpose: Looks of `settings`: the list of sections, the open one beside it and
+            the bar with what was not saved. Without room for two, one of them.
+   ============================================================================= */
+
+.tv-leaf__in.is-set { max-width: 1180px; padding-bottom: 0; }
+.tv-set-box { container: set / inline-size; display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.tv-set { display: grid; grid-template-columns: 252px minmax(0, 1fr); align-items: start; gap: 26px; min-width: 0; }
+
+.tv-set__side { position: sticky; top: 18px; display: flex; flex-direction: column; gap: 10px; min-width: 0; max-height: calc(100dvh - 36px); }
+.tv-set__list { display: flex; flex: 1 1 auto; flex-direction: column; gap: 10px; min-height: 0; margin: 0 -8px; padding: 0 8px 8px; overflow: hidden auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: transparent transparent; animation: tv-fade var(--tf-calm); }
+.tv-set__list:hover { scrollbar-color: var(--tf-border-control) transparent; }
+.tv-set__group { display: flex; flex-direction: column; gap: 1px; }
+.tv-set__part { padding: 4px 10px 3px; color: var(--tf-text-3); font: var(--tf-font-tiny); }
+.tv-set__one { position: relative; display: flex; align-items: center; gap: 11px; min-width: 0; min-height: 46px; padding: 5px 10px; border-radius: 10px; color: var(--tf-text-2); text-align: left; transition: background var(--tf-quick), color var(--tf-quick); }
+.tv-set__one:hover { background: var(--tf-fill-hover); color: var(--tf-text); }
+.tv-set__one.is-on { background: linear-gradient(90deg, color-mix(in srgb, var(--tf-accent-1) 28%, transparent), color-mix(in srgb, var(--tf-accent-1) 9%, transparent)); color: var(--tf-text); }
+.tv-set__one > .tv-icon:first-child { width: 17px; height: 17px; }
+.tv-set__one.is-on > .tv-icon:first-child { color: var(--tf-accent-2); }
+.tv-set__one > .tv-icon:last-child { display: none; width: 15px; height: 15px; color: var(--tf-text-3); }
+.tv-set__name { overflow: hidden; font-weight: 650; line-height: 18px; text-overflow: ellipsis; white-space: nowrap; }
+.tv-set__says { overflow: hidden; color: var(--tf-text-3); font: var(--tf-font-small); text-overflow: ellipsis; white-space: nowrap; }
+.tv-set__says:is([data-tone="warn"], [data-tone="bad"]) { color: color-mix(in srgb, var(--tone) 82%, #fff); }
+.tv-set__dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--tf-accent-2); animation: tv-open var(--tf-calm) var(--tf-spring-snappy); }
+.tv-set__none { padding: 12px 10px; color: var(--tf-text-3); }
+
+/* The bar stands at the bottom of the window also when the section is short. */
+.tv-set__body { display: flex; flex-direction: column; min-width: 0; min-height: calc(100dvh - 72px); }
+.tv-set__in { display: flex; flex: 1 0 auto; flex-direction: column; gap: 14px; min-width: 0; padding-bottom: 24px; animation: tv-fade var(--tf-calm); }
+.tv-set__head { display: flex; align-items: center; gap: 8px; min-height: 36px; }
+.tv-set__head:not(.is-deeper) > .tv-btn { display: none; }
+.tv-set__head.is-deeper > .tv-btn { margin-left: -8px; }
+.tv-set__title { font: var(--tf-font-title); font-size: 16px; line-height: 21px; }
+
+.tv-saves { position: sticky; bottom: 14px; z-index: 4; display: flex; flex: none; align-items: center; gap: 8px; margin-bottom: 14px; padding: 9px 10px 9px 14px; border: 1px solid var(--tf-border-hover); border-radius: var(--tf-radius-lg); background: var(--tf-bg-window); box-shadow: var(--tf-shadow-lg); animation: tv-rise var(--tf-calm) var(--tf-ease-out); }
+.tv-saves.is-leaving { opacity: 0; transform: translateY(10px); transition: opacity 160ms, transform 160ms; }
+.tv-saves__mark { display: grid; flex: none; place-items: center; width: 30px; height: 30px; margin-right: 4px; border-radius: 9px; background: var(--tf-accent-tint-strong); color: var(--tf-accent-2); }
+.tv-saves__title { overflow: hidden; font-weight: 650; line-height: 18px; text-overflow: ellipsis; white-space: nowrap; }
+.tv-saves__says { overflow: hidden; color: var(--tf-text-3); font: var(--tf-font-small); text-overflow: ellipsis; white-space: nowrap; }
+
+@container set (max-width: 760px) {
+  .tv-set { grid-template-columns: minmax(0, 1fr); }
+  .tv-set:not(.is-chosen) > .tv-set__body, .tv-set.is-chosen > .tv-set__side, .tv-set-box > .tv-top:has(+ .is-chosen) { display: none; }
+  .tv-set__side { position: static; max-height: none; padding-bottom: 20px; }
+  .tv-set__list { gap: 14px; overflow: visible; }
+  .tv-set__group { gap: 0; }
+  .tv-set__one { min-height: 56px; }
+  .tv-set__one.is-on { background: none; color: var(--tf-text-2); }
+  .tv-set__one.is-on > .tv-icon:first-child { color: inherit; }
+  .tv-set__one > .tv-icon:last-child { display: block; }
+  .tv-set__one + .tv-set__one::before { content: ''; position: absolute; inset: 0 0 auto 38px; height: 1px; background: var(--tv-line); }
+  .tv-set__head { gap: 4px; }
+  .tv-set__head:not(.is-deeper) > .tv-btn { display: inline-flex; margin-left: -8px; }
+}
+@media (max-width: 640px) {
+  .tv-set__body { min-height: calc(100dvh - 62px); }
+  .tv-saves { bottom: calc(8px + env(safe-area-inset-bottom)); flex-wrap: wrap; margin: 0 -4px 8px; padding: 10px 12px; }
+  .tv-saves > .tv-words { flex: 1 1 calc(100% - 50px); }
+  .tv-saves__says { white-space: normal; }
+  .tv-saves > .tv-btn { flex: 1 1 0; justify-content: center; }
+}
