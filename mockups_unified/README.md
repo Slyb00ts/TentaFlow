@@ -55,7 +55,7 @@ Strony mają adresy `rust.html?co=<nazwa>`. Dodatkowo: `&jezyk=en`, `&wiersze=50
 
 ## Rodzaje ekranów
 
-Każdy ekran stoi w ramie (`frame`): menu z lewej ma 236 px, zwinięte 56 px, a na telefonie
+Każdy ekran stoi w ramie (`frame`): menu z lewej ma 240 px, zwinięte 56 px, a na telefonie
 wysuwa się z lewej krawędzi. Na górze jest nagłówek (`head`): droga, nazwa, stan, działania,
 zakładki.
 
@@ -67,7 +67,7 @@ zakładki.
 | Przegląd | chcę wiedzieć, czy jest dobrze | liczby i alarmy z `cards`, `chart`, `agents` |
 | Ustawienia | zmieniam, jak coś działa | `form` w kartach `parts::named_card` |
 | Nowa rzecz | zakładam coś krok po kroku | `wizard` |
-| Praca | piszę, rozmawiam, programuję | `talk`, `writer`, `editor`, `terminal` na całą wysokość |
+| Praca | piszę, rozmawiam, programuję | `talk`, `writer`, `editor`, `terminal`, `org` na całą wysokość z `Head::tall()` |
 | Plan | układam w czasie albo po kolei | `calendar`, `board` |
 
 ## Kontrolki
@@ -78,6 +78,7 @@ zakładki.
 | Przycisk, stan, etykieta, licznik, wiadomość w treści | `parts` | `buttons` |
 | Kilka rzeczy jedna pod drugą, ze stanem i przyciskiem | `things` | `program` |
 | Przełącznik, część okna, opis osoby, wybór jednej z kart | `parts::{toggle, part, labelled, hero, pick}` | `program` |
+| Kilka dróg na początek (karta sama jest przyciskiem) | `parts::way` | `program` |
 | Pole na każdy rodzaj danych, cały formularz | `form` (rodzaj pola wybiera kontrolkę) | `fields` |
 | Okno, pytanie, panel z boku, menu przycisku | `windows` (`Window`, `question`, `menu`) | `windows` |
 | Wgrywanie plików i folderów | `files` | `files` |
@@ -117,6 +118,12 @@ Zwykła mała lista nie potrzebuje żadnej z nich.
 - Na telefonie liczba pod nazwą wiersza ma przed sobą nazwę kolumny, więc nazwij kolumnę tak,
   żeby dało się to przeczytać: „Tokeny 10 914 000”.
 
+**Schemat organizacji** (`org`) rysuje osoby albo jednostki. Karta jednostki (`Post::team`) pokazuje,
+kto nią kieruje, twarze zespołu i wakaty. Kto nie ma nikogo pod sobą, stoi z sąsiadami w kolumnie,
+więc duży schemat mieści się na ekranie bez pomniejszania. `Org::can` mówi, co można zrobić
+z wybraną kartą, `Org::turns` stawia nad schematem przełącznik „Jednostki / Osoby”,
+a `Post::changed` oznacza to, co zmienia szkic albo plan.
+
 **Uprawnienia** wyglądają wszędzie tak samo. `Right::Has`: ma, nie ma, dziedziczy.
 `Right::Level`: brak, odczyt, zapis, usuwanie albo dziedziczy; wyższy poziom zawiera niższe.
 Dziedziczona wartość ma przerywaną ramkę, a jej podpowiedź mówi, skąd pochodzi.
@@ -143,6 +150,9 @@ Wartości są w jednym miejscu: `tentaflow-view/style/tokens.css`. W arkuszach u
   kontrolka o tym nie wie.
 - **Zaokrąglenia:** 6 px drobne znaki, 9 px przyciski i pola, 14 px karty, 16 px okna.
 - **Odstępy:** 14 px między kartami, 8 px między rzeczami w wierszu.
+- **Cała wysokość:** ekran z `Head::tall()` wypełnia okno i sam się nie przewija. Gdy w środku jest
+  `parts::split`, pierwsza część wypełnia okno, a druga przewija się obok. Na wąskim ekranie obie
+  stoją jedna pod drugą.
 - **Bez:** kolorowych pasków z lewej strony, emoji zamiast ikon, ramek w ramkach, opisów, które
   powtarzają nazwę.
 

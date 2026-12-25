@@ -8,6 +8,7 @@
 pub mod account;
 pub mod addons;
 pub mod analytics;
+pub mod structure;
 
 use tentaflow_view::data::{Field, FieldKind, Right, Value};
 use tentaflow_view::form::Form;

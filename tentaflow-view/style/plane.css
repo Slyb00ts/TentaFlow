@@ -97,7 +97,7 @@
 .tv-map__waits.is-leaving, .tv-map__empty.is-leaving { opacity: 0; }
 .tv-map__cut { position: absolute; top: 10px; left: 10px; padding: 3px 9px; border: 1px solid var(--tf-border); border-radius: 99px; background: var(--tf-bg-window); color: var(--tf-text-2); font: var(--tf-font-tiny); }
 
-.tv-map__card { position: absolute; top: 10px; right: 10px; bottom: 54px; z-index: 3; display: flex; flex-direction: column; width: 268px; border: 1px solid var(--tf-border-control); border-radius: var(--tf-radius-lg); background: var(--tf-bg-window); box-shadow: var(--tf-shadow-lg); animation: tv-map-card var(--tf-slow) var(--tf-spring-smooth); transition: opacity var(--tf-calm), translate var(--tf-calm) ease-in; }
+.tv-map__card { position: absolute; top: 10px; right: 10px; max-height: calc(100% - 64px); z-index: 3; display: flex; flex-direction: column; width: 268px; border: 1px solid var(--tf-border-control); border-radius: var(--tf-radius-lg); background: var(--tf-bg-window); box-shadow: var(--tf-shadow-lg); animation: tv-map-card var(--tf-slow) var(--tf-spring-smooth); transition: opacity var(--tf-calm), translate var(--tf-calm) ease-in; }
 @keyframes tv-map-card { from { opacity: 0; translate: 26px 0; } }
 .tv-map__card.is-leaving { opacity: 0; translate: 26px 0; }
 .tv-map__top { display: flex; flex: none; align-items: center; gap: 9px; padding: 10px 6px 8px 10px; }
@@ -105,10 +105,10 @@
 .tv-map__who { display: flex; flex: 1 1 0; flex-direction: column; min-width: 0; }
 .tv-map__title { overflow: hidden; font: var(--tf-font-head); text-overflow: ellipsis; white-space: nowrap; }
 .tv-map__sort { color: var(--tf-text-3); font: var(--tf-font-small); }
-.tv-map__inside { display: flex; flex: 1 1 0; flex-direction: column; min-height: 0; animation: tv-fade var(--tf-calm); }
+.tv-map__inside { display: flex; flex: 0 1 auto; flex-direction: column; min-height: 0; animation: tv-fade var(--tf-calm); }
 .tv-map__about { flex: none; padding: 0 12px 8px; color: var(--tf-text-2); font: var(--tf-font-small); }
 .tv-map__sum { flex: none; padding: 4px 12px; color: var(--tf-text-3); font: var(--tf-font-small); }
-.tv-map__list { flex: 1 1 0; min-height: 0; overflow: auto; padding: 0 5px 5px; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--tf-border-hover) transparent; }
+.tv-map__list { flex: 0 1 auto; min-height: 0; overflow: auto; padding: 0 5px 5px; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--tf-border-hover) transparent; }
 .tv-map__list > .tv-item.is-off { opacity: 0.5; }
 .tv-map__list > .tv-item > .tv-item__says { color: var(--tf-text-3); }
 .tv-map__foot { display: flex; flex: none; align-items: center; justify-content: space-between; gap: 6px; padding: 8px; border-top: 1px solid var(--tf-border); }
@@ -118,6 +118,7 @@
   .tv-map__find { flex: 1 1 0; }
   .tv-map__head > .tv-legend { order: 1; flex: 1 0 100%; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
   .tv-map__head > .tv-legend > .tv-legend__one { flex: none; }
+  .tv-map__inside, .tv-map__list { flex: 1 1 0; }
   .tv-map__card { top: auto; right: 8px; bottom: 8px; left: 8px; width: auto; height: 224px; animation-name: tv-map-sheet; }
   .tv-map__card.is-leaving { translate: 0 30px; }
   .tv-map__about { display: none; }
@@ -153,6 +154,19 @@
 .tv-org__card.is-bad { border-color: var(--tf-danger); background: color-mix(in srgb, var(--tf-danger) 14%, #0d1130); }
 .tv-org__card.is-carried { position: relative; height: 52px; border-color: var(--tf-accent-2); background: #171c48; box-shadow: var(--tf-shadow-lg); transform: rotate(1.2deg) scale(1.02); animation: tv-lift var(--tf-quick) var(--tf-ease-out); }
 .tv-org__plane.is-carrying .tv-org__card { cursor: grabbing; }
+.tv-org__team { display: flex; flex: 1 1 0; flex-direction: column; min-width: 0; }
+.tv-org__kind { display: flex; align-items: center; gap: 4px; color: var(--tf-text-3); font: var(--tf-font-tiny); font-variant-numeric: tabular-nums; line-height: 14px; }
+.tv-org__kind > .tv-icon { width: 11px; height: 11px; }
+.tv-org__sort { flex: 1 1 0; min-width: 0; overflow: hidden; color: color-mix(in srgb, var(--tone) 62%, #fff); text-overflow: ellipsis; white-space: nowrap; }
+.tv-org__gap { margin-left: 3px; color: var(--tf-warning); }
+.tv-org__team > .tv-org__name { display: -webkit-box; margin-top: 1px; line-height: 16px; white-space: normal; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.tv-org__lead { display: flex; align-items: center; gap: 7px; margin-top: 6px; }
+.tv-org__boss { overflow: hidden; font: var(--tf-font-tiny); font-weight: 600; line-height: 14px; text-overflow: ellipsis; white-space: nowrap; }
+.tv-org__boss.is-nobody { color: var(--tf-warning); }
+.tv-org__lead .tv-org__role { -webkit-line-clamp: 1; }
+.tv-org__faces { display: flex; align-items: center; gap: 4px; margin-top: 8px; }
+.tv-org__rest { margin-left: 2px; color: var(--tf-text-3); font: var(--tf-font-tiny); }
+.tv-org__card.is-changed::after, .tv-org__row.is-changed::after { position: absolute; top: -4px; left: -4px; width: 9px; height: 9px; border: 2px solid var(--tf-bg); border-radius: 50%; background: var(--tf-accent-2); content: ""; }
 .tv-org__who { display: flex; flex: 1 1 0; flex-direction: column; gap: 1px; min-width: 0; }
 .tv-org__name { overflow: hidden; font: var(--tf-font-small); font-weight: 700; line-height: 16px; text-overflow: ellipsis; white-space: nowrap; }
 .tv-org__role { display: -webkit-box; overflow: hidden; color: var(--tf-text-3); font: var(--tf-font-tiny); line-height: 14px; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
@@ -172,9 +186,12 @@
 .tv-org__turn.is-shut > .tv-org__sign { border-color: var(--tf-accent-1); color: var(--tf-text); }
 .tv-org__turn.is-found > .tv-org__sign { background: var(--tf-accent-1); color: #fff; }
 /* From afar only who it is can be read. */
-.tv-org__plane.is-far .tv-org__role, .tv-org__plane.is-far .tv-org__sign, .tv-org__plane.is-far .tv-org__marks { opacity: 0; }
+.tv-org__plane.is-far .tv-org__role, .tv-org__plane.is-far .tv-org__sign, .tv-org__plane.is-far :is(.tv-org__kind, .tv-org__lead, .tv-org__faces), .tv-org__plane.is-far .tv-org__marks { opacity: 0; }
 .tv-org__plane.is-far .tv-org__name { font-size: 19px; line-height: 20px; translate: 0 7px; white-space: normal; }
-.tv-org__sum { display: flex; flex: 1 1 0; gap: 12px; min-width: 0; overflow: hidden; color: var(--tf-text-3); font: var(--tf-font-small); white-space: nowrap; }
+.tv-org__sum { display: flex; flex: 1 1 0; align-items: center; gap: 0 6px; min-width: 0; overflow: hidden; color: var(--tf-text-3); font: var(--tf-font-small); }
+@container map (max-width: 940px) { .tv-org__sum { visibility: hidden; } }
+.tv-org__sum > * { flex: none; white-space: nowrap; }
+.tv-org__sum > .tv-btn { padding: 0 7px; color: inherit; font: inherit; }
 .tv-org__asks { display: flex; flex: none; align-items: center; gap: 9px; padding: 6px 8px 6px 12px; border-bottom: 1px solid var(--tf-border); background: var(--tf-accent-tint); font: var(--tf-font-small); animation: tv-org-asks var(--tf-calm) var(--tf-spring-smooth); transition: opacity var(--tf-quick), margin-top var(--tf-calm); }
 @keyframes tv-org-asks { from { margin-top: -42px; opacity: 0; } }
 .tv-org__asks.is-leaving { margin-top: -42px; opacity: 0; }
@@ -192,11 +209,12 @@
 .tv-org__fold:hover { color: var(--tf-text); }
 .tv-org__fold.is-found { color: var(--tf-accent-2); }
 .tv-org__fold > .tv-icon { width: 14px; height: 14px; transition: rotate var(--tf-calm) var(--tf-spring-snappy); }
-.tv-org__row { display: flex; flex: 1 1 0; align-items: center; gap: 9px; min-width: 0; min-height: 44px; padding: 4px 9px; border-radius: var(--tf-radius); color: var(--tf-text); text-align: left; cursor: pointer; transition: background var(--tf-quick), opacity var(--tf-quick), box-shadow var(--tf-quick); }
+.tv-org__row { position: relative; display: flex; flex: 1 1 0; align-items: center; gap: 9px; min-width: 0; min-height: 44px; padding: 4px 9px; border-radius: var(--tf-radius); color: var(--tf-text); text-align: left; cursor: pointer; transition: background var(--tf-quick), opacity var(--tf-quick), box-shadow var(--tf-quick); }
 .tv-org__row:hover { background: var(--tf-fill-hover); }
 .tv-org__row:focus-visible { box-shadow: inset 0 0 0 2px var(--tf-accent-2); }
 .tv-org__row.is-found { background: color-mix(in srgb, var(--tf-accent-1) 16%, transparent); }
 .tv-org__row.is-dim, .tv-org__row.is-closed, .tv-org__row.is-moved { opacity: 0.4; }
+.tv-org__row.is-changed::after { top: 5px; left: 5px; }
 .tv-org__row.is-chosen { background: var(--tf-accent-tint); }
 .tv-org__row.is-good { box-shadow: inset 0 0 0 2px var(--tf-success); }
 .tv-org__row.is-bad { box-shadow: inset 0 0 0 2px var(--tf-danger); }
@@ -209,7 +227,10 @@
 .tv-org__more-in > .tv-btn { margin: 3px 0 7px; }
 .tv-org__unit { min-width: 0; overflow: hidden; color: var(--tf-text-3); font: var(--tf-font-small); text-overflow: ellipsis; white-space: nowrap; }
 .tv-map.is-narrow .tv-org__one { padding-left: calc(var(--deep) * 13px); background: repeating-linear-gradient(90deg, transparent 0 12px, var(--tf-border) 12px 13px) 0 0 / calc(var(--deep) * 13px) 100% no-repeat; }
-/* What the two pictures say is still told to whoever does not see them. */
-.tv-map.is-narrow > .tv-map__head > .tv-switcher span { position: absolute; width: 1px; overflow: hidden; opacity: 0; }
+/* A picture is enough to choose by, and what it says is still told to whoever does
+   not see it. Words without a picture stay and take a row. */
+.tv-map.is-narrow > .tv-map__head > .tv-switcher:not(:has(.tv-icon)) { flex: 1 0 100%; }
+.tv-map.is-narrow > .tv-map__head > .tv-switcher:not(:has(.tv-icon)) > .tv-switcher__one { flex: 1 1 0; justify-content: center; }
+.tv-map.is-narrow > .tv-map__head > .tv-switcher .tv-icon ~ span { position: absolute; width: 1px; overflow: hidden; opacity: 0; }
 .tv-map.is-narrow .tv-org__sum { display: none; }
 .tv-map.is-narrow .tv-org__more-in { padding-left: 26px; }

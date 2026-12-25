@@ -43,8 +43,46 @@ pub struct Post {
     pub helps: bool,
     /// What is to be known at first sight: `Nieobecna do 3 stycznia`.
     pub marks: Vec<(Tone, Str)>,
-    /// A unit instead of a person, with so many people.
+    /// A unit instead of a person, with so many people, those further down too.
     pub people: Option<usize>,
+    pub team: Option<Team>,
+    /// Not yet as it was: a plan or a draft changed it.
+    pub changed: bool,
+}
+
+/// What a card of a unit shows besides its name.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Team {
+    /// Who leads it and as whom; without a name nobody does.
+    pub lead: (Str, Str),
+    /// Those who are in it, the first of them at least.
+    pub faces: Vec<Str>,
+    pub vacant: usize,
+}
+
+impl Team {
+    /// Empty places besides the one of the lead.
+    fn empty(&self) -> usize {
+        self.vacant.saturating_sub(usize::from(self.lead.0.is_empty()))
+    }
+
+    fn has_faces(&self) -> bool {
+        !self.faces.is_empty() || self.empty() > 0
+    }
+}
+
+/// What can be done with a card. The owner hears `act` with its name.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Act {
+    pub id: Str,
+    pub label: Str,
+    pub icon: &'static str,
+}
+
+impl Act {
+    pub fn new(id: impl Into<Str>, label: impl Into<Str>, icon: &'static str) -> Act {
+        Act { id: id.into(), label: label.into(), icon }
+    }
 }
 
 impl Post {
@@ -66,10 +104,22 @@ impl Post {
         self.people = Some(many);
         self
     }
+
+    pub fn team(mut self, team: Team) -> Post {
+        self.team = Some(team);
+        self
+    }
+
+    pub fn changed(mut self, changed: bool) -> Post {
+        self.changed = changed;
+        self
+    }
 }
 
 /// Says why a card cannot go under another one.
 pub type Rule = Rc<dyn Fn(&Post, &Post) -> Result<(), Str>>;
+/// What can be done with this card, what is needed most often first.
+pub type Acts = Rc<dyn Fn(&Post) -> Vec<Act>>;
 
 #[derive(Clone, Debug)]
 pub enum OrgMsg {
@@ -85,7 +135,14 @@ pub enum OrgMsg {
     /// The drawing, or the list.
     List(bool),
     More,
+    /// The same people another way: units, or everybody. The owner has them.
+    Other(Str),
+    /// Units with their names only.
+    Brief,
     Shut,
+    /// What else can be done with the chosen one.
+    Acts,
+    Act(Str),
     /// Along the branches: up, down, or to the ones beside.
     Step { x: i32, y: i32 },
     Drag { id: Str, event: Rc<Event> },
@@ -120,9 +177,13 @@ pub struct Org {
     chosen: Option<usize>,
     find: String,
     list: Option<bool>,
+    brief: bool,
     more: bool,
     changes: bool,
+    turns: (Vec<(Str, Str)>, usize),
     rule: Option<Rule>,
+    can: Option<Acts>,
+    acts: bool,
     hand: Option<Hand>,
     /// The card something is held over, and what stands against it.
     target: Option<(usize, Result<(), Str>)>,
@@ -147,14 +208,24 @@ impl Org {
             chosen: None,
             find: String::new(),
             list: None,
+            brief: false,
             more: false,
             changes: false,
+            turns: (Vec::new(), 0),
             rule: None,
+            can: None,
+            acts: false,
             hand: None,
             target: None,
             moves: None,
             had: None,
         }
+    }
+
+    /// With these from the beginning.
+    pub fn with(mut self, posts: &[Post]) -> Org {
+        self.set(posts);
+        self
     }
 
     /// Cards may be given to somebody else.
@@ -165,6 +236,17 @@ impl Org {
 
     pub fn rule(mut self, rule: impl Fn(&Post, &Post) -> Result<(), Str> + 'static) -> Org {
         self.rule = Some(Rc::new(rule));
+        self
+    }
+
+    pub fn can(mut self, can: impl Fn(&Post) -> Vec<Act> + 'static) -> Org {
+        self.can = Some(Rc::new(can));
+        self
+    }
+
+    /// Other ways to see the same, by their names, and which of them this is.
+    pub fn turns(mut self, all: &[(&str, &str)], now: usize) -> Org {
+        self.turns = (all.iter().map(|(id, says)| (Str::from(*id), Str::from(*says))).collect(), now);
         self
     }
 
@@ -240,7 +322,9 @@ impl Org {
         let first = posts.iter().filter(|own| known.contains(&own.id)).count() * 2 < posts.len();
         let chosen = self.chosen().map(|own| own.id.clone());
         self.posts = posts.to_vec();
-        self.names = self.posts.iter().map(|own| plain(&format!("{}\u{1}{}\u{1}{}", own.name, own.role, own.unit))).collect();
+        let nobody = self.t("org.nobody");
+        // A place nobody has is found by the word for it.
+        self.names = self.posts.iter().map(|own| plain(&format!("{}\u{1}{}\u{1}{}\u{1}{}", own.name, own.role, own.unit, if vacant(own) > 0 { nobody } else { "" }))).collect();
         self.tie();
         self.chosen = chosen.and_then(|id| self.nth(&id));
         (self.hand, self.target, self.moves) = (None, None, None);
@@ -293,8 +377,19 @@ impl Org {
     }
 
     fn high_of(&self, own: usize) -> f64 {
-        // What they do takes a second line when it is long.
-        if self.posts[own].role.chars().count() > 26 { HIGH + 14.0 } else { HIGH }
+        let post = &self.posts[own];
+        let two = |says: &Str, line: f64| if says.chars().count() > 26 { line } else { 0.0 };
+        match self.team(own) {
+            // What it is, its name, who leads it and the faces, with what is between them.
+            Some(team) => 80.0 + two(&post.name, 16.0) + if team.has_faces() { 28.0 } else { 0.0 },
+            // What they do takes a second line when it is long.
+            None => HIGH + two(&post.role, 14.0),
+        }
+    }
+
+    /// What is shown of a unit now.
+    fn team(&self, own: usize) -> Option<&Team> {
+        self.posts[own].team.as_ref().filter(|_| !self.brief)
     }
 
     /// `stays` does not move, whatever happens around it.
@@ -307,7 +402,7 @@ impl Org {
             .map(|own| {
                 let shown: &[usize] = if self.is_shut(own) { &[] } else { &self.under[own] };
                 let helps = |own: &usize| self.posts[*own].helps && self.under[*own].is_empty();
-                Card { wide: WIDE, high: self.high_of(own), under: shown.iter().copied().filter(|own| !helps(own)).collect(), aside: shown.iter().copied().filter(helps).collect() }
+                Card { wide: WIDE, high: self.high_of(own), after: if self.under[own].is_empty() { 10.0 } else { 20.0 }, under: shown.iter().copied().filter(|own| !helps(own)).collect(), aside: shown.iter().copied().filter(helps).collect() }
             })
             .collect();
         let tops = self.tops();
@@ -352,7 +447,7 @@ impl Org {
     fn choose(&mut self, own: usize, cx: &mut Cx<OrgMsg>) {
         self.reveal(own);
         if self.chosen != Some(own) {
-            self.chosen = Some(own);
+            (self.chosen, self.acts) = (Some(own), false);
             cx.emit("choose", vec![("id".into(), Value::Text(self.posts[own].id.clone()))]);
         }
         self.cover();
@@ -423,6 +518,11 @@ impl Org {
         self.lay(Some(stays));
         self.show(stays);
     }
+}
+
+/// How many places of this card nobody has.
+fn vacant(post: &Post) -> usize {
+    post.team.as_ref().map_or(usize::from(post.name.is_empty() && post.people.is_none()), |team| team.vacant)
 }
 
 impl Control for Org {
@@ -502,7 +602,23 @@ impl Control for Org {
                 }
             }
             OrgMsg::More => self.more = !self.more,
-            OrgMsg::Shut => self.more = false,
+            OrgMsg::Other(id) => {
+                cx.draw = false;
+                cx.emit("turn", vec![("id".into(), Value::Text(id))]);
+            }
+            OrgMsg::Brief => {
+                (self.brief, self.more) = (!self.brief, false);
+                self.plane.update(PlaneMsg::Fit);
+                self.lay(None);
+            }
+            OrgMsg::Shut => (self.more, self.acts) = (false, false),
+            OrgMsg::Acts => self.acts = !self.acts,
+            OrgMsg::Act(what) => {
+                self.acts = false;
+                if let Some(own) = self.chosen() {
+                    cx.emit("act", vec![("id".into(), Value::Text(own.id.clone())), ("what".into(), Value::Text(what))]);
+                }
+            }
             OrgMsg::Step { x, y } => self.step(x, y, cx),
             OrgMsg::Drag { id, event } => match self.nth(&id) {
                 Some(own) => self.dragged(own, &event, cx),
@@ -519,7 +635,7 @@ impl Control for Org {
                     self.target = to.map(|to| (to, self.may(hand.own, to)));
                 }
             }
-            OrgMsg::Moves => self.moves = self.chosen,
+            OrgMsg::Moves => (self.moves, self.acts) = (self.chosen, false),
             OrgMsg::Stays => self.moves = None,
             OrgMsg::Back(why) => {
                 cx.say(Say::new(Tone::Warn, why));

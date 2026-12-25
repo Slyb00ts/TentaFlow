@@ -206,7 +206,7 @@
 .tv-name { font-weight: 600; }
 .tv-mono { font: var(--tf-font-mono); color: var(--tf-text); }
 .tv-none { color: var(--tf-text-3); }
-.tv-person > .tv-person__name { color: var(--tf-text-2); }
+.tv-person > .tv-person__name { color: inherit; }
 .tv-found { border-radius: 3px; background: color-mix(in srgb, var(--tf-warning) 34%, transparent); color: #fff; }
 .tv-yes { display: grid; color: var(--tf-text-3); }
 .tv-yes.is-on { color: var(--tf-accent-2); }

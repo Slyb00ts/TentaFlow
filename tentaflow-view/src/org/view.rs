@@ -7,14 +7,14 @@
 use std::fmt::Write;
 use std::rc::Rc;
 
-use super::{Org, OrgMsg, HIGH, WIDE};
+use super::{vacant, Act, Org, OrgMsg, Post, Team, HIGH, WIDE};
 use crate::node::{boxed, icon, text, Key, Kind, Node, On, Phase, Place, Str};
 use crate::parts::{self, Button, Weight};
 use crate::plane::PlaneMsg;
 use crate::windows::menu;
 
-/// Half of the button that folds a branch.
-const TURN: f64 = 9.0;
+/// How much of the button that folds a branch lies on its card.
+const TURN: f64 = 5.0;
 
 pub fn key(id: &str) -> Key {
     Key::from(format!("post-{id}"))
@@ -37,6 +37,9 @@ impl Org {
     fn said(&self, own: usize) -> String {
         let post = &self.posts[own];
         let mut says = format!("{}, {}", self.name(own), post.role);
+        if let Some(team) = &post.team {
+            let _ = write!(says, ", {}", self.lead(team));
+        }
         for part in [&post.unit].into_iter().chain(post.marks.iter().map(|own| &own.1)).filter(|part| !part.is_empty()) {
             let _ = write!(says, ", {part}");
         }
@@ -62,6 +65,7 @@ impl Org {
         is(self.chosen == Some(own), " is-chosen");
         is(path.contains(&own), " is-path");
         is(self.posts[own].name.is_empty() && self.posts[own].people.is_none(), " is-vacant");
+        is(self.posts[own].changed, " is-changed");
         is(self.posts[own].helps, " is-help");
         is(hits.contains(&own), " is-found");
         is(!self.find.trim().is_empty() && !hits.contains(&own), " is-dim");
@@ -107,6 +111,51 @@ impl Org {
         [self.face(own), boxed("tv-org__who").child(text("tv-org__name", self.name(own))).child(text("tv-org__role", role))]
     }
 
+    fn lead(&self, team: &Team) -> Str {
+        if team.lead.0.is_empty() { self.t("org.nobody").into() } else { team.lead.0.clone() }
+    }
+
+    /// Who leads a unit and who else is in it.
+    fn members(&self, team: &Team) -> [Option<Node<OrgMsg>>; 2] {
+        /// Faces side by side; the rest is a number.
+        const FACES: usize = 6;
+        let nobody = || parts::sized(boxed("tv-face is-nobody").attr("aria-hidden", "true").child(icon("person")), 20);
+        let lead = if team.lead.0.is_empty() { nobody() } else { parts::face(&team.lead.0) };
+        let shown = team.faces.len().min(FACES);
+        let rest = team.faces.len() - shown;
+        let faces = team.has_faces().then(|| {
+            boxed("tv-org__faces")
+                .all(team.faces.iter().take(shown).map(|name| parts::sized(parts::face(name), 20).attr("title", name.clone())))
+                .all((0..team.empty().min(FACES - shown.min(FACES - 1))).map(|_| nobody()))
+                .maybe((rest > 0).then(|| text("tv-org__rest", format!("+{rest}"))))
+        });
+        let who = boxed("tv-org__who").child(text(if team.lead.0.is_empty() { "tv-org__boss is-nobody" } else { "tv-org__boss" }, self.lead(team))).child(text("tv-org__role", team.lead.1.clone()));
+        [Some(boxed("tv-org__lead").child(parts::sized(lead, 26)).child(who)), faces]
+    }
+
+    /// A unit: what it is, its name and its people.
+    fn unit(&self, own: usize, post: &Post, team: &Team) -> Node<OrgMsg> {
+        let many = post.people.unwrap_or(0);
+        boxed("tv-org__team")
+            .child(
+                boxed("tv-org__kind")
+                    .attr("data-tone", self.tone(own).name())
+                    .child(text("tv-org__sort", post.role.clone()))
+                    .child(icon("users"))
+                    .child(text("", self.locale.number(many as f64, 0)))
+                    .maybe((team.vacant > 0).then(|| text("tv-org__gap", self.locale.count("org.vacant", team.vacant)))),
+            )
+            .child(text("tv-org__name", post.name.clone()))
+            .all(self.members(team).into_iter().flatten())
+    }
+
+    fn inside(&self, own: usize) -> Vec<Node<OrgMsg>> {
+        match self.team(own) {
+            Some(team) => vec![self.unit(own, &self.posts[own], team)],
+            None => self.inner(own).into(),
+        }
+    }
+
     fn card(&self, own: usize, hits: &[usize], path: &[usize]) -> Option<Node<OrgMsg>> {
         let (x, y) = self.laid.places[own]?;
         let from = self.over[own].and_then(|over| self.laid.places[over]).unwrap_or((x, y));
@@ -119,7 +168,7 @@ impl Org {
             .place(Place::Var("--fx", format!("{:.0}px", from.0 - x)))
             .place(Place::Var("--fy", format!("{:.0}px", from.1 - y)))
             .leaves(180)
-            .all(self.inner(own))
+            .all(self.inside(own))
             .maybe(self.marks(own));
         let node = self.acts(node, own);
         // Without changes a hand on a card moves the whole chart.
@@ -244,8 +293,18 @@ impl Org {
     }
 
     fn does(&self) -> Vec<Node<OrgMsg>> {
-        let moves = self.changes.then(|| Button::new(self.t("org.move")).icon("move").small().sends(OrgMsg::Moves));
-        moves.into_iter().chain([Button::new(self.t("rel.open")).small().weight(Weight::Main).sends(OrgMsg::Open)]).collect()
+        let can = self.doable();
+        let first = can.first().map(|(act, message)| Button::new(act.label.clone()).icon(act.icon).small().sends(message.clone()));
+        let more = (can.len() > 1).then(|| Button::new(self.t("code.more")).icon("more").bare().small().weight(Weight::Quiet).on(self.acts).sends(OrgMsg::Acts).key("acts").attr("aria-haspopup", "menu"));
+        let open = Button::new(self.t("rel.open")).small().weight(Weight::Main).sends(OrgMsg::Open);
+        first.into_iter().chain(more).chain([open]).collect()
+    }
+
+    /// What can be done with the chosen one besides opening it.
+    fn doable(&self) -> Vec<(Act, OrgMsg)> {
+        let own = self.can.as_ref().zip(self.chosen()).map(|(can, own)| can(own)).unwrap_or_default();
+        let moves = self.changes.then(|| (Act::new("", self.t("org.move"), "move"), OrgMsg::Moves));
+        own.into_iter().map(|act| (act.clone(), OrgMsg::Act(act.id))).chain(moves).collect()
     }
 
     /// In the list what can be done unfolds under the chosen one.
@@ -260,7 +319,7 @@ impl Org {
         let go = |own: usize, says: Str| {
             Node::new(Kind::Button, "tv-item").key(self.posts[own].id.clone()).child(parts::sized(self.face(own), 22)).child(text("tv-item__label", self.name(own))).maybe((!says.is_empty()).then(|| text("tv-item__says", says))).sends(On::Press, OrgMsg::Choose(self.posts[own].id.clone()))
         };
-        let above = self.over[own].map(|over| [text("tv-map__sum", self.t("org.above")), go(over, self.posts[over].role.clone())]);
+        let above = self.over[own].map(|over| [text("tv-map__sum", self.t(if post.people.is_some() { "org.part" } else { "org.above" })), go(over, self.posts[over].role.clone())]);
         let below = &self.under[own];
         Some(
             boxed("tv-map__card")
@@ -278,7 +337,8 @@ impl Org {
                     boxed("tv-map__inside")
                         .key(post.id.clone())
                         .maybe((!post.marks.is_empty()).then(|| boxed("tv-map__about").all(post.marks.iter().map(|(tone, says)| parts::state(*tone, says.clone())))))
-                        .maybe((!post.unit.is_empty()).then(|| text("tv-map__about", post.unit.clone())))
+                        .maybe((!post.unit.is_empty() && post.people.is_none()).then(|| text("tv-map__about", post.unit.clone())))
+                        .maybe(post.team.as_ref().map(|team| boxed("tv-map__about").all(self.members(team).into_iter().flatten())))
                         .child(
                             boxed("tv-map__list")
                                 .all(above.into_iter().flatten())
@@ -302,23 +362,36 @@ impl Org {
             None if hits.is_empty() => self.t("code.find.none").into(),
             None => self.locale.count("rel.found", hits.len()),
         });
-        let vacant = self.posts.iter().filter(|own| own.name.is_empty() && own.people.is_none()).count();
-        let people: usize = self.posts.iter().map(|own| own.people.unwrap_or(1)).sum();
+        let nobody: usize = self.posts.iter().map(vacant).sum();
+        let alone = self.posts.iter().filter(|own| !own.name.is_empty() && own.people.is_none()).count();
+        // A unit counts everybody further down, so only the highest one does.
+        let teams: usize = (0..self.posts.len()).filter(|own| !self.way_up(*own).iter().any(|over| self.posts[*over].people.is_some())).filter_map(|own| self.posts[own].people).sum();
+        let turns = (!self.turns.0.is_empty()).then(|| parts::switcher(self.label.clone(), self.turns.0.iter().enumerate().map(|(at, (id, says))| (None, says.clone(), at == self.turns.1, OrgMsg::Other(id.clone())))));
         let list = self.is_list();
         boxed("tv-map__head")
+            .maybe(turns)
             .child(boxed("tv-map__find").child(find).maybe(count.map(|says| text("tv-map__count", says).key("count").attr("role", "status").leaves(120))))
             .child(
                 boxed("tv-org__sum")
-                    .child(text("", self.locale.count("org.people", people - vacant)))
-                    .maybe((vacant > 0).then(|| text("", self.locale.count("org.vacant", vacant)))),
+                    .child(text("", self.locale.count("org.people", alone + teams)))
+                    .maybe((nobody > 0).then(|| {
+                        let word = self.t("org.nobody");
+                        let on = self.find == word;
+                        Button::new(self.locale.count("org.vacant", nobody)).small().weight(Weight::Quiet).on(on).sends(OrgMsg::Find(if on { String::new() } else { word.into() }))
+                    })),
             )
             .child(parts::switcher(self.t("plane.tools").into(), [(Some("sitemap"), self.t("org.chart").into(), !list, OrgMsg::List(false)), (Some("list"), self.t("org.list").into(), list, OrgMsg::List(true))]))
             .child(Button::new(self.t("code.more")).icon("more").bare().weight(Weight::Quiet).on(self.more).sends(OrgMsg::More).key("more").attr("aria-haspopup", "menu"))
     }
 
     fn menu(&self) -> Option<Node<OrgMsg>> {
+        if self.acts {
+            return Some(menu("acts", self.t("code.more"), OrgMsg::Shut).all(self.doable().into_iter().skip(1).map(|(act, message)| parts::item(Some(act.icon), act.label, "").sends(On::Press, message))));
+        }
         self.more.then(|| {
+            let brief = self.posts.iter().any(|own| own.team.is_some()).then(|| parts::item(Some(if self.brief { "check" } else { "list" }), self.t("org.brief"), if self.brief { "is-on" } else { "" }).sends(On::Press, OrgMsg::Brief));
             menu("more", self.t("code.more"), OrgMsg::Shut)
+                .maybe(brief)
                 .child(parts::item(Some("maximize"), self.t("code.unfold.all"), "").sends(On::Press, OrgMsg::TurnAll(false)))
                 .child(parts::item(Some("collapse"), self.t("code.fold.all"), "").sends(On::Press, OrgMsg::TurnAll(true)))
         })

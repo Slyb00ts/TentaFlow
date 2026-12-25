@@ -43,6 +43,8 @@ button.tv-figure:focus-visible { border-color: var(--tf-accent-1); box-shadow: v
 .tv-about__one:last-child { padding-bottom: 0; }
 .tv-about__name { color: var(--tf-text-3); }
 .tv-about__value { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; min-width: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+/* What leads further stands in line with what does not. */
+.tv-about__value > .tv-btn { margin: -5px 0 -5px -10px; color: var(--tf-accent-text, var(--tf-accent-2)); }
 
 /* ---- what happened ---- */
 

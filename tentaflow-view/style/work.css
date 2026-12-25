@@ -184,6 +184,8 @@
   .tv-top__does > .tv-line > .tv-btn:not(.is-bare) { flex: 1 1 0; }
   /* A small button or two stay next to the name. */
   .tv-top__does:not(:has(> .tv-btn:not(.is-bare), > .tv-field, > .tv-line)) { flex: none; }
+  .tv-top__title { flex-wrap: wrap; gap: 0 10px; }
+  .tv-top__name { max-width: 100%; }
   .tv-top__about { white-space: normal; }
   /* One step back is enough where there is no room. */
   .tv-trail > :not(.is-last) { display: none; }

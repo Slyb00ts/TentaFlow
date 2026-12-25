@@ -6,8 +6,8 @@
 
 use std::rc::Rc;
 
-use crate::node::{Event, On, Phase};
-use crate::org::{Org, OrgMsg, Post};
+use crate::node::{Event, On, Phase, Str};
+use crate::org::{Act, Org, OrgMsg, Post, Team};
 use crate::paper::Desk;
 use crate::plane::{Area, Plane, PlaneMsg};
 use crate::relations::{Relations, RelationsMsg, Shape, Sort, Thing, Tie};
@@ -466,4 +466,76 @@ fn those_who_answer_to_each_other_are_still_seen() {
     desk.send(OrgMsg::Set(Rc::new(vec![Post::new("a", Some("b"), "A", "", ""), Post::new("b", Some("a"), "B", "", ""), Post::new("c", Some("c"), "C", "", ""), Post::new("d", Some("nikt"), "D", "", "")])));
     desk.send(OrgMsg::Plane(PlaneMsg::Sized(1400.0, 900.0)));
     assert_eq!((desk.paper.having("tv-org__card").len(), desk.paper.having("tv-org__line").len()), (4, 1));
+}
+
+#[test]
+fn those_with_nobody_of_their_own_stand_in_a_column() {
+    let mut posts = vec![Post::new("a", None, "Anna", "", "")];
+    posts.extend((0..9).map(|nth| Post::new(format!("b{nth}"), Some("a"), format!("Bez {nth}"), "", "")));
+    posts.push(Post::new("c", Some("a"), "Celina", "", ""));
+    posts.push(Post::new("d", Some("c"), "Daria", "", ""));
+    let mut desk = Desk::new(Org::new(Locale::new("pl"), "x").with(&posts));
+    desk.send(OrgMsg::Plane(PlaneMsg::Sized(2400.0, 1400.0)));
+    // Nine are too many for one column; the order is kept from one to the next.
+    let all: Vec<(f64, f64)> = (0..9).map(|nth| at(&desk, &format!("Bez {nth}"))).collect();
+    assert!(all[..5].iter().all(|own| own.0 == all[0].0) && all[5..].iter().all(|own| own.0 == all[5].0), "{all:?}");
+    assert!(all[..5].windows(2).all(|pair| pair[1].1 - pair[0].1 >= 52.0) && all[5].1 == all[0].1 && all[5].0 - all[0].0 >= 214.0, "{all:?}");
+    assert!(at(&desk, "Celina").0 > all[5].0 && at(&desk, "Celina").1 == all[0].1);
+    // One alone hangs under the left side of whoever it answers to.
+    assert!((at(&desk, "Daria").0 - at(&desk, "Celina").0).abs() <= 40.0 && at(&desk, "Daria").1 > at(&desk, "Celina").1 + 52.0);
+}
+
+fn units() -> Vec<Post> {
+    let team = |lead: &str, faces: &[&str], vacant: usize| Team { lead: (lead.into(), "Kierownik".into()), faces: faces.iter().map(|own| Str::from(*own)).collect(), vacant };
+    vec![
+        Post::new("s", None, "Szpital", "Szpital", "").people(20).team(team("Halina Wrzos", &["Ewa Wójcik"], 0)),
+        Post::new("r", Some("s"), "Radiologia", "Zakład", "r").people(11).team(team("Tomasz Lis", &["A A", "B B", "C C", "D D", "E E", "F F", "G G", "H H"], 1)),
+        Post::new("z", Some("s"), "Zakupy", "Dział", "z").people(1).team(team("", &[], 1)).changed(true),
+    ]
+}
+
+#[test]
+fn a_card_of_a_unit_shows_its_people() {
+    let mut desk = Desk::new(Org::new(Locale::new("pl"), "x").with(&units()));
+    desk.send(OrgMsg::Plane(PlaneMsg::Sized(1400.0, 900.0)));
+    assert_eq!((desk.words("tv-org__boss"), desk.words("tv-org__rest")), (vec!["Halina Wrzos".to_owned(), "Tomasz Lis".into(), "Wakat".into()], vec!["+2".to_owned()]));
+    assert_eq!((desk.words("tv-org__gap"), names(&desk, "is-changed")), (vec!["1 wakat".to_owned(), "1 wakat".into()], vec!["Zakupy".to_owned()]));
+    assert_eq!(desk.paper.attr(post(&desk, "Zakupy"), "aria-label"), "Zakupy, Dział, Wakat, z");
+    // Those further down are in the number of the highest one already.
+    assert_eq!(desk.words("tv-org__sum"), ["20 osób 2 wakaty"]);
+    let own = desk.says("tv-btn", "2 wakaty");
+    desk.press(own);
+    assert_eq!(names(&desk, "is-found"), ["Radiologia", "Zakupy"]);
+    let own = desk.says("tv-btn", "2 wakaty");
+    desk.press(own);
+    assert!(names(&desk, "is-found").is_empty());
+    let was = at(&desk, "Radiologia");
+    desk.press(post(&desk, "Zakupy"));
+    assert_eq!(desk.words("tv-map__sum"), ["Należy do"]);
+    // With the names only everybody stands closer.
+    desk.send(OrgMsg::Leave);
+    desk.send(OrgMsg::Brief);
+    assert!(desk.paper.having("tv-org__boss").is_empty() && at(&desk, "Radiologia").1 < was.1);
+}
+
+#[test]
+fn what_can_be_done_with_a_card_is_the_owners() {
+    let can = |own: &Post| if own.under.is_none() { Vec::new() } else { vec![Act::new("edit", "Zmień", "edit"), Act::new("copy", "Powiel", "copy")] };
+    let mut desk = Desk::new(Org::new(Locale::new("pl"), "Widok").with(&units()).can(can).turns(&[("units", "Jednostki"), ("people", "Osoby")], 0));
+    desk.send(OrgMsg::Plane(PlaneMsg::Sized(1400.0, 900.0)));
+    desk.press(post(&desk, "Szpital"));
+    assert!(!desk.words("tv-btn").contains(&"Zmień".to_owned()));
+    desk.press(post(&desk, "Radiologia"));
+    let own = desk.says("tv-btn", "Zmień");
+    desk.press(own);
+    assert_eq!(desk.given.last(), Some(&("act", "rxedit".to_owned())));
+    // The rest of it is in a list.
+    desk.send(OrgMsg::Acts);
+    assert_eq!(desk.words("tv-item__label").iter().filter(|own| **own == "Powiel").count(), 1);
+    desk.send(OrgMsg::Act("copy".into()));
+    assert_eq!(desk.given.last(), Some(&("act", "rxcopy".to_owned())));
+    assert!(!desk.words("tv-item__label").contains(&"Powiel".to_owned()));
+    let own = desk.says("tv-switcher__one", "Osoby");
+    desk.press(own);
+    assert_eq!(desk.given.last(), Some(&("turn", "people".to_owned())));
 }

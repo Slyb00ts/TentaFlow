@@ -1,8 +1,9 @@
 // =============================================================================
 // File: tentaflow-view/src/org/layout.rs
 // Purpose: Who stands where in the chart: everybody under the one they answer to,
-//          in the middle over their own people. A team without teams of its own
-//          stands in a column, so a chart of a hospital is not a kilometre wide.
+//          in the middle over their own people. Those who have nobody of their
+//          own stand one under another, so a chart of a hospital is not a
+//          kilometre wide.
 // =============================================================================
 
 use std::fmt::Write;
@@ -23,6 +24,8 @@ const ROUND: f64 = 8.0;
 pub struct Card {
     pub wide: f64,
     pub high: f64,
+    /// Empty space under it when another one stands below.
+    pub after: f64,
     pub under: Vec<usize>,
     /// Those who help: beside the line that leads down, before everybody else.
     pub aside: Vec<usize>,
@@ -32,6 +35,8 @@ pub struct Card {
 struct Branch {
     places: Vec<(usize, f64, f64)>,
     ways: Vec<(usize, [(f64, f64); 5])>,
+    /// Those that hang on whoever is above, and how the line to each of them ends.
+    tops: Vec<(usize, [(f64, f64); 2])>,
     left: Vec<f64>,
     right: Vec<f64>,
 }
@@ -59,11 +64,20 @@ impl Branch {
             }
         }
     }
+
+    /// Another one hangs under the first card, on a line that begins like this.
+    fn hangs(&mut self, mut other: Branch, dx: f64, dy: f64, from: [(f64, f64); 2]) {
+        for (own, end) in std::mem::take(&mut other.tops) {
+            let [turn, at] = end.map(|(x, y)| (x + dx, y + dy));
+            self.ways.push((own, [from[0], from[1], (dx, from[1].1), turn, at]));
+        }
+        self.takes(other, dx, dy);
+    }
 }
 
 fn branch(own: usize, cards: &[Card]) -> Branch {
     let card = &cards[own];
-    let mut all = Branch { places: vec![(own, 0.0, 0.0)], ways: Vec::new(), left: Vec::new(), right: Vec::new() };
+    let mut all = Branch { places: vec![(own, 0.0, 0.0)], ways: Vec::new(), tops: vec![(own, [(0.0, 0.0); 2])], left: Vec::new(), right: Vec::new() };
     all.covers(-card.wide / 2.0, card.wide / 2.0, 0.0, card.high);
     let mut top = card.high;
     for pair in card.aside.chunks(2) {
@@ -82,61 +96,61 @@ fn branch(own: usize, cards: &[Card]) -> Branch {
     if card.under.is_empty() {
         return all;
     }
-    let leaves = card.under.iter().all(|one| cards[*one].under.is_empty() && cards[*one].aside.is_empty());
-    if leaves && card.under.len() >= 3 {
-        columns(own, cards, top, &mut all);
+    // Whoever has nobody of their own stands with the others like that in a column;
+    // the order stays, so a column may stand between two teams.
+    let leaf = |one: &usize| cards[*one].under.is_empty() && cards[*one].aside.is_empty();
+    let mut row: Vec<(f64, f64, Branch)> = Vec::new();
+    for run in card.under.chunk_by(|one, next| leaf(one) && leaf(next)) {
+        if !leaf(&run[0]) {
+            row.push((0.0, 0.0, branch(run[0], cards)));
+            continue;
+        }
+        let many = run.len().div_ceil(HIGH);
+        for part in run.chunks(run.len().div_ceil(many)) {
+            row.push(column(part, cards));
+        }
+    }
+    if row.len() == 1 && leaf(&card.under[0]) {
+        // One column alone hangs on a line from the card itself.
+        let line = TWIG - card.wide / 2.0;
+        let (_, _, it) = row.remove(0);
+        all.hangs(it, line, top + COLUMN_DOWN, [(line, card.high), (line, top + COLUMN_DOWN / 2.0)]);
         return all;
     }
-    let y = top + DOWN;
-    let (mut left, mut right): (Vec<f64>, Vec<f64>) = (Vec::new(), Vec::new());
-    let mut row: Vec<(usize, f64, Branch)> = Vec::new();
-    for one in &card.under {
-        let it = branch(*one, cards);
+    let (y, bar) = (top + DOWN, top + DOWN / 2.0);
+    let mut right: Vec<f64> = Vec::new();
+    for (x, _, it) in &mut row {
         // As near to those on the left as their outlines allow.
-        let x = it.left.iter().zip(&right).filter(|own| own.0.is_finite() && own.1.is_finite()).map(|(left, right)| right + GAP - left).fold(f64::NEG_INFINITY, f64::max);
-        let x = if x.is_finite() { x } else { 0.0 };
-        for (nth, (l, r)) in it.left.iter().zip(&it.right).enumerate() {
-            if nth >= right.len() {
-                left.push(f64::INFINITY);
-                right.push(f64::NEG_INFINITY);
-            }
-            left[nth] = left[nth].min(l + x);
-            right[nth] = right[nth].max(r + x);
+        let near = it.left.iter().zip(&right).filter(|own| own.0.is_finite() && own.1.is_finite()).map(|(left, right)| right + GAP - left).fold(f64::NEG_INFINITY, f64::max);
+        *x = if near.is_finite() { near } else { 0.0 };
+        right.resize(right.len().max(it.right.len()), f64::NEG_INFINITY);
+        for (own, r) in right.iter_mut().zip(&it.right) {
+            *own = own.max(r + *x);
         }
-        row.push((*one, x, it));
     }
-    let middle = (row[0].1 + row[row.len() - 1].1) / 2.0;
-    for (one, x, it) in row {
-        let x = x - middle;
-        all.ways.push((one, [(0.0, card.high), (0.0, y - DOWN / 2.0), (x, y - DOWN / 2.0), (x, y), (x, y)]));
-        all.takes(it, x, y);
+    let ends = |nth: usize| row[nth].0 + row[nth].1;
+    let middle = (ends(0) + ends(row.len() - 1)) / 2.0;
+    for (x, _, it) in row {
+        all.hangs(it, x - middle, y, [(0.0, card.high), (0.0, bar)]);
     }
     all
 }
 
-/// A team without teams of its own.
-fn columns(own: usize, cards: &[Card], top: f64, all: &mut Branch) {
-    let card = &cards[own];
-    let many = card.under.len().div_ceil(HIGH);
-    let high = card.under.len().div_ceil(many);
-    let wide = card.under.iter().map(|one| cards[*one].wide).fold(0.0, f64::max);
-    let each = wide + TWIG + GAP;
-    // One column stands a little to the right, on a line from the card itself.
-    let begin = if many == 1 { -card.wide / 2.0 + TWIG } else { -(each * many as f64 - GAP) / 2.0 };
-    for (nth, column) in card.under.chunks(high).enumerate() {
-        let line = begin + nth as f64 * each;
-        let mut y = top + COLUMN_DOWN;
-        let bar = top + COLUMN_DOWN / 2.0;
-        for one in column {
-            let it = &cards[*one];
-            let (left, at) = (line + TWIG, y + it.high / 2.0);
-            let from = if many == 1 { line } else { 0.0 };
-            all.ways.push((*one, [(from, card.high), (from, bar), (line, bar), (line, at), (left, at)]));
-            all.places.push((*one, left + it.wide / 2.0, y));
-            all.covers(line, left + it.wide, y, y + it.high + UNDER);
-            y += it.high + UNDER;
-        }
+/// Those without a team of their own, one under another beside their line. With it
+/// comes how far the middle of the cards is from the line.
+fn column(run: &[usize], cards: &[Card]) -> (f64, f64, Branch) {
+    let mut all = Branch { places: Vec::new(), ways: Vec::new(), tops: Vec::new(), left: Vec::new(), right: Vec::new() };
+    let wide = run.iter().map(|one| cards[*one].wide).fold(0.0, f64::max);
+    let mut y = 0.0;
+    for one in run {
+        let it = &cards[*one];
+        let at = y + it.high / 2.0;
+        all.tops.push((*one, [(0.0, at), (TWIG, at)]));
+        all.places.push((*one, TWIG + it.wide / 2.0, y));
+        all.covers(0.0, TWIG + it.wide, y, y + it.high + it.after);
+        y += it.high + it.after;
     }
+    (0.0, TWIG + wide / 2.0, all)
 }
 
 /// A line with round corners. It has the same points however it goes, so one can

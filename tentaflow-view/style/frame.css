@@ -3,7 +3,7 @@
 /* The whole program: what is said over it, and the program itself. */
 .tv-house { display: flex; flex-direction: column; height: 100%; min-height: 0; overflow: hidden; }
 .tv-house__room { position: relative; flex: 1 1 0; min-height: 0; }
-.tv-program { display: grid; grid-template-columns: 236px minmax(0, 1fr); height: 100%; min-height: 0; overflow: hidden; transition: grid-template-columns var(--tf-calm) var(--tf-spring-smooth); }
+.tv-program { display: grid; grid-template-columns: 240px minmax(0, 1fr); height: 100%; min-height: 0; overflow: hidden; transition: grid-template-columns var(--tf-calm) var(--tf-spring-smooth); }
 .tv-program.is-small { grid-template-columns: 56px minmax(0, 1fr); }
 .tv-program.is-phone { grid-template: 48px minmax(0, 1fr) / minmax(0, 1fr); }
 .tv-screen { min-width: 0; min-height: 0; overflow: auto; }
@@ -12,6 +12,20 @@
 .tv-leaf { min-width: 0; }
 .tv-leaf__in { display: flex; flex-direction: column; gap: 14px; max-width: 1040px; margin: 0 auto; padding: 18px 24px 28px; }
 .tv-leaf__in.is-wide { max-width: 1560px; }
+.tv-leaf__in.is-tall { box-sizing: border-box; height: 100dvh; min-height: 560px; padding-bottom: 20px; }
+.tv-leaf__in.is-tall > :last-child { flex: 1 1 0; min-height: 0; }
+/* Two parts beside each other: the first fills the window and the second scrolls.
+   Where they stand one under another, the whole screen scrolls. */
+@media (min-width: 1109px) {
+  .is-tall > .tv-split-box > .tv-split { grid-template-rows: minmax(0, 1fr); height: 100%; }
+  .is-tall > .tv-split-box > .tv-split > * { height: 100%; min-height: 0; }
+  .is-tall > .tv-split-box > .tv-split > .tv-stack { overflow: hidden auto; scrollbar-width: thin; scrollbar-color: var(--tf-border) transparent; }
+}
+@media (max-width: 1108px) {
+  .tv-leaf__in.is-tall:has(> .tv-split-box) { height: auto; min-height: 0; }
+  .tv-leaf__in.is-tall > .tv-split-box { flex: none; }
+  .is-tall > .tv-split-box > .tv-split > :first-child { height: max(430px, 64dvh); }
+}
 /* A screen as high as the window; what is in it scrolls by itself. */
 .tv-page { display: flex; flex-direction: column; gap: 12px; height: 100%; padding: 18px 24px 20px; }
 .tv-page__title { flex: none; font: 700 20px/26px Manrope, system-ui, sans-serif; letter-spacing: -0.01em; }
@@ -44,9 +58,9 @@
 .tv-side__part.is-line.is-on { background: linear-gradient(90deg, color-mix(in srgb, var(--tf-accent-1) 28%, transparent), color-mix(in srgb, var(--tf-accent-1) 9%, transparent)); }
 .tv-side__part.is-line:is(.is-on, :not(.is-closed)) > .tv-icon { color: var(--tf-accent-2); }
 .tv-side__part.is-line > .tv-side__turn { color: var(--tf-text-3); opacity: 1; }
-.tv-side__part.is-line + .tv-side__fold > .tv-side__in { position: relative; padding-left: 26px; }
+.tv-side__part.is-line + .tv-side__fold > .tv-side__in { position: relative; padding-left: 24px; }
 .tv-side__part.is-line + .tv-side__fold > .tv-side__in::before { content: ''; position: absolute; inset: 3px auto 7px 19px; width: 1px; background: var(--tf-border-control); }
-.tv-side__part.is-line + .tv-side__fold .tv-side__one { height: 30px; padding-left: 10px; }
+.tv-side__part.is-line + .tv-side__fold .tv-side__one { gap: 9px; height: 30px; padding: 0 5px 0 8px; }
 .tv-side__group:has(> .is-line) { position: relative; }
 .tv-side__group:not(:has(> .is-line)) + .tv-side__group:has(> .is-line) { margin-top: 9px; padding-top: 9px; }
 .tv-side__group:not(:has(> .is-line)) + .tv-side__group:has(> .is-line)::before { content: ''; position: absolute; top: 0; left: 4px; right: 4px; height: 1px; background: var(--tf-border); }
@@ -123,6 +137,7 @@
 @media (max-width: 640px) {
   .tv-page { gap: 10px; padding: 12px 12px calc(12px + env(safe-area-inset-bottom)); }
   .tv-leaf__in { gap: 12px; padding: 12px 12px calc(20px + env(safe-area-inset-bottom)); }
+  .tv-leaf__in.is-tall { height: calc(100dvh - 48px); min-height: 440px; padding-bottom: calc(12px + env(safe-area-inset-bottom)); }
   .tv-apps { padding: 14px 14px 30px; }
   .tv-apps__hello { flex-wrap: wrap; gap: 12px 11px; }
   .tv-apps__hello > .tv-field { width: 100%; }

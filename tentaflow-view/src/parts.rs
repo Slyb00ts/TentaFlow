@@ -472,6 +472,11 @@ pub fn pick<M: Clone + 'static>(on: bool, picture: Node<M>, name: impl Into<Str>
         .child(boxed("tv-persona__sign").attr("aria-hidden", "true").maybe(on.then(|| icon("check"))))
 }
 
+/// One of a few ways to begin: the whole card goes there.
+pub fn way<M: Clone + 'static>(picture: Node<M>, name: impl Into<Str>, says: impl Into<Str>, message: M) -> Node<M> {
+    boxed("tv-persona").child(picture).child(Node::new(Kind::Button, "tv-persona__name").says(name).sends(On::Press, message)).child(text("tv-persona__says", says))
+}
+
 /// The same frame without a name, for what says itself what it is.
 pub fn framed<M: 'static>(children: impl IntoIterator<Item = Node<M>>) -> Node<M> {
     boxed("tv-card-frame").all(children)
