@@ -19,11 +19,12 @@ platforms = ["linux", "macos", "windows", "ios"]
 [application]
 entry_panel = "main"
 title = "Code Studio"
-icon = "terminal"
+icon = "code"
 description = "Workspace'y deweloperskie"
 title_key = "apps.code-studio.name"
 description_key = "apps.code-studio.desc"
-sort_order = 20
+sort_order = 65
+group = "models"
 
 [native]
 singleton = true

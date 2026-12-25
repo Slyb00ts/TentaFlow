@@ -18,11 +18,13 @@ platforms = ["linux", "macos", "windows", "ios"]
 [application]
 entry_panel = "main"
 title = "Benchmark Studio"
-icon = "trend"
+icon = "gauge"
 description = "Benchmarki modeli i sprzetu"
 title_key = "apps.benchmark-studio.name"
 description_key = "apps.benchmark-studio.desc"
 sort_order = 60
+group = "models"
+family = "thinking"
 
 [native]
 singleton = true

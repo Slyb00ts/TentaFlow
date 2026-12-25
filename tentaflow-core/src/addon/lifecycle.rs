@@ -3348,19 +3348,9 @@ pub fn parse_manifest_toml(content: &str) -> Result<AddonManifest> {
                     .get("description_key")
                     .and_then(|x| x.as_str())
                     .map(String::from),
-                layout: match tbl.get("layout") {
-                    None => crate::addon::AppLayout::default(),
-                    Some(toml::Value::String(value)) => crate::addon::AppLayout::parse(value)
-                        .ok_or_else(|| {
-                            anyhow::anyhow!(
-                                "application.layout '{value}' unknown, expected \"default\" or \"workspace\""
-                            )
-                        })?,
-                    Some(other) => bail!(
-                        "application.layout must be a string (got {})",
-                        other.type_str()
-                    ),
-                },
+                layout: application_word(tbl, "layout")?,
+                group: application_word(tbl, "group")?,
+                family: application_word(tbl, "family")?,
             };
             section.validate()?;
             Some(section)
@@ -4263,6 +4253,20 @@ fn parse_publisher_section(
 // Parsery sekcji rozszerzonych (F1a). Trzymamy je w lifecycle.rs zeby utrzymac
 // jeden punkt wejscia parsowania (parse_manifest_toml) i nie dublowac iteracji
 // po toml::Value w manifest.rs.
+
+/// A setting of `[application]` that is one of a few words, or its default.
+fn application_word<T: Default + serde::de::DeserializeOwned>(
+    section: &toml::Table,
+    name: &str,
+) -> Result<T> {
+    let Some(value) = section.get(name) else {
+        return Ok(T::default());
+    };
+    value
+        .clone()
+        .try_into()
+        .map_err(|e| anyhow::anyhow!("application.{name}: {}", e.message()))
+}
 
 fn parse_storage_section(
     val: Option<&toml::Value>,
@@ -5356,6 +5360,27 @@ mod tests {
         let err = parse("layout = \"fullscreen\"\n").unwrap_err().to_string();
         assert!(err.contains("fullscreen"), "{err}");
         assert!(parse("layout = 1\n").is_err());
+    }
+
+    #[test]
+    fn an_application_says_among_which_it_is_shown_and_what_it_is_about() {
+        use crate::addon::{AppFamily, AppGroup};
+        let look = |lines: &str| {
+            let manifest = format!(
+                "{BASE_MANIFEST}\n[application]\nentry_panel = \"main\"\ntitle = \"M\"\nicon = \"grid\"\n{lines}"
+            );
+            parse_manifest_toml(&manifest).map(|manifest| {
+                let app = manifest.application.expect("[application]");
+                (app.group, app.family)
+            })
+        };
+        assert_eq!(look("").unwrap(), (AppGroup::Daily, AppFamily::Work));
+        assert_eq!(
+            look("group = \"models\"\nfamily = \"thinking\"\n").unwrap(),
+            (AppGroup::Models, AppFamily::Thinking)
+        );
+        let refused = look("group = \"games\"\n").unwrap_err().to_string();
+        assert!(refused.contains("application.group") && refused.contains("games"), "{refused}");
     }
 
     #[test]

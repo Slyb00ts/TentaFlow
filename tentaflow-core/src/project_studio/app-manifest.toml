@@ -18,7 +18,7 @@ platforms = ["linux", "macos", "windows", "ios"]
 [application]
 entry_panel = "main"
 title = "Projekty"
-icon = "folder"
+icon = "briefcase"
 description = "Projekty zespolowe"
 title_key = "apps.projekty.name"
 description_key = "apps.projekty.desc"

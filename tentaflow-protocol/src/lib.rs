@@ -317,6 +317,8 @@ pub use message_body::{
     ApiAddress,
     ApiSite,
     AppEntryWire,
+    AppFamily,
+    AppGroup,
     BusConsumerStatus,
     SecondFactor,
     SecondFactorSetup,

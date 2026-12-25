@@ -23,11 +23,13 @@ platforms = ["linux", "macos", "windows", "ios"]
 [application]
 entry_panel = "main"
 title = "TentaNas"
-icon = "cylinder"
+icon = "disks"
 description = "Dyski, pule, udostępnianie"
 title_key = "apps.tentanas.name"
 description_key = "apps.tentanas.desc"
-sort_order = 60
+sort_order = 78
+group = "data"
+family = "data"
 
 [native]
 singleton = true

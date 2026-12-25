@@ -60,6 +60,7 @@ use tracing::{info, warn};
 use crate::db::DbPool;
 use event_bus::{Event, EventBus};
 use permissions::PermissionChecker;
+pub use tentaflow_protocol::{AppFamily, AppGroup};
 
 // =============================================================================
 // Stale konfiguracyjne
@@ -339,6 +340,13 @@ pub struct AddonApplicationSection {
     /// not part of `PanelShell`.
     #[serde(default)]
     pub layout: AppLayout,
+    /// Among which applications it is shown: `daily`, `data` or `models`.
+    #[serde(default)]
+    pub group: AppGroup,
+    /// What it is about, which gives its picture a color: `work`, `thinking`,
+    /// `data` or `flows`.
+    #[serde(default)]
+    pub family: AppFamily,
 }
 
 /// `[application] layout`: `default` keeps the dashboard's padded page,
@@ -353,19 +361,12 @@ pub enum AppLayout {
 }
 
 impl AppLayout {
-    /// Manifest and wire spelling.
+    /// How it goes over the wire.
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Default => "default",
             Self::Workspace => "workspace",
         }
-    }
-
-    /// Parses the manifest value; `None` for anything else.
-    pub fn parse(value: &str) -> Option<Self> {
-        [Self::Default, Self::Workspace]
-            .into_iter()
-            .find(|layout| layout.as_str() == value)
     }
 }
 

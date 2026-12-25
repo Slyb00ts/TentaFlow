@@ -807,6 +807,9 @@ pub struct AuthMeResponse {
     /// The key of the ready role (`UserInfo::ready_role`), to name the person by.
     #[serde(default)]
     pub ready_role: Option<String>,
+    /// First and last name; empty when nobody wrote them down.
+    #[serde(default)]
+    pub display_name: String,
 }
 
 // =============================================================================
@@ -6736,6 +6739,33 @@ pub struct AddonApplicationInfo {
     pub enabled: bool,
 }
 
+/// Among what the applications of a person are shown. In this order.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, SerdeSerialize, SerdeDeserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AppGroup {
+    /// What people work with every day.
+    #[default]
+    Daily,
+    /// Where data is kept, and what moves it.
+    Data,
+    /// Building, teaching and measuring.
+    Models,
+}
+
+/// What an application is about; its picture gets its color from it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AppFamily {
+    /// Work of people.
+    #[default]
+    Work,
+    /// Models.
+    Thinking,
+    Data,
+    /// What goes from one place to another.
+    Flows,
+}
+
 /// One launcher entry of the unified app list (app-platform): native core
 /// applications and WASM addons served from a single, server-filtered source
 /// so the frontend keeps no hardcoded tile/nav lists.
@@ -6767,6 +6797,11 @@ pub struct AppEntryWire {
     /// reads as "default".
     #[serde(default)]
     pub layout: String,
+    /// `[application] group` and `family`.
+    #[serde(default)]
+    pub group: AppGroup,
+    #[serde(default)]
+    pub family: AppFamily,
 }
 
 /// Multiplex Apps menu endpoints in a single `MessageBody` slot, so the whole

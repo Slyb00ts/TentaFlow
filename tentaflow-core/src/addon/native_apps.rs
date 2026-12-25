@@ -815,13 +815,11 @@ pub fn hooks_for(package_id: &str) -> Option<&'static NativeAppHooks> {
     REGISTRY.iter().find(|h| h.package_id == package_id)
 }
 
-/// What this build says a native app is. An instance row keeps the sentence of
+/// What this build says a native app is. An instance row keeps the manifest of
 /// the version it was installed with, and native apps have no update of their
 /// own that would replace it.
-pub fn description(package_id: &str) -> Option<String> {
-    crate::addon::lifecycle::parse_manifest_toml(hooks_for(package_id)?.manifest)
-        .ok()?
-        .description
+pub fn compiled(package_id: &str) -> Option<crate::addon::AddonManifest> {
+    crate::addon::lifecycle::parse_manifest_toml(hooks_for(package_id)?.manifest).ok()
 }
 
 /// Runs the enable/disable hook for a native instance on THIS node.
@@ -1419,7 +1417,8 @@ mod tests {
                 .unwrap_or_else(|e| panic!("{}: {e}", hooks.package_id));
             assert!(manifest.is_native(), "{}", hooks.package_id);
             assert_eq!(manifest.addon_id, hooks.package_id);
-            assert_eq!(description(hooks.package_id), manifest.description);
+            let compiled = compiled(hooks.package_id).expect("it parses");
+            assert_eq!(compiled.description, manifest.description);
             assert!(manifest.description.is_some(), "{}", hooks.package_id);
         }
     }

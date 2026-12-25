@@ -155,8 +155,8 @@ show_in_catalog = true
 [application]
 entry_panel = "main"
 title = "Notatki"
-icon = "file-text"
-description = "Współdzielone notatki z grafem powiązań."
+icon = "notebook"
+description = "Wspólne notatki i dyktowanie"
 sort_order = 25
 layout = "workspace"
 

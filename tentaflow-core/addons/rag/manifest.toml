@@ -233,7 +233,9 @@ entry_panel = "main"
 title = "RAG"
 icon = "rag-db"
 description = "Kolekcje, wczytywanie dokumentów i wyszukiwanie po znaczeniu."
-sort_order = 30
+sort_order = 80
+group = "data"
+family = "thinking"
 
 [storage]
 sql = true

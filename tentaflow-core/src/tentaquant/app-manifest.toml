@@ -29,6 +29,8 @@ description = "Laboratorium obliczeń kwantowych"
 title_key = "apps.tentaquant.name"
 description_key = "apps.tentaquant.desc"
 sort_order = 70
+group = "models"
+family = "thinking"
 
 [native]
 singleton = false

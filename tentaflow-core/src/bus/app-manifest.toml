@@ -25,7 +25,9 @@ icon = "bus"
 description = "Trwała szyna komunikatów"
 title_key = "apps.tentabus.name"
 description_key = "apps.tentabus.desc"
-sort_order = 70
+sort_order = 77
+group = "data"
+family = "flows"
 
 [native]
 singleton = false

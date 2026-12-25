@@ -18,11 +18,13 @@ platforms = ["linux", "macos", "windows", "ios"]
 [application]
 entry_panel = "main"
 title = "ML Studio"
-icon = "brain"
+icon = "flask"
 description = "Anotuj i trenuj modele"
 title_key = "apps.ml-studio.name"
 description_key = "apps.ml-studio.desc"
 sort_order = 40
+group = "models"
+family = "thinking"
 
 [native]
 singleton = true

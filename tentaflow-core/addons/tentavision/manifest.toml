@@ -18,6 +18,7 @@ title = "TentaVision"
 icon = "video"
 description = "Analiza obrazu z kamer"
 sort_order = 50
+family = "thinking"
 
 [[permission]]
 id = "cameras.read"

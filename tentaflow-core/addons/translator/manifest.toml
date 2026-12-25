@@ -8,7 +8,7 @@ keywords = ["translator", "tłumacz", "translation", "subtitles", "napisy", "stt
 author = "TentaFlow"
 license = "Apache-2.0"
 homepage = ""
-icon = "languages"
+icon = "translate"
 runtime = "dotnet"
 platforms = ["linux", "macos", "windows", "android", "ios"]
 wasm_file = "addon.wasm"
@@ -88,9 +88,10 @@ show_in_catalog = true
 [application]
 entry_panel = "main"
 title = "Tłumacz"
-icon = "languages"
+icon = "translate"
 description = "Tłumaczenie tekstu ze streamingiem i napisy na żywo."
 sort_order = 30
+family = "thinking"
 
 [storage]
 sql = true

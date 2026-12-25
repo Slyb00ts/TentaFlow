@@ -1700,6 +1700,7 @@ pub(crate) fn describe_session(
         org_id: org.map(|org| org.org_id.clone()),
         org_permissions,
         ready_role: ready_role.map(|role| role.key.to_string()),
+        display_name: account.map_or_else(String::new, |account| account.display_name.clone()),
     })
 }
 
@@ -8878,7 +8879,7 @@ pub fn addons_list(_req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBo
             .and_then(|m| m.native.map(|n| n.background_on_disable))
             .unwrap_or(false);
         let description = (a.runtime == crate::addon::NATIVE_RUNTIME)
-            .then(|| crate::addon::native_apps::description(&a.package_id))
+            .then(|| crate::addon::native_apps::compiled(&a.package_id)?.description)
             .flatten()
             .unwrap_or(a.description);
         addons.push(tentaflow_protocol::AddonInfo {
@@ -12228,7 +12229,11 @@ pub fn addon_ui_dispatch(
                         Ok(m) => m,
                         Err(_) => continue,
                     };
-                let Some(app) = manifest.application.as_ref() else {
+                let own = manifest.application.as_ref();
+                // How a native app looks is up to this build, see `compiled`.
+                let built = crate::addon::native_apps::compiled(&a.package_id)
+                    .and_then(|built| built.application);
+                let Some(app) = built.as_ref().or(own) else {
                     continue;
                 };
                 // Multi-instance: etykieta INSTANCJI (display_name), fallback
@@ -12239,8 +12244,9 @@ pub fn addon_ui_dispatch(
                 // distinction the operator drew at install time ("TentaBus -
                 // test" / "TentaBus - prod" would both read "TentaBus"). A name
                 // the operator typed is not translatable and must win, so the
-                // key only rides along when there is no instance name to lose.
-                let (title, title_key) = if a.display_name.is_empty() {
+                // key only rides along when there is no such name to lose: the
+                // instance has none, or still the one the package suggested.
+                let (title, title_key) = if a.display_name.is_empty() || a.display_name == app.title {
                     (app.title.clone(), app.title_key.clone())
                 } else {
                     (a.display_name.clone(), None)
@@ -12292,14 +12298,16 @@ pub fn addon_ui_dispatch(
                     target,
                     permissions,
                     layout: app.layout.as_str().to_string(),
+                    group: app.group,
+                    family: app.family,
                 });
             }
             apps.extend(super::image_apps::tiles(ctx, &user_id)?);
             apps.extend(super::flow_apps::tiles(ctx, &user_id)?);
             apps.sort_by(|a, b| {
-                a.sort_order
-                    .cmp(&b.sort_order)
-                    .then_with(|| a.title.cmp(&b.title))
+                (a.group, a.sort_order)
+                    .cmp(&(b.group, b.sort_order))
+                    .then_with(|| a.title.to_lowercase().cmp(&b.title.to_lowercase()))
             });
             P::ResAppsList { apps }
         }

@@ -25,7 +25,11 @@ entry_panel = "main"
 title = "Magazyn danych"
 icon = "database"
 description = "Magazyn obiektów zgodny z S3"
+title_key = "apps.s3.name"
+description_key = "apps.s3.desc"
 sort_order = 75
+group = "data"
+family = "data"
 
 [native]
 singleton = false

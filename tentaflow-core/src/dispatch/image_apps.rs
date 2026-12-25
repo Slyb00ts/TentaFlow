@@ -9,7 +9,7 @@ use rusqlite::{Connection, Transaction, TransactionBehavior};
 use serde_json::{json, Value};
 use tentaflow_macros::{handler, observed, policy};
 use tentaflow_protocol::image_apps::{ImageAppGroup, ImageAppSetup, ImageAppsPayload};
-use tentaflow_protocol::{AppEntryWire, MessageBody, ProtocolError, ProtocolErrorCode};
+use tentaflow_protocol::{AppEntryWire, AppFamily, AppGroup, MessageBody, ProtocolError, ProtocolErrorCode};
 
 use super::handlers::{
     audit, flow_write_err, invalidate_flow_cache, require_user_id, user_id_to_uuid,
@@ -170,6 +170,8 @@ pub(super) fn tiles_of(
             target: look.screen.into(),
             permissions: Vec::new(),
             layout: "default".into(),
+            group: AppGroup::Daily,
+            family: AppFamily::Thinking,
         });
     }
     Ok(tiles)

@@ -20,11 +20,12 @@ platforms = ["linux", "macos", "windows"]
 [application]
 entry_panel = "main"
 title = "Meeting Bot"
-icon = "meeting"
+icon = "video"
 description = "Bot spotkan: transkrypcje i podsumowania"
 title_key = "apps.meeting.name"
 description_key = "apps.meeting.desc"
 sort_order = 50
+family = "thinking"
 
 [native]
 singleton = true

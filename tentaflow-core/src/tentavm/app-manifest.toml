@@ -31,7 +31,9 @@ icon = "cluster"
 description = "Maszyny, kontenery, klastry"
 title_key = "apps.tentavm.name"
 description_key = "apps.tentavm.desc"
-sort_order = 70
+sort_order = 79
+group = "data"
+family = "flows"
 
 [native]
 # Multi-instance: each installed copy is one environment with its own registry
