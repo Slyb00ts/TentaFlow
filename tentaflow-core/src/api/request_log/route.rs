@@ -41,6 +41,7 @@ const ROUTES: &[&str] = &[
     "/v1/ready",
     "/v1/flows/:flow",
     "/v1/flows/:flow/openapi.json",
+    "/v1/flows/:flow/soap",
     "/v1/flows/:flow/jobs",
     "/v1/flows/:flow/jobs/:job",
     "/v1/flows/:flow/jobs/:job/result",
@@ -187,7 +188,9 @@ mod tests {
             written("POST", named).unwrap().route,
             "/v1/bus/instances/:instance/topics/:topic/records"
         );
-        assert_eq!(path("/v1/flows/invoice-check"), "/v1/flows/invoice-check");
+        for service in ["/v1/flows/invoice-check", "/v1/flows/invoice-check/soap"] {
+            assert_eq!(path(service), service);
+        }
         // The console's own files are not requests to the API.
         for file in ["/", "/index.html", "/js/app.js"] {
             assert_eq!(written("GET", file), None);
