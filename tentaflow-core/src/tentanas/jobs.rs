@@ -19,7 +19,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::db as store;
 use crate::db::DbPool;
-use crate::profiling::collectors::elevation::ElevationToken;
+use crate::elevation::ElevationToken;
 use tentanas_helper::elastic::{ElasticCreateSpec, ElasticOwner, ElasticSnapraidKind};
 use futures::FutureExt;
 

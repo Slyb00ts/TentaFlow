@@ -1030,9 +1030,14 @@ pub struct GpuMemSnapshot {
 }
 
 pub fn detect_gpus_cached() -> Vec<PeerGpuInfo> {
+    detect_gpus_within(Duration::from_secs(2))
+}
+
+/// The cards as they were at most `max_age` ago.
+pub fn detect_gpus_within(max_age: Duration) -> Vec<PeerGpuInfo> {
     {
         let cache = gpu_cache().lock();
-        if cache.0.elapsed() < Duration::from_secs(2) {
+        if cache.0.elapsed() < max_age {
             return cache.1.clone();
         }
     }

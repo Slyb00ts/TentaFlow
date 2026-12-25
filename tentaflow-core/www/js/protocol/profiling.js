@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: protocol/profiling.js
-// Opis: Wysokopoziomowe helpery dla 7 par request/response multi-source
+// Opis: Wysokopoziomowe helpery dla par request/response multi-source
 //       profilingu (V2). Buduja frame przez codec.encode.profiling*Request,
 //       dispatchuja przez ApiBinary i zwracaja zdekodowany body. Field names
 //       zwracane przez wasm-glue sa juz w camelCase (sessionId, entries,
@@ -31,6 +31,9 @@ import { ApiBinary } from './api-binary-shim.js';
  * @param {string|null=} args.elevationPassword - sudo/admin password gdy
  *                              ktorykolwiek collector wymaga elevation; `null`
  *                              jesli nie podano.
+ * @param {number|null=} args.restartService - a service of that server to start
+ *                              again during the measurement: what NVIDIA cards
+ *                              compute is seen only in programs started then.
  * @returns {Promise<{
  *   sessionId: string,
  *   startedAtUnixNs: number,
@@ -38,20 +41,21 @@ import { ApiBinary } from './api-binary-shim.js';
  *   collectorsSkipped: Array<{id: string, reason: string}>,
  * }>}
  */
-export async function profilingStart({ nodeId, scope, label, elevationPassword }) {
+export async function profilingStart({ nodeId, scope, label, elevationPassword, restartService }) {
   return ApiBinary.one('profilingStartRequest', {
     nodeId,
     scope,
     label,
     elevationPassword: elevationPassword == null ? null : elevationPassword,
+    restartService: restartService ?? null,
   });
 }
 
 /**
  * Wczesniejsze zatrzymanie aktywnej sesji.
  *
- * @returns {Promise<{ sessionId: string, report: object }>} zwraca pelen
- *          zaparsowany ProfileReport jezeli sesja zostala domkniecia.
+ * @returns {Promise<{ sessionId: string }>} the report can be read once
+ *          `profilingActiveInfo` says that nothing is going on.
  */
 export async function profilingStop({ nodeId, sessionId }) {
   return ApiBinary.one('profilingStopRequest', { nodeId, sessionId });
@@ -69,10 +73,9 @@ export async function profilingSessions({ nodeId }) {
 }
 
 /**
- * Pobranie zaparsowanego raportu sesji. Envelope decyduje o wersji:
- *   { kind: 'v1_legacy' | 'v2', report: object }.
+ * Pobranie raportu sesji.
  *
- * @returns {Promise<{ envelope: { kind: string, report: object } }>}
+ * @returns {Promise<{ report: object }>}
  */
 export async function profilingReport({ nodeId, sessionId }) {
   return ApiBinary.one('profilingReportRequest', { nodeId, sessionId });
@@ -118,8 +121,8 @@ const activeInfoInFlight = new Map();
 
 /**
  * Walidacja sudo password (bez utrwalania) przez binary protocol.
- * Reason tags: ok | bad_password | no_sudo | timeout | empty | in_progress |
- * spawn_error.
+ * Reason tags: ok | empty | bad_password | not_allowed | no_sudo | timeout |
+ * not_needed | failed.
  *
  * @returns {Promise<{ ok: boolean, message: string, reason: string }>}
  */
@@ -131,10 +134,28 @@ export async function profilingValidateSudo({ nodeId, password }) {
 }
 
 /**
- * Status kolektorow + odkryte sciezki binarnek (cache 5s).
+ * What can be measured on a server, the programs it takes and how an
+ * installation goes.
  *
- * @returns {Promise<{ collectors: Array<object>, ageSeconds: number }>}
+ * @returns {Promise<{ collectors: Array<object>, programs: Array<object>, install: object | null, machine: object, root: boolean }>}
  */
 export async function profilingCollectorsStatus({ nodeId } = {}) {
   return ApiBinary.one('profilingCollectorsStatusRequest', { nodeId: nodeId ?? '' });
+}
+
+/** Installs programs of `profilingCollectorsStatus().programs` on a server, in the background. */
+export async function profilingInstall({ nodeId, programs, password }) {
+  return ApiBinary.one('profilingInstallRequest', { nodeId: nodeId ?? '', programs, elevationPassword: password });
+}
+
+/** The sources of a server as the window that starts a measurement takes them. */
+export async function profilingSources(nodeId) {
+  const { collectors = [] } = await profilingCollectorsStatus({ nodeId });
+  return collectors.map((one) => ({
+    id: one.id,
+    label: one.name || one.id,
+    description: one.note || '',
+    flags: one.flags,
+    status: !one.available ? 'unavailable' : one.needsSudo ? 'needs_sudo' : 'available',
+  }));
 }

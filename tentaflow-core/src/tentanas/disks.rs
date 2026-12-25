@@ -30,7 +30,7 @@ use super::broker;
 use super::db::{self as store, DiskIdentity, SampleInsert};
 use super::refusal::{DiskWords, Refusal};
 use crate::db::DbPool;
-use crate::profiling::collectors::elevation::ElevationToken;
+use crate::elevation::ElevationToken;
 
 const TICK: Duration = Duration::from_secs(5);
 const INVENTORY_EVERY: Duration = Duration::from_secs(30);
@@ -3265,7 +3265,7 @@ fn apply_smart_verdict(
 pub async fn read_smart_document(
     db: &DbPool,
     device: &str,
-    explicit: Option<&crate::profiling::collectors::elevation::ElevationToken>,
+    explicit: Option<&crate::elevation::ElevationToken>,
 ) -> Result<Value> {
     let (out, _) = broker::run_privileged(
         db,

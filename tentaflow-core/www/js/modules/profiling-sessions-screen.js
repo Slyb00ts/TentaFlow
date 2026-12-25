@@ -104,7 +104,6 @@ const ProfilingSessionsScreen = {
       const view = new ProfilingSessionsView({
         nodeId,
         nodeName,
-        availableSources: [],
         onOpenReport: (sessionId) => {
           Router.navigate('profile-report', { nodeId, sessionId });
         },

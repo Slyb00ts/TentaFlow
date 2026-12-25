@@ -11,6 +11,7 @@ import {
   profilingSessions,
   profilingDelete,
   profilingDownload,
+  profilingSources,
   profilingStop,
 } from '/js/protocol/profiling.js';
 import { I18n } from '/js/i18n.js';
@@ -284,13 +285,11 @@ export class ProfilingSessionsView {
    * @param {object} opts
    * @param {string} opts.nodeId
    * @param {string=} opts.nodeName
-   * @param {Array=} opts.availableSources do uzycia w launch modal
    * @param {Function=} opts.onOpenReport (sessionId) => void
    */
   constructor(opts = {}) {
     this.nodeId = opts.nodeId;
     this.nodeName = opts.nodeName || opts.nodeId || 'node';
-    this.availableSources = Array.isArray(opts.availableSources) ? opts.availableSources : [];
     this.onOpenReport = typeof opts.onOpenReport === 'function' ? opts.onOpenReport : null;
 
     this.sessions = [];
@@ -804,14 +803,15 @@ export class ProfilingSessionsView {
   }
 
   async _openLaunch() {
-    if (this.availableSources.length === 0) {
-      showToast(I18n.t('profiling.sessions.toast_no_sources'), 'error');
-      return;
-    }
     try {
+      const availableSources = await profilingSources(this.nodeId);
+      if (availableSources.length === 0) {
+        showToast(I18n.t('profiling.sessions.toast_no_sources'), 'error');
+        return;
+      }
       const result = await ProfilingLaunchModal.open({
         nodeId: this.nodeId,
-        availableSources: this.availableSources,
+        availableSources,
         onLaunched: () => { /* refresh handled below */ },
       });
       if (result.launched) {

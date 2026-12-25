@@ -34,10 +34,6 @@ pub fn required_privilege(command: &MeshCommandType) -> CommandPrivilege {
         | C::ProvisionCerts { .. }
         | C::AddService { .. }
         | C::NetworkConfig { .. }
-        | C::ProfilingStart(..)
-        | C::ProfilingStop(..)
-        | C::ProfilingDelete(..)
-        | C::ProfilingDownload(..)
         | C::ServiceStartRemote { .. }
         | C::ServiceDeleteRemote { .. }
         | C::ServicePinRemote { .. }
@@ -71,9 +67,6 @@ pub fn required_privilege(command: &MeshCommandType) -> CommandPrivilege {
         | C::BandwidthProbe { .. }
         | C::BandwidthProbeCancel
         | C::RoceProbe
-        | C::ProfilingSessions(..)
-        | C::ProfilingReport(..)
-        | C::ProfilingActiveInfo(..)
         | C::DistributedReadiness { .. }
         | C::ModelPresentLocal { .. }
         | C::CodeStudioAssertionKeysPush { .. }

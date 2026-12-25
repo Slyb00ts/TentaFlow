@@ -55,26 +55,21 @@ const DEFAULT_STORAGE_LIMITS = {
 // sam override).
 const DEFAULT_COLLECTORS = [
   { id: 'nsys',          label: 'nsys',          vendor: 'nv',    defaultPath: '/usr/local/cuda/bin/nsys' },
-  { id: 'rocprof',       label: 'rocprof',       vendor: 'amd',   defaultPath: '/opt/rocm/bin/rocprof' },
+  { id: 'rocprofv3',     label: 'rocprofv3',     vendor: 'amd',   defaultPath: '/opt/rocm/bin/rocprofv3' },
   { id: 'perf',          label: 'perf',          vendor: 'cpu',   defaultPath: '/usr/bin/perf' },
   { id: 'intel_gpu_top', label: 'intel_gpu_top', vendor: 'intel', defaultPath: '/usr/bin/intel_gpu_top' },
-  { id: 'powermetrics',  label: 'powermetrics',  vendor: 'apple', defaultPath: '/usr/bin/powermetrics' },
+  { id: 'sample',        label: 'sample',        vendor: 'apple', defaultPath: '/usr/bin/sample' },
 ];
 
 // Lista source-id, ktore moga byc globalnie wylaczone. Dopasowana do tego co
 // pokazuje launch modal (CPU sampling, GPU collectors, RAPL itd.). Nie jest
 // to zrodlo prawdy o realnym capability - tylko user toggle.
 const TOGGLABLE_SOURCES = [
-  { id: 'linux.perf.cpu_sampling', labelKey: 'profiling.permissions.source_cpu_sampling' },
-  { id: 'linux.perf.cpu_counters', labelKey: 'profiling.permissions.source_cpu_counters' },
-  { id: 'linux.cpu_util',          labelKey: 'profiling.permissions.source_cpu_util' },
-  { id: 'linux.ram',               labelKey: 'profiling.permissions.source_ram' },
-  { id: 'linux.disk.iostat',       labelKey: 'profiling.permissions.source_disk_io' },
-  { id: 'nvidia.nsys',             labelKey: 'profiling.permissions.source_nsys' },
-  { id: 'amd.rocprof',             labelKey: 'profiling.permissions.source_rocprof' },
-  { id: 'intel.gpu_top',           labelKey: 'profiling.permissions.source_intel_gpu_top' },
-  { id: 'rapl.power',              labelKey: 'profiling.permissions.source_rapl' },
-  { id: 'linux.network',           labelKey: 'profiling.permissions.source_network' },
+  { id: 'functions',    labelKey: 'profiling.permissions.source_cpu_sampling' },
+  { id: 'counters',     labelKey: 'profiling.permissions.source_cpu_counters' },
+  { id: 'nvidia.work',  labelKey: 'profiling.permissions.source_nsys' },
+  { id: 'amd.work',     labelKey: 'profiling.permissions.source_rocprof' },
+  { id: 'intel.units',  labelKey: 'profiling.permissions.source_intel_gpu_top' },
 ];
 
 function escapeHtml(s) {
@@ -276,22 +271,12 @@ async function refreshCollectorStatus(container) {
     console.warn('[profile-permissions] collectors-status binary call failed:', err?.message || err);
     return;
   }
-  const arr = Array.isArray(resp.collectors) ? resp.collectors : [];
-  // Map collector backend id -> path/version. Klucze sa pelne id (np.
-  // 'nvidia.nsys.gpu') a UI mappuje binarki przez prefiksy.
-  const idMap = {
-    nsys: arr.find((c) => c.id === 'nvidia.nsys.gpu'),
-    rocprof: arr.find((c) => c.id === 'linux.rocprof.gpu_kernels'),
-    perf: arr.find((c) => c.id === 'linux.perf.cpu_sampling'),
-    intel_gpu_top: arr.find((c) => c.id === 'linux.intel_gpu_top.gpu'),
-    powermetrics: arr.find((c) => c.id === 'macos.powermetrics.power'),
-  };
-  for (const [uiId, status] of Object.entries(idMap)) {
-    if (!status) continue;
+  for (const status of resp.programs ?? []) {
+    const uiId = status.id;
     const badge = container.querySelector(`[data-collector-status="${uiId}"]`);
     const input = container.querySelector(`[data-collector-id="${uiId}"]`);
     if (badge) {
-      if (status.available && status.path) {
+      if (status.path) {
         const found = I18n.t('profiling.permissions.status_found');
         badge.textContent = `${found}${status.version ? ' · ' + status.version.split('\n')[0].slice(0, 24) : ''}`;
         badge.style.background = 'rgba(34,197,94,0.14)';
@@ -301,37 +286,11 @@ async function refreshCollectorStatus(container) {
         badge.textContent = I18n.t('profiling.permissions.status_na');
         badge.style.background = 'rgba(245,158,11,0.14)';
         badge.style.color = 'var(--tf-warning, #f59e0b)';
-        // Backend wbudowuje konkretna komende instalacji per-distro w note
-        // (linia po '\n\nInstall: '). Pokaz w tooltipie + pod inputem.
-        if (status.note) {
-          badge.title = status.note;
-          badge.style.cursor = 'help';
-        }
       }
     }
     // Pod inputem - jezeli backend zwrocil sciezke binarki, pokaz jako placeholder.
-    // Jezeli brak - pokaz install hint pod row.
     if (input && status.path && !input.value) {
       input.placeholder = status.path;
-    }
-    // Render install hint inline pod row gdy collector niedostepny.
-    if (!status.available && status.note) {
-      const row = badge?.closest('.pp-path-row');
-      if (row) {
-        // Sprawdz czy hint juz istnieje, jak nie - dodaj.
-        let hintEl = row.querySelector('.pp-install-hint');
-        if (!hintEl) {
-          hintEl = document.createElement('div');
-          hintEl.className = 'pp-install-hint';
-          row.insertAdjacentElement('afterend', hintEl);
-        }
-        // Wyciagnij linie 'Install: <command>' z note.
-        const m = String(status.note).match(/Install:\s*(.+)$/);
-        if (m) {
-          const cmd = m[1].replace(/</g, '&lt;');
-          hintEl.innerHTML = `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:-2px; margin-right:6px;"><path d="M12 2L2 22h20L12 2z"/><path d="M12 9v6M12 18h.01"/></svg>${I18n.t('profiling.permissions.install_hint', { cmd })}`;
-        }
-      }
     }
   }
 }

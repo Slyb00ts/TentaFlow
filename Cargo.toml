@@ -275,6 +275,7 @@ rsa = "0.9"
 rskafka = {version = "=0.6.0", default-features = false}
 rumqttc ={version = "=0.25.1", default-features = false}
 rusqlite = "0.39.0"
+rustc-demangle = "0.1"
 rust_xlsxwriter = "0.99.1"
 rustc-hash = "2.1.2"
 rustfft = "6.2"

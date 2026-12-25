@@ -25,7 +25,7 @@ use tentanas_helper::{HelperCommand, PackageManager, SelfTestKind};
 
 use super::HandlerContext;
 use crate::db::DbPool;
-use crate::profiling::collectors::elevation::ElevationToken;
+use crate::elevation::ElevationToken;
 use crate::tentanas::{
     self,
     broker::BrokerError,

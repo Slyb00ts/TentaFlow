@@ -7,13 +7,6 @@
 use serde::{Deserialize as SerdeDeserialize, Serialize as SerdeSerialize};
 
 use crate::environment::EnvironmentBundleTableCount;
-use crate::profiling::{
-    ProfilingActiveInfoRequest, ProfilingActiveInfoResponse, ProfilingDeleteRequest,
-    ProfilingDeleteResponse, ProfilingDownloadRequest, ProfilingDownloadResponse,
-    ProfilingReportRequest, ProfilingReportResponse, ProfilingSessionsRequest,
-    ProfilingSessionsResponse, ProfilingStartRequest, ProfilingStartResponse, ProfilingStopRequest,
-    ProfilingStopResponse,
-};
 
 // =============================================================================
 // Glowny enum wiadomosci mesh
@@ -367,21 +360,6 @@ pub enum MeshCommandType {
     },
     /// Anulowanie probing sesji
     BandwidthProbeCancel,
-
-    /// Multi-source profiling: start sesji.
-    ProfilingStart(ProfilingStartRequest),
-    /// Multi-source profiling: stop sesji + zwrot pelnego raportu.
-    ProfilingStop(ProfilingStopRequest),
-    /// Multi-source profiling: lista sesji widocznych na nodzie.
-    ProfilingSessions(ProfilingSessionsRequest),
-    /// Multi-source profiling: pobranie raportu.
-    ProfilingReport(ProfilingReportRequest),
-    /// Multi-source profiling: usuniecie sesji.
-    ProfilingDelete(ProfilingDeleteRequest),
-    /// Multi-source profiling: pobranie tar.gz z calym katalogiem sesji.
-    ProfilingDownload(ProfilingDownloadRequest),
-    /// Multi-source profiling: snapshot aktywnej sesji (Some) albo None.
-    ProfilingActiveInfo(ProfilingActiveInfoRequest),
 
     // -- Cross-node service action forwarding (krok N3b). `service_id` is
     //    interpreted in the receiver's local SQLite namespace; the receiver
@@ -1027,21 +1005,6 @@ pub enum MeshCommandResponsePayload {
     /// zwracane przez Docker daemon) i `NetworkConfig` (diagnostyczny output).
     Text(String),
 
-    /// Multi-source profiling: potwierdzenie startu sesji.
-    ProfilingStart(ProfilingStartResponse),
-    /// Multi-source profiling: zatrzymanie + raport ProfileReportV2.
-    ProfilingStop(ProfilingStopResponse),
-    /// Multi-source profiling: lista sesji.
-    ProfilingSessions(ProfilingSessionsResponse),
-    /// Multi-source profiling: raport sesji.
-    ProfilingReport(ProfilingReportResponse),
-    /// Multi-source profiling: potwierdzenie usuniecia.
-    ProfilingDelete(ProfilingDeleteResponse),
-    /// Multi-source profiling: tar.gz katalogu sesji.
-    ProfilingDownload(ProfilingDownloadResponse),
-    /// Multi-source profiling: snapshot aktywnej sesji.
-    ProfilingActiveInfo(ProfilingActiveInfoResponse),
-
     /// Cross-node service action result (stop/delete/pin/pause/rename) - the
     /// generic ok/error already lives in the outer `MeshCommandResponse`, so
     /// the payload is `Empty` for all five.
@@ -1284,40 +1247,6 @@ impl std::fmt::Debug for MeshCommandType {
                 .field("mode", mode)
                 .finish(),
             Self::BandwidthProbeCancel => write!(f, "BandwidthProbeCancel"),
-            Self::ProfilingStart(req) => f
-                .debug_struct("ProfilingStart")
-                .field("node_id", &req.node_id)
-                .field("label", &req.label)
-                .field("elevation_password", &"***")
-                .finish(),
-            Self::ProfilingStop(req) => f
-                .debug_struct("ProfilingStop")
-                .field("node_id", &req.node_id)
-                .field("session_id", &req.session_id)
-                .finish(),
-            Self::ProfilingSessions(req) => f
-                .debug_struct("ProfilingSessions")
-                .field("node_id", &req.node_id)
-                .finish(),
-            Self::ProfilingReport(req) => f
-                .debug_struct("ProfilingReport")
-                .field("node_id", &req.node_id)
-                .field("session_id", &req.session_id)
-                .finish(),
-            Self::ProfilingDelete(req) => f
-                .debug_struct("ProfilingDelete")
-                .field("node_id", &req.node_id)
-                .field("session_id", &req.session_id)
-                .finish(),
-            Self::ProfilingDownload(req) => f
-                .debug_struct("ProfilingDownload")
-                .field("node_id", &req.node_id)
-                .field("session_id", &req.session_id)
-                .finish(),
-            Self::ProfilingActiveInfo(req) => f
-                .debug_struct("ProfilingActiveInfo")
-                .field("node_id", &req.node_id)
-                .finish(),
             Self::ServiceStartRemote { service_id } => f
                 .debug_struct("ServiceStartRemote")
                 .field("service_id", service_id)

@@ -24,8 +24,7 @@ use anyhow::{anyhow, Result};
 use tentaflow_protocol::tentanas::{NasElevation, NasElevationPlan};
 
 use crate::db::DbPool;
-use crate::profiling::collectors::elevation::ElevationToken;
-use crate::profiling::elevation_runner::ElevationRunner;
+use crate::elevation::{ElevationRunner, ElevationToken};
 
 pub const SETTING_MODE: &str = "elevation_mode";
 pub const SETTING_TTL: &str = "elevation_ttl_secs";

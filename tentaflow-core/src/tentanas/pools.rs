@@ -28,7 +28,7 @@ use super::disks::{coded_reason, reason_param};
 use super::db as store;
 use super::zfs;
 use crate::db::DbPool;
-use crate::profiling::collectors::elevation::ElevationToken;
+use crate::elevation::ElevationToken;
 
 /// `zpool list` columns, in the order the parser expects them.
 pub const LIST_COLUMNS: &str =

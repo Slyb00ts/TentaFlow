@@ -43,7 +43,7 @@ use std::time::{Duration, Instant};
 use super::refusal::{require, DiskWords, Refusal};
 use super::{db as store, jobs, CodedText};
 use crate::db::DbPool;
-use crate::profiling::collectors::elevation::ElevationToken;
+use crate::elevation::ElevationToken;
 use anyhow::{anyhow, ensure, Result};
 use std::sync::{Arc, Mutex, OnceLock};
 use tentaflow_protocol::features::FeatureState;

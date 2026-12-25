@@ -1002,12 +1002,12 @@ async fn process_sandbox_repair_v1(
         if sudo_password.0.is_empty() {
             return Err(ProtocolError::bad_request("sudo password required"));
         }
-        let token = crate::profiling::collectors::elevation::ElevationToken::new_sudo(
+        let token = crate::elevation::ElevationToken::new_sudo(
             sudo_password.0.clone(),
         );
         // Checked on its own first, so a mistyped password reads as one and
         // not as a failed profile write.
-        crate::profiling::elevation_runner::ElevationRunner::validate_sudo(&token)
+        crate::elevation::ElevationRunner::validate_sudo(&token)
             .await
             .map_err(|e| {
                 ProtocolError::new(

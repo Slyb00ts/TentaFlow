@@ -1,7 +1,6 @@
 // =============================================================================
-// File: collectors/windows/pdh_sys.rs - Safe wrappers over Windows PDH FFI used
-// by the Windows PDH-backed collectors. Hides `unsafe` and UTF-16 marshalling
-// behind small typed helpers.
+// File: gpu_telemetry/pdh.rs - Safe wrappers over the Windows performance
+// counters. Hides `unsafe` and UTF-16 marshalling behind small typed helpers.
 // =============================================================================
 
 use std::ffi::OsStr;

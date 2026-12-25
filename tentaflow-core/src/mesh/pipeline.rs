@@ -3592,11 +3592,8 @@ fn spawn_robot_advertiser(
 /// numbers in its own dashboard.
 struct LocalMetricsSampler {
     docker_cache: Arc<tokio::sync::RwLock<Vec<crate::mesh::peer_store::PeerContainerInfo>>>,
-    // Probe cache for `CollectorRegistry::probe_available_ids`: raw probes
-    // shell out (`which`, `--version`) per collector, so calling all 17
-    // every 500 ms heartbeat = ~34 syscalls/s of pure noise. We refresh
-    // at most once every 30 s; capability changes propagate next epoch.
-    probe_cache: Option<(std::time::Instant, Vec<String>)>,
+    /// What this server can measure, when it was last asked.
+    probe_cache: Option<(std::time::Instant, crate::profiling::Offer)>,
 }
 
 impl LocalMetricsSampler {
@@ -3621,34 +3618,21 @@ impl LocalMetricsSampler {
         // "aktywne" i tok/s w Mesh UI per-node.
         let (active_requests, tokens_per_sec) = routing_metrics_snapshot();
 
-        // Capability nsys propagujemy w kazdym heartbeacie: peerzy
-        // przy reconnect powinni miec aktualny stan. Detekcja jest
-        // cache'owana (~5s) wewnatrz detect_capability, wiec wolanie z petli
-        // 2 Hz nie odpala kosztownego `which`/`--version` w kazdym ticku.
-        let nsys_cap = crate::profiling::detect_capability().await;
-
-        // Multi-source profiling capability. The discover() set is
-        // static, but probe() per collector can shell out, so we only
-        // refresh when the cached snapshot is older than PROBE_TTL.
-        // Probe runs on the blocking pool - never block the heartbeat
-        // task on `which`/binary detection.
+        // What this server can measure. Finding out runs programs, so it is
+        // asked rarely and away from this task.
         let cached = self
             .probe_cache
             .as_ref()
             .filter(|(t, _)| t.elapsed() < Self::PROBE_TTL)
-            .map(|(_, ids)| ids.clone());
-        let profiling_collectors_available = match cached {
-            Some(ids) => ids,
+            .map(|(_, offer)| offer.clone());
+        let measuring = match cached {
+            Some(offer) => offer,
             None => {
-                let ids = tokio::task::spawn_blocking(|| {
-                    crate::profiling::collectors::CollectorRegistry::probe_available_ids(
-                        &crate::profiling::COLLECTOR_REGISTRY,
-                    )
-                })
-                .await
-                .unwrap_or_default();
-                self.probe_cache = Some((std::time::Instant::now(), ids.clone()));
-                ids
+                let offer = tokio::task::spawn_blocking(crate::profiling::offer)
+                    .await
+                    .unwrap_or_default();
+                self.probe_cache = Some((std::time::Instant::now(), offer.clone()));
+                offer
             }
         };
 
@@ -3665,9 +3649,9 @@ impl LocalMetricsSampler {
             connected_peers,
             active_requests,
             tokens_per_sec,
-            nsys_available: nsys_cap.available,
-            nsys_version: nsys_cap.version,
-            profiling_collectors_available,
+            nsys_available: measuring.nsys.is_some(),
+            nsys_version: measuring.nsys.unwrap_or_default(),
+            profiling_collectors_available: measuring.sources,
             // Stamped by the sender that broadcasts it.
             incarnation: 0,
             document_features: tentaflow_protocol::mesh::MESH_DOCUMENT_FEATURES,

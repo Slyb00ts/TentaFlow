@@ -20,6 +20,7 @@ pub mod compliance;
 pub mod config;
 pub mod crypto;
 pub mod db;
+pub mod elevation;
 pub mod error;
 pub mod events;
 pub mod external_services;

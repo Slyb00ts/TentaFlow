@@ -929,12 +929,14 @@ pub use text_rules::{
     PiiMaskRule, RewriteSegment, RuleDraft, RuleSet, RulesPayload, SttCorrection, TtsReadingRule,
 };
 pub use profiling::{
-    ClockSamples, CollectorRunInfo, CollectorStatus, CounterKind, DriftReport, EventCategory,
-    EventPayload, Frame, GpuTargets, GpuVendor, PowerDomain, ProfileReportV2, ProfileScope,
+    AdminPassword, ClockSamples, CollectorRunInfo, CollectorStatus, CounterKind, DriftReport, EventCategory,
+    EventPayload, Frame, GpuTargets, GpuVendor, PowerDomain, ProfileMachine, ProfileReportV2, ProfileScope,
     ProfileSourceFlags, ProfileTarget, ProfilingActiveInfoRequest, ProfilingActiveInfoResponse,
     ProfilingActiveSessionInfo, ProfilingCollectorStatus, ProfilingCollectorsStatusRequest,
     ProfilingCollectorsStatusResponse, ProfilingDeleteRequest, ProfilingDeleteResponse,
-    ProfilingDownloadRequest, ProfilingDownloadResponse, ProfilingPayload, ProfilingReportRequest,
+    ProfilingDownloadRequest, ProfilingDownloadResponse, ProfilingInstallRequest,
+    ProfilingInstallResponse, ProfilingInstallState, ProfilingPayload, ProfilingProgram,
+    ProfilingReportRequest,
     ProfilingReportResponse, ProfilingSessionEntry, ProfilingSessionsRequest,
     ProfilingSessionsResponse, ProfilingSkippedCollector, ProfilingStartRequest,
     ProfilingStartResponse, ProfilingStopRequest, ProfilingStopResponse,

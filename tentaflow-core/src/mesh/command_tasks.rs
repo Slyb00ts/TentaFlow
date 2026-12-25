@@ -40,12 +40,6 @@ pub fn command_timeout(command: &tentaflow_protocol::mesh::MeshCommandType) -> D
         | C::ListImages
         | C::BandwidthProbe { .. }
         | C::BandwidthProbeCancel
-        | C::ProfilingStart(..)
-        | C::ProfilingStop(..)
-        | C::ProfilingSessions(..)
-        | C::ProfilingReport(..)
-        | C::ProfilingDelete(..)
-        | C::ProfilingActiveInfo(..)
         | C::ServiceStartRemote { .. }
         | C::ServiceDeleteRemote { .. }
         | C::ServicePinRemote { .. }

@@ -1,9 +1,8 @@
 // =============================================================================
-// Plik: profiling.rs
-// Opis: Typy protokolu dla multi-source profilowania (CPU + GPU + RAM + Disk +
-//       Power + Network) - sterowanie sesjami i raport ProfileReportV2 z
-//       eventami timeline, side tables (frames/stacks/names) oraz drift-report.
-//       Format wire: CBOR zero-copy.
+// File: profiling.rs
+// What a measurement of a server is asked for, how it is going and its report:
+// one list of events over time with shared tables of names, functions and
+// stacks. Travels as CBOR.
 // =============================================================================
 
 use serde::{Deserialize as SerdeDeserialize, Serialize as SerdeSerialize};
@@ -65,6 +64,7 @@ pub enum EventCategory {
     ProcessRssSample,
     ProcessIoSample,
     Custom,
+    ProcessCpuSample,
 }
 
 /// Power telemetry domain (CPU package, GPU index, ANE, ...).
@@ -150,6 +150,9 @@ impl ProfileSourceFlags {
     pub const GPU: u32 = 1 << 6;
     pub const POWER: u32 = 1 << 7;
     pub const NETWORK: u32 = 1 << 8;
+    /// What the cards compute: every kernel, copy and call, and how busy the
+    /// units inside a card are.
+    pub const GPU_WORK: u32 = 1 << 9;
 
     /// Mask covering every defined flag - used for `all()` and `iter_set` bounds.
     const ALL_MASK: u32 = Self::CPU_SAMPLING
@@ -160,7 +163,8 @@ impl ProfileSourceFlags {
         | Self::DISK_IO
         | Self::GPU
         | Self::POWER
-        | Self::NETWORK;
+        | Self::NETWORK
+        | Self::GPU_WORK;
 
     pub fn empty() -> Self {
         Self(0)
@@ -189,7 +193,7 @@ impl ProfileSourceFlags {
     /// Iterate over the individual flag constants currently set.
     /// Order is stable: lowest bit first.
     pub fn iter_set(&self) -> impl Iterator<Item = u32> + '_ {
-        const FLAGS: [u32; 9] = [
+        const FLAGS: [u32; 10] = [
             ProfileSourceFlags::CPU_SAMPLING,
             ProfileSourceFlags::CPU_COUNTERS,
             ProfileSourceFlags::CPU_UTIL,
@@ -199,6 +203,7 @@ impl ProfileSourceFlags {
             ProfileSourceFlags::GPU,
             ProfileSourceFlags::POWER,
             ProfileSourceFlags::NETWORK,
+            ProfileSourceFlags::GPU_WORK,
         ];
         let bits = self.0;
         FLAGS.into_iter().filter(move |f| (bits & f) == *f)
@@ -417,6 +422,9 @@ pub enum EventPayload {
         tid: u32,
         cpu: u16,
         stack_id: u32,
+        /// How many hits this row stands for; `0` = one.
+        #[serde(default)]
+        count: u32,
     },
     CpuCounter {
         kind: CounterKind,
@@ -435,6 +443,10 @@ pub enum EventPayload {
     RamBandwidth {
         read_bps: u64,
         write_bps: u64,
+        /// Reads and writes together, on a processor that does not tell them
+        /// apart; the other two are `0` then.
+        #[serde(default)]
+        both_bps: u64,
     },
     DiskIoBurst {
         /// `device_name_id` indexes `ProfileReportV2.names`. Interning the
@@ -455,11 +467,16 @@ pub enum EventPayload {
         grid: [u32; 3],
         block: [u32; 3],
         shared_mem_bytes: u64,
+        /// How many runs of this kernel the row stands for; `0` = one.
+        #[serde(default)]
+        count: u32,
     },
     GpuApiCall {
         device_id: u32,
         name_id: u32,
         return_code: i32,
+        #[serde(default)]
+        count: u32,
     },
     GpuUtilSample {
         device_id: u32,
@@ -477,6 +494,8 @@ pub enum EventPayload {
         device_id: u32,
         kind: TransferKind,
         bytes: u64,
+        #[serde(default)]
+        count: u32,
     },
     PowerSample {
         domain: PowerDomain,
@@ -515,6 +534,12 @@ pub enum EventPayload {
         comm_name_id: u32,
         read_bytes: u64,
         write_bytes: u64,
+    },
+    /// Processor time of one program: `100` = one whole core.
+    ProcessCpuSample {
+        pid: u32,
+        comm_name_id: u32,
+        cpu_pct: f32,
     },
 }
 
@@ -604,7 +629,23 @@ pub struct ProfileReportV2 {
     /// Indexed by `NameId` (u32). Interned strings for kernels / API names / NVTX labels.
     pub names: Vec<String>,
     pub drift_report: DriftReport,
+    /// Remarks as words the console translates (`no_callers`, `no_card_work` …).
     pub warnings: Vec<String>,
+    #[serde(default)]
+    pub machine: ProfileMachine,
+}
+
+/// The server as it was when measured.
+#[derive(SerdeSerialize, SerdeDeserialize, Debug, Clone, Default, PartialEq, Eq)]
+pub struct ProfileMachine {
+    pub name: String,
+    /// "Ubuntu 26.04", "macOS 27.3" …
+    pub system: String,
+    pub cpu: String,
+    pub cores: u32,
+    pub memory_bytes: u64,
+    /// Names of the cards; the place is the `device_id` of the events.
+    pub cards: Vec<String>,
 }
 
 // =============================================================================
@@ -633,8 +674,7 @@ pub struct ProfilingSkippedCollector {
     pub reason: String,
 }
 
-/// Snapshot of the orchestrator's currently-active session, returned from
-/// `ProfilingActiveInfoResponse`.
+/// The measurement that is going on.
 #[derive(SerdeSerialize, SerdeDeserialize, Debug, Clone, PartialEq)]
 pub struct ProfilingActiveSessionInfo {
     pub session_id: String,
@@ -645,6 +685,20 @@ pub struct ProfilingActiveSessionInfo {
     pub elapsed_ns: u64,
     pub collectors_running: Vec<String>,
     pub collectors_skipped: Vec<ProfilingSkippedCollector>,
+    /// Measuring has ended; the tools write their files and the report is made.
+    #[serde(default)]
+    pub saving: bool,
+}
+
+/// The administrator's password of a server on its way there. Nothing prints it.
+#[derive(SerdeSerialize, SerdeDeserialize, Clone, Default, PartialEq, Eq)]
+#[serde(transparent)]
+pub struct AdminPassword(pub String);
+
+impl core::fmt::Debug for AdminPassword {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("AdminPassword(<redacted>)")
+    }
 }
 
 #[derive(SerdeSerialize, SerdeDeserialize, Debug, Clone, PartialEq)]
@@ -652,9 +706,12 @@ pub struct ProfilingStartRequest {
     pub node_id: String,
     pub scope: ProfileScope,
     pub label: String,
-    /// Optional sudo password. Only used on Linux/macOS for collectors that
-    /// require it; never logged. Empty string ≡ no elevation.
-    pub elevation_password: String,
+    /// For the sources that need it; empty = without them.
+    pub elevation_password: AdminPassword,
+    /// A service of that server to restart once the measurement runs: what a
+    /// card computes is seen only for programs started during it.
+    #[serde(default)]
+    pub restart_service: Option<i64>,
 }
 
 #[derive(SerdeSerialize, SerdeDeserialize, Debug, Clone, PartialEq)]
@@ -673,8 +730,8 @@ pub struct ProfilingStopRequest {
 
 #[derive(SerdeSerialize, SerdeDeserialize, Debug, Clone, PartialEq)]
 pub struct ProfilingStopResponse {
+    /// The report can be read once `ProfilingActiveInfoResponse` is empty.
     pub session_id: String,
-    pub report: ProfileReportV2,
 }
 
 #[derive(SerdeSerialize, SerdeDeserialize, Debug, Clone, PartialEq, Eq)]
@@ -745,16 +802,17 @@ pub struct ProfilingActiveInfoResponse {
 #[derive(SerdeSerialize, SerdeDeserialize, Debug, Clone, PartialEq, Eq)]
 pub struct ProfilingValidateSudoRequest {
     pub node_id: String,
-    /// Used once and zeroized; never logged, never persisted.
-    pub password: String,
+    /// Used once; never kept.
+    pub password: AdminPassword,
 }
 
 #[derive(SerdeSerialize, SerdeDeserialize, Debug, Clone, PartialEq, Eq)]
 pub struct ProfilingValidateSudoResponse {
     pub ok: bool,
+    /// The system's own words when `reason` is `failed`.
     pub message: String,
-    /// Stable enum-like tag for GUI localisation: ok, bad_password, no_sudo,
-    /// timeout, empty, in_progress, spawn_error.
+    /// `ok`, `empty`, `bad_password`, `not_allowed`, `no_sudo`, `timeout`,
+    /// `not_needed` (TentaFlow runs as the administrator) or `failed`.
     pub reason: String,
 }
 
@@ -763,22 +821,87 @@ pub struct ProfilingCollectorsStatusRequest {
     pub node_id: String,
 }
 
+/// One source of numbers on that server.
 #[derive(SerdeSerialize, SerdeDeserialize, Debug, Clone, PartialEq, Eq)]
 pub struct ProfilingCollectorStatus {
     pub id: String,
     pub name: String,
+    /// Works, given the administrator's password where it needs one.
     pub available: bool,
     pub version: Option<String>,
     pub path: Option<String>,
+    /// Works only with the administrator's password when the whole server is
+    /// measured.
     pub needs_sudo: bool,
+    /// Why it does not work: `tool`, `no_card`, `system`.
     pub note: Option<String>,
+    /// The `ProfileSourceFlags` it answers.
+    #[serde(default)]
+    pub flags: u32,
+    /// The program it runs, by its id in `programs`.
+    #[serde(default)]
+    pub program: Option<String>,
+}
+
+/// A program the sources of that server run, chosen for its system and cards.
+#[derive(SerdeSerialize, SerdeDeserialize, Debug, Clone, PartialEq, Eq)]
+pub struct ProfilingProgram {
+    pub id: String,
+    pub name: String,
+    /// `None` = missing or not working.
+    pub version: Option<String>,
+    pub path: Option<String>,
+    /// TentaFlow can install it here. When not, it comes with the system or
+    /// with the driver of the card.
+    pub can_install: bool,
+    /// About how much is downloaded, in MB.
+    pub size_mb: u32,
+}
+
+/// An installation that is going on or has just ended.
+#[derive(SerdeSerialize, SerdeDeserialize, Debug, Clone, PartialEq, Eq)]
+pub struct ProfilingInstallState {
+    /// The program being installed now, or the one that failed.
+    pub program: String,
+    /// How many of the asked programs are done.
+    pub done: u32,
+    pub all: u32,
+    /// The last line the package manager wrote.
+    pub line: String,
+    pub finished: bool,
+    /// Why it failed, in the words of the package manager.
+    pub error: Option<String>,
 }
 
 #[derive(SerdeSerialize, SerdeDeserialize, Debug, Clone, PartialEq, Eq)]
 pub struct ProfilingCollectorsStatusResponse {
     pub collectors: Vec<ProfilingCollectorStatus>,
-    /// Cached snapshot age in seconds; 0 = just recomputed.
+    /// Always `0`: read when asked.
     pub age_seconds: u64,
+    #[serde(default)]
+    pub programs: Vec<ProfilingProgram>,
+    #[serde(default)]
+    pub install: Option<ProfilingInstallState>,
+    #[serde(default)]
+    pub machine: ProfileMachine,
+    /// TentaFlow runs as the administrator there: no password is needed.
+    #[serde(default)]
+    pub root: bool,
+}
+
+/// Installs the named programs on that server, in the background; how it goes
+/// is told by `ProfilingCollectorsStatusResponse::install`.
+#[derive(SerdeSerialize, SerdeDeserialize, Debug, Clone, PartialEq, Eq)]
+pub struct ProfilingInstallRequest {
+    pub node_id: String,
+    /// Ids of `ProfilingProgram`.
+    pub programs: Vec<String>,
+    pub elevation_password: AdminPassword,
+}
+
+#[derive(SerdeSerialize, SerdeDeserialize, Debug, Clone, PartialEq, Eq)]
+pub struct ProfilingInstallResponse {
+    pub started: bool,
 }
 
 /// Inner-enum pack - keeps every multi-source profiling message in a single
@@ -811,8 +934,6 @@ pub enum ProfilingPayload {
     ValidateSudoResponse(ProfilingValidateSudoResponse),
     CollectorsStatusRequest(ProfilingCollectorsStatusRequest),
     CollectorsStatusResponse(ProfilingCollectorsStatusResponse),
+    InstallRequest(ProfilingInstallRequest),
+    InstallResponse(ProfilingInstallResponse),
 }
-
-// =============================================================================
-// Testy round-trip CBOR
-// =============================================================================

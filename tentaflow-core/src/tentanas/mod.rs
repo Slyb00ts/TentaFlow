@@ -541,7 +541,7 @@ pub(crate) mod teardown_hold {
     use std::sync::{Arc, Mutex, OnceLock};
     use std::time::{Duration, Instant};
 
-    use crate::profiling::collectors::elevation::ElevationToken;
+    use crate::elevation::ElevationToken;
 
     struct Held {
         addon_id: String,
@@ -620,10 +620,10 @@ pub fn native_arm_teardown(ctx: &NativeAppContext, password: String) -> Result<S
     if elevation::mode(&db) == elevation::Mode::Helper {
         return Ok(String::new());
     }
-    let token = std::sync::Arc::new(crate::profiling::collectors::elevation::ElevationToken::new_sudo(password));
+    let token = std::sync::Arc::new(crate::elevation::ElevationToken::new_sudo(password));
     let handle = tokio::runtime::Handle::try_current()
         .map_err(|_| anyhow::anyhow!("no runtime to validate the password on"))?;
-    tokio::task::block_in_place(|| handle.block_on(crate::profiling::elevation_runner::ElevationRunner::validate_sudo(&token)))
+    tokio::task::block_in_place(|| handle.block_on(crate::elevation::ElevationRunner::validate_sudo(&token)))
         .map_err(|e| anyhow::anyhow!("sudo validation failed: {e}"))?;
     teardown_hold::put(ctx.addon_id, token, std::time::Duration::from_secs(TEARDOWN_ARM_SECS));
     Ok((chrono::Utc::now() + chrono::Duration::seconds(TEARDOWN_ARM_SECS as i64))
@@ -697,7 +697,7 @@ pub fn native_teardown(ctx: &NativeAppContext) -> Result<()> {
 async fn teardown_steps(
     db: &DbPool,
     addon_id: &str,
-    explicit: Option<&crate::profiling::collectors::elevation::ElevationToken>,
+    explicit: Option<&crate::elevation::ElevationToken>,
 ) {
     // The configuration document is READ first and written last: after the
     // pools are exported `zpool list` shows nothing, and a backup without the
@@ -939,8 +939,8 @@ fn disable_consequences_of(
 mod tests {
     use super::*;
 
-    fn token(secret: &str) -> std::sync::Arc<crate::profiling::collectors::elevation::ElevationToken> {
-        std::sync::Arc::new(crate::profiling::collectors::elevation::ElevationToken::new_sudo(secret.to_string()))
+    fn token(secret: &str) -> std::sync::Arc<crate::elevation::ElevationToken> {
+        std::sync::Arc::new(crate::elevation::ElevationToken::new_sudo(secret.to_string()))
     }
 
     /// The teardown password slot is process-global: the tests that use it

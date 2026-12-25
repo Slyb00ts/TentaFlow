@@ -1,16 +1,12 @@
 // =============================================================================
-// Plik: profiling/storage.rs - multi-source profiling session storage.
-// Opis: Layout per sesja:
+// File: profiling/storage.rs - where measurements are kept:
 //   <TENTAFLOW_HOME>/profiling/<node_id>/<session_id>/
-//   ├── manifest.json     (serde JSON, operator-readable)
-//   ├── summary.bin       (CBOR ProfileReportV2)
-//   ├── flamegraph.bin    (optional, side-data - owned by CPU sampling parser)
-//   └── raw/<collector_id>/<artifact files...>
+//   ├── manifest.json     (what the list shows)
+//   ├── summary.bin       (the report, CBOR `ProfileReportV2`)
+//   └── raw/<source>/     (the files of the tools)
 //
-// Path traversal jest odrzucana w kazdym entry-poincie: node_id, session_id i
-// collector_id sa walidowane regexami przed jakakolwiek operacja FS.
-// Rekurencyjne liczenie rozmiaru sluzy do egzekwowania per-session size cap
-// (1 GiB) oraz FIFO 20 sesji per node.
+// Every id that comes from outside is checked before it becomes a path. The
+// newest 20 measurements stay, each within its size limit.
 // =============================================================================
 
 use std::path::{Path, PathBuf};
@@ -27,8 +23,9 @@ use tokio::fs;
 /// FIFO retention per node - newest N sessions are kept, the rest deleted.
 pub const DEFAULT_FIFO_LIMIT: usize = 20;
 
-/// Per-session disk budget: 1 GiB. Enforced after `write_session` plus on demand.
-pub const DEFAULT_PER_SESSION_SIZE_CAP: u64 = 1u64 << 30;
+/// Disk budget of one measurement. The report is made by then, so files of the
+/// tools above it are let go; what stays travels to the console as one archive.
+pub const DEFAULT_PER_SESSION_SIZE_CAP: u64 = 256 << 20;
 
 /// Schema version embedded in `SessionManifest`.
 pub const MANIFEST_SCHEMA_VERSION: u32 = 2;
@@ -162,16 +159,6 @@ impl ProfileStorage {
         }
     }
 
-    pub fn root(&self) -> &Path {
-        &self.root
-    }
-    pub fn fifo_limit(&self) -> usize {
-        self.fifo_limit
-    }
-    pub fn per_session_size_cap(&self) -> u64 {
-        self.per_session_size_cap
-    }
-
     fn node_dir(&self, node_id: &str) -> Result<PathBuf, StorageError> {
         check_node_id(node_id)?;
         Ok(self.root.join(node_id))
@@ -215,13 +202,19 @@ impl ProfileStorage {
         Ok(raw)
     }
 
-    /// Path to optional flamegraph side-table; not created on call.
-    pub fn flamegraph_path(&self, node_id: &str, session_id: &str) -> PathBuf {
-        // Validation deferred to actual fs operations; this method is a pure path builder.
-        self.root
-            .join(node_id)
-            .join(session_id)
-            .join("flamegraph.bin")
+    /// Removes what a measurement cut short (TentaFlow stopped, no space) left
+    /// behind. Only when none is going on.
+    pub async fn remove_unfinished(&self, node_id: &str) -> Result<(), StorageError> {
+        let dir = self.node_dir(node_id)?;
+        let Ok(mut entries) = fs::read_dir(&dir).await else { return Ok(()) };
+        while let Some(entry) = entries.next_entry().await? {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let done = ["manifest.json", "summary.bin"].iter().all(|f| entry.path().join(f).exists());
+            if check_session_id(&name).is_ok() && !done {
+                self.delete_session(node_id, &name).await?;
+            }
+        }
+        Ok(())
     }
 
     /// Persist manifest + summary, then compute total size and rewrite manifest.
@@ -371,16 +364,16 @@ impl ProfileStorage {
         Ok(deleted)
     }
 
-    pub async fn compute_session_size(
+    /// How much the tools of one source wrote.
+    pub async fn raw_size(
         &self,
         node_id: &str,
         session_id: &str,
+        collector_id: &str,
     ) -> Result<u64, StorageError> {
+        check_collector_id(collector_id)?;
         let dir = self.session_dir_path(node_id, session_id)?;
-        if !dir.exists() {
-            return Err(StorageError::NotFound(session_id.to_string()));
-        }
-        compute_dir_size(&dir).await
+        compute_dir_size(&dir.join("raw").join(collector_id)).await
     }
 
     /// Drops largest `raw/<collector>/` subdirectories until the session fits the cap.

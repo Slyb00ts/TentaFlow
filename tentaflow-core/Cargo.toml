@@ -235,6 +235,7 @@ hmac = { workspace = true }
 aes-gcm = { workspace = true }
 hkdf = { workspace = true }
 zeroize = { workspace = true }
+rustc-demangle = { workspace = true }
 jsonwebtoken = { workspace = true, features = ["rust_crypto"] }
 ed25519-dalek = { workspace = true, default-features = true }
 x25519-dalek = { workspace = true, features = ["static_secrets"] }

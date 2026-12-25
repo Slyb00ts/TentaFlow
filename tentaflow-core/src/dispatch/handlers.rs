@@ -5531,19 +5531,13 @@ async fn store_peer_to_proto(
     // Lokalnie pytamy detektora bezposrednio (swiezy wynik bez czekania na
     // tick heartbeatu). Dla peerow czytamy ostatni snapshot z peer_store -
     // jest aktualizowany przy kazdym odebranym heartbeacie.
-    let (nsys_available, nsys_version) = if is_local {
-        let cap = crate::profiling::detect_capability().await;
-        (cap.available, cap.version)
+    let measuring = if is_local {
+        tokio::task::spawn_blocking(crate::profiling::offer).await.unwrap_or_default()
     } else {
-        (p.nsys_available, p.nsys_version.clone())
-    };
-
-    let profiling_collectors_available = if is_local {
-        crate::profiling::collectors::CollectorRegistry::probe_available_ids(
-            &crate::profiling::COLLECTOR_REGISTRY,
-        )
-    } else {
-        p.profiling_collectors_available.clone()
+        crate::profiling::Offer {
+            sources: p.profiling_collectors_available.clone(),
+            nsys: p.nsys_available.then(|| p.nsys_version.clone()),
+        }
     };
 
     // The local peer_store row is seeded from NodeInfo at startup, but the
@@ -5577,9 +5571,9 @@ async fn store_peer_to_proto(
         route,
         platform: p.platform.clone(),
         connection,
-        nsys_available,
-        nsys_version,
-        profiling_collectors_available,
+        nsys_available: measuring.nsys.is_some(),
+        nsys_version: measuring.nsys.unwrap_or_default(),
+        profiling_collectors_available: measuring.sources,
         gpu_links,
         // Peer telemetry cannot answer these: they are what the LOCAL identity
         // registry records about the node. `fill_registry_fields` overwrites both

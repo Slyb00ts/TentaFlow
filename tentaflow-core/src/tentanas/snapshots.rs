@@ -453,7 +453,7 @@ pub fn spawn_release(
     db: &crate::db::DbPool,
     snapshot: &str,
     started_by: &str,
-    explicit: Option<std::sync::Arc<crate::profiling::collectors::elevation::ElevationToken>>,
+    explicit: Option<std::sync::Arc<crate::elevation::ElevationToken>>,
 ) -> anyhow::Result<tentaflow_protocol::tentanas::NasJob> {
     let recursive = super::db::snapshot_protection_recursive(db, snapshot)?;
     let name = snapshot.to_string();
@@ -466,7 +466,7 @@ async fn release_job(
     h: super::jobs::JobHandle,
     snapshot: String,
     recursive: bool,
-    explicit: Option<std::sync::Arc<crate::profiling::collectors::elevation::ElevationToken>>,
+    explicit: Option<std::sync::Arc<crate::elevation::ElevationToken>>,
 ) -> anyhow::Result<()> {
     super::jobs::run_step(
         &h,

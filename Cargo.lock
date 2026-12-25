@@ -16148,6 +16148,7 @@ dependencies = [
  "rumqttc",
  "rusqlite",
  "rust_xlsxwriter",
+ "rustc-demangle",
  "rustc-hash 2.1.2",
  "rustls",
  "rustls-native-certs",

@@ -46,7 +46,7 @@ use super::db::{self as store, ShareRow, TargetRow};
 use super::jobs::JobHandle;
 use super::CodedText;
 use crate::db::DbPool;
-use crate::profiling::collectors::elevation::ElevationToken;
+use crate::elevation::ElevationToken;
 
 /// The node-level record that sharing is stopped here (`Suspension`, JSON).
 pub const SETTING_SUSPENDED: &str = "sharing_suspended";

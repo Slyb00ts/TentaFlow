@@ -7,7 +7,7 @@
 // =============================================================================
 
 import { TfWindow } from '/js/components/tf-window.js';
-import { profilingStart } from '/js/protocol/profiling.js';
+import { profilingStart, profilingValidateSudo } from '/js/protocol/profiling.js';
 import {
   getSudoPassword,
   setSudoPassword,
@@ -28,44 +28,23 @@ const SOURCE_FLAGS = {
   GPU:           1 << 6,
   POWER:         1 << 7,
   NETWORK:       1 << 8,
+  GPU_WORK:      1 << 9,
 };
 
 const MAX_LABEL_LEN = 128;
 const MAX_DURATION_SEC = 600;
 const MIN_DURATION_SEC = 10;
 
-// Mapa prefix -> kategoria. Sluzy do pogrupowania source-cards w siatce
-// modalu (CPU/RAM/Disk/GPU/Power/Network/Other).
-const CATEGORY_ORDER = ['CPU', 'RAM', 'Disk', 'GPU', 'Power', 'Network', 'Other'];
+const isAbout = (source, flags) => (source.flags & flags) !== 0;
 
-function categorizeSource(source) {
-  const id = String(source.id || '').toLowerCase();
-  if (id.includes('cpu')) return 'CPU';
-  if (id.includes('ram') || id.includes('memory')) return 'RAM';
-  if (id.includes('disk') || id.includes('iostat')) return 'Disk';
-  if (id.includes('gpu') || id.includes('nsys') || id.includes('rocprof') || id.includes('vtune')) return 'GPU';
-  if (id.includes('power') || id.includes('rapl')) return 'Power';
-  if (id.includes('network') || id.includes('net.')) return 'Network';
-  return 'Other';
-}
-
-// Mapuje category -> dominujacy ProfileSourceFlags bit. Source moze nie miec
-// wlasnego mapowania jezeli backend uzywa wielu wewnetrznie - UI dziala na
-// poziomie agregowanym (CPU sampling vs CPU util sa osobnymi sources, ale
-// generuja te same flagi gdy zaznaczone).
-function sourceToFlag(source) {
-  const id = String(source.id || '').toLowerCase();
-  if (id.includes('sampling')) return SOURCE_FLAGS.CPU_SAMPLING;
-  if (id.includes('counter')) return SOURCE_FLAGS.CPU_COUNTERS;
-  if (id.includes('cpu_util') || id.endsWith('cpu')) return SOURCE_FLAGS.CPU_UTIL;
-  if (id.includes('ram_bandwidth') || id.includes('membw')) return SOURCE_FLAGS.RAM_BANDWIDTH;
-  if (id.includes('ram') || id.includes('memory')) return SOURCE_FLAGS.RAM_USAGE;
-  if (id.includes('disk') || id.includes('iostat')) return SOURCE_FLAGS.DISK_IO;
-  if (id.includes('gpu') || id.includes('nsys') || id.includes('rocprof') || id.includes('vtune')) return SOURCE_FLAGS.GPU;
-  if (id.includes('power') || id.includes('rapl')) return SOURCE_FLAGS.POWER;
-  if (id.includes('network') || id.includes('net.')) return SOURCE_FLAGS.NETWORK;
-  return 0;
-}
+// The group a source stands in: by what it measures, not by its name.
+const CATEGORY_FLAGS = [
+  ['GPU', SOURCE_FLAGS.GPU | SOURCE_FLAGS.GPU_WORK],
+  ['CPU', SOURCE_FLAGS.CPU_SAMPLING | SOURCE_FLAGS.CPU_COUNTERS],
+  ['Power', SOURCE_FLAGS.POWER],
+];
+const CATEGORY_ORDER = [...CATEGORY_FLAGS.map(([name]) => name), 'Other'];
+const categorizeSource = (source) => CATEGORY_FLAGS.find(([, flags]) => isAbout(source, flags))?.[0] ?? 'Other';
 
 function escapeHtml(s) {
   return String(s ?? '')
@@ -97,10 +76,7 @@ function sourceIconPath(src) {
   const cat = categorizeSource(src);
   switch (cat) {
     case 'CPU': return 'M6 6h12v12H6z M3 9h3M3 12h3M3 15h3M18 9h3M18 12h3M18 15h3';
-    case 'RAM': return 'M3 6h18v12H3z M7 6V4M11 6V4M15 6V4M19 6V4';
-    case 'Disk': return 'M4 6c0-1.7 3.6-3 8-3s8 1.3 8 3v12c0 1.7-3.6 3-8 3s-8-1.3-8-3z';
     case 'Power': return 'M12 2L4 7v10l8 5 8-5V7z';
-    case 'Network': return 'M12 9a3 3 0 0 1 3 3 3 3 0 0 1-3 3 3 3 0 0 1-3-3 3 3 0 0 1 3-3z';
     default: return 'M3 6h18M3 12h18M3 18h18';
   }
 }
@@ -109,16 +85,15 @@ function sourceIconPath(src) {
 function estimateImpact(selectedSources, durationSec) {
   // 50 MB per kolektor + 10 MB per s GPU sampling (gdy GPU obecny)
   const baseBytesPerCollector = 50 * 1024 * 1024;
-  const hasGpu = selectedSources.some((s) => sourceToFlag(s) === SOURCE_FLAGS.GPU);
+  const hasGpu = selectedSources.some((s) => isAbout(s, SOURCE_FLAGS.GPU | SOURCE_FLAGS.GPU_WORK));
   const gpuRateBytesPerSec = hasGpu ? 10 * 1024 * 1024 : 0;
   const totalBytes = selectedSources.length * baseBytesPerCollector + gpuRateBytesPerSec * Math.max(1, durationSec);
 
   let overheadPct = 0;
   for (const src of selectedSources) {
-    const flag = sourceToFlag(src);
-    if (flag === SOURCE_FLAGS.CPU_SAMPLING || flag === SOURCE_FLAGS.CPU_COUNTERS || flag === SOURCE_FLAGS.CPU_UTIL) {
+    if (isAbout(src, SOURCE_FLAGS.CPU_SAMPLING | SOURCE_FLAGS.CPU_COUNTERS | SOURCE_FLAGS.CPU_UTIL)) {
       overheadPct += 1;
-    } else if (flag === SOURCE_FLAGS.GPU) {
+    } else if (isAbout(src, SOURCE_FLAGS.GPU | SOURCE_FLAGS.GPU_WORK)) {
       overheadPct += 2;
     }
   }
@@ -159,17 +134,6 @@ async function startSession({ scope, nodeId, elevationPassword }) {
   });
 }
 
-// Wasm-glue nie eksponuje osobnego `profilingTestElevation` (backend nie ma
-// dedykowanego endpointu w binary protocol). Walidujemy lokalnie - sukces
-// dopiero potwierdzi sie przy rzeczywistym `profilingStart` jezeli sudo
-// password byl bledny (collectorsSkipped przyjdzie z reason='sudo_failed').
-async function testElevation(password) {
-  if (fixtureMode()) {
-    await sleep(220);
-    return { ok: password.length >= 4 };
-  }
-  return { ok: typeof password === 'string' && password.length >= 4 };
-}
 
 // =============================================================================
 // ProfilingLaunchModal - programowy controller dla tresci modalu.
@@ -224,7 +188,7 @@ export class ProfilingLaunchModal {
     // GPU source, zeby _buildScope() wybral konkretny indeks zamiast "all".
     if (this.preselectGpu) {
       for (const s of this.sources) {
-        if (sourceToFlag(s) === SOURCE_FLAGS.GPU) {
+        if (isAbout(s, SOURCE_FLAGS.GPU | SOURCE_FLAGS.GPU_WORK)) {
           s.deviceIndex = this.preselectGpu.deviceIndex;
         }
       }
@@ -235,7 +199,7 @@ export class ProfilingLaunchModal {
     // do device-indeksu - user moze i tak je domyslnie wlaczyc po reviewie.
     for (const s of this.sources) {
       if (s.status === 'unavailable') continue;
-      if (this.preselectGpu && sourceToFlag(s) === SOURCE_FLAGS.GPU) {
+      if (this.preselectGpu && isAbout(s, SOURCE_FLAGS.GPU | SOURCE_FLAGS.GPU_WORK)) {
         // Wszystkie GPU sources maja juz ten sam deviceIndex, wiec rozroznienie
         // po vendor: gdy preselectGpu.vendor podany, zaznacz tylko match.
         if (this.preselectGpu.vendor) {
@@ -271,10 +235,7 @@ export class ProfilingLaunchModal {
     const parts = [];
     if (has((s) => categorizeSource(s) === 'CPU')) parts.push('CPU');
     if (gpuCount > 0) parts.push(`${gpuCount} GPU`);
-    if (has((s) => categorizeSource(s) === 'RAM')) parts.push('RAM');
-    if (has((s) => categorizeSource(s) === 'Disk')) parts.push('Disk');
     if (has((s) => categorizeSource(s) === 'Power')) parts.push('Power');
-    if (has((s) => categorizeSource(s) === 'Network')) parts.push('Network');
     const components = parts.join(' + ');
     return `${this.nodeId}${components ? ' · ' + components : ''}`;
   }
@@ -759,7 +720,7 @@ export class ProfilingLaunchModal {
         this.elevationStatus = 'testing';
         if (resultEl) resultEl.textContent = I18n.t('profiling.launch.elevation_testing');
         try {
-          const res = await testElevation(this.elevationPassword);
+          const res = await profilingValidateSudo({ nodeId: this.nodeId, password: this.elevationPassword });
           this.elevationStatus = res.ok ? 'ok' : 'bad';
         } catch (err) {
           console.error('elevation test failed', err);
@@ -841,13 +802,13 @@ export class ProfilingLaunchModal {
     let mask = 0;
     const selectedSources = this.sources.filter((s) => this.selected.has(s.id));
     for (const s of selectedSources) {
-      mask |= sourceToFlag(s);
+      mask |= s.flags;
     }
 
     // gpu_targets: jezeli ktorykolwiek wybrany ma deviceIndex, lista; w przeciwnym
     // razie 'all' gdy GPU bit jest set, 'none' inaczej.
     let gpuTargets;
-    const gpuSources = selectedSources.filter((s) => sourceToFlag(s) === SOURCE_FLAGS.GPU);
+    const gpuSources = selectedSources.filter((s) => isAbout(s, SOURCE_FLAGS.GPU | SOURCE_FLAGS.GPU_WORK));
     if (gpuSources.length === 0) {
       gpuTargets = 'none';
     } else {

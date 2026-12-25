@@ -774,7 +774,7 @@ async fn unmount_if_present(db: &DbPool, mountpoint: &str) {
 async fn unmount_with(
     db: &DbPool,
     mountpoint: &str,
-    explicit: Option<&crate::profiling::collectors::elevation::ElevationToken>,
+    explicit: Option<&crate::elevation::ElevationToken>,
 ) {
     if current_mount(mountpoint).is_none() {
         return;
@@ -792,7 +792,7 @@ async fn unmount_with(
 /// `explicit`: the teardown's own password (mode B, `teardown_hold`).
 pub async fn unmount_all(
     db: &DbPool,
-    explicit: Option<&crate::profiling::collectors::elevation::ElevationToken>,
+    explicit: Option<&crate::elevation::ElevationToken>,
 ) -> Vec<String> {
     let mut log = Vec::new();
     for mountpoint in stale_mountpoints(&[]) {

@@ -275,7 +275,7 @@ pub fn audited_shares(db: &DbPool) -> Vec<String> {
 /// §5.10 is about not having holes.
 pub async fn collect(
     db: &DbPool,
-    explicit: Option<&crate::profiling::collectors::elevation::ElevationToken>,
+    explicit: Option<&crate::elevation::ElevationToken>,
 ) -> Result<usize> {
     let cursor = store::setting(db, store::SETTING_AUDIT_CURSOR)?.unwrap_or_default();
     let command = HelperCommand::SmbAuditRead {

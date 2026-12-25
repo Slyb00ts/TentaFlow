@@ -66,6 +66,7 @@ pub mod org_structure;
 pub mod organizations;
 mod process_records;
 pub mod processes;
+mod profiling;
 pub mod project_studio;
 pub mod provider_account;
 pub mod recorder;
@@ -764,6 +765,8 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
             tentaflow_protocol::ProfilingPayload::CollectorsStatusResponse(_) => {
                 "ProfilingCollectorsStatusResponse"
             }
+            tentaflow_protocol::ProfilingPayload::InstallRequest(_) => "ProfilingInstallRequest",
+            tentaflow_protocol::ProfilingPayload::InstallResponse(_) => "ProfilingInstallResponse",
         },
         MessageBody::CameraAdminBody(p) => match p {
             tentaflow_protocol::CameraAdminPayload::DiscoverRequest(_) => "CameraDiscoverRequest",

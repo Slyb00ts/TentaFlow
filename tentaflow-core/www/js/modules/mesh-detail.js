@@ -23,7 +23,7 @@ import '/js/components/tf-button.js';
 import '/js/components/tf-chip.js';
 import { ProfilingLaunchModal } from '/js/modules/profiling-launch.js';
 import { ProfilingActiveBanner } from '/js/modules/profiling-active-banner.js';
-import { profilingCollectorsStatus } from '/js/protocol/profiling.js';
+import { profilingSources } from '/js/protocol/profiling.js';
 import { ProfileRecPill } from '/js/modules/profile-rec-pill.js';
 import { computeGpuGroups, gpuPairChipHtml, gpuTopologyMatrixHtml, pcieLinkHtml, shortPciBusId } from '/js/modules/gpu-topology-view.js';
 
@@ -914,18 +914,6 @@ function hasProfilingCapability(node) {
   return profilingCollectors(node).length > 0;
 }
 
-function buildLaunchSources(node) {
-  // Heartbeat broadcastuje plaska liste id-ow; modal oczekuje obiektow
-  // `{ id, label, status }`. Status default 'available' - backend dolepi
-  // status `unavailable`/`needs_sudo` przy probie startu sesji.
-  return profilingCollectors(node).map((id) => ({
-    id: String(id),
-    label: String(id),
-    description: '',
-    status: 'available',
-  }));
-}
-
 // HTML do wstrzykniecia w `card-head` GPU. Pokazuje sie gdy node ma
 // jakiekolwiek collectory profilowania - start otwiera modal z preselectGpu.
 function gpuProfileButtonHtml(node, _gpu, idx) {
@@ -958,22 +946,11 @@ function profileTopbarHtml(node) {
 }
 
 async function openLaunchModal(node, { gpuIndex = null } = {}) {
-  // Pelne info per-collector (needsSudo, available, note) idzie przez
-  // profilingCollectorsStatus, nie przez plaska liste w heartbeat - modal musi
-  // wiedziec ktore source wymagaja sudo zeby zapytac o haslo PRZED startem.
   let sources = [];
   try {
-    const resp = await profilingCollectorsStatus({ nodeId: node.nodeId });
-    const collectors = Array.isArray(resp?.collectors) ? resp.collectors : [];
-    sources = collectors.map((c) => ({
-      id: String(c.id),
-      label: String(c.name || c.id),
-      description: String(c.note || ''),
-      status: !c.available ? 'unavailable' : (c.needsSudo ? 'needs_sudo' : 'available'),
-    }));
+    sources = await profilingSources(node.nodeId);
   } catch (err) {
-    console.warn('[mesh-detail] profilingCollectorsStatus failed, fallback to heartbeat:', err?.message);
-    sources = buildLaunchSources(node);
+    console.warn('[mesh-detail] profilingSources failed:', err?.message);
   }
   if (sources.length === 0) {
     toast(I18n.t('mesh.profile_unavailable'), 'error');

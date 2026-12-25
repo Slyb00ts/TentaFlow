@@ -45,7 +45,7 @@ use super::db::{self as store, TargetRow};
 use super::CodedText;
 use crate::crypto::SettingsCipher;
 use crate::db::DbPool;
-use crate::profiling::collectors::elevation::ElevationToken;
+use crate::elevation::ElevationToken;
 
 const APPLY_TIMEOUT: Duration = Duration::from_secs(120);
 

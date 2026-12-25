@@ -24,8 +24,7 @@ use tokio::process::Command;
 use zeroize::Zeroizing;
 
 use crate::db::DbPool;
-use crate::profiling::collectors::elevation::ElevationToken;
-use crate::profiling::elevation_runner::ElevationRunner;
+use crate::elevation::{ElevationRunner, ElevationToken};
 use super::refusal::Refusal;
 
 /// The closed key of an `Unarmed` reason, for the coded refusal the

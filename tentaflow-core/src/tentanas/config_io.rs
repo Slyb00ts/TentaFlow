@@ -32,7 +32,7 @@ use tentanas_helper::HelperCommand;
 use super::db::{self as store, ShareRow};
 use crate::crypto::SettingsCipher;
 use crate::db::DbPool;
-use crate::profiling::collectors::elevation::ElevationToken;
+use crate::elevation::ElevationToken;
 
 /// Bumped when a field changes meaning. An import refuses a schema it does not
 /// know rather than guessing at half of it.

@@ -3714,7 +3714,7 @@ export const encode = {
   /** MessageBody::ProfilingBody(ProfilingPayload::StartRequest). */
   profilingStartRequest(
     correlationId,
-    { nodeId, scope, label, elevationPassword },
+    { nodeId, scope, label, elevationPassword, restartService },
     sequence = 1,
   ) {
     assertReady();
@@ -3723,7 +3723,20 @@ export const encode = {
       scope,
       String(label ?? ''),
       elevationPassword == null ? undefined : String(elevationPassword),
+      restartService == null ? null : Number(restartService),
     );
+    return _wasm.encodeEnvelopeDirect(
+      BigInt(correlationId),
+      BigInt(sequence),
+      _messageKind.META_HEARTBEAT,
+      body,
+    );
+  },
+
+  /** ProfilingPayload::InstallRequest: programs by their ids; the password is used once, never logged. */
+  profilingInstallRequest(correlationId, { nodeId, programs, elevationPassword }, sequence = 1) {
+    assertReady();
+    const body = requests.encodeProfilingInstallRequest(String(nodeId ?? ''), programs.map(String), String(elevationPassword ?? ''));
     return _wasm.encodeEnvelopeDirect(
       BigInt(correlationId),
       BigInt(sequence),

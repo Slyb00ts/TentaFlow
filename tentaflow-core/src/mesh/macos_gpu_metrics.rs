@@ -23,6 +23,7 @@ use core_foundation::number::CFNumber;
 use core_foundation::string::{CFString, CFStringRef};
 
 use crate::mesh::peer_store::PeerGpuInfo;
+use tentaflow_protocol::profiling::PowerDomain;
 
 // ---------------------------------------------------------------------------
 // dlopen / dlsym - minimalny binding (libc nie eksponuje tego natywnie tu)
@@ -95,8 +96,8 @@ struct IOReportSyms {
     create_subscription: FnIOReportCreateSubscription,
     create_samples: FnIOReportCreateSamples,
     create_samples_delta: FnIOReportCreateSamplesDelta,
-    channel_get_group: FnIOReportChannelGetCFString,
     channel_get_name: FnIOReportChannelGetCFString,
+    channel_get_unit: FnIOReportChannelGetCFString,
     simple_get_int: FnIOReportSimpleGetIntegerValue,
 }
 
@@ -123,11 +124,11 @@ fn ioreport_syms() -> Option<&'static IOReportSyms> {
                     *mut c_void,
                     FnIOReportCreateSamplesDelta,
                 >(load_sym(lib, "IOReportCreateSamplesDelta")?),
-                channel_get_group: std::mem::transmute::<*mut c_void, FnIOReportChannelGetCFString>(
-                    load_sym(lib, "IOReportChannelGetGroup")?,
-                ),
                 channel_get_name: std::mem::transmute::<*mut c_void, FnIOReportChannelGetCFString>(
                     load_sym(lib, "IOReportChannelGetChannelName")?,
+                ),
+                channel_get_unit: std::mem::transmute::<*mut c_void, FnIOReportChannelGetCFString>(
+                    load_sym(lib, "IOReportChannelGetUnitLabel")?,
                 ),
                 simple_get_int: std::mem::transmute::<
                     *mut c_void,
@@ -247,21 +248,7 @@ impl Drop for CFHandle {
 // Stan globalny
 // ---------------------------------------------------------------------------
 
-struct EnergyState {
-    subscription: CFHandle,
-    channels: CFHandle,
-    prev_samples: Option<CFHandle>,
-    prev_instant: Option<Instant>,
-    has_gpu_channel: bool,
-}
-
-unsafe impl Send for EnergyState {}
-
-static ENERGY_STATE: OnceLock<Mutex<Option<EnergyState>>> = OnceLock::new();
-
-fn energy_state() -> &'static Mutex<Option<EnergyState>> {
-    ENERGY_STATE.get_or_init(|| Mutex::new(None))
-}
+static GPU_POWER: OnceLock<Mutex<Option<PowerMeter>>> = OnceLock::new();
 
 struct ThermalState {
     /// Trzymany dla refcountu - uslugi HID zaleza od zycia tego klienta.
@@ -434,183 +421,121 @@ fn init_thermal_state(syms: &HidSyms) -> Option<ThermalState> {
 }
 
 // ---------------------------------------------------------------------------
-// Pobor mocy - IOReport (Energy Model -> GPU Energy)
+// Power - IOReport ("Energy Model" channels)
 // ---------------------------------------------------------------------------
 
-fn read_gpu_power_w() -> Option<f32> {
-    let syms = ioreport_syms()?;
-    let mut guard = energy_state().lock().ok()?;
+/// Reads how much energy the parts of the chip used since the previous reading.
+/// Needs no administrator.
+pub struct PowerMeter {
+    syms: &'static IOReportSyms,
+    subscription: CFHandle,
+    channels: CFHandle,
+    before: Option<(Instant, CFHandle)>,
+}
 
-    if guard.is_none() {
-        match init_energy_state(syms) {
-            Some(s) => *guard = Some(s),
-            None => {
-                debug_once("IOReport init failed - brak power GPU");
-                return None;
+unsafe impl Send for PowerMeter {}
+
+impl PowerMeter {
+    pub fn new() -> Option<Self> {
+        let syms = ioreport_syms()?;
+        unsafe {
+            let group = CFString::from_static_string("Energy Model");
+            let channels = CFHandle::from_create((syms.copy_channels)(
+                group.as_concrete_TypeRef(),
+                std::ptr::null(),
+                0,
+                0,
+                0,
+            ) as CFTypeRef)?;
+            let mut subscribed: CFMutableDictionaryRef = std::ptr::null_mut();
+            let subscription = CFHandle::from_create((syms.create_subscription)(
+                std::ptr::null_mut(),
+                channels.as_ref() as CFMutableDictionaryRef,
+                &mut subscribed,
+                0,
+                std::ptr::null(),
+            ));
+            if !subscribed.is_null() {
+                CFRelease(subscribed as CFTypeRef);
+            }
+            let mut meter = Self { syms, subscription: subscription?, channels, before: None };
+            meter.read();
+            Some(meter)
+        }
+    }
+
+    /// Watts of every part that tells them, on average since the last call.
+    pub fn read(&mut self) -> Vec<(PowerDomain, f32)> {
+        let now = Instant::now();
+        let taken = CFHandle::from_create(unsafe {
+            (self.syms.create_samples)(
+                self.subscription.as_ref(),
+                self.channels.as_ref() as CFMutableDictionaryRef,
+                std::ptr::null(),
+            )
+        } as CFTypeRef);
+        let Some(taken) = taken else { return Vec::new() };
+        let mut watts: Vec<(PowerDomain, f32)> = Vec::new();
+        if let Some((then, before)) = &self.before {
+            let secs = now.duration_since(*then).as_secs_f64();
+            let used = CFHandle::from_create(unsafe {
+                (self.syms.create_samples_delta)(
+                    before.as_ref() as CFDictionaryRef,
+                    taken.as_ref() as CFDictionaryRef,
+                    std::ptr::null(),
+                )
+            } as CFTypeRef);
+            if let (Some(used), true) = (used, secs > 0.0) {
+                iterate_samples(used.as_ref() as CFDictionaryRef, |channel| {
+                    let text = |get: FnIOReportChannelGetCFString| unsafe {
+                        cf_string_to_rust(get(channel))
+                    };
+                    let part = energy_part(&text(self.syms.channel_get_name));
+                    let joules = joules_in(&text(self.syms.channel_get_unit));
+                    if let (Some(part), Some(joules)) = (part, joules) {
+                        let n = unsafe { (self.syms.simple_get_int)(channel, 0) }.max(0);
+                        let w = (n as f64 * joules / secs) as f32;
+                        match watts.iter_mut().find(|(p, _)| *p == part) {
+                            Some((_, sum)) => *sum += w,
+                            None => watts.push((part, w)),
+                        }
+                    }
+                });
             }
         }
-    }
-
-    let state = guard.as_mut()?;
-    if !state.has_gpu_channel {
-        return None;
-    }
-
-    let now = Instant::now();
-    let samples_ref = unsafe {
-        (syms.create_samples)(
-            state.subscription.as_ref(),
-            state.channels.as_ref() as CFMutableDictionaryRef,
-            std::ptr::null(),
-        )
-    };
-    let Some(samples) = CFHandle::from_create(samples_ref as CFTypeRef) else {
-        return None;
-    };
-
-    // Pierwsza probka - nie ma jeszcze delty.
-    let Some(prev) = state.prev_samples.take() else {
-        state.prev_samples = Some(samples);
-        state.prev_instant = Some(now);
-        return None;
-    };
-    let Some(prev_instant) = state.prev_instant.take() else {
-        state.prev_samples = Some(samples);
-        state.prev_instant = Some(now);
-        return None;
-    };
-
-    let dt_secs = now.duration_since(prev_instant).as_secs_f64();
-    if dt_secs <= 0.0 {
-        state.prev_samples = Some(samples);
-        state.prev_instant = Some(now);
-        return None;
-    }
-
-    let delta_ref = unsafe {
-        (syms.create_samples_delta)(
-            prev.as_ref() as CFDictionaryRef,
-            samples.as_ref() as CFDictionaryRef,
-            std::ptr::null(),
-        )
-    };
-    let delta = CFHandle::from_create(delta_ref as CFTypeRef);
-
-    state.prev_samples = Some(samples);
-    state.prev_instant = Some(now);
-
-    let delta = delta?;
-
-    let total_nj = sum_gpu_energy_nj(syms, delta.as_ref() as CFDictionaryRef)?;
-    if total_nj == 0 {
-        return Some(0.0);
-    }
-
-    // 1 nJ = 1e-9 J. Power [W] = J / s.
-    let power_w = (total_nj as f64) * 1e-9 / dt_secs;
-    if !power_w.is_finite() || power_w < 0.0 || power_w > 1000.0 {
-        return None;
-    }
-    Some(power_w as f32)
-}
-
-fn init_energy_state(syms: &IOReportSyms) -> Option<EnergyState> {
-    unsafe {
-        let group = CFString::from_static_string("Energy Model");
-        let channels_ref =
-            (syms.copy_channels)(group.as_concrete_TypeRef(), std::ptr::null(), 0, 0, 0);
-        if channels_ref.is_null() {
-            return None;
-        }
-        let channels = CFHandle::from_create(channels_ref as CFTypeRef)?;
-
-        // Sprawdzenie czy w channels jest jakikolwiek GPU* Energy. Na Intel Macach
-        // nie ma - wtedy stan zostaje, ale flaga blokuje czytanie.
-        let has_gpu_channel = channels_have_gpu_energy(syms, channels.as_ref() as CFDictionaryRef);
-
-        let mut subscribed: CFMutableDictionaryRef = std::ptr::null_mut();
-        let sub_ref = (syms.create_subscription)(
-            std::ptr::null_mut(),
-            channels.as_ref() as CFMutableDictionaryRef,
-            &mut subscribed,
-            0,
-            std::ptr::null(),
-        );
-        let subscription = CFHandle::from_create(sub_ref)?;
-
-        if !subscribed.is_null() {
-            CFRelease(subscribed as CFTypeRef);
-        }
-
-        Some(EnergyState {
-            subscription,
-            channels,
-            prev_samples: None,
-            prev_instant: None,
-            has_gpu_channel,
-        })
+        self.before = Some((now, taken));
+        watts
     }
 }
 
-fn channels_have_gpu_energy(syms: &IOReportSyms, channels: CFDictionaryRef) -> bool {
-    iterate_energy_channels(syms, channels, |group, name| {
-        is_energy_group(&group) && is_gpu_energy_name(&name)
-    })
-}
-
-fn sum_gpu_energy_nj(syms: &IOReportSyms, samples: CFDictionaryRef) -> Option<i64> {
-    let mut total: i64 = 0;
-    let mut found = false;
-
-    iterate_samples(samples, |sample| {
-        let group = unsafe { cf_string_to_rust((syms.channel_get_group)(sample)) };
-        let name = unsafe { cf_string_to_rust((syms.channel_get_name)(sample)) };
-        if is_energy_group(&group) && is_gpu_energy_name(&name) {
-            let v = unsafe { (syms.simple_get_int)(sample, 0) };
-            if v >= 0 {
-                total = total.saturating_add(v);
-                found = true;
-            }
-        }
-    });
-
-    if found {
-        Some(total)
+/// Chips of several dies tell each on its own ("GPU0 Energy", "DIE_1_CPU Energy").
+fn energy_part(name: &str) -> Option<PowerDomain> {
+    if name.starts_with("GPU") && name.ends_with("Energy") {
+        Some(PowerDomain::Gpu(0))
+    } else if name.ends_with("CPU Energy") {
+        Some(PowerDomain::CpuPkg)
+    } else if name.starts_with("ANE") {
+        Some(PowerDomain::Ane)
+    } else if name.starts_with("DRAM") {
+        Some(PowerDomain::Dram)
     } else {
         None
     }
 }
 
-fn is_energy_group(group: &str) -> bool {
-    group.eq_ignore_ascii_case("Energy Model")
+fn joules_in(unit: &str) -> Option<f64> {
+    match unit.trim() {
+        "mJ" => Some(1e-3),
+        "uJ" => Some(1e-6),
+        "nJ" => Some(1e-9),
+        _ => None,
+    }
 }
 
-fn is_gpu_energy_name(name: &str) -> bool {
-    let lower = name.to_ascii_lowercase();
-    // M1: "GPU Energy"; M2/M3 multi-die: "GPU0 Energy", "GPU1 Energy".
-    lower.starts_with("gpu") && lower.contains("energy")
-}
-
-fn iterate_energy_channels<F>(
-    syms: &IOReportSyms,
-    channels: CFDictionaryRef,
-    mut predicate: F,
-) -> bool
-where
-    F: FnMut(String, String) -> bool,
-{
-    let mut found = false;
-    iterate_samples(channels, |sample| {
-        if found {
-            return;
-        }
-        let group = unsafe { cf_string_to_rust((syms.channel_get_group)(sample)) };
-        let name = unsafe { cf_string_to_rust((syms.channel_get_name)(sample)) };
-        if predicate(group, name) {
-            found = true;
-        }
-    });
-    found
+fn read_gpu_power_w() -> Option<f32> {
+    let mut meter = GPU_POWER.get_or_init(|| Mutex::new(PowerMeter::new())).lock().ok()?;
+    let read = meter.as_mut()?.read();
+    read.into_iter().find(|(part, _)| *part == PowerDomain::Gpu(0)).map(|(_, w)| w)
 }
 
 /// Wyciaga z root dict klucz "IOReportChannels" -> CFArray<CFDictionary> i wywoluje

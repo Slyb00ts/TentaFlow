@@ -1375,8 +1375,11 @@ export const requests = {
     if (keys.length !== values.length) throw new Error('keys and values must have the same length');
     return encode('', 'AddonConfigSetRequestBody', { addon_id: addonId, values: keys.map((key, index) => [key, values[index]]) });
   },
-  encodeProfilingStartRequest: (nodeId, scope, label, elevationPassword) => encode('ProfilingBody', 'StartRequest', {
-    node_id: nodeId, scope: profileScope(scope), label, elevation_password: elevationPassword ?? '',
+  encodeProfilingStartRequest: (nodeId, scope, label, elevationPassword, restartService) => encode('ProfilingBody', 'StartRequest', {
+    node_id: nodeId, scope: profileScope(scope), label, elevation_password: elevationPassword ?? '', restart_service: restartService ?? null,
+  }),
+  encodeProfilingInstallRequest: (nodeId, programs, elevationPassword) => encode('ProfilingBody', 'InstallRequest', {
+    node_id: nodeId, programs, elevation_password: elevationPassword ?? '',
   }),
   encodeRoleCatalogListRequest: (filterJson) => encodeJson('RoleCatalogBody', 'ListRequest', filterJson),
   encodeRoleCatalogCreateRequest: (payloadJson) => encodeJson('RoleCatalogBody', 'CreateRequest', payloadJson),

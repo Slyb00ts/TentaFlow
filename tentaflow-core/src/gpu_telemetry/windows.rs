@@ -19,8 +19,8 @@ use windows::Win32::Graphics::Dxgi::{
     CreateDXGIFactory1, IDXGIFactory1, DXGI_ADAPTER_DESC1, DXGI_ADAPTER_FLAG_SOFTWARE,
 };
 
+use super::pdh::PdhQuery;
 use super::{AdapterUsage, GpuTelemetry, ProcessUsage};
-use crate::profiling::collectors::windows::pdh_sys::PdhQuery;
 
 const SAMPLE_INTERVAL: Duration = Duration::from_secs(1);
 /// Adapters change only on driver install or hot-plug.

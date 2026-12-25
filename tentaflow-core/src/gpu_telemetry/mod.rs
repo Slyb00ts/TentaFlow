@@ -11,6 +11,8 @@ use std::sync::Arc;
 use std::time::Instant;
 
 #[cfg(target_os = "windows")]
+mod pdh;
+#[cfg(target_os = "windows")]
 mod windows;
 
 /// One physical GPU as the OS sees it.

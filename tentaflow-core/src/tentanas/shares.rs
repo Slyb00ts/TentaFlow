@@ -36,7 +36,7 @@ use super::db::{self as store, ShareRow};
 use super::CodedText;
 use super::elastic::ElasticArrayRow;
 use crate::db::DbPool;
-use crate::profiling::collectors::elevation::ElevationToken;
+use crate::elevation::ElevationToken;
 
 /// Where a fleet mount of another node's share lands on this one.
 pub const MOUNT_ROOT: &str = tentanas_helper::FLEET_MOUNT_ROOT;

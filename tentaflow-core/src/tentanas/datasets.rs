@@ -202,7 +202,7 @@ pub async fn destroy_job(
     addon_id: String,
     subject: String,
     subtree: bool,
-    explicit: Option<std::sync::Arc<crate::profiling::collectors::elevation::ElevationToken>>,
+    explicit: Option<std::sync::Arc<crate::elevation::ElevationToken>>,
 ) -> anyhow::Result<()> {
     super::jobs::run_step(
         &h,
