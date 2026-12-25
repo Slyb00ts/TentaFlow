@@ -95,12 +95,12 @@ impl Chat {
     }
 
     fn compose(&mut self) -> &mut Compose {
-        &mut self.talk.control.compose.control
+        &mut self.talk.compose
     }
 
     pub(super) fn is_unsent(&self, id: &str) -> bool {
         let own = self.unsent.get(id);
-        if self.here.as_deref().unwrap_or("") == id && !self.talk.control.compose.control.is_empty() {
+        if self.here.as_deref().unwrap_or("") == id && !self.talk.compose.is_empty() {
             return true;
         }
         own.is_some_and(|own| !own.is_empty())

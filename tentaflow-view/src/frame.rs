@@ -364,7 +364,7 @@ impl Frame {
 impl Nested<Frame> {
     /// The frame with a screen inside.
     pub fn around<M: 'static>(&self, wrap: impl Fn(FrameMsg) -> M + 'static, screen: Node<M>) -> Node<M> {
-        self.control.shell().named(self.name).map(wrap).child(screen)
+        self.shell(Frame::shell, wrap).child(screen)
     }
 }
 

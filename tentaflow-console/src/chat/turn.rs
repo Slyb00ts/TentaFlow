@@ -102,7 +102,7 @@ impl Chat {
 
     /// Somebody wants to send what is written.
     pub(super) fn sends(&mut self, cx: &mut Cx<ChatMsg>) {
-        let compose = &self.talk.control.compose.control;
+        let compose = &self.talk.compose;
         // An answer to an agent goes on its way whatever else is done. Without
         // words there is nothing to send, and the place to write says so.
         if !compose.asked && !compose.is_empty() {
@@ -130,7 +130,7 @@ impl Chat {
     /// The message left the place where it was written.
     pub(super) fn says(&mut self, text: &str, cx: &mut Cx<ChatMsg>) {
         let conv = self.conversation(cx);
-        let tickets: Vec<u32> = std::mem::take(&mut self.talk.control.compose.control.sent).iter().map(|file| file.ticket).collect();
+        let tickets: Vec<u32> = std::mem::take(&mut self.talk.compose.sent).iter().map(|file| file.ticket).collect();
         let mut unsent = self.unsent.remove(&conv).unwrap_or_default();
         let question = Question { text: text.to_owned(), attachments: unsent.attached(tickets.iter().copied()), picture: unsent.picture.as_ref().map(|own| own.sent()), own: false };
         cx.effects.extend(tickets.into_iter().map(tentaflow_view::Effect::Forget));

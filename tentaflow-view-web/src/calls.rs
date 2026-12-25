@@ -174,7 +174,7 @@ impl Calls {
         let ms = self.ms;
         match self.step {
             Step::Off => {}
-            Step::Waits if ms > 1300.0 && self.call.control.mic() == Mic::On => self.goes(Step::Asks, cx),
+            Step::Waits if ms > 1300.0 && self.call.mic() == Mic::On => self.goes(Step::Asks, cx),
             Step::Waits => self.tell(CallMsg::Level(0.02), cx),
             Step::Asks => {
                 let part = ms / (asks.chars().count() as f64 * 58.0);

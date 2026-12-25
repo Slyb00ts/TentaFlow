@@ -377,7 +377,7 @@ impl Nested<Login> {
     /// The sign-in before the screen it lets people into. The screen may be there
     /// before anybody is let in; it is seen from the moment they are.
     pub fn before<M: 'static>(&self, wrap: impl Fn(LoginMsg) -> M + 'static, screen: Node<M>) -> Node<M> {
-        self.control.wall(self.control.door().named(self.name).map(wrap), screen)
+        self.wall(self.shell(Login::door, wrap), screen)
     }
 }
 

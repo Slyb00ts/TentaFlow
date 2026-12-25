@@ -96,7 +96,7 @@ impl Control for Entries {
                 "back" => self.step = 0,
                 "language" => {
                     self.locale = self.locale.speaks(data.text("code"));
-                    self.login.control.speaks(self.locale.clone());
+                    self.login.speaks(self.locale.clone());
                 }
                 _ => {}
             }

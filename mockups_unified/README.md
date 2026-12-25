@@ -230,7 +230,12 @@ impl Control for Counter {
 
 - **`tentaflow-view`** nie wie, że istnieje przeglądarka, i nie ma żadnych zależności. Rysuje
   przez `Surface`: dziś HTML (`tentaflow-view-web`), w testach zwykły tekst, kiedyś wgpu.
-- Kontrolka w kontrolce: `Nested`. To, co wewnętrzna mówi, wraca do zewnętrznej.
+- Kontrolka w kontrolce: `Nested`. To, co wewnętrzna mówi, wraca do zewnętrznej. Czyta się ją
+  i zmienia jak samą kontrolkę (`self.talk.put(…)`).
+- **To, czego nic nie dotknęło, nie jest liczone od nowa.** `Nested` pilnuje tego samo. Długa
+  lista rzeczy, które rzadko się zmieniają, trzyma przy każdej z nich `Look` (wzór: wiadomości
+  w `talk.rs`). `view` nie może więc zależeć od niczego, co zmienia się poza `update`.
+- Koszt mierzy `tentaflow-console/examples/pace.rs`: litera, porcja odpowiedzi, otwarcie rozmowy.
 - Dzieci, które mogą zmienić kolejność albo zniknąć, mają `key`.
 - Wiadomość, która nic nie zmienia na ekranie, ustawia `cx.draw = false`. Test pilnuje, żeby nie
   kłamała.

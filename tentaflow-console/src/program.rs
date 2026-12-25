@@ -96,7 +96,7 @@ where
     }
 
     fn holds(&self) -> bool {
-        self.control.holds()
+        S::holds(self)
     }
 }
 
@@ -269,7 +269,7 @@ impl Program {
         let was_away = std::mem::replace(&mut inside.away, false);
         inside.me = me.clone();
         inside.menu.is(me.clone());
-        inside.frame.control.fills(inside.menu.parts(&self.locale));
+        inside.frame.fills(inside.menu.parts(&self.locale));
         self.all(Happens::Is(me), cx);
         if was_away {
             self.all(Happens::Back, cx);
@@ -325,7 +325,7 @@ impl Program {
     fn goes(&mut self, address: &str, cx: &mut Cx<ProgramMsg>) {
         let Some(inside) = &mut self.inside else { return };
         if *inside.here == *address {
-            inside.frame.control.go(&lights(&inside.menu, address, &self.locale));
+            inside.frame.go(&lights(&inside.menu, address, &self.locale));
             cx.draw = true;
             return;
         }
@@ -333,7 +333,7 @@ impl Program {
         let Some(maker) = self.makers.iter().find(|own| own.id == id) else {
             // The menu went ahead; the person is still where they were.
             let (nowhere, here) = (inside.here.is_empty(), lights(&inside.menu, &inside.here, &self.locale));
-            inside.frame.control.go(&here);
+            inside.frame.go(&here);
             cx.draw = true;
             if !self.server.place().go_out(address) {
                 cx.say(Say::new(Tone::Info, self.locale.t("program.none")));
@@ -345,7 +345,7 @@ impl Program {
             return;
         };
         let was = std::mem::replace(&mut inside.here, address.into());
-        inside.frame.control.go(&lights(&inside.menu, address, &self.locale));
+        inside.frame.go(&lights(&inside.menu, address, &self.locale));
         let is_new = !inside.open.iter().any(|own| *own.address == *address);
         if is_new {
             let screen = (maker.makes)(Of { server: self.server.clone(), me: inside.me.clone(), locale: self.locale.clone(), address: address.into() });
@@ -364,12 +364,12 @@ impl Program {
         self.locale = self.locale.speaks(code).knows(&WORDS);
         let locale = &self.locale;
         self.entry.speaks(locale.clone());
-        self.lost.control.speaks(locale.clone());
+        self.lost.speaks(locale.clone());
         self.toasts.speaks(locale.clone());
         if let Some(inside) = &mut self.inside {
-            inside.idle.control.speaks(locale.clone());
-            inside.frame.control.speaks(locale.clone(), &inside.menu.role(locale), Menu::account(locale));
-            inside.frame.control.fills(inside.menu.parts(locale));
+            inside.idle.speaks(locale.clone());
+            inside.frame.speaks(locale.clone(), &inside.menu.role(locale), Menu::account(locale));
+            inside.frame.fills(inside.menu.parts(locale));
             inside.marks(locale);
         }
         self.all(Happens::Speaks(self.locale.clone()), cx);
@@ -472,7 +472,7 @@ impl Program {
     fn idle(&mut self, message: IdleMsg, cx: &mut Cx<ProgramMsg>) {
         let Some(inside) = &mut self.inside else { return };
         let told = inside.idle.update(message, cx, ProgramMsg::Idle);
-        let minutes = inside.idle.control.minutes();
+        let minutes = inside.idle.minutes();
         self.entry.idle(minutes);
         for (_, data) in told {
             match data.is("chosen") {
@@ -488,7 +488,7 @@ impl Program {
             return;
         };
         does(inside);
-        inside.frame.control.fills(inside.menu.parts(&self.locale));
+        inside.frame.fills(inside.menu.parts(&self.locale));
         inside.marks(&self.locale);
     }
 
@@ -531,14 +531,14 @@ impl Inside {
             NodeEnvironment::Test => (locale.t("env.test").into(), Tone::Warn),
             NodeEnvironment::Dev => (locale.t("env.dev").into(), Tone::Plain),
         });
-        self.frame.control.marks(mark);
+        self.frame.marks(mark);
     }
 
     fn view(&self, locale: &Locale) -> Node<ProgramMsg> {
         let screen = match self.open.iter().find(|own| own.address == self.here) {
             Some(own) => {
                 let address = own.address.clone();
-                own.screen.view().map(move |message| ProgramMsg::Screen(address.clone(), message))
+                own.screen.view().map_for(own.address.clone(), move |message| ProgramMsg::Screen(address.clone(), message))
             }
             None => parts::nothing("workflow", locale.t("program.none").into(), "".into(), None),
         };
@@ -556,9 +556,9 @@ impl Control for Program {
         };
         boxed("tv-house")
             .attr("lang", self.locale.language)
-            .maybe(self.lost.control.is_lost().then(|| self.lost.view(ProgramMsg::Lost)))
+            .maybe(self.lost.is_lost().then(|| self.lost.view(ProgramMsg::Lost)))
             .child(boxed("tv-house__room").key("room").child(self.entry.before(ProgramMsg::Entry, program)))
-            .maybe(self.inside.as_ref().filter(|inside| inside.idle.control.warns()).map(|inside| inside.idle.view(ProgramMsg::Idle)))
+            .maybe(self.inside.as_ref().filter(|inside| inside.idle.warns()).map(|inside| inside.idle.view(ProgramMsg::Idle)))
             .maybe(self.outdated.then(|| self.outdated()))
             .child(self.toasts.view(ProgramMsg::Toasts))
     }
@@ -610,7 +610,7 @@ impl Control for Program {
         }
         if let Some(inside) = &mut self.inside {
             let holds = !inside.away && inside.open.iter().any(|own| own.screen.holds());
-            inside.idle.control.holds(holds);
+            inside.idle.holds(holds);
         }
         self.toasts.gather(cx, ProgramMsg::Toasts);
     }

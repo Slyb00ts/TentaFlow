@@ -7,7 +7,7 @@
 
 use std::collections::HashMap;
 
-use crate::node::{Event, Handler, Key, Kind, Node, On, Place, Str};
+use crate::node::{Event, Handler, Key, Kind, Node, On, Place, Still, Str};
 
 /// The screen. Every node has a number given by `Live`; numbers of removed nodes
 /// are used again.
@@ -39,6 +39,7 @@ struct Spot<M> {
     places: Vec<Place>,
     on: Vec<(On, Handler<M>)>,
     children: Vec<u32>,
+    still: Option<Still<M>>,
     leave_ms: u16,
 }
 
@@ -208,6 +209,7 @@ impl<M: 'static> Live<M> {
         if let Some(text) = &node.text {
             surface.text(id, text);
         }
+        let children = node.still.as_ref().map_or(node.children, Still::children);
         self.spots[id as usize] = Some(Spot {
             parent,
             kind: node.kind,
@@ -218,10 +220,10 @@ impl<M: 'static> Live<M> {
             places: node.places,
             on: node.on,
             children: Vec::new(),
+            still: node.still,
             leave_ms: node.leave_ms,
         });
-        let children: Vec<u32> = node
-            .children
+        let children: Vec<u32> = children
             .into_iter()
             .map(|child| {
                 let child = self.create(Some(id), child, surface);
@@ -276,8 +278,14 @@ impl<M: 'static> Live<M> {
         }
         spot.on = node.on;
         spot.leave_ms = node.leave_ms;
+        let new = match &node.still {
+            Some(still) if spot.still.as_ref().is_some_and(|own| own.mark == still.mark) => return,
+            Some(still) => still.children(),
+            None => node.children,
+        };
+        spot.still = node.still;
         let old = std::mem::take(&mut spot.children);
-        let children = self.patch_children(id, old, node.children, surface);
+        let children = self.patch_children(id, old, new, surface);
         self.spot(id).children = children;
     }
 
@@ -370,7 +378,7 @@ impl<M: 'static> Live<M> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::node::{boxed, text};
+    use crate::node::{boxed, text, Look};
     use crate::paper::{redraws, Paper};
 
     struct Dice(u32);
@@ -399,12 +407,53 @@ mod tests {
             node = node.place(Place::Y(f64::from(dice.of(4))));
         }
         if node.text.is_none() && deep < 4 {
+            if dice.of(3) == 0 {
+                return node.all((0..dice.of(5)).map(|_| wild(dice, deep + 1)).collect::<Vec<_>>()).still();
+            }
             for _ in 0..dice.of(6) {
                 let child = wild(dice, deep + 1);
                 node = node.child(if dice.of(3) > 0 { child.key(u64::from(dice.of(7))) } else { child });
             }
         }
         node
+    }
+
+    #[test]
+    fn what_was_not_touched_is_not_made_again_wherever_it_stands() {
+        let look = Look::<u8>::default();
+        let made = std::cell::Cell::new(0);
+        let part = |says: &str| {
+            look.of((), || {
+                made.set(made.get() + 1);
+                boxed("part").child(text("own", says)).child(Node::new(Kind::Button, "go").key("go").attr("id", "go").sends(On::Press, 1u8)).still()
+            })
+        };
+        let (mut live, mut paper) = (Live::default(), Paper::default());
+        live.show(boxed("a").child(part("one").named("x").map(|own| own + 1)), &mut paper);
+        paper.touched = 0;
+        live.show(boxed("a").child(part("two").named("x").map(|own| own + 1)), &mut paper);
+        assert_eq!((made.get(), paper.touched), (1, 0), "nobody touched it");
+
+        // Another name before its names, and another wrap, are seen.
+        live.show(boxed("a").child(part("two").named("y").map(|own| own + 1)), &mut paper);
+        assert_eq!(paper.attr(paper.having("go")[0], "id"), "y/go");
+        live.show(boxed("a").child(part("two").named("y").map(|own| own + 2)), &mut paper);
+        assert_eq!(live.answer(paper.having("go")[0], On::Press, Event::default()), Some(3));
+        for add in [5, 6] {
+            live.show(boxed("a").child(part("two").named("y").map(move |own| own + add)), &mut paper);
+            assert_eq!(live.answer(paper.having("go")[0], On::Press, Event::default()), Some(1 + add), "a wrap that holds something");
+        }
+        for add in [7, 8] {
+            live.show(boxed("a").child(part("two").named("y").map_for(add, move |own| own + add)), &mut paper);
+            assert_eq!(live.answer(paper.having("go")[0], On::Press, Event::default()), Some(1 + add), "a wrap told by what it holds");
+        }
+
+        // The branch it stood in is gone, and in the new one it is all there; more
+        // may be put beside what it has.
+        live.show(boxed("a").child(boxed("b").key("other").child(part("two").child(text("last", "end")))), &mut paper);
+        assert_eq!((paper.words(paper.having("part")[0]), made.get()), ("one end".to_owned(), 1));
+        live.show(boxed("a").child(boxed("b").key("other").child(part("two"))), &mut paper);
+        assert_eq!(paper.words(paper.having("part")[0]), "one");
     }
 
     #[test]

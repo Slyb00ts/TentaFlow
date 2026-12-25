@@ -332,7 +332,7 @@ impl Quantum {
     fn example(&mut self, nth: usize, cx: &mut Cx<QuantumMsg>) {
         self.example = nth;
         self.wires.update(WiresMsg::Set(Rc::new(example(nth))), cx, QuantumMsg::Wires);
-        let columns = self.wires.control.circuit().seats().1;
+        let columns = self.wires.circuit().seats().1;
         // A measurement ends what is worth looking at; it is one step further.
         self.wires.update(WiresMsg::Step(if nth == 0 { 2 } else { columns }), cx, QuantumMsg::Wires);
         self.reckon(cx);
@@ -341,9 +341,9 @@ impl Quantum {
 
     /// The state after the steps that are done, and all that is read from it.
     fn reckon(&mut self, cx: &mut Cx<QuantumMsg>) {
-        let circuit = self.wires.control.circuit();
+        let circuit = self.wires.circuit();
         let (mut now, mut dice) = (State::new(circuit), Dice(0x5eed_1224));
-        for op in self.wires.control.done() {
+        for op in self.wires.done() {
             now.step(op, &mut dice);
         }
         let wires = now.wires;
@@ -393,7 +393,7 @@ impl Quantum {
     }
 
     pub fn view(&self) -> Node<QuantumMsg> {
-        let circuit = self.wires.control.circuit();
+        let circuit = self.wires.circuit();
         parts::stack([
             parts::line([parts::switcher("Przykład".into(), NAMES.iter().enumerate().map(|(nth, says)| (None, (*says).into(), self.example == nth, QuantumMsg::Example(nth))))]),
             self.wires.view(QuantumMsg::Wires),

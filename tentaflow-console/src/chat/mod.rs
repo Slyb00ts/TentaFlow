@@ -225,7 +225,7 @@ impl Chat {
     /// Every message as it is now; the reader stays where he is.
     fn shows(&mut self) {
         for speech in self.speeches() {
-            self.talk.control.put(speech);
+            self.talk.put(speech);
         }
     }
 
@@ -235,7 +235,7 @@ impl Chat {
         let Some(at) = conv.at(id) else { return };
         let has = |id: &str| self.originals.contains_key(id);
         let speech = Shows { locale: &self.locale, runs: self.runs, has: &has }.speech(conv, at);
-        self.talk.control.put(speech);
+        self.talk.put(speech);
     }
 
     fn title<'a>(&'a self, conv: &'a Conversation) -> &'a str {
@@ -267,8 +267,8 @@ impl Chat {
         if self.older {
             foot = format!("{foot}\n{}", self.t("chat.older"));
         }
-        self.threads.control.set(all, self.here.as_deref());
-        self.threads.control.foot(&foot);
+        self.threads.set(all, self.here.as_deref());
+        self.threads.foot(&foot);
     }
 
     // ---- what is kept -----------------------------------------------------------
@@ -473,13 +473,13 @@ impl Chat {
 
     fn shows_agents(&mut self, cx: &mut Cx<ChatMsg>) {
         self.talks(TalkMsg::Runs(RunsMsg::Set(self.behind.shown())), cx);
-        if self.talk.control.asked() != self.behind.asks() {
+        if self.talk.asked() != self.behind.asks() {
             let asks = self.behind.asks().cloned();
             // Somebody waits for words: here they are written.
             if asks.as_ref().is_some_and(|ask| ask.leave.is_none()) {
                 cx.focus(WORDS);
             }
-            self.talk.control.set_ask(asks);
+            self.talk.set_ask(asks);
         }
     }
 
@@ -788,10 +788,10 @@ impl Screen for Chat {
 
     fn speaks(&mut self, locale: Locale, cx: &mut Cx<ChatMsg>) {
         self.locale = locale.clone();
-        self.threads.control.speaks(locale);
-        let draft = self.talk.control.compose.control.swap(Default::default());
-        self.talk.control = talk(&self.locale, &self.letters);
-        self.talk.control.compose.control.swap(draft);
+        self.threads.speaks(locale);
+        let draft = self.talk.compose.swap(Default::default());
+        *self.talk = talk(&self.locale, &self.letters);
+        self.talk.compose.swap(draft);
         self.opens(cx);
         self.shows_picture();
         self.lists();

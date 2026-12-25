@@ -317,7 +317,7 @@ impl Gallery {
 
     fn hear_on(&mut self, cx: &mut Cx<GalleryMsg>) {
         let level = loudness(self.ticks);
-        if self.note.control.now() != Hears::Paused {
+        if self.note.now() != Hears::Paused {
             self.heard.0 += 1;
             let at = self.heard.0;
             let mut tell = |message| self.note.update(message, cx, GalleryMsg::Note);

@@ -96,7 +96,7 @@ impl Entry {
 
     pub fn speaks(&mut self, locale: Locale) {
         self.locale = locale.clone();
-        self.login.control.speaks(locale);
+        self.login.speaks(locale);
     }
 
     /// Signs out. The server has been told by whoever asked for it.
@@ -196,7 +196,7 @@ impl Entry {
 
     fn asks_code(&mut self, setup: Option<SecondFactorSetup>, cx: &mut Cx<EntryMsg>) {
         // Asked again with a new phone: the picture was on the screen for too long.
-        let again = setup.is_some() && self.login.control.wants_code();
+        let again = setup.is_some() && self.login.wants_code();
         let asks = match setup {
             Some(setup) => Asks::Phone { address: setup.address.into(), secret: setup.secret.into() },
             None => Asks::Code,
@@ -301,7 +301,7 @@ impl Control for Entry {
             EntryMsg::Who(Ok(me)) if self.me.is_some() => self.knows(me, cx),
             EntryMsg::Who(Ok(me)) => {
                 self.me = Some(Rc::new(me));
-                if self.login.control.is_here() {
+                if self.login.is_here() {
                     self.server.place().sounds(Sound::In);
                     self.change(cx, |login, cx| login.let_in(cx));
                 }

@@ -307,7 +307,7 @@ fn a_led_conversation_shows_what_its_owner_gives_and_tells_what_was_pressed() {
     let offers = desk.paper.having("tv-start");
     // An offer of words is only written down; whether it goes is up to the person.
     desk.press(offers[0]);
-    assert_eq!(desk.control.compose.control.text(), "Napisz list");
+    assert_eq!(desk.control.compose.text(), "Napisz list");
     desk.press(offers[1]);
     write(&mut desk, "Ile?");
     key(&mut desk, "Enter", false);
@@ -492,7 +492,7 @@ fn work_says_what_came_until_nobody_holds_it() {
     desk.send(CountsMsg::Begin);
     desk.send(CountsMsg::Stop);
     desk.settle();
-    assert_eq!((desk.control.0.control.came.len(), desk.works()), (0, 0));
+    assert_eq!((desk.control.0.came.len(), desk.works()), (0, 0));
 }
 
 // ---- agents ------------------------------------------------------------------------

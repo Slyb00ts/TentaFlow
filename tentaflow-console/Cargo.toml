@@ -23,5 +23,11 @@ serde = { workspace = true, features = ["derive"] }
 serde_bytes = { workspace = true }
 serde_json = { workspace = true, features = ["std"] }
 
+# How long a piece of an answer, a letter and a conversation take:
+# cargo run --release --features play --example pace
+[[example]]
+name = "pace"
+required-features = ["play"]
+
 [dev-dependencies]
 tentaflow-view = { path = "../tentaflow-view", features = ["paper"] }

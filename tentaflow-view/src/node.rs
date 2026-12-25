@@ -5,7 +5,10 @@
 //          (`Place`) and which messages it answers with (`On`).
 // =============================================================================
 
+use std::any::TypeId;
 use std::borrow::Cow;
+use std::cell::RefCell;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 
 use crate::data::Taken;
@@ -281,6 +284,79 @@ const NAMES: [&str; 6] = ["anchor", "id", "settles", "aria-activedescendant", "a
 
 pub type Handler<M> = Rc<dyn Fn(&Event) -> Option<M>>;
 
+/// Children that do not have to be looked at again: with the same mark they are
+/// the ones that are on the screen, and nobody makes them.
+pub(crate) struct Still<M> {
+    /// Where they are kept, and what happened to them on the way: names put before
+    /// theirs, messages wrapped.
+    pub(crate) mark: (usize, u64),
+    make: Rc<dyn Fn() -> Vec<Node<M>>>,
+}
+
+fn told_by(what: impl Hash) -> u64 {
+    let mut own = DefaultHasher::new();
+    what.hash(&mut own);
+    own.finish()
+}
+
+impl<M> Clone for Still<M> {
+    fn clone(&self) -> Self {
+        Still { mark: self.mark, make: self.make.clone() }
+    }
+}
+
+impl<M: 'static> Still<M> {
+    pub(crate) fn children(&self) -> Vec<Node<M>> {
+        (self.make)()
+    }
+
+    fn then<T>(self, what: impl Hash, does: impl Fn(Node<M>) -> Node<T> + 'static) -> Still<T> {
+        Still { mark: (self.mark.0, told_by((self.mark.1, what))), make: Rc::new(move || (self.make)().into_iter().map(&does).collect()) }
+    }
+}
+
+/// The last look of something. It is given again until somebody touches the thing
+/// or wants to see it `with` something else.
+pub struct Look<M, W = ()>(RefCell<Option<(W, Node<M>)>>);
+
+impl<M: 'static, W: PartialEq> Look<M, W> {
+    pub fn of(&self, with: W, view: impl FnOnce() -> Node<M>) -> Node<M> {
+        #[cfg(any(test, feature = "paper"))]
+        if crate::paper::is_anew() {
+            return view();
+        }
+        if let Some((_, node)) = self.0.borrow().as_ref().filter(|(own, _)| *own == with) {
+            return node.clone();
+        }
+        let node = view();
+        *self.0.borrow_mut() = Some((with, node.clone()));
+        node
+    }
+
+    pub fn touch(&mut self) {
+        *self.0.get_mut() = None;
+    }
+}
+
+impl<M, W> Default for Look<M, W> {
+    fn default() -> Self {
+        Look(RefCell::new(None))
+    }
+}
+
+/// A copy is another thing, and nobody looked at it yet.
+impl<M, W> Clone for Look<M, W> {
+    fn clone(&self) -> Self {
+        Look::default()
+    }
+}
+
+impl<M, W> std::fmt::Debug for Look<M, W> {
+    fn fmt(&self, to: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        to.write_str("Look")
+    }
+}
+
 pub struct Node<M> {
     pub kind: Kind,
     pub key: Option<Key>,
@@ -290,8 +366,27 @@ pub struct Node<M> {
     pub places: Vec<Place>,
     pub on: Vec<(On, Handler<M>)>,
     pub children: Vec<Node<M>>,
+    /// They stand here instead of `children`, never beside them.
+    pub(crate) still: Option<Still<M>>,
     /// How long the node stays to fade away after it left the tree.
     pub leave_ms: u16,
+}
+
+impl<M> Clone for Node<M> {
+    fn clone(&self) -> Self {
+        Node {
+            kind: self.kind,
+            key: self.key.clone(),
+            class: self.class.clone(),
+            text: self.text.clone(),
+            attrs: self.attrs.clone(),
+            places: self.places.clone(),
+            on: self.on.clone(),
+            children: self.children.clone(),
+            still: self.still.clone(),
+            leave_ms: self.leave_ms,
+        }
+    }
 }
 
 impl<M: 'static> Node<M> {
@@ -305,8 +400,33 @@ impl<M: 'static> Node<M> {
             places: Vec::new(),
             on: Vec::new(),
             children: Vec::new(),
+            still: None,
             leave_ms: 0,
         }
+    }
+
+    /// For something that is seen again without being touched: what is inside is
+    /// made and compared with the screen only once, see [`Look`].
+    pub fn still(mut self) -> Self {
+        if !self.children.is_empty() {
+            let own = Rc::new(std::mem::take(&mut self.children));
+            self.still = Some(Still { mark: (Rc::as_ptr(&own) as usize, 0), make: Rc::new(move || own.to_vec()) });
+        }
+        self
+    }
+
+    /// The same for each child on its own, where more will be put beside them.
+    pub fn each_still(mut self) -> Self {
+        self.children = self.children.into_iter().map(Node::still).collect();
+        self
+    }
+
+    /// The children themselves, also of what is `still`.
+    pub fn whole(mut self) -> Self {
+        if let Some(still) = self.still.take() {
+            self.children = still.children();
+        }
+        self
     }
 
     pub fn key(mut self, key: impl Into<Key>) -> Self {
@@ -359,17 +479,19 @@ impl<M: 'static> Node<M> {
         self.on(on, move |_| Some(message.clone()))
     }
 
-    pub fn child(mut self, child: Node<M>) -> Self {
-        self.children.push(child);
-        self
+    pub fn child(self, child: Node<M>) -> Self {
+        self.all([child])
     }
 
-    pub fn maybe(mut self, child: Option<Node<M>>) -> Self {
-        self.children.extend(child);
-        self
+    pub fn maybe(self, child: Option<Node<M>>) -> Self {
+        match child {
+            Some(child) => self.child(child),
+            None => self,
+        }
     }
 
     pub fn all(mut self, children: impl IntoIterator<Item = Node<M>>) -> Self {
+        self = self.whole();
         self.children.extend(children);
         self
     }
@@ -381,12 +503,11 @@ impl<M: 'static> Node<M> {
 
     /// Puts `name` before everything in the tree that is looked for by name, so
     /// two controls of one kind can live in one tree.
-    pub fn named(mut self, name: &str) -> Self {
-        self.name_all(name);
-        self
+    pub fn named(self, name: &str) -> Self {
+        self.name_all(&name.into())
     }
 
-    fn name_all(&mut self, name: &str) {
+    fn name_all(mut self, name: &Rc<str>) -> Self {
         if let Some(Key::Name(own)) = &self.key {
             self.key = Some(Key::Name(format!("{name}/{own}").into()));
         }
@@ -400,17 +521,32 @@ impl<M: 'static> Node<M> {
                 *own = format!("{name}/{own}").into();
             }
         }
-        for child in &mut self.children {
-            child.name_all(name);
-        }
+        self.children = self.children.into_iter().map(|child| child.name_all(name)).collect();
+        self.still = self.still.map(|still| {
+            let own = name.clone();
+            still.then(name, move |child| child.name_all(&own))
+        });
+        self
     }
 
     /// Puts a control into another one: its messages are wrapped on the way out.
-    pub fn map<T: 'static>(self, wrap: impl Fn(M) -> T + 'static) -> Node<T> {
-        self.map_with(Rc::new(wrap))
+    pub fn map<T: 'static, W: Fn(M) -> T + 'static>(self, wrap: W) -> Node<T> {
+        // What a wrap holds may be something else the next time, and then the same
+        // children say something else. One that holds nothing is told by its type.
+        let same = (size_of::<W>() == 0).then(|| told_by(TypeId::of::<W>()));
+        self.map_with(&(Rc::new(wrap) as Rc<dyn Fn(M) -> T>), same)
     }
 
-    fn map_with<T: 'static>(self, wrap: Rc<dyn Fn(M) -> T>) -> Node<T> {
+    /// The same for a wrap that holds `what` and nothing else: what is `still` stays
+    /// so as long as that is the same.
+    pub fn map_for<T: 'static, W: Fn(M) -> T + 'static>(self, what: impl Hash, wrap: W) -> Node<T> {
+        self.map_with(&(Rc::new(wrap) as Rc<dyn Fn(M) -> T>), Some(told_by((TypeId::of::<W>(), what))))
+    }
+
+    fn map_with<T: 'static>(mut self, wrap: &Rc<dyn Fn(M) -> T>, same: Option<u64>) -> Node<T> {
+        if same.is_none() {
+            self = self.whole();
+        }
         Node {
             kind: self.kind,
             key: self.key,
@@ -427,11 +563,11 @@ impl<M: 'static> Node<M> {
                     (on, wrapped)
                 })
                 .collect(),
-            children: self
-                .children
-                .into_iter()
-                .map(|child| child.map_with(wrap.clone()))
-                .collect(),
+            children: self.children.into_iter().map(|child| child.map_with(wrap, same)).collect(),
+            still: self.still.map(|still| {
+                let wrap = wrap.clone();
+                still.then(same, move |child| child.map_with(&wrap, same))
+            }),
             leave_ms: self.leave_ms,
         }
     }

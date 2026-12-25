@@ -280,7 +280,7 @@ impl Threads {
 impl Nested<Threads> {
     /// The list with a screen beside it.
     pub fn beside<M: 'static>(&self, wrap: impl Fn(ThreadsMsg) -> M + 'static, screen: Node<M>) -> Node<M> {
-        self.control.shell().named(self.name).map(wrap).child(screen)
+        self.shell(Threads::shell, wrap).child(screen)
     }
 }
 

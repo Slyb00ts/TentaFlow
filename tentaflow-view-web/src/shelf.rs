@@ -444,7 +444,7 @@ impl Control for Shelf {
             ShelfMsg::Wizard(message) => {
                 let Some(wizard) = &mut self.wizard else { return };
                 let told = wizard.update(message, cx, ShelfMsg::Wizard);
-                if wizard.control.is_over() {
+                if wizard.is_over() {
                     self.wizard = None;
                 }
                 if told.iter().any(|(name, _)| *name == "done") {
@@ -453,7 +453,7 @@ impl Control for Shelf {
             }
             ShelfMsg::OnPage(message) => {
                 self.on_page.update(message, cx, ShelfMsg::OnPage);
-                if self.on_page.control.is_over() {
+                if self.on_page.is_over() {
                     self.on_page = Nested::new("page", source_wizard(&self.locale).on_page());
                 }
             }

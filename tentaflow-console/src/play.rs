@@ -131,10 +131,8 @@ pub fn line(token: Option<&str>, hears: Rc<dyn Fn(Asked)>) -> Line {
     Line { send: Box::new(send), hears: from }
 }
 
-#[cfg(test)]
 pub use stage::Stage;
 
-#[cfg(test)]
 mod stage {
     use std::cell::{Cell, RefCell};
     use std::collections::{BTreeMap, HashMap, HashSet};

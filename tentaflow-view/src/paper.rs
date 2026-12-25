@@ -4,7 +4,7 @@
 //          the way a real surface would, so a mistake of `Live` shows up in it.
 // =============================================================================
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::future::Future;
 use std::pin::Pin;
@@ -168,6 +168,25 @@ impl Surface for Paper {
     }
 }
 
+thread_local! {
+    static ANEW: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Nothing is taken from what was seen before.
+pub(crate) fn is_anew() -> bool {
+    ANEW.get()
+}
+
+/// The screen as it is when all of it is made from nothing.
+fn clean<M: 'static>(tree: impl FnOnce() -> Node<M>) -> Paper {
+    let mut paper = Paper::default();
+    ANEW.set(true);
+    let tree = tree();
+    ANEW.set(false);
+    Live::default().show(tree, &mut paper);
+    paper
+}
+
 /// A control with a person in front of it.
 pub struct Desk<C: Control> {
     pub control: C,
@@ -202,18 +221,14 @@ impl<C: Control> Desk<C> {
     /// same as what is drawn from nothing.
     fn draw(&mut self) {
         self.live.show(self.control.view(), &mut self.paper);
-        let mut clean = Paper::default();
-        Live::default().show(self.control.view(), &mut clean);
-        assert_eq!(self.paper.write(), clean.write());
+        assert_eq!(self.paper.write(), clean(|| self.control.view()).write());
     }
 
     pub fn send(&mut self, message: C::Msg) {
         let mut cx = Cx::default();
         self.control.update(message, &mut cx);
         if !cx.draw {
-            let mut same = Paper::default();
-            Live::default().show(self.control.view(), &mut same);
-            assert_eq!(self.paper.write(), same.write(), "it changed and did not ask to be drawn");
+            assert_eq!(self.paper.write(), clean(|| self.control.view()).write(), "it changed and did not ask to be drawn");
         }
         self.draw();
         for effect in cx.effects {
@@ -319,8 +334,7 @@ pub fn redraws<M: 'static>(trees: impl IntoIterator<Item = impl Fn() -> Node<M>>
     let (mut live, mut paper) = (Live::default(), Paper::default());
     for tree in trees {
         live.show(tree(), &mut paper);
-        let mut clean = Paper::default();
-        Live::default().show(tree(), &mut clean);
+        let clean = clean(tree);
         assert_eq!(paper.write(), clean.write());
         assert_eq!(paper.nodes.len(), clean.nodes.len(), "something was left behind");
     }

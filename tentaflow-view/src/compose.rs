@@ -174,8 +174,8 @@ impl Compose {
         self.said.clear();
         let text = std::mem::replace(&mut self.text, draft.text);
         let files = self.files.as_mut().map(|own| {
-            let empty = own.control.another();
-            std::mem::replace(&mut own.control, draft.files.unwrap_or(empty))
+            let empty = own.another();
+            std::mem::replace(&mut **own, draft.files.unwrap_or(empty))
         });
         Draft { text, files }
     }
@@ -195,7 +195,7 @@ impl Compose {
 
     /// Which files can be added, and whether some are held over it right now.
     pub fn wanted(&self) -> Option<(&Wants, bool)> {
-        self.files.as_ref().map(|files| (files.control.wanted(), files.control.is_held()))
+        self.files.as_ref().map(|files| (files.wanted(), files.is_held()))
     }
 
     /// There are no words in it.
@@ -205,7 +205,7 @@ impl Compose {
 
     /// Some of its files are still on their way.
     pub fn waits_for_files(&self) -> bool {
-        self.files.as_ref().is_some_and(|files| !files.control.is_quiet())
+        self.files.as_ref().is_some_and(|files| !files.is_quiet())
     }
 
     fn letters(&self) -> usize {
@@ -213,7 +213,7 @@ impl Compose {
     }
 
     fn arrived(&self) -> bool {
-        self.files.as_ref().is_some_and(|files| files.control.arrived().next().is_some())
+        self.files.as_ref().is_some_and(|files| files.arrived().next().is_some())
     }
 
     /// Why it cannot go yet; `None` when it can.
@@ -240,7 +240,7 @@ impl Compose {
             None => {}
         }
         let text = std::mem::take(&mut self.text).trim().to_owned();
-        let files = self.files.as_mut().map(|files| files.control.give()).unwrap_or_default();
+        let files = self.files.as_mut().map(|files| files.give()).unwrap_or_default();
         self.said.clear();
         if self.voice.take().is_some() {
             cx.emit("hush", Vec::new());
@@ -416,7 +416,7 @@ impl Control for Compose {
         let t = |key| self.locale.t(key);
         let attach = self.files.as_ref().map(|files| {
             let button = Node::new(Kind::Button, "tv-btn tv-btn--quiet is-bare").attr("aria-label", t("compose.file")).attr("title", t("compose.file")).child(icon("paperclip"));
-            taking(button, files.control.wanted(), |held| ComposeMsg::Files(FilesMsg::Held(held)), |files| ComposeMsg::Files(FilesMsg::Take(files)))
+            taking(button, files.wanted(), |held| ComposeMsg::Files(FilesMsg::Held(held)), |files| ComposeMsg::Files(FilesMsg::Take(files)))
         });
         let speak = self.speaks.then(|| Button::new(t(if self.voice.is_some() { "voice.stop" } else { "voice.start" })).icon("mic").bare().weight(Weight::Quiet).on(self.voice.is_some()).sends(ComposeMsg::Speak));
         let class = if self.asked { "tv-write is-asked" } else if self.wanted().is_some_and(|(_, held)| held) { "tv-write is-over" } else { "tv-write" };
@@ -424,7 +424,7 @@ impl Control for Compose {
             Some((wants, _)) => taking(boxed("tv-write-all"), wants, |held| ComposeMsg::Files(FilesMsg::Held(held)), |files| ComposeMsg::Files(FilesMsg::Take(files))),
             None => boxed("tv-write-all"),
         };
-        all.maybe(self.beside.as_ref().map(|beside| self.beside(beside))).maybe(self.files.as_ref().and_then(|files| files.control.pieces()).map(|pieces| pieces.named("files").map(ComposeMsg::Files)))
+        all.maybe(self.beside.as_ref().map(|beside| self.beside(beside))).maybe(self.files.as_ref().and_then(|files| files.pieces()).map(|pieces| pieces.named("files").map(ComposeMsg::Files)))
             .child(
                 boxed(class)
                     .maybe(self.voice.as_ref().map(|voice| voice.view(ComposeMsg::Voice)))

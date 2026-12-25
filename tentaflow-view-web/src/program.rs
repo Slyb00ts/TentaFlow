@@ -102,7 +102,7 @@ impl Program {
     }
 
     fn screen(&self) -> Node<ProgramMsg> {
-        let here = self.frame.control.here();
+        let here = self.frame.here();
         let titled = |title: &str, body| boxed("tv-page").child(text("tv-page__title", title)).child(body);
         let screen = match here {
             HOME => self.apps.view(ProgramMsg::Apps),
@@ -116,7 +116,7 @@ impl Program {
     fn follow(&mut self, told: Vec<Told>, cx: &mut Cx<ProgramMsg>) {
         for (name, data) in told {
             if let (true, Some((_, Value::Text(id)))) = (name == "go", data.first()) {
-                self.frame.control.go(id);
+                self.frame.go(id);
             }
             let says: Vec<Str> = data.iter().filter_map(|(_, value)| if let Value::Text(text) = value { Some(text.clone()) } else { None }).collect();
             cx.emit(name, vec![("id".into(), Value::Text(says.join(", ").into()))]);

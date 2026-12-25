@@ -5,12 +5,13 @@
 
 use std::cell::{Cell, RefCell};
 use std::future::Future;
+use std::ops::{Deref, DerefMut};
 use std::pin::Pin;
 use std::rc::Rc;
 use std::task::{Context, Poll, Waker};
 
 use crate::data::Value;
-use crate::node::{Key, Node, Str};
+use crate::node::{Key, Look, Node, Str};
 use crate::toasts::Say;
 
 pub trait Control {
@@ -153,9 +154,28 @@ impl Future for Running {
 
 /// A control that lives inside another one, under a name of its own.
 #[derive(Clone)]
-pub struct Nested<C> {
-    pub control: C,
-    pub(crate) name: &'static str,
+///
+/// It is read and changed as if it were the control. Until something changes it,
+/// it is not drawn again.
+pub struct Nested<C: Control> {
+    control: C,
+    name: &'static str,
+    look: Look<C::Msg>,
+}
+
+impl<C: Control> Deref for Nested<C> {
+    type Target = C;
+
+    fn deref(&self) -> &C {
+        &self.control
+    }
+}
+
+impl<C: Control> DerefMut for Nested<C> {
+    fn deref_mut(&mut self) -> &mut C {
+        self.look.touch();
+        &mut self.control
+    }
 }
 
 /// What a control told its owner: the name and the data.
@@ -187,11 +207,21 @@ impl Given for [(Str, Value)] {
 
 impl<C: Control> Nested<C> {
     pub fn new(name: &'static str, control: C) -> Nested<C> {
-        Nested { control, name }
+        Nested { control, name, look: Look::default() }
+    }
+
+    /// The same control made into another one.
+    pub fn with(self, change: impl FnOnce(C) -> C) -> Nested<C> {
+        Nested::new(self.name, change(self.control))
     }
 
     pub fn view<M: 'static>(&self, wrap: impl Fn(C::Msg) -> M + 'static) -> Node<M> {
-        self.control.view().named(self.name).map(wrap)
+        self.look.of((), || self.control.view().named(self.name).still()).map(wrap)
+    }
+
+    /// What of it stands around something else, which the owner puts in.
+    pub fn shell<M: 'static>(&self, shell: impl FnOnce(&C) -> Node<C::Msg>, wrap: impl Fn(C::Msg) -> M + 'static) -> Node<M> {
+        self.look.of((), || shell(&self.control).named(self.name).each_still()).map(wrap)
     }
 
     /// What the control tells comes back here: its owner is the control around it.
@@ -203,7 +233,12 @@ impl<C: Control> Nested<C> {
     pub fn change<M: 'static>(&mut self, cx: &mut Cx<M>, wrap: impl Fn(C::Msg) -> M + 'static, does: impl FnOnce(&mut C, &mut Cx<C::Msg>)) -> Vec<Told> {
         let mut told = Vec::new();
         let before = cx.effects.len();
-        cx.inside(wrap, |cx| does(&mut self.control, cx));
+        cx.inside(wrap, |cx| {
+            does(&mut self.control, cx);
+            if cx.draw {
+                self.look.touch();
+            }
+        });
         for effect in cx.effects.split_off(before) {
             let named = |key| match key {
                 Key::Name(own) => Key::Name(format!("{}/{own}", self.name).into()),

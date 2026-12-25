@@ -10,7 +10,7 @@ use std::rc::Rc;
 
 use crate::code;
 use crate::locale::Locale;
-use crate::node::{boxed, icon, text, Kind, Node, On, Str};
+use crate::node::{boxed, icon, text, Kind, Look, Node, On, Str};
 use crate::parts::{Button, Weight};
 
 /// A piece of a line in one look.
@@ -51,21 +51,69 @@ pub struct Item {
 /// `writes`: more is coming, so what is not closed yet is shown as if it were,
 /// and marks of a table that has only begun are not shown at all.
 pub fn read(source: &str, writes: bool) -> Vec<Block> {
-    let mut blocks = Vec::new();
-    for (thought, part) in told_apart(source, writes) {
-        if thought {
-            blocks.push(Block::Thought(part.trim().into()));
-        } else {
-            blocks.extend(read_lines(&part.lines().collect::<Vec<_>>(), writes));
-        }
+    let mut own = Reading::<()>::default();
+    own.on(source, writes);
+    own.blocks
+}
+
+/// A text that is read while it is written: what cannot change any more is
+/// neither read nor drawn again.
+#[derive(Clone, Debug)]
+pub struct Reading<M> {
+    pub blocks: Vec<Block>,
+    looks: Vec<Look<M>>,
+    /// So many blocks are over, and the next one begins here.
+    over: usize,
+    from: usize,
+}
+
+impl<M> Default for Reading<M> {
+    fn default() -> Self {
+        Reading { blocks: Vec::new(), looks: Vec::new(), over: 0, from: 0 }
     }
-    if writes {
-        let begun = matches!(blocks.last(), Some(Block::Words(runs)) if runs.first().is_some_and(|run| run.text.starts_with('|')));
-        if begun {
-            blocks.pop();
-        }
+}
+
+impl<M> Reading<M> {
+    /// Whether what is over stands in the other text too, so that `on` may go on
+    /// with that one.
+    pub fn fits(&self, source: &str, other: &str) -> bool {
+        other.as_bytes().starts_with(&source.as_bytes()[..self.from])
     }
-    blocks
+
+    /// Reads on. The text is the one from before, with more at its end.
+    pub fn on(&mut self, source: &str, writes: bool) {
+        // A thought may turn out to begin or to end long before the end.
+        if [false, true].into_iter().any(|ends| think_mark(source, self.from, ends).is_some()) {
+            (self.over, self.from) = (0, 0);
+        }
+        self.blocks.truncate(self.over);
+        let parts = told_apart(&source[self.from..], writes);
+        let last = parts.len().wrapping_sub(1);
+        for (nth, (thought, part)) in parts.into_iter().enumerate() {
+            if thought {
+                self.blocks.push(Block::Thought(part.trim().into()));
+                continue;
+            }
+            let lines: Vec<&str> = part.lines().collect();
+            let mut at = 0;
+            while let Some((begins, block, next)) = next_block(&lines, at, writes && nth == last) {
+                // More letters may still make another line of the last one. What
+                // stands before a whole line is over.
+                if begins + 1 < lines.len() {
+                    self.over = self.blocks.len();
+                    self.from = lines[begins].as_ptr() as usize - source.as_ptr() as usize;
+                }
+                self.blocks.push(block);
+                at = next;
+            }
+        }
+        let begun = |block: &Block| matches!(block, Block::Words(runs) if runs.first().is_some_and(|run| run.text.starts_with('|')));
+        if writes {
+            self.blocks.pop_if(|block| begun(block));
+        }
+        self.looks.truncate(self.over);
+        self.looks.resize_with(self.blocks.len(), Look::default);
+    }
 }
 
 /// The first `<think>` or `<thinking>`, or its end, from `from` on.
@@ -188,54 +236,54 @@ pub(crate) fn begins_block(line: &str) -> bool {
 }
 
 fn read_lines(lines: &[&str], writes: bool) -> Vec<Block> {
-    let mut blocks = Vec::new();
     let mut at = 0;
-    while at < lines.len() {
-        let line = lines[at];
-        let bare = line.trim();
-        if bare.is_empty() {
-            at += 1;
-        } else if let Some(mark) = fence(line) {
-            let shift = indent(line);
-            let from = at + 1;
-            let to = (from..lines.len()).find(|at| lines[*at].trim() == mark).unwrap_or(lines.len());
-            let inside: Vec<&str> = lines[from..to].iter().map(|line| &line[indent(line).min(shift)..]).collect();
-            blocks.push(Block::Code { language: bare[mark.len()..].split_whitespace().next().unwrap_or("").into(), text: inside.join("\n").into() });
-            at = to + 1;
-        } else if let Some((deep, says)) = heading(bare) {
-            blocks.push(Block::Head(deep, runs(says, false)));
-            at += 1;
-        } else if is_rule(line) {
-            blocks.push(Block::Rule);
-            at += 1;
-        } else if bare.starts_with('>') {
-            let to = (at..lines.len()).find(|at| !lines[*at].trim_start().starts_with('>')).unwrap_or(lines.len());
-            let inside: Vec<&str> = lines[at..to]
-                .iter()
-                .map(|line| {
-                    let line = &line.trim_start()[1..];
-                    line.strip_prefix(' ').unwrap_or(line)
-                })
-                .collect();
-            blocks.push(Block::Quote(read_lines(&inside, writes && to == lines.len())));
-            at = to;
-        } else if let Some((first, _)) = marker(line) {
-            let (items, to) = read_items(lines, at, first.is_some(), writes);
-            blocks.push(Block::List { first, items });
-            at = to;
-        } else if let Some(ends) = lines.get(at + 1).and_then(|next| under_head(next)).filter(|_| line.contains('|')) {
-            let row = |line: &str| -> Vec<Vec<Run>> { cells(line).iter().map(|cell| runs(cell, false)).collect() };
-            let to = (at + 2..lines.len()).find(|at| !lines[*at].contains('|')).unwrap_or(lines.len());
-            blocks.push(Block::Table { head: row(line), ends, rows: lines[at + 2..to].iter().map(|line| row(line)).collect() });
-            at = to;
-        } else {
-            let to = (at + 1..lines.len()).find(|at| lines[*at].trim().is_empty() || begins_block(lines[*at])).unwrap_or(lines.len());
-            let says = lines[at..to].iter().map(|line| line.trim()).collect::<Vec<_>>().join("\n");
-            blocks.push(Block::Words(runs(&says, writes && to == lines.len())));
-            at = to;
-        }
-    }
-    blocks
+    std::iter::from_fn(|| {
+        let (_, block, next) = next_block(lines, at, writes)?;
+        at = next;
+        Some(block)
+    })
+    .collect()
+}
+
+/// The first block from the line `at` on: where it begins, what it is, and the
+/// line after it.
+fn next_block(lines: &[&str], at: usize, writes: bool) -> Option<(usize, Block, usize)> {
+    let at = (at..lines.len()).find(|at| !lines[*at].trim().is_empty())?;
+    let line = lines[at];
+    let bare = line.trim();
+    let (block, to) = if let Some(mark) = fence(line) {
+        let shift = indent(line);
+        let from = at + 1;
+        let to = (from..lines.len()).find(|at| lines[*at].trim() == mark).unwrap_or(lines.len());
+        let inside: Vec<&str> = lines[from..to].iter().map(|line| &line[indent(line).min(shift)..]).collect();
+        (Block::Code { language: bare[mark.len()..].split_whitespace().next().unwrap_or("").into(), text: inside.join("\n").into() }, to + 1)
+    } else if let Some((deep, says)) = heading(bare) {
+        (Block::Head(deep, runs(says, false)), at + 1)
+    } else if is_rule(line) {
+        (Block::Rule, at + 1)
+    } else if bare.starts_with('>') {
+        let to = (at..lines.len()).find(|at| !lines[*at].trim_start().starts_with('>')).unwrap_or(lines.len());
+        let inside: Vec<&str> = lines[at..to]
+            .iter()
+            .map(|line| {
+                let line = &line.trim_start()[1..];
+                line.strip_prefix(' ').unwrap_or(line)
+            })
+            .collect();
+        (Block::Quote(read_lines(&inside, writes && to == lines.len())), to)
+    } else if let Some((first, _)) = marker(line) {
+        let (items, to) = read_items(lines, at, first.is_some(), writes);
+        (Block::List { first, items }, to)
+    } else if let Some(ends) = lines.get(at + 1).and_then(|next| under_head(next)).filter(|_| line.contains('|')) {
+        let row = |line: &str| -> Vec<Vec<Run>> { cells(line).iter().map(|cell| runs(cell, false)).collect() };
+        let to = (at + 2..lines.len()).find(|at| !lines[*at].contains('|')).unwrap_or(lines.len());
+        (Block::Table { head: row(line), ends, rows: lines[at + 2..to].iter().map(|line| row(line)).collect() }, to)
+    } else {
+        let to = (at + 1..lines.len()).find(|at| lines[*at].trim().is_empty() || begins_block(lines[*at])).unwrap_or(lines.len());
+        let says = lines[at..to].iter().map(|line| line.trim()).collect::<Vec<_>>().join("\n");
+        (Block::Words(runs(&says, writes && to == lines.len())), to)
+    };
+    Some((at, block, to))
 }
 
 /// The items of one list, and the line after it. What stands deeper than the
@@ -488,15 +536,26 @@ impl<'a, M: 'static> Prose<'a, M> {
 
     /// With `writes` the cursor stands behind the last letter.
     pub fn node(&self, blocks: &[Block], writes: bool) -> Node<M> {
-        self.fill(boxed("tv-prose"), blocks, writes)
+        self.fill(boxed("tv-prose"), blocks, &[], writes)
     }
 
-    fn fill(&self, node: Node<M>, blocks: &[Block], writes: bool) -> Node<M> {
+    /// The same for a text that is still read.
+    pub fn read(&self, own: &Reading<M>, writes: bool) -> Node<M> {
+        self.fill(boxed("tv-prose"), &own.blocks, &own.looks, writes)
+    }
+
+    fn fill(&self, node: Node<M>, blocks: &[Block], looks: &[Look<M>], writes: bool) -> Node<M> {
         let last = blocks.len().wrapping_sub(1);
         let mut thoughts = 0..;
         node.all(blocks.iter().enumerate().filter_map(|(at, block)| match block {
             Block::Thought(says) => self.thought(thoughts.next().unwrap_or(0), says, writes),
-            block => Some(self.block(block, writes && at == last)),
+            block => {
+                let writes = writes && at == last;
+                Some(match looks.get(at) {
+                    Some(look) => look.of((), || self.block(block, writes).still()),
+                    None => self.block(block, writes),
+                })
+            }
         }))
         .maybe((writes && blocks.is_empty()).then(caret))
     }
@@ -560,7 +619,7 @@ impl<'a, M: 'static> Prose<'a, M> {
                         (_, Some(first)) => text("tv-list-of__mark", format!("{}.", first + at as u32)),
                         _ => boxed("tv-list-of__dot").attr("aria-hidden", "true"),
                     };
-                    boxed("tv-list-of__one").attr("role", "listitem").child(mark).child(self.fill(boxed("tv-prose"), &item.blocks, writes && at == last))
+                    boxed("tv-list-of__one").attr("role", "listitem").child(mark).child(self.fill(boxed("tv-prose"), &item.blocks, &[], writes && at == last))
                 }))
             }
             Block::Table { head, ends, rows } => {
@@ -574,7 +633,7 @@ impl<'a, M: 'static> Prose<'a, M> {
                     boxed("tv-sums__in").attr("role", "table").child(row(head, "tv-sums__row is-head", "columnheader")).all(rows.iter().map(|cells| row(cells, "tv-sums__row", "cell"))),
                 )
             }
-            Block::Quote(inside) => self.fill(boxed("tv-quote"), inside, writes),
+            Block::Quote(inside) => self.fill(boxed("tv-quote"), inside, &[], writes),
             Block::Rule => boxed("tv-rule").attr("role", "separator"),
             Block::Thought(says) => text("tv-p", says.clone()),
         }
@@ -583,4 +642,54 @@ impl<'a, M: 'static> Prose<'a, M> {
 
 fn caret<M: 'static>() -> Node<M> {
     boxed("tv-caret").attr("aria-hidden", "true")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const LINES: [&str; 30] = [
+        "# Tytuł", "akapit **gruby", "koniec** dalej", "- raz", "  - w środku", "  dalszy ciąg", "1. x", "2. y", "", "", "", "```rust", "```", "~~~", "| a | b |", "|---|---:|", "| 1 | 2 |", "> cytat",
+        "> - w cytacie", "---", "<think>", "</think>", "`kod", "[adres](https://a.example/b", "c)", "- [ ] zadanie", "zwykły tekst <", "***", "a | b", "żółć ~~precz~~ <b>",
+    ];
+
+    /// Whatever comes, and however it is cut, a text read piece by piece is the one
+    /// read at once.
+    #[test]
+    fn a_text_read_on_is_the_text_read_from_nothing() {
+        let mut seed = 7u32;
+        let mut of = |below: usize| {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            seed as usize % below
+        };
+        let mut skipped = 0;
+        for _ in 0..1_500 {
+            let source = (0..of(14) + 2).map(|_| LINES[of(LINES.len())]).collect::<Vec<_>>().join(if of(6) == 0 { "\r\n" } else { "\n" });
+            let letters: Vec<char> = source.chars().collect();
+            let (mut own, mut text, mut at) = (Reading::<()>::default(), String::new(), 0);
+            while at < letters.len() {
+                let to = (at + 1 + of(9)).min(letters.len());
+                text.extend(&letters[at..to]);
+                at = to;
+                skipped += own.from;
+                own.on(&text, true);
+                assert_eq!(own.blocks, read(&text, true), "{text:?}");
+                assert_eq!(own.looks.len(), own.blocks.len());
+            }
+            own.on(&text, false);
+            assert_eq!(own.blocks, read(&text, false), "{text:?}");
+        }
+        assert!(skipped > 100_000, "it goes on from where it was: {skipped}");
+    }
+
+    #[test]
+    fn a_text_goes_on_only_when_what_is_over_stands_in_it() {
+        let mut own = Reading::<()>::default();
+        own.on("Raz.\n\nDwa.\n\nTrzy", true);
+        assert!(own.fits("Raz.\n\nDwa.\n\nTrzy", "Raz.\n\nDwa.\n\nTrzej"));
+        assert!(!own.fits("Raz.\n\nDwa.\n\nTrzy", "Raz!\n\nDwa.\n\nTrzy i cztery"));
+        assert!(!own.fits("Raz.\n\nDwa.\n\nTrzy", "Raz"));
+    }
 }
