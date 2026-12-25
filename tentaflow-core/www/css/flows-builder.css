@@ -492,6 +492,8 @@
 /* An address to hand out, with its "Copy" in the same line. */
 .fb-address { display: flex; align-items: flex-end; gap: 8px; }
 .fb-address tf-input { flex: 1; min-width: 0; }
+/* Three short columns: a table with its frame on a phone too, not a card for every field. */
+.fb-described-fields > tf-table { border: 1px solid var(--tf-border); border-radius: var(--tf-radius-md, 8px); overflow: hidden; }
 .fb-described-fields > tf-button { align-self: flex-start; }
 /* A place of an HL7 message beside its name or its value. */
 .fb-hl7, .fb-hl7-rows, .fb-hl7-list { display: flex; flex-direction: column; gap: 12px; }

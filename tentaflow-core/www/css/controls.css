@@ -1512,6 +1512,8 @@ tf-tabs:has(> .tf-tabs-fade-right.visible) .tf-tabs-underline { --tf-tabs-cut-ri
 .tf-table--variant-flush td.fill { max-width: 0; min-width: 220px; }
 .tf-table--variant-flush td.fill .tf-table__cell-title,
 .tf-table--variant-flush td.fill .tf-table__cell-sub { overflow: hidden; text-overflow: ellipsis; }
+/* A name that opens something goes on in the next line, never over the next column. */
+.tf-table--variant-flush td.fill .tf-btn-link { white-space: normal; overflow-wrap: anywhere; text-align: start; }
 .tf-table--variant-flush td.num { font-family: inherit; white-space: nowrap; }
 .tf-table--variant-flush td.actions { padding-left: 0; }
 .tf-table--variant-flush tbody tr { cursor: pointer; }
