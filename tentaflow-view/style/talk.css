@@ -204,17 +204,17 @@ button.tv-filed:hover { background: color-mix(in srgb, var(--tf-accent-1) 34%, t
 
 /* ---- nothing was said yet ---- */
 
-.tv-talk__none { display: flex; flex: 1 0 auto; flex-direction: column; align-items: center; justify-content: center; padding: 20px 0; text-align: center; }
+.tv-talk__none { display: flex; flex: 1 0 auto; flex-direction: column; align-items: center; justify-content: center; margin-bottom: -20px; padding: 20px 0; text-align: center; }
 .tv-talk__sign { display: grid; place-items: center; width: 52px; height: 52px; margin-bottom: 14px; border-radius: 16px; background: color-mix(in srgb, var(--tf-accent-1) 18%, transparent); box-shadow: 0 0 24px color-mix(in srgb, var(--tf-accent-1) 35%, transparent); color: var(--tf-accent-2); }
 .tv-talk__sign > .tv-icon { width: 26px; height: 26px; }
-.tv-talk__hello { margin-bottom: 6px; background: var(--tf-gradient-logo); -webkit-background-clip: text; background-clip: text; font: 800 24px/36px Manrope, system-ui, sans-serif; -webkit-text-fill-color: transparent; }
+.tv-talk__hello { width: 100%; max-width: 580px; margin-bottom: 6px; background: var(--tf-gradient-logo); -webkit-background-clip: text; background-clip: text; font: 800 24px/36px Manrope, system-ui, sans-serif; -webkit-text-fill-color: transparent; }
 .tv-talk__what { max-width: 460px; color: var(--tf-text-2); font: 400 13px/19.5px Manrope, system-ui, sans-serif; }
 .tv-talk__offers { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; width: 100%; max-width: 580px; margin-top: 22px; }
-.tv-start { display: flex; flex-direction: column; gap: 2px; min-width: 0; padding: 12px 14px; border: 1px solid var(--tf-border); border-radius: 10px; background: var(--tf-bg-card); transition: border-color var(--tf-quick), background var(--tf-quick), transform var(--tf-quick); }
+.tv-start { display: flex; flex-direction: column; gap: 2px; min-width: 0; padding: 12px 14px; border: 1px solid var(--tf-border); border-radius: 10px; background: var(--tf-bg-card); text-align: left; transition: border-color var(--tf-quick), background var(--tf-quick), transform var(--tf-quick); }
 .tv-start:hover { border-color: var(--tf-accent-1); background: var(--tf-bg-card-hover); transform: translateY(-2px); }
 .tv-start__about { display: flex; align-items: center; gap: 6px; color: var(--tf-accent-2); font: 700 11px/16.5px Manrope, system-ui, sans-serif; }
 .tv-start__about > .tv-icon { width: 12px; height: 12px; }
-.tv-start__says { font: 500 12.5px/19px Manrope, system-ui, sans-serif; }
+.tv-start__says { font: 500 12.5px/18.75px Manrope, system-ui, sans-serif; }
 
 /* Over the last lines, right above the place to write. */
 .tv-talk__end { position: absolute; bottom: calc(100% + 8px); left: 50%; opacity: 0; transform: translate(-50%, 8px); transition: opacity var(--tf-quick), transform var(--tf-calm) var(--tf-spring-smooth); pointer-events: none; }
@@ -298,15 +298,12 @@ button.tv-filed:hover { background: color-mix(in srgb, var(--tf-accent-1) 34%, t
 .tv-dock__head > .tv-state { font: var(--tf-font-small); }
 .tv-dock > .tv-talk { flex: 1 1 0; height: auto; }
 
-@container talk (max-width: 859px) {
-  .tv-write__key { display: none; }
-}
 @container talk (max-width: 719px) {
   .tv-talk__all { --side: 14px; }
   .tv-talk__foot { padding: 8px 12px 14px; }
   .tv-said { gap: 10px; }
   .tv-talk__offers { grid-template-columns: minmax(0, 1fr); }
-  .tv-write__count:not(.is-near, .is-over) { display: none; }
+  .tv-write__key, .tv-write__count:not(.is-near, .is-over) { display: none; }
 }
 @container talk (max-width: 460px) {
   .tv-dock .tv-write__about { display: none; }

@@ -41,13 +41,16 @@
 .tv-login__title { font: 700 17px/24px Manrope, system-ui, sans-serif; }
 .tv-login__about { color: var(--tf-text); font: 400 13px/20px Manrope, system-ui, sans-serif; }
 .tv-login__row { display: flex; flex-direction: column; gap: 6px; }
-.tv-login__label { align-self: flex-start; color: var(--tf-text-2); font: 600 11px/16.5px Manrope, system-ui, sans-serif; letter-spacing: 0.04em; text-transform: uppercase; transform-origin: left center; transition: color 200ms ease, transform 200ms var(--tf-spring-smooth); }
-.tv-login__row:focus-within > .tv-login__label { color: var(--tf-accent-1); transform: scale(0.95); }
+.tv-login__label { align-self: flex-start; color: var(--tf-text-2); font: 600 11px/16.5px Manrope, system-ui, sans-serif; letter-spacing: 0.04em; text-transform: uppercase; }
 .tv-login__input { width: 100%; height: 36px; padding: 0 14px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius); background: var(--tf-bg-input); font-size: var(--tf-field-font); font-weight: 400; transition: border-color var(--tf-quick), background var(--tf-quick), box-shadow var(--tf-calm); }
 .tv-login__input:hover { border-color: var(--tf-border-hover); }
-.tv-login__input:focus, .tv-login__lang[aria-expanded="true"] { border-color: var(--tf-accent-1); outline: none; background: var(--tf-bg-card); box-shadow: 0 0 0 1px var(--tf-accent-1), 0 0 22px rgba(99, 102, 241, 0.35); }
+.tv-login__input:focus, .tv-login__lang[aria-expanded="true"] { border-color: var(--tf-accent-1); outline: none; background: var(--tf-bg-card); --glow: var(--tf-accent-1); box-shadow: 0 0 0 1px var(--glow), 0 0 12px color-mix(in srgb, var(--glow) 50%, transparent), 0 0 28px color-mix(in srgb, var(--glow) 30%, transparent), 0 0 56px color-mix(in srgb, var(--glow) 12%, transparent), 0 0 90px color-mix(in srgb, var(--glow) 4%, transparent); animation: tv-login-glow 2s ease-in-out; }
 .tv-login__row.is-wrong > .tv-login__input { border-color: var(--tf-danger); }
-.tv-login__row.is-wrong > .tv-login__input:focus { box-shadow: 0 0 0 1px var(--tf-danger), 0 0 22px rgba(239, 68, 68, 0.3); }
+.tv-login__row.is-wrong > .tv-login__input:focus { --glow: var(--tf-danger); }
+@keyframes tv-login-glow {
+  0% { box-shadow: 0 0 0 1px var(--glow), 0 0 8px color-mix(in srgb, var(--glow) 30%, transparent); }
+  50% { box-shadow: 0 0 0 1px var(--glow), 0 0 16px color-mix(in srgb, var(--glow) 60%, transparent), 0 0 36px color-mix(in srgb, var(--glow) 30%, transparent), 0 0 64px color-mix(in srgb, var(--glow) 10%, transparent); }
+}
 .tv-login__hint { color: var(--tf-text-3); font: 400 11px/16.5px Manrope, system-ui, sans-serif; }
 .tv-login__lang { display: flex; font-size: 13px; align-items: center; justify-content: space-between; margin-bottom: 8px; cursor: pointer; }
 .tv-login__lang > .tv-icon { width: 17px; height: 17px; margin-right: -4px; color: var(--tf-text-3); transition: transform var(--tf-calm) var(--tf-spring-smooth); }
