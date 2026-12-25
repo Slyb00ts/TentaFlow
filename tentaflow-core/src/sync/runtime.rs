@@ -708,7 +708,10 @@ pub fn record_kv_capture(capture: KvWriteCapture) -> LedgerResult<Option<SqlCapt
 /// tests that write before `init`), it falls back to a process-local clock so
 /// captures still receive a monotonic timestamp inside their write transaction.
 pub fn core_hlc_now() -> HybridLogicalTimestamp {
-    match SYNC_RUNTIME.get() {
+    let runtime = SYNC_RUNTIME.get();
+    #[cfg(test)]
+    let runtime = runtime.filter(|_| !NOT_STARTED.get());
+    match runtime {
         Some(runtime) => {
             if HLC_DEFERRED.with(|d| d.borrow().is_some()) {
                 let stamp = runtime.hlc.now();
@@ -724,6 +727,13 @@ pub fn core_hlc_now() -> HybridLogicalTimestamp {
         }
         None => fallback_hlc().now(),
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Set by a test of what a process writes before it starts the runtime:
+    /// another test of the same process may have started the shared one.
+    static NOT_STARTED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 thread_local! {
@@ -20836,10 +20846,12 @@ mod tests {
             let account = |name: &str| {
                 repository::create_user_account(db, name, "hash", name, "").expect("account")
             };
+            NOT_STARTED.set(true);
             let before = account("w11-before");
             let id = &runtime.local_node_id;
             repository::ensure_local_node_in_sync_identity(db, id, id, "linux").expect("identity");
             let users = [before, account("w11-after")];
+            NOT_STARTED.set(false);
             let mut signed = Vec::new();
             crate::sync::core_capture::drain_pending_core_captures_with(db, 64, |capture| {
                 let (user, captured) = (capture.resource_id.clone(), capture.hlc.clone());
