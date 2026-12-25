@@ -8,7 +8,6 @@
 .tv-scene__glow { opacity: 0.8; filter: blur(7px); mix-blend-mode: plus-lighter; }
 
 .tv-call { --mood: #5b6290; position: relative; display: grid; grid-template-columns: minmax(0, 1fr) 340px; min-width: 0; height: 100%; min-height: 0; overflow: hidden; background: #05071a; }
-.tv-call.is-close { grid-template-columns: minmax(0, 1fr) 300px; }
 .tv-call.is-narrow { grid-template-columns: minmax(0, 1fr); }
 .tv-call[data-mood="listens"] { --mood: var(--tf-success); }
 .tv-call[data-mood="thinks"] { --mood: var(--tf-warning); }

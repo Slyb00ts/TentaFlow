@@ -5,16 +5,15 @@
 
 use std::cmp::Ordering;
 
-use super::{Call, CallMsg, Line, Mic, Now, CLOSE, SEEN};
+use super::{Call, CallMsg, Line, Mic, Now, SEEN};
 use crate::agents::Mood;
 use crate::data::Tone;
 use crate::node::{boxed, icon, text, Kind, Node, On, Phase, Place, Str};
 use crate::parts;
 use crate::scene::Shown;
 
-/// The words beside the face, with much room and with less (`call.css` says the
-/// same).
-const ASIDE: [f64; 2] = [340.0, 300.0];
+/// The words beside the face (`call.css` says the same).
+const ASIDE: f64 = 340.0;
 /// The state above it, and the wave with the buttons under it.
 const TOP: f64 = 56.0;
 const LOW: f64 = 142.0;
@@ -45,14 +44,13 @@ impl Call {
     }
 
     pub(super) fn draw(&self) -> Node<CallMsg> {
-        let is_close = self.wide > 0.0 && self.wide < CLOSE;
         let mood = match self.seen() {
             Mood::Idle => "idle",
             Mood::Listens => "listens",
             Mood::Thinks => "thinks",
             Mood::Speaks => "speaks",
         };
-        boxed(if self.is_narrow() { "tv-call is-narrow" } else if is_close { "tv-call is-close" } else { "tv-call" })
+        boxed(if self.is_narrow() { "tv-call is-narrow" } else { "tv-call" })
             .attr("role", "group")
             .attr("aria-label", self.t("call"))
             .attr("data-mood", mood)
@@ -60,7 +58,7 @@ impl Call {
             .attr("aria-keyshortcuts", "Space")
             .on(On::Held, |event| Some(CallMsg::Hold(event.phase == Phase::Start)))
             .on(On::Resize, |event| Some(CallMsg::Wide(event.width, event.height)))
-            .child(self.stage(if self.is_narrow() { 0.0 } else { ASIDE[usize::from(is_close)] }))
+            .child(self.stage(if self.is_narrow() { 0.0 } else { ASIDE }))
             .maybe((!self.is_narrow()).then(|| self.aside()))
     }
 

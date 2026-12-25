@@ -225,9 +225,9 @@ fn only_the_last_of_a_long_conversation_are_drawn() {
 fn with_little_room_there_is_only_the_face() {
     let mut desk = speaks(1200.0);
     let has = |desk: &Desk<Call>, class: &str| !desk.paper.having(class).is_empty();
-    assert!(has(&desk, "tv-call__aside") && !has(&desk, "is-close"));
-    desk.send(CallMsg::Wide(999.0, 620.0));
-    assert!(has(&desk, "tv-call__aside") && has(&desk, "is-close"));
+    // The list of the conversations leaves this much of an ordinary screen.
+    desk.send(CallMsg::Wide(728.0, 620.0));
+    assert!(has(&desk, "tv-call__aside"));
     desk.send(CallMsg::Wide(390.0, 620.0));
     assert!(!has(&desk, "tv-call__aside") && has(&desk, "is-narrow"));
     // The words go on where they are when there is room again.

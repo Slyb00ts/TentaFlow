@@ -20,10 +20,8 @@ use crate::run::{Control, Cx};
 
 /// Older sentences belong in the written conversation.
 const SEEN: usize = 30;
-/// Narrower than this there is no place for the words beside the face, and
-/// narrower than that they get less of it.
+/// Narrower than this there is no place for the words beside the face.
 const NARROW: f64 = 720.0;
-const CLOSE: f64 = 1000.0;
 
 /// Something one of them said.
 #[derive(Clone, Debug, Default, PartialEq)]
