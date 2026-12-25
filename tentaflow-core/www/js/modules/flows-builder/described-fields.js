@@ -87,7 +87,7 @@ function openWindow(field, taken, save, anchor) {
 export function buildDescribedFields({ title, hint, changed }) {
   const el = document.createElement('div');
   el.className = 'tf-act__field tf-act__field--wide fb-described-fields';
-  el.innerHTML = '<div class="tf-act__label"></div><div class="fb-field-hint"></div><tf-table><tf-column key="name" renderer="node" fill></tf-column><tf-column key="kind" width="28%"></tf-column><tf-column key="required" width="22%"></tf-column></tf-table><div class="fb-field-hint" data-none></div><tf-button variant="ghost" size="sm" icon="plus"></tf-button>';
+  el.innerHTML = '<div class="tf-act__label"></div><div class="fb-field-hint"></div><tf-table variant="flush" narrow><tf-column key="name" renderer="node" fill></tf-column><tf-column key="kind" width="28%"></tf-column><tf-column key="required" width="22%"></tf-column></tf-table><div class="fb-field-hint" data-none></div><tf-button variant="ghost" size="sm" icon="plus" data-add></tf-button>';
   const [heading, note, table, none, add] = el.children;
   heading.textContent = title;
   note.textContent = hint;
