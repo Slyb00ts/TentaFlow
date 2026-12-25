@@ -19821,11 +19821,11 @@ pub struct MyOAuthEntryRow {
     pub expires_at_epoch: i64,
 }
 
-/// Zwraca wszystkie pary (addon, provider) w trybie `individual` ktore:
-/// - sa zadeklarowane w `addon_oauth_providers` (mode='individual'),
-/// - odpowiadaja addonom zainstalowanym i wlaczonym,
-/// - sa widoczne dla uzytkownika wg `is_addon_visible_to_user`.
-/// Dla kazdej pary LEFT JOIN do `user_oauth_accounts` (user_id) wyznacza status.
+/// The outside accounts a person may connect: of every enabled addon they can
+/// see, the sign-ins the administrator set up for everybody to use as
+/// themselves. The administrator's choice counts, not what the manifest
+/// proposes: an account shared by everybody is not the person's to connect. One
+/// they had connected before the sign-in was turned off stays, to be removed.
 pub fn list_my_oauth_entries(pool: &DbPool, user_id: &str) -> Result<Vec<MyOAuthEntryRow>> {
     let conn = acquire_read(pool)?;
     let sql = "
@@ -19848,11 +19848,15 @@ pub fn list_my_oauth_entries(pool: &DbPool, user_id: &str) -> Result<Vec<MyOAuth
             acc.revoked
         FROM addon_oauth_providers p
         JOIN addons a ON a.addon_id = p.addon_id
+        JOIN addon_oauth_config c
+            ON c.addon_id = p.addon_id
+           AND c.provider_id = p.provider_id
         LEFT JOIN user_oauth_accounts acc
             ON acc.addon_id = p.addon_id
            AND acc.provider_id = p.provider_id
            AND acc.user_id = ?1
-        WHERE p.mode = 'individual'
+        WHERE c.oauth_mode = 'individual'
+          AND (c.enabled = 1 OR acc.revoked = 0)
           AND a.is_enabled = 1
         ORDER BY a.addon_id, p.provider_id
     ";
@@ -20719,6 +20723,48 @@ mod permission_and_oauth_tests {
         assert_eq!(stored, fake_encrypted, "blob powinien byc zapisany 1:1");
         // Nie jest plaintextem "secret123" - zaden zrozumialy ciag nie pojawia sie w blobie
         assert_ne!(stored, b"secret123".to_vec());
+    }
+
+    #[test]
+    fn the_choice_of_the_administrator_decides_whose_account_it_is() {
+        let db = setup_db();
+        register_test_addon(&db, "office");
+        let user = create_user(&db, "anna");
+        acquire(&db)
+            .unwrap()
+            .execute_batch(
+                "UPDATE addons SET is_enabled = 1 WHERE addon_id = 'office';
+                 INSERT INTO addon_oauth_providers (addon_id, provider_id, authorize_url, token_url, mode)
+                 VALUES ('office', 'microsoft', 'https://m/a', 'https://m/t', 'individual');",
+            )
+            .unwrap();
+        let choose = |enabled, mode| {
+            upsert_oauth_config(&db, "office", "microsoft", "client", None, "https://x/cb", enabled, None, mode).unwrap()
+        };
+        let listed = || {
+            list_my_oauth_entries(&db, &user)
+                .unwrap()
+                .into_iter()
+                .map(|entry| entry.status)
+                .collect::<Vec<_>>()
+        };
+
+        assert!(listed().is_empty(), "nobody can sign in before it is set up");
+        choose(true, "individual");
+        assert_eq!(listed(), ["not_connected"]);
+        choose(true, "global");
+        assert!(listed().is_empty(), "the shared account is the administrator's");
+        choose(false, "individual");
+        assert!(listed().is_empty());
+
+        acquire(&db)
+            .unwrap()
+            .execute(
+                "INSERT INTO user_oauth_accounts (user_id, addon_id, provider_id) VALUES (?1, 'office', 'microsoft')",
+                [&user],
+            )
+            .unwrap();
+        assert_eq!(listed(), ["active"], "a connected account can still be removed");
     }
 
     // -------- OAuth pending states --------
