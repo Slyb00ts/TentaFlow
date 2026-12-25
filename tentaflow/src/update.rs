@@ -522,7 +522,7 @@ pub fn run(check_only: bool, force: bool, file: Option<&Path>, recover: bool) ->
     if recover {
         return recover_interrupted();
     }
-    let current = env!("CARGO_PKG_VERSION");
+    let current = installed_version(InstallReceipt::load().as_ref());
     let client = http()?;
 
     let tag = match file {
@@ -530,7 +530,7 @@ pub fn run(check_only: bool, force: bool, file: Option<&Path>, recover: bool) ->
         None => latest_tag(&client)?,
     };
     let latest = Version::parse(&tag);
-    let newer = latest > Version::parse(current);
+    let newer = latest > Version::parse(&current);
 
     println!("Installed: {current}");
     match file {
@@ -795,6 +795,16 @@ fn current_version_dir(receipt: &InstallReceipt) -> PathBuf {
         Ok(target) if target.is_absolute() => target,
         Ok(target) => receipt.prefix.join(target),
         Err(_) => receipt.prefix.join("versions").join(&receipt.version),
+    }
+}
+
+/// The version this installation runs. The program at hand may be another one:
+/// the first update from v0.6.0-beta is done by the new version, run from its
+/// unpacked archive.
+fn installed_version(receipt: Option<&InstallReceipt>) -> String {
+    match receipt {
+        Some(receipt) => dir_name(&current_version_dir(receipt)),
+        None => env!("CARGO_PKG_VERSION").to_string(),
     }
 }
 
@@ -1149,6 +1159,25 @@ mod tests {
             home: "/var/lib/tentaflow".into(),
             service_scope: "system".into(),
         }
+    }
+
+    #[test]
+    fn the_installed_version_is_the_one_of_the_installation_not_of_this_program() {
+        let tmp = tempfile::tempdir().unwrap();
+        let installed = InstallReceipt {
+            version: "0.0.1-beta".into(),
+            prefix: tmp.path().into(),
+            ..receipt()
+        };
+        assert_eq!(installed_version(Some(&installed)), "0.0.1-beta");
+        assert_eq!(installed_version(None), env!("CARGO_PKG_VERSION"));
+
+        // The new version finished an update after its updater was gone, so
+        // the receipt still names the old one.
+        let new = tmp.path().join("versions").join("0.0.2");
+        fs::create_dir_all(&new).unwrap();
+        swap_current(tmp.path(), &new).unwrap();
+        assert_eq!(installed_version(Some(&installed)), "0.0.2");
     }
 
     #[test]
