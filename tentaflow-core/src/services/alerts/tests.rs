@@ -764,6 +764,38 @@ fn the_list_of_who_is_told_is_checked_and_hides_the_addresses_of_programs() {
 }
 
 #[test]
+fn a_long_subject_ends_with_a_whole_sentence_or_word() {
+    let mut line = store::Line {
+        alert: 1,
+        kind: Kind::ScheduleSkipped,
+        params: [
+            ("name", "Nocne pobranie wyników"),
+            ("planned_ms", "1766624160000"),
+        ]
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .into(),
+        began_at_ms: 0,
+        ended_at_ms: None,
+        of_the_end: false,
+    };
+    let clock = words::Clock::in_zone(chrono_tz::Tz::UTC);
+    let said = |line: &store::Line| {
+        words::letter("pl", "serwer-cmc", std::slice::from_ref(line), clock).subject
+    };
+
+    let sentence = said(&line);
+    assert!(
+        sentence.contains("nie ruszyło, choć miało ruszyć"),
+        "{sentence}"
+    );
+    assert!(!sentence.contains("Poprzednie"), "{sentence}");
+
+    line.params.insert("name".into(), "Pobranie ".repeat(30));
+    let word = said(&line);
+    assert!(word.ends_with("Pobranie…"), "{word}");
+}
+
+#[test]
 fn every_language_says_everything_with_the_same_names() {
     let names = |text: &str| -> BTreeSet<String> {
         text.split('{')

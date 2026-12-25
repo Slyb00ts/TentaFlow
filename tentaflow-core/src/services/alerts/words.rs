@@ -234,7 +234,21 @@ fn subject(language: &str, key: &str, node: &str, what: &str) -> String {
         "node" => Some(node.to_string()),
         _ => Some(what.to_string()),
     });
-    subject.chars().take(SUBJECT_MAX).collect()
+    shortened(subject)
+}
+
+/// A subject too long for a list of letters ends with a whole sentence, or with
+/// a whole word when even the first sentence does not fit.
+fn shortened(subject: String) -> String {
+    let Some((end, _)) = subject.char_indices().nth(SUBJECT_MAX) else {
+        return subject;
+    };
+    let head = &subject[..end];
+    match (head.rfind(". "), head.rfind(' ')) {
+        (Some(sentence), _) => head[..sentence].to_string(),
+        (None, Some(word)) => format!("{}…", &head[..word]),
+        (None, None) => head.to_string(),
+    }
 }
 
 pub fn letter(language: &str, node: &str, lines: &[Line], clock: Clock) -> Said {
