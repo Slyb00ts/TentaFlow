@@ -11,7 +11,7 @@ use tentaflow_view::busy;
 use tentaflow_view::data::{Choice, Field, FieldKind, Id, Memory, Right, Tone, Value};
 use tentaflow_view::form::{Form, FormMsg};
 use tentaflow_view::frame::Family;
-use tentaflow_view::grid::{self, Action, Column, Grid, Look, Options, Role, Select, View};
+use tentaflow_view::grid::{self, Action, Column, Grid, Look, Options, Role, Rows, Select, View};
 use tentaflow_view::head::{page, tabs, trail, Head, Tab};
 use tentaflow_view::node::{boxed, text, On};
 use tentaflow_view::parts::{self, Button, Weight};
@@ -497,7 +497,7 @@ fn accounts(now: i64, locale: &Locale) -> Grid {
         resize: true,
         select: Select::Many,
         noun: Some("konto|konta|kont".into()),
-        actions: vec![Action { id: "leave".into(), label: "Odłącz".into(), icon: "logout", danger: true }],
+        actions: vec![Action::new("leave", "Odłącz", "logout").danger().on(Rows::Any)],
         ..Options::default()
     };
     Grid::new(Rc::new(memory), columns, options, locale.clone())

@@ -6,6 +6,7 @@
 //          charts. The same numbers can be read as a table.
 // =============================================================================
 
+pub mod flame;
 pub mod heat;
 pub mod outline;
 pub mod scale;

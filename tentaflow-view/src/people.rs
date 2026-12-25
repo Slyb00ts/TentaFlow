@@ -238,7 +238,12 @@ impl Control for People {
         if self.flat {
             return boxed("tv-people is-flat").child(self.looks()).child(self.list());
         }
-        let hint = if self.chosen.is_empty() { "people.choose" } else { "people.add" };
+        let groups = self.all.iter().any(|who| who.sort == Sort::Group);
+        let hint = match self.chosen.is_empty() {
+            true if groups => "people.choose_any",
+            true => "people.choose",
+            false => "people.add",
+        };
         // One was chosen: the field is full, a press on it changes who.
         let full = !self.many && !self.chosen.is_empty();
         let opens = Node::new(Kind::Button, "tv-people__open")

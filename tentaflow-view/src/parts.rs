@@ -30,6 +30,8 @@ pub struct Button {
     pub weight: Weight,
     /// The label is only read out.
     pub bare: bool,
+    /// The label is only read out where there is little room, on a phone.
+    pub brief: bool,
     pub on: bool,
     pub off: bool,
     pub small: bool,
@@ -41,7 +43,7 @@ pub struct Button {
 
 impl Button {
     pub fn new(label: impl Into<Str>) -> Button {
-        Button { label: label.into(), icon: None, weight: Weight::Plain, bare: false, on: false, off: false, small: false, after: None, busy: false }
+        Button { label: label.into(), icon: None, weight: Weight::Plain, bare: false, brief: false, on: false, off: false, small: false, after: None, busy: false }
     }
 
     pub fn icon(mut self, icon: &'static str) -> Button {
@@ -56,6 +58,11 @@ impl Button {
 
     pub fn bare(mut self) -> Button {
         self.bare = true;
+        self
+    }
+
+    pub fn brief(mut self) -> Button {
+        self.brief = true;
         self
     }
 
@@ -102,7 +109,7 @@ impl Button {
 
     fn bones<M: 'static>(self) -> Node<M> {
         let class = format!(
-            "tv-btn tv-btn--{}{}{}{}",
+            "tv-btn tv-btn--{}{}{}{}{}",
             match self.weight {
                 Weight::Main => "main",
                 Weight::Plain => "plain",
@@ -111,13 +118,14 @@ impl Button {
                 Weight::Final => "final",
             },
             if self.bare { " is-bare" } else { "" },
+            if self.brief { " is-brief" } else { "" },
             if self.small { " is-small" } else { "" },
             if self.on { " is-on" } else { "" },
         );
         let node = Node::new(Kind::Button, class)
             .maybe(if self.busy { Some(spinner()) } else { self.icon.map(icon) })
             .attr_if(self.busy, "aria-busy", "true")
-            .attr_if(self.bare, "aria-label", self.label.clone())
+            .attr_if(self.bare || self.brief, "aria-label", self.label.clone())
             .attr_if(self.bare, "title", self.label.clone())
             .attr_if(self.off, "disabled", "");
         let node = if self.bare { node } else { node.child(text("tv-btn__label", self.label)) };

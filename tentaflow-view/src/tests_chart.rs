@@ -6,6 +6,7 @@
 
 use std::rc::Rc;
 
+use crate::chart::flame::{Flame, FlameMsg, Frame};
 use crate::chart::heat::{Heat, HeatMsg};
 use crate::chart::outline;
 use crate::chart::scale::{moments, Scale};
@@ -471,4 +472,63 @@ fn the_part_that_is_shown_is_dragged_and_stays_inside() {
     assert_eq!(shown(&desk), ("75.000%".into(), "25.000%".into()));
     drag(&mut desk, Grip::From, 4000.0);
     assert_eq!(shown(&desk).1, "0.250%", "it cannot be closed");
+}
+
+fn stack(names: &[&str], time: f64) -> (Vec<Frame>, f64) {
+    (names.iter().map(|name| Frame { name: (*name).into(), from: "libc.so.6".into(), kind: 0 }).collect(), time)
+}
+
+fn flame() -> Desk<Flame> {
+    let stacks = [stack(&["main", "read"], 10.0), stack(&["main", "write", "flush"], 30.0), stack(&["main"], 20.0), stack(&["idle"], 40.0)];
+    let mut desk = Desk::new(Flame::new("Pomiar", &["Program"], number("próbka|próbki|próbek", 0), Locale::new("pl")).stacks(stacks));
+    desk.send(FlameMsg::Size(1000.0));
+    desk
+}
+
+/// Every box: what it says, its row, where it begins and how wide it is.
+fn boxes(desk: &Desk<Flame>) -> Vec<(String, f64, f64, f64)> {
+    let place = |id: u32, slot: &str| desk.paper.place(id, slot);
+    desk.paper.having("tv-flame__box").into_iter().map(|id| (desk.paper.attr(id, "aria-label").to_owned(), place(id, "y") / 22.0, place(id, "x").round(), (place(id, "w") + 1.0).round())).collect()
+}
+
+#[test]
+fn a_box_is_as_wide_as_its_share_and_lies_under_the_one_that_called_it() {
+    let desk = flame();
+    let seen = boxes(&desk);
+    let expected = [("Pomiar, 100%", 0.0, 0.0, 1000.0), ("main, 60%", 1.0, 0.0, 600.0), ("write, 30%", 2.0, 0.0, 300.0), ("flush, 30%", 3.0, 0.0, 300.0), ("read, 10%", 2.0, 300.0, 100.0), ("idle, 40%", 1.0, 600.0, 400.0)];
+    assert_eq!(seen, expected.map(|(name, row, x, wide)| (name.to_owned(), row, x, wide)));
+}
+
+#[test]
+fn a_pressed_box_becomes_the_whole_and_pressing_it_again_goes_back_to_its_caller() {
+    let mut desk = flame();
+    let write = desk.paper.having("tv-flame__box")[2];
+    desk.press(write);
+    let seen = boxes(&desk);
+    assert_eq!(seen.iter().map(|(name, _, x, wide)| (name.as_str(), *x, *wide)).collect::<Vec<_>>(), [("Pomiar, 100%", 0.0, 1000.0), ("main, 60%", 0.0, 1000.0), ("write, 30%", 0.0, 1000.0), ("flush, 30%", 0.0, 1000.0)]);
+    desk.press(write);
+    assert_eq!(boxes(&desk)[2], ("write, 30%".to_owned(), 2.0, 0.0, 500.0));
+}
+
+#[test]
+fn a_found_function_is_counted_once_even_when_it_calls_itself() {
+    let stacks = [stack(&["walk", "walk"], 30.0), stack(&["idle"], 70.0)];
+    let mut desk = Desk::new(Flame::new("Pomiar", &["Program"], number("", 0), Locale::new("pl")).stacks(stacks));
+    desk.send(FlameMsg::Size(1000.0));
+    desk.send(FlameMsg::Find("WALK".into()));
+    assert_eq!(desk.words("tv-flame__found"), ["razem 30%"]);
+    assert_eq!(desk.paper.having("is-hushed").len(), 2);
+}
+
+#[test]
+fn two_measurements_are_compared_by_share_not_by_length() {
+    // Twice as long, and only one of the two takes a bigger part than before.
+    let now = [stack(&["parse"], 120.0), stack(&["send"], 80.0)];
+    let then = [stack(&["parse"], 40.0), stack(&["send"], 60.0)];
+    let mut desk = Desk::new(Flame::new("Pomiar", &[], number("", 0), Locale::new("pl")).stacks(now).before(then));
+    desk.send(FlameMsg::Size(1000.0));
+    let tones: Vec<_> = desk.paper.having("tv-flame__box").into_iter().map(|id| desk.paper.attr(id, "data-tone").to_owned()).collect();
+    assert_eq!(tones, ["plain", "bad", "good"]);
+    desk.send(FlameMsg::Over(Some(1)));
+    assert!(desk.words("tv-read__value").iter().any(|says| says == "+20,0 p.p."), "{:?}", desk.words("tv-read__value"));
 }

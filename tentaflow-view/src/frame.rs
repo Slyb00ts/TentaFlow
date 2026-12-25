@@ -47,13 +47,11 @@ pub struct Entry {
     pub count: u32,
     /// Why it cannot be opened now.
     pub off: Option<Str>,
-    /// Not a place yet: makes a new one.
-    pub makes: bool,
 }
 
 impl Entry {
     pub fn new(id: &str, label: &str, icon: &'static str) -> Entry {
-        Entry { id: id.into(), label: label.into(), about: "".into(), icon, family: Family::Work, count: 0, off: None, makes: false }
+        Entry { id: id.into(), label: label.into(), about: "".into(), icon, family: Family::Work, count: 0, off: None }
     }
 
     pub fn about(mut self, about: &str) -> Entry {
@@ -73,11 +71,6 @@ impl Entry {
 
     pub fn off(mut self, why: &str) -> Entry {
         self.off = Some(why.into());
-        self
-    }
-
-    pub fn makes(mut self) -> Entry {
-        self.makes = true;
         self
     }
 }

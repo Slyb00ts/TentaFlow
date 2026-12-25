@@ -14,6 +14,7 @@ use tentaflow_view::{Control, Cx, Locale, Nested, Node, Str, Told};
 
 use crate::drafts::account::{AccountMsg, Mine};
 use crate::drafts::addons::{Addons, AddonsMsg};
+use crate::drafts::analytics::{Analytics, AnalyticsMsg};
 
 const HOME: &str = "apps-home";
 /// Opened from the menu under the name of the person.
@@ -103,7 +104,6 @@ fn apps() -> Vec<Part> {
             one("benchmark", "Benchmark Studio", "gauge", Thinking, "Szybkość i jakość modeli"),
             one("code", "Code Studio", "code", Work, "Kod razem z agentami"),
             one("quant", "TentaQuant", "atom", Thinking, "").off("Wymaga karty graficznej"),
-            one("new", "Nowa aplikacja", "plus", Work, "Z przepływu albo z opisu").makes(),
         ]),
     ]
 }
@@ -116,6 +116,7 @@ pub enum ProgramMsg {
     Events(grid::Msg),
     Mine(AccountMsg),
     Addons(AddonsMsg),
+    Analytics(AnalyticsMsg),
 }
 
 pub struct Program {
@@ -125,6 +126,7 @@ pub struct Program {
     events: Nested<Grid>,
     mine: Nested<Mine>,
     addons: Nested<Addons>,
+    analytics: Nested<Analytics>,
 }
 
 impl Program {
@@ -134,7 +136,7 @@ impl Program {
         let own = vec![Entry::new(MINE, "Moje konto", "user")];
         let mut frame = Frame::new(logo, menu(), "Anna Kowalska", "Administrator", locale.clone()).mark("Produkcja", Tone::Bad).languages(&LANGUAGES, language).acts(own);
         frame.go(if here.is_empty() { HOME } else { here });
-        Program { frame: Nested::new("frame", frame), apps: Nested::new("apps", Apps::new(logo, "Anna", apps(), locale.clone())), mine: Nested::new("mine", Mine::new(locale.clone(), now, state)), addons: Nested::new("addons", Addons::new(locale, now, state)), files: Nested::new("files", files), events: Nested::new("events", events) }
+        Program { frame: Nested::new("frame", frame), apps: Nested::new("apps", Apps::new(logo, "Anna", apps(), locale.clone())), mine: Nested::new("mine", Mine::new(locale.clone(), now, state)), addons: Nested::new("addons", Addons::new(locale.clone(), now, state)), analytics: Nested::new("analytics", Analytics::new(locale, now, state)), files: Nested::new("files", files), events: Nested::new("events", events) }
     }
 
     fn screen(&self) -> Node<ProgramMsg> {
@@ -144,6 +146,7 @@ impl Program {
             HOME => self.apps.view(ProgramMsg::Apps),
             MINE => self.mine.view(ProgramMsg::Mine),
             "addons" => self.addons.view(ProgramMsg::Addons),
+            "analytics" => self.analytics.view(ProgramMsg::Analytics),
             "s3" => titled("Magazyn danych", self.files.view(ProgramMsg::Files)),
             "events" => titled("Zdarzenia", self.events.view(ProgramMsg::Events)),
             _ => parts::nothing("workflow", "Tego ekranu nie ma w podglądzie".into(), "Są: Wszystkie aplikacje, Magazyn danych i Zdarzenia (w Zarządzaniu).".into(), None),
@@ -177,6 +180,7 @@ impl Control for Program {
             ProgramMsg::Events(message) => self.events.update(message, cx, ProgramMsg::Events),
             ProgramMsg::Mine(message) => self.mine.update(message, cx, ProgramMsg::Mine),
             ProgramMsg::Addons(message) => self.addons.update(message, cx, ProgramMsg::Addons),
+            ProgramMsg::Analytics(message) => self.analytics.update(message, cx, ProgramMsg::Analytics),
         };
         self.follow(told, cx);
     }

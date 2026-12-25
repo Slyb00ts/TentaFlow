@@ -11,7 +11,7 @@ use crate::node::{boxed, icon, text, Key, Kind, Node, On, Place, Str};
 /// A screen that scrolls as a whole: its head and what is under it, no wider than
 /// can be read. The distances between the parts are given here.
 pub fn page<M: 'static>(head: Head<M>, parts: impl IntoIterator<Item = Node<M>>) -> Node<M> {
-    boxed("tv-leaf").child(boxed("tv-leaf__in").child(head.node()).all(parts))
+    boxed("tv-leaf").child(boxed(if head.wide { "tv-leaf__in is-wide" } else { "tv-leaf__in" }).child(head.node()).all(parts))
 }
 
 /// One tab. `id` is what the owner gets back.
@@ -97,11 +97,12 @@ pub struct Head<M> {
     /// From the left: the least important first, what the screen is for last.
     pub does: Vec<Node<M>>,
     pub tabs: Option<Node<M>>,
+    pub wide: bool,
 }
 
 impl<M: 'static> Head<M> {
     pub fn new(title: impl Into<Str>) -> Head<M> {
-        Head { title: title.into(), about: "".into(), icon: None, state: None, trail: None, does: Vec::new(), tabs: None }
+        Head { title: title.into(), about: "".into(), icon: None, state: None, trail: None, does: Vec::new(), tabs: None, wide: false }
     }
 
     pub fn about(mut self, about: impl Into<Str>) -> Head<M> {
@@ -131,6 +132,12 @@ impl<M: 'static> Head<M> {
 
     pub fn tabs(mut self, tabs: Node<M>) -> Head<M> {
         self.tabs = Some(tabs);
+        self
+    }
+
+    /// The page is made of wide tables and charts, not of sentences.
+    pub fn wide(mut self) -> Head<M> {
+        self.wide = true;
         self
     }
 

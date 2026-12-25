@@ -177,9 +177,13 @@
   .tv-top__line { flex-wrap: wrap; gap: 10px 11px; }
   .tv-top__does { flex: 1 1 100%; flex-wrap: wrap; }
   .tv-top__does > .tv-field { flex: 1 1 100%; }
-  .tv-top__does > .tv-btn:not(.is-bare) { flex: 1 1 0; }
+  .tv-top__does > .tv-btn:not(.is-bare, .is-brief) { flex: 1 1 0; }
+  .tv-btn.is-brief { width: var(--tf-control); padding: 0; }
+  .tv-btn.is-brief > .tv-btn__label { display: none; }
+  .tv-top__does > .tv-line { flex: 1 1 0; }
+  .tv-top__does > .tv-line > .tv-btn:not(.is-bare) { flex: 1 1 0; }
   /* A small button or two stay next to the name. */
-  .tv-top__does:not(:has(> .tv-btn:not(.is-bare), > .tv-field)) { flex: none; }
+  .tv-top__does:not(:has(> .tv-btn:not(.is-bare), > .tv-field, > .tv-line)) { flex: none; }
   .tv-top__about { white-space: normal; }
   /* One step back is enough where there is no room. */
   .tv-trail > :not(.is-last) { display: none; }

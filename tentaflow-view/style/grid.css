@@ -13,6 +13,9 @@
 .tv-bar-top > .tv-field { flex: 0 1 260px; }
 .is-narrow > .tv-bar-top > .tv-field { flex: 1 1 0; }
 .is-narrow > .tv-bar-top > .tv-space { display: none; }
+.is-narrow > .tv-bar-top:has(> .tv-switcher:first-child) { flex-wrap: wrap; }
+.is-narrow > .tv-bar-top > .tv-switcher:first-child { flex: 1 0 100%; }
+.is-narrow > .tv-bar-top > .tv-switcher:first-child > .tv-switcher__one { flex: 1 1 0; justify-content: center; }
 .tv-sum { flex: none; padding: 0 4px; color: var(--tf-text-3); font: var(--tf-font-small); font-variant-numeric: tabular-nums; white-space: nowrap; }
 
 .tv-chips { display: flex; flex: none; align-items: center; gap: 6px; min-width: 0; flex-wrap: wrap; }
@@ -216,7 +219,7 @@
 .tv-wait { width: var(--share); height: 9px; border-radius: 5px; background: var(--tf-border-control); opacity: 0; animation: tv-wait 700ms 160ms ease-in-out infinite alternate; }
 
 .tv-bar, .tv-span { display: flex; flex: 1 1 0; align-items: center; gap: 10px; min-width: 0; }
-.tv-bar__says, .tv-span__says { flex: none; min-width: 58px; font-variant-numeric: tabular-nums; text-align: right; }
+.tv-bar__says, .tv-span__says { flex: none; min-width: max(58px, var(--says, 0ch)); font-variant-numeric: tabular-nums; text-align: right; }
 .tv-bar__way, .tv-span__way { position: relative; flex: 1 1 0; min-width: 0; height: 6px; overflow: hidden; border-radius: 3px; background: var(--tf-fill-hover); }
 .tv-bar__fill, .tv-span__fill { position: absolute; top: 0; bottom: 0; left: var(--from, 0%); width: max(3px, var(--share)); border-radius: 3px; background: var(--tone, var(--tf-data-1)); }
 .tv-span__says { min-width: 74px; color: var(--tf-text-2); }
@@ -316,7 +319,8 @@
 .tv-pair { display: flex; flex-direction: column; justify-content: center; min-width: 0; height: 38px; }
 .tv-pair__name { color: var(--tf-text-3); font: var(--tf-font-tiny); font-weight: 500; }
 .tv-pair__value { display: flex; min-width: 0; overflow: hidden; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.tv-pair__value .tv-bar__says { min-width: 0; }
+.tv-pair__value .tv-bar__says, .tv-words > .tv-bar > .tv-bar__says { min-width: 0; }
+.tv-words > .tv-bar { flex: none; margin-top: 3px; color: var(--tf-text-2); font: var(--tf-font-small); }
 .tv-pair .tv-face { display: none; }
 
 /* ---- nothing to show ---- */
@@ -330,6 +334,8 @@
 /* ---- over the lower edge ---- */
 
 .tv-float { position: absolute; bottom: 14px; left: 0; right: 0; z-index: 5; display: flex; align-items: center; gap: 8px; width: max-content; max-width: calc(100% - 24px); min-height: 44px; margin: 0 auto; padding: 4px 8px 4px 16px; border: 1px solid var(--tf-border-control); border-radius: 12px; background: var(--tf-bg-window); box-shadow: var(--tf-shadow-lg); animation: tv-rise var(--tf-calm) var(--tf-ease-out); }
+/* Room for it after the last row, so that it hides none for good. */
+.tv-grid:has(> .tv-float) .tv-body { margin-bottom: 72px; }
 .tv-float > .tv-icon { color: var(--tf-text-3); }
 .tv-float.is-wrong > .tv-icon { color: var(--tf-danger-text); }
 .tv-float__says { min-width: 0; margin-right: 6px; font-weight: 600; }

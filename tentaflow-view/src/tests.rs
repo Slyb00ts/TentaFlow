@@ -328,7 +328,7 @@ fn a_small_menu_keeps_the_names_for_those_who_do_not_see_the_pictures() {
 fn an_application_is_found_by_its_name_or_by_what_it_does() {
     let parts = vec![
         Part::new("Na co dzień", vec![Entry::new("chat", "Chat", "chat").about("Rozmowa z modelem"), Entry::new("quant", "TentaQuant", "atom").off("Wymaga karty graficznej")]),
-        Part::new("Dane", vec![Entry::new("s3", "Magazyn danych", "database").about("Pliki i obrazy"), Entry::new("new", "Nowa aplikacja", "plus").makes()]),
+        Part::new("Dane", vec![Entry::new("s3", "Magazyn danych", "database").about("Pliki i obrazy")]),
     ];
     let mut desk = Desk::new(Apps::new("logo.png", "Anna", parts, locale()));
     let field = desk.paper.having("tv-field__input")[0];
@@ -336,7 +336,7 @@ fn an_application_is_found_by_its_name_or_by_what_it_does() {
     // Enter with nothing written opens nothing.
     desk.event(field, On::Key, enter());
     assert!(desk.told.is_empty());
-    assert_eq!(desk.words("tv-app").len(), 4);
+    assert_eq!(desk.words("tv-app").len(), 3);
     desk.type_in(field, "OBRAZY");
     assert_eq!(desk.words("tv-app"), ["Magazyn danych Pliki i obrazy"]);
     assert_eq!(desk.words("tv-apps__title"), ["Dane"]);
@@ -348,7 +348,7 @@ fn an_application_is_found_by_its_name_or_by_what_it_does() {
     desk.type_in(field, "maga");
     desk.event(field, On::Key, enter());
     assert_eq!(desk.told, ["go"]);
-    assert_eq!(desk.words("tv-app").len(), 4);
+    assert_eq!(desk.words("tv-app").len(), 3);
 }
 
 /// Two controls that chose the same name for a class spoil each other's looks.

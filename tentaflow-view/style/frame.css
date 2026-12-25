@@ -11,6 +11,7 @@
 /* A screen that scrolls as a whole. */
 .tv-leaf { min-width: 0; }
 .tv-leaf__in { display: flex; flex-direction: column; gap: 14px; max-width: 1040px; margin: 0 auto; padding: 18px 24px 28px; }
+.tv-leaf__in.is-wide { max-width: 1560px; }
 /* A screen as high as the window; what is in it scrolls by itself. */
 .tv-page { display: flex; flex-direction: column; gap: 12px; height: 100%; padding: 18px 24px 20px; }
 .tv-page__title { flex: none; font: 700 20px/26px Manrope, system-ui, sans-serif; letter-spacing: -0.01em; }
@@ -118,9 +119,6 @@
 .tv-app__words { display: flex; flex: 1 1 0; flex-direction: column; min-width: 0; }
 .tv-app__name { overflow: hidden; font: var(--tf-font-head); line-height: 19px; text-overflow: ellipsis; white-space: nowrap; }
 .tv-app__about { overflow: hidden; color: var(--tf-text-3); font: var(--tf-font-small); text-overflow: ellipsis; white-space: nowrap; }
-.tv-app.is-new { border-style: dashed; border-color: var(--tf-border-control); background: none; box-shadow: none; }
-.tv-app.is-new > .tv-app__picture { border: 1px dashed var(--tf-border-hover); background: none; box-shadow: none; color: var(--tf-accent-2); }
-.tv-app.is-new .tv-app__name { color: var(--tf-text-2); }
 
 @media (max-width: 640px) {
   .tv-page { gap: 10px; padding: 12px 12px calc(12px + env(safe-area-inset-bottom)); }
@@ -134,7 +132,7 @@
   .tv-apps__part { margin-top: 18px; }
   .tv-apps__title { color: var(--tf-text-2); font-size: 13px; }
   .tv-apps__grid { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px 6px; }
-  .tv-app, .tv-app.is-new { flex-direction: column; justify-content: flex-start; gap: 7px; min-height: 0; padding: 2px 0; border: 0; background: none; box-shadow: none; text-align: center; }
+  .tv-app { flex-direction: column; justify-content: flex-start; gap: 7px; min-height: 0; padding: 2px 0; border: 0; background: none; box-shadow: none; text-align: center; }
   .tv-app:hover:not(:disabled) { background: none; }
   .tv-app:active:not(:disabled) > .tv-app__picture { filter: brightness(1.2); }
   .tv-app__picture { width: 54px; height: 54px; border-radius: 16px; }

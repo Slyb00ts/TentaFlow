@@ -5,7 +5,7 @@
 // =============================================================================
 
 use crate::data::{FieldKind, Line, Record};
-use crate::node::{boxed, icon, text, Node, On, Place};
+use crate::node::{boxed, icon, text, Node, On, Place, Str};
 use crate::parts;
 
 use super::cells::share_of;
@@ -90,16 +90,48 @@ impl Grid {
             Look::Over { note } => Some(note),
             _ => None,
         });
+        // What has a bar of its own is not said twice.
+        let part = self.part_of();
+        let barred = |name: &Str| part.is_some_and(|(column, whole)| column.field == *name || whole == name);
         let says: Vec<_> = under
             .chain(self.by_role(Role::Note).map(|column| &column.field))
-            .chain(self.by_role(Role::Fact).map(|column| &column.field).filter(|name| !self.feed.field(name).is_some_and(|field| matches!(field.kind, FieldKind::Right(_)))).take(facts))
-            .filter_map(|name| {
-                let field = self.feed.field(name)?;
-                let says = self.locale.brief(field, &self.value(record, name));
-                (!says.is_empty()).then_some(says)
-            })
+            .filter_map(|name| Some(self.locale.brief(self.feed.field(name)?, &self.value(record, name))).filter(|says| !says.is_empty()))
+            .chain(
+                self.by_role(Role::Fact)
+                    .filter(|column| !barred(&column.field) && !self.feed.field(&column.field).is_some_and(|field| matches!(field.kind, FieldKind::Right(_))))
+                    .take(facts)
+                    .filter_map(|column| self.fact_of(record, column)),
+            )
             .collect();
         (!says.is_empty()).then(|| self.found_in(says.join(" · ").into(), "tv-note"))
+    }
+
+    /// A fact away from its head: a number is said with the name of what it counts.
+    fn fact_of(&self, record: &Record, column: &Column) -> Option<Str> {
+        let field = self.feed.field(&column.field)?;
+        let says = self.locale.brief(field, &self.value(record, &column.field));
+        match says.is_empty() {
+            true => None,
+            false if field.kind.is_number() => Some(format!("{} {says}", field.label).into()),
+            false => Some(says),
+        }
+    }
+
+    /// The column that shows a part of a limit, and the field of the limit.
+    pub(super) fn part_of(&self) -> Option<(&Column, &Str)> {
+        self.by_role(Role::Fact).find_map(|column| match &column.look {
+            Look::Of { whole } => Some((column, whole)),
+            _ => None,
+        })
+    }
+
+    /// On a phone the bar of a limit stands under the words.
+    fn part_bar(&self, record: &Record) -> Option<Node<Msg>> {
+        let (column, whole) = self.part_of()?;
+        let (field, limit) = (self.feed.field(&column.field)?, self.feed.field(whole)?);
+        let (value, most) = (self.value(record, &column.field), self.value(record, whole));
+        let says = self.locale.with("files.of", &[&self.locale.brief(field, &value), &self.locale.brief(limit, &most)]);
+        Some(self.bar_of(says.into(), field, &value, most.number()))
     }
 
     fn states(&self, line: &Line, record: &Record) -> impl Iterator<Item = Node<Msg>> + '_ {
@@ -146,7 +178,7 @@ impl Grid {
         card.maybe(self.pick_box(line, record).filter(|_| !narrow || self.picked.count(1) > 0))
             .all(if self.draws_branches() { self.branch(line, record) } else { Vec::new() })
             .maybe(self.picture_of(record))
-            .child(boxed("tv-words").child(self.name(record)).maybe(self.note(record, if narrow { 2 } else { 0 })))
+            .child(boxed("tv-words").child(self.name(record)).maybe(self.note(record, if narrow { 2 } else { 0 })).maybe(if narrow { self.part_bar(record) } else { None }))
             .maybe((!narrow).then_some(facts))
             .child(boxed("tv-states").all(self.states(line, record)))
             .maybe(self.has_row_menu().then(|| self.row_menu_button(line.at)))
@@ -178,11 +210,7 @@ impl Grid {
             .child(self.name(record))
             .child(boxed("tv-space"))
             .all(self.states(line, record))
-            .maybe(first.and_then(|column| {
-                let field = self.feed.field(&column.field)?;
-                let says = self.locale.brief(field, &self.value(record, &column.field));
-                (!says.is_empty()).then(|| text("tv-quiet", says))
-            }))
+            .maybe(first.and_then(|column| self.fact_of(record, column)).map(|says| text("tv-quiet", says)))
             .maybe(self.has_row_menu().then(|| self.row_menu_button(line.at)))
     }
 }

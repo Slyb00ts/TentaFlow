@@ -26,7 +26,7 @@ pub(super) fn field_icon(field: &Field) -> &'static str {
 }
 
 pub(super) fn is_right(field: &Field, look: &Look) -> bool {
-    field.kind.is_number() && !matches!(look, Look::Span { .. } | Look::Bar)
+    field.kind.is_number() && !matches!(look, Look::Span { .. } | Look::Bar | Look::Of { .. })
 }
 
 /// A choice that says how things are gets a dot, a kind gets a square.
@@ -127,6 +127,25 @@ impl Grid {
         nodes
     }
 
+    /// A number and a bar: its part of the greatest number of the column, or of
+    /// the `limit`, where being close to it is a warning.
+    pub(super) fn bar_of(&self, says: Str, field: &Field, value: &Value, limit: Option<f64>) -> Node<Msg> {
+        let most = match self.feed.known_facets(&field.id) {
+            Some(Facets::Spread { to, .. }) => *to,
+            _ => 0.0,
+        };
+        let whole = limit.unwrap_or(most);
+        let share = if whole > 0.0 { value.number().unwrap_or(0.0) / whole } else { 0.0 };
+        let tone = if limit.is_some() && share >= 1.0 { Tone::Bad } else if limit.is_some() && share >= 0.8 { Tone::Warn } else { Tone::Data(1) };
+        // Bars of a column begin at one place, however long their numbers are.
+        let longest = if self.view == View::Table { self.locale.bare(field, &Value::Number(most)).chars().count() } else { 0 };
+        boxed("tv-bar")
+            .attr("data-tone", tone.name())
+            .place(Place::Var("--says", format!("{longest}ch")))
+            .child(text("tv-bar__says", says))
+            .child(boxed("tv-bar__way").child(boxed("tv-bar__fill").place(share_of("--share", share.clamp(0.0, 1.0)))))
+    }
+
     pub(super) fn row_icon(&self, record: &Record, name: &str, class: &'static str) -> Option<Node<Msg>> {
         let field = self.feed.field(name)?;
         let value = self.value(record, name);
@@ -146,12 +165,10 @@ impl Grid {
                 .attr("data-field", field.id.clone())
                 .attr("data-row", record.id.to_string()),
             (Look::Bar, _, _) => {
-                let most = match self.feed.known_facets(&field.id) {
-                    Some(Facets::Spread { to, .. }) => *to,
-                    _ => 0.0,
-                };
-                let share = if most > 0.0 { (value.number().unwrap_or(0.0) / most).clamp(0.0, 1.0) } else { 0.0 };
-                boxed("tv-bar").child(text("tv-bar__says", says)).child(boxed("tv-bar__way").child(boxed("tv-bar__fill").place(share_of("--share", share))))
+                self.bar_of(says, field, value, None)
+            }
+            (Look::Of { whole }, _, _) => {
+                self.bar_of(says, field, value, self.value(record, whole).number())
             }
             (Look::Over { note }, _, _) => {
                 let under = self.feed.field(note).map(|field| self.locale.brief(field, &self.value(record, note))).filter(|says| !says.is_empty());

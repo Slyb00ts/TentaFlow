@@ -340,7 +340,51 @@ fn a_phone_starts_with_a_list_and_shows_the_same_rows() {
     let desk = desk_of(patients(40), all_on(), 366.0);
     assert!(desk.paper.having("tv-row").is_empty());
     assert_eq!(names(&desk)[..2], ["P-000", "P-001"]);
-    assert_eq!(desk.words("tv-note")[0], "0,0 mGy · dziś 12:58");
+    assert_eq!(desk.words("tv-note")[0], "Dawka 0,0 mGy · dziś 12:58");
+}
+
+#[test]
+fn a_part_of_a_limit_warns_before_it_runs_out() {
+    let limits = |width| {
+        let fields = vec![Field::new("name", "Kto", FieldKind::Text), Field::new("used", "Zużyte", FieldKind::Number { decimals: 0, unit: "".into() }), Field::new("most", "Limit", FieldKind::Number { decimals: 0, unit: "".into() })];
+        let mut memory = Memory::new(fields);
+        for (at, (name, used)) in [("calm", 40.0), ("near", 80.0), ("full", 130.0)].into_iter().enumerate() {
+            memory.push(Id::Number(at as u64), vec![Value::Text(name.into()), Value::Number(used), Value::Number(100.0)]);
+        }
+        let columns = vec![Column::new("name", 160.0).grow(1.0).role(Role::Title), Column::new("used", 200.0).look(Look::Of { whole: "most".into() }), Column::new("most", 100.0)];
+        let mut desk = Desk::new(Grid::new(Rc::new(memory), columns, Options { on_phone: Some(View::List), ..Options::default() }, Locale::new("pl")));
+        desk.send(Msg::Sized { width, height: 400.0 });
+        desk
+    };
+    let desk = limits(900.0);
+    let tones: Vec<_> = desk.paper.having("tv-bar").into_iter().map(|bar| desk.paper.attr(bar, "data-tone").to_owned()).collect();
+    assert_eq!(tones, [Tone::Data(1).name(), Tone::Warn.name(), Tone::Bad.name()]);
+    let phone = limits(366.0);
+    assert_eq!(phone.words("tv-bar__says"), ["40 z 100", "80 z 100", "130 z 100"], "the limit is said beside the bar");
+    assert!(phone.words("tv-note").is_empty(), "and not once more under the name: {:?}", phone.words("tv-note"));
+}
+
+#[test]
+fn an_action_on_chosen_rows_waits_for_as_many_as_it_takes() {
+    let actions = vec![Action::new("compare", "Porównaj dwa", "columns").on(Rows::Just(2)), Action::new("open", "Otwórz", "eye")];
+    let mut desk = desk_of(patients(9), Options { actions, ..all_on() }, 1000.0);
+    desk.send(Msg::Check { line: 1, shift: false });
+    let compare = desk.says("tv-btn", "Porównaj dwa");
+    assert!(desk.live.listener(compare, On::Press).is_none(), "one is too few");
+    assert!(!desk.words("tv-btn").contains(&"Otwórz".into()), "what one row does is in its menu");
+    desk.send(Msg::Check { line: 3, shift: false });
+    let compare = desk.says("tv-btn", "Porównaj dwa");
+    desk.press(compare);
+    assert_eq!(desk.given.last(), Some(&("act", "comparex1,3x".to_owned())));
+}
+
+#[test]
+fn another_table_of_the_same_kind_is_one_press_away() {
+    let turns = (vec![("people".into(), "Osoby".into()), ("groups".into(), "Grupy".into())], 0);
+    let mut desk = desk_of(patients(9), Options { turns, ..all_on() }, 1000.0);
+    let groups = desk.says("tv-switcher__one", "Grupy");
+    desk.press(groups);
+    assert_eq!(desk.given.last(), Some(&("turn", "groups".to_owned())));
 }
 
 #[test]

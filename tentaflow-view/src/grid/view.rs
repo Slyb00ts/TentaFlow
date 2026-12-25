@@ -12,7 +12,7 @@ use crate::parts::{self, Button, Weight};
 
 use super::cells::{field_icon, is_right, share_of};
 use super::window::{Holder, Window};
-use super::{heights, key_of, view_name, Drag, Grid, Msg, OpenPopup, Popup, Select, View};
+use super::{heights, key_of, view_name, Drag, Grid, Msg, OpenPopup, Popup, Rows, Select, View};
 
 impl Grid {
     pub(super) fn draw(&self) -> Node<Msg> {
@@ -36,11 +36,15 @@ impl Grid {
         let t = |key| self.locale.t(key);
         // The heads of a table are enough to sort it.
         let fields = options.filter || (options.sort && options.views.iter().any(|view| *view != View::Table));
-        if !(options.search || fields || options.choose || options.views.len() > 1 || self.may_add()) {
+        let (turns, turn) = &options.turns;
+        if !(options.search || fields || options.choose || options.views.len() > 1 || self.may_add() || !turns.is_empty()) {
             return None;
         }
         let narrow = self.narrow();
         let mut bar = boxed("tv-bar-top");
+        if !turns.is_empty() {
+            bar = bar.child(parts::switcher(options.label.clone(), turns.iter().enumerate().map(|(at, (id, says))| (None, says.clone(), at == *turn, Msg::Other(id.clone())))));
+        }
         if options.search {
             let typed: Str = self.typed.get(&("".into(), 0)).map_or("", String::as_str).into();
             bar = bar.child(
@@ -579,6 +583,10 @@ impl Grid {
                 .leaves(140)
                 .attr("role", "toolbar")
                 .child(text("tv-float__says", says))
+                .all(self.options.actions.iter().filter(|action| action.on != Rows::One).map(|action| {
+                    let fits = !matches!(action.on, Rows::Just(many) if many != count);
+                    Button::new(action.label.clone()).icon(action.icon).small().weight(if action.danger { Weight::Danger } else { Weight::Plain }).off(!fits).sends(Msg::ActPicked(action.id.clone()))
+                }))
                 .child(Button::new(t("copy")).icon("copy").small().sends(Msg::Copy))
                 .maybe(self.may_remove().then(|| Button::new(t("remove")).icon("trash").weight(Weight::Danger).small().sends(Msg::RemovePicked)))
                 .child(Button::new(t("pick.none")).icon("x").weight(Weight::Quiet).small().bare().sends(Msg::Unpick)),

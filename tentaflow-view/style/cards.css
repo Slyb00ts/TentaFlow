@@ -13,6 +13,10 @@
 @keyframes tv-roll { from { transform: translateY(0); } }
 
 .tv-figures { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(188px, 100%), 1fr)); gap: 12px; min-width: 0; }
+/* Three stand together also in a side window. */
+.tv-figures:has(> :nth-child(3):last-child) { grid-template-columns: repeat(auto-fit, minmax(max(110px, 30%), 1fr)); }
+/* Six stand in one row or three and three, never five and one. */
+.tv-figures:has(> :nth-child(6):last-child) { grid-template-columns: repeat(auto-fit, minmax(max(188px, min(30%, (1188px - 100%) * 999)), 1fr)); }
 .tv-figure { position: relative; display: flex; flex-direction: column; gap: 3px; min-width: 0; padding: 11px 14px 12px; border: 1px solid var(--tf-border); border-radius: 12px; background: var(--tf-fill); box-shadow: var(--tf-surface-edge); text-align: left; transition: background var(--tf-quick), border-color var(--tf-quick), box-shadow var(--tf-quick); }
 button.tv-figure:hover { border-color: var(--tf-border-hover); background: var(--tf-fill-hover); }
 button.tv-figure:focus-visible { border-color: var(--tf-accent-1); box-shadow: var(--tf-glow-accent); }
@@ -138,7 +142,9 @@ button.tv-figure:focus-visible { border-color: var(--tf-accent-1); box-shadow: v
 .tv-nothing[data-tone="bad"] > .tv-nothing__mark { background: color-mix(in srgb, var(--tf-danger) 15%, transparent); color: var(--tf-danger-text); }
 
 @media (pointer: coarse), (max-width: 640px) {
-  .tv-figures { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .tv-figures, .tv-figures:has(> :nth-child(6):last-child) { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  /* The last of an odd number has the row for itself. */
+  .tv-figures:not(:has(> :nth-child(3):last-child)) > :nth-child(odd):last-child { grid-column: 1 / -1; }
   .tv-figure { padding: 10px 11px 11px; }
   .tv-figure__big { font-size: 20px; line-height: 28px; }
   .tv-figure__row > .tv-spark { display: none; }

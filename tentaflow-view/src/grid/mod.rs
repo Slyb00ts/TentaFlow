@@ -56,6 +56,8 @@ pub enum Look {
     Mono,
     /// Length of a bar next to the number, compared with the biggest value.
     Bar,
+    /// The same bar for a limit: `whole` names the field with what may be used.
+    Of { whole: Str },
     /// When it began and how long it took, inside the time of its top row.
     /// `from` names the field with the beginning.
     Span { from: Str },
@@ -129,6 +131,35 @@ pub struct Action {
     pub label: Str,
     pub icon: &'static str,
     pub danger: bool,
+    pub on: Rows,
+}
+
+/// How many rows an action takes. One row has it in its menu, chosen rows have it
+/// in the bar that appears with them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Rows {
+    #[default]
+    One,
+    /// One, or as many as were chosen.
+    Any,
+    /// Only that many together: two of them are compared.
+    Just(usize),
+}
+
+impl Action {
+    pub fn new(id: &str, label: &str, icon: &'static str) -> Action {
+        Action { id: id.into(), label: label.into(), icon, danger: false, on: Rows::One }
+    }
+
+    pub fn danger(mut self) -> Action {
+        self.danger = true;
+        self
+    }
+
+    pub fn on(mut self, on: Rows) -> Action {
+        self.on = on;
+        self
+    }
 }
 
 /// Every function is on only when the owner asks for it.
@@ -171,6 +202,10 @@ pub struct Options {
     pub sections: bool,
     /// Name of one row in the words of its owner, as forms: `badanie|badania|badań`.
     pub noun: Option<Str>,
+    /// A switch in front of the search between tables of one kind, with the place
+    /// of the present one. The grid emits `turn` with the id; the owner brings the
+    /// other table.
+    pub turns: (Vec<(Str, Str)>, usize),
 }
 
 impl Default for Options {
@@ -200,6 +235,7 @@ impl Default for Options {
             press_edits: false,
             sections: false,
             noun: None,
+            turns: (Vec::new(), 0),
         }
     }
 }
@@ -433,6 +469,10 @@ pub enum Msg {
     Undo,
     UndoGone(u32),
     Settled(u32),
+    /// The same with every chosen row.
+    ActPicked(Str),
+    /// Another table of the same kind.
+    Other(Str),
     Act { action: Str, line: usize },
     DetailSized { id: Id, height: f64 },
     /// Nothing was scrolled for a while.
@@ -567,7 +607,8 @@ impl Grid {
             (View::Table, ..) if self.columns.iter().any(|column| column.shown && matches!(column.look, Look::Over { .. })) => 48.0,
             (View::Table, false, true) => 30.0,
             (View::Table, false, false) => 36.0,
-            (View::List, narrow, _) => if narrow { 62.0 } else { 54.0 },
+            (View::List, true, _) => if self.part_of().is_some() { 82.0 } else { 62.0 },
+            (View::List, false, _) => 54.0,
             (View::Tree, narrow, _) => if narrow { 42.0 } else { 30.0 },
             (View::Tiles, ..) => self.tile_height() + TILE_GAP,
         }
@@ -687,7 +728,7 @@ impl Grid {
     }
 
     fn has_row_menu(&self) -> bool {
-        !self.options.actions.is_empty() || self.may_remove() || (self.may_edit() && !self.options.press_edits)
+        self.options.actions.iter().any(|action| !matches!(action.on, Rows::Just(_))) || self.may_remove() || (self.may_edit() && !self.options.press_edits)
     }
 
     fn may_add(&self) -> bool {
@@ -742,7 +783,7 @@ impl Grid {
         }
         // A bar is as long as its share in the greatest value.
         for at in 0..self.columns.len() {
-            if self.columns[at].look == Look::Bar {
+            if matches!(self.columns[at].look, Look::Bar | Look::Of { .. }) {
                 let field = self.columns[at].field.clone();
                 self.feed.facets(&field);
             }
@@ -1856,6 +1897,11 @@ impl Grid {
                     cx.draw = false;
                 }
             }
+            Msg::ActPicked(action) => {
+                let ids = self.picked.ids().unwrap_or_default().iter().map(|id| Str::from(id.to_string())).collect();
+                cx.emit("act", vec![("action".into(), Value::Text(action)), ("ids".into(), Value::Many(ids)), ("all".into(), Value::Bool(self.picked.all))]);
+            }
+            Msg::Other(id) => cx.emit("turn", vec![("id".into(), Value::Text(id))]),
             Msg::Settled(serial) => {
                 if self.moving.as_ref().is_some_and(|moving| moving.serial == serial) {
                     self.moving = None;

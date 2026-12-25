@@ -243,6 +243,7 @@ impl<C: Control> Desk<C> {
                     let said = |value: &Value| match value {
                         Value::Text(own) => own.to_string(),
                         Value::Number(own) => own.to_string(),
+                        Value::Many(all) => all.join(","),
                         _ => String::new(),
                     };
                     self.told.push(name);

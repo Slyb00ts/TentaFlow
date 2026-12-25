@@ -6,6 +6,7 @@
 
 use std::rc::Rc;
 
+use tentaflow_view::chart::flame::{Flame, FlameMsg, Frame};
 use tentaflow_view::chart::heat::{Heat, HeatMsg};
 use tentaflow_view::chart::shares::{Shares, SharesMsg};
 use tentaflow_view::chart::small::{gauge, spark};
@@ -26,6 +27,7 @@ pub enum ChartsMsg {
     Chart(usize, ChartMsg),
     Shares(SharesMsg),
     Heat(HeatMsg),
+    Flame(FlameMsg),
     Spans(SpansMsg),
     Tick,
 }
@@ -37,6 +39,7 @@ pub struct Charts {
     charts: Vec<Nested<Chart>>,
     shares: Nested<Shares>,
     heat: Nested<Heat>,
+    flame: Nested<Flame>,
     spans: Nested<Spans>,
     beat: u32,
     now: f64,
@@ -114,6 +117,14 @@ impl Charts {
             (0..rows.len()).map(|day| (0..24).map(|hour| Some(((14.0 * work(hour as f64) * if day > 4 { 0.35 } else { 1.0 } * (0.86 + 0.28 * chance(hour, day))) * 10.0).round() / 10.0).map(|value| if value < 0.6 { 0.0 } else { value })).collect()).collect(),
             locale.clone(),
         );
+        let stack = |names: &[(&str, usize)], time: f64| (names.iter().map(|(name, kind)| Frame { name: (*name).into(), from: "".into(), kind: *kind }).collect::<Vec<_>>(), time);
+        let flame = Flame::new("Cały opis", &["Program", "Model"], number("time", "Czas", 0, "ms"), locale.clone()).stacks([
+            stack(&[("opis badania", 0), ("wczytanie zdjęć", 0), ("odczyt z dysku", 0)], 310.0),
+            stack(&[("opis badania", 0), ("wczytanie zdjęć", 0), ("zmniejszenie", 0)], 140.0),
+            stack(&[("opis badania", 0), ("odpowiedź", 1), ("czytanie zdjęć", 1)], 820.0),
+            stack(&[("opis badania", 0), ("odpowiedź", 1), ("pisanie", 1)], 1460.0),
+            stack(&[("zapis raportu", 0)], 190.0),
+        ]);
         let spans = Spans::new(
             &["Model", "Kroki", "Narzędzia"],
             vec![
@@ -133,6 +144,7 @@ impl Charts {
             charts: charts.into_iter().zip(NAMES).map(|(chart, name)| Nested::new(name, chart)).collect(),
             shares: Nested::new("shares", Shares::new(studies, vec![part("ct", "Tomografia", 815.0), part("mr", "Rezonans", 481.0), part("xr", "RTG", 412.0), part("us", "USG", 264.0)], locale.clone())),
             heat: Nested::new("heat", heat),
+            flame: Nested::new("flame", flame),
             spans: Nested::new("spans", spans),
             beat: 62,
             now: present,
@@ -190,6 +202,7 @@ impl Control for Charts {
                 card("Wskaźniki", gauges),
                 card("Kiedy jest najwięcej pracy", self.heat.view(ChartsMsg::Heat)),
             ]),
+            card("Co ile trwało i w czym", self.flame.view(ChartsMsg::Flame)),
             parts::split(false, card("Co kiedy się działo", self.spans.view(ChartsMsg::Spans)), card("Małe wykresy w wierszu", self.sparks())),
         ])
     }
@@ -199,6 +212,7 @@ impl Control for Charts {
             ChartsMsg::Chart(at, message) => drop(self.charts[at].update(message, cx, move |message| ChartsMsg::Chart(at, message))),
             ChartsMsg::Shares(message) => drop(self.shares.update(message, cx, ChartsMsg::Shares)),
             ChartsMsg::Heat(message) => drop(self.heat.update(message, cx, ChartsMsg::Heat)),
+            ChartsMsg::Flame(message) => drop(self.flame.update(message, cx, ChartsMsg::Flame)),
             ChartsMsg::Spans(message) => {
                 for (_, data) in self.spans.update(message, cx, ChartsMsg::Spans) {
                     let id = data.first().and_then(|(_, value)| value.text()).unwrap_or("").to_owned();

@@ -598,7 +598,8 @@ impl Grid {
         let Some(record) = self.record(line) else { return Vec::new() };
         let t = |key| self.locale.t(key);
         let mut nodes: Vec<Node<Msg>> = Vec::new();
-        for action in self.options.actions.iter().filter(|action| !action.danger) {
+        let own = |danger: bool| self.options.actions.iter().filter(move |action| action.danger == danger && !matches!(action.on, super::Rows::Just(_)));
+        for action in own(false) {
             nodes.push(parts::item(Some(action.icon), action.label.clone(), "").sends(On::Press, Msg::Act { action: action.id.clone(), line }));
         }
         if self.options.select == super::Select::Many && self.view != super::View::Table {
@@ -610,7 +611,7 @@ impl Grid {
         if self.may_add() && self.feed.can().tree {
             nodes.push(parts::item(Some("plus"), t("add.under"), "").sends(On::Press, Msg::NewRow { under: Some(record.id.clone()) }));
         }
-        let danger: Vec<_> = self.options.actions.iter().filter(|action| action.danger).collect();
+        let danger: Vec<_> = own(true).collect();
         let removes = self.may_remove() && !record.fixed;
         if !nodes.is_empty() && (removes || !danger.is_empty()) {
             nodes.push(boxed("tv-pop__line"));

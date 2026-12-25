@@ -136,7 +136,7 @@ fn scan_options(count: usize) -> Options {
         pictures: true,
         noun: Some("badanie|badania|badań".into()),
         add_says: Some("Nowe badanie".into()),
-        actions: vec![Action { id: "show".into(), label: "Otwórz badanie".into(), icon: "eye", danger: false }],
+        actions: vec![Action::new("show", "Otwórz badanie", "eye")],
         ..Options::default()
     }
 }
@@ -335,7 +335,7 @@ fn bucket_grid(locale: Locale) -> Grid {
         icon: Some("kind".into()),
         noun: Some("bucket|buckety|bucketów".into()),
         add_says: Some("Nowy bucket".into()),
-        actions: vec![Action { id: "share".into(), label: "Udostępnij".into(), icon: "share", danger: false }],
+        actions: vec![Action::new("share", "Udostępnij", "share")],
         ..Options::default()
     };
     Grid::new(Rc::new(buckets()), columns, options, locale)

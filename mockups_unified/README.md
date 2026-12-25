@@ -61,7 +61,7 @@ zakładki.
 
 | Rodzaj | Kiedy | Z czego |
 |---|---|---|
-| Lista | szukam jednej z wielu rzeczy | `head` + `grid` |
+| Lista | szukam jednej z wielu rzeczy | `head` + `grid`; szerokie tabele z `Head::wide()` |
 | Rzecz i jej szczegóły | wybrałem jedną | `head::page` z zakładkami, `parts::card`, `parts::beside` |
 | Kilka rzeczy | jest ich najwyżej kilkanaście | `things` w `parts::card` |
 | Przegląd | chcę wiedzieć, czy jest dobrze | liczby i alarmy z `cards`, `chart`, `agents` |
@@ -90,6 +90,7 @@ zakładki.
 | Wczytywanie, postęp, błąd, kroki, czekanie na kogoś (`awaits`) | `busy` | `states` |
 | Gotowa wartość do skopiowania | `Field::given` w `form` | `program` |
 | Wykres | `chart` | `charts` |
+| Co ile trwało i w czym (funkcje programu, kroki zadania) | `chart::flame` | `charts` |
 | Karty w kolumnach | `board` | `boards` |
 | Dzień, tydzień, miesiąc | `calendar` | `agenda` |
 | Notatka | `writer` | `notes` |
@@ -107,6 +108,14 @@ zakładki.
 **Grid** ma tylko te funkcje, które właściciel włączy w `Options`: szukanie, sortowanie, filtry,
 szerokość i kolejność kolumn, zaznaczanie, dodawanie, zmianę, usuwanie, rozwijanie wiersza.
 Zwykła mała lista nie potrzebuje żadnej z nich.
+
+- `Look::Of { whole }` rysuje, jaka część limitu już poszła: żółto od 80%, czerwono od całości.
+  Na telefonie ten pasek stoi pod nazwą wiersza.
+- `Action::new(..).on(Rows::Any)` albo `Rows::Just(2)` daje przycisk przy zaznaczonych wierszach.
+- `Options::turns` stawia przed szukaniem przełącznik na inną tabelę tego samego rodzaju, na
+  przykład osoby, grupy i konta techniczne.
+- Na telefonie liczba pod nazwą wiersza ma przed sobą nazwę kolumny, więc nazwij kolumnę tak,
+  żeby dało się to przeczytać: „Tokeny 10 914 000”.
 
 **Uprawnienia** wyglądają wszędzie tak samo. `Right::Has`: ma, nie ma, dziedziczy.
 `Right::Level`: brak, odczyt, zapis, usuwanie albo dziedziczy; wyższy poziom zawiera niższe.
@@ -155,6 +164,8 @@ Czasy: 140 ms (`--tf-quick`) dla odpowiedzi na dotyk, 240 ms (`--tf-calm`) dla p
 - Droga w nagłówku skraca się do jednego kroku wstecz. Zakładki przewijają się w bok, a wybrana
   zawsze jest widoczna.
 - W `things` dwa przyciski schodzą pod opis, żeby go nie ściskać.
+- Przycisk w nagłówku, który nie jest najważniejszy, dostaje `.brief()`: na telefonie zostaje
+  z niego sam obrazek.
 - Kalendarz pokazuje dzień, schemat organizacji listę, a tabela listę, gdy właściciel wybrał
   ją w `Options::on_phone`. Wybiera się ją prawie zawsze.
 - Klawiatura ekranowa nie zasłania pola, w którym się pisze.

@@ -415,6 +415,7 @@
   .tv-thing { min-height: 60px; padding: 10px 0; }
   .tv-thing:has(> .tv-thing__state > *) { grid-template-rows: auto auto; row-gap: 3px; }
   .tv-thing:has(> .tv-thing__state > *) > :not(.tv-words, .tv-thing__state) { grid-row: 1 / 3; }
+  .tv-thing__name { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: anywhere; }
   .tv-thing__says { white-space: normal; }
   .tv-thing__state { grid-area: 2 / 2; }
   .tv-thing__state:empty { display: none; }

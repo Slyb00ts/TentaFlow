@@ -149,7 +149,7 @@ fn buys(now: i64) -> Memory {
 impl Boards {
     pub fn new(locale: Locale, now: i64) -> Boards {
         let line = Line::default();
-        let actions = vec![Action { id: "copy".into(), label: "Skopiuj odnośnik".into(), icon: "copy", danger: false }, Action { id: "drop".into(), label: "Usuń kartę".into(), icon: "trash", danger: true }];
+        let actions = vec![Action::new("copy", "Skopiuj odnośnik", "copy"), Action::new("drop", "Usuń kartę", "trash").danger()];
         let tasks = Board::new(Rc::new(Far { inner: tasks(now), line: line.clone(), refuses: "Najpierw ktoś musi sprawdzić to połączenie." }), locale.clone(), "Zadania zespołu danych", "state", "title").marks(&["kind", "tags"]).facts(&["until"]).who("who").most("run", 3).actions(actions);
         let buys = Board::new(Rc::new(buys(now)), locale, "Zakupy", "step", "title").facts(&["cost", "until"]).who("who").sum("cost");
         Boards { tasks: Nested::new("tasks", tasks), buys: Nested::new("buys", buys), line }

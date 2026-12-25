@@ -36,11 +36,11 @@ impl Apps {
 
     fn found<'a>(&'a self, part: &'a Part) -> impl Iterator<Item = &'a Entry> {
         let words = plain(self.words.trim());
-        part.entries.iter().filter(move |entry| words.is_empty() || (!entry.makes && (plain(&entry.label).contains(&words) || plain(&entry.about).contains(&words))))
+        part.entries.iter().filter(move |entry| words.is_empty() || plain(&entry.label).contains(&words) || plain(&entry.about).contains(&words))
     }
 
     fn tile(&self, entry: &Entry) -> Node<AppsMsg> {
-        let node = Node::new(Kind::Button, if entry.makes { "tv-app is-new" } else { "tv-app" })
+        let node = Node::new(Kind::Button, "tv-app")
             .key(&*entry.id)
             .child(boxed("tv-app__picture").attr("data-family", entry.family.name()).child(icon(entry.icon)))
             .child(boxed("tv-app__words").child(text("tv-app__name", entry.label.clone())).child(text("tv-app__about", entry.off.clone().unwrap_or_else(|| entry.about.clone()))))
