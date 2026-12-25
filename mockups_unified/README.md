@@ -5,7 +5,8 @@ okno, ustawienie, widok dodatku. Obok opisu jest katalog wszystkich kontrolek, k
 otworzyć i poklikać.
 
 Kontrolki są napisane w Ruście (`tentaflow-view`), a przeglądarka dostaje z nich HTML, CSS
-i animacje. Dzisiejsze ekrany w JavaScripcie działają po staremu i są zastępowane po kolei.
+i animacje. Logowanie i „Chat” działają na nich w programie. Pozostałe ekrany są jeszcze w
+JavaScripcie, działają po staremu i są zastępowane po kolei.
 
 ## Najważniejsze zasady
 
@@ -27,6 +28,8 @@ i animacje. Dzisiejsze ekrany w JavaScripcie działają po staremu i są zastęp
 bash mockups_unified/lib/view.sh            # buduje kontrolki (potrzebne wasm-bindgen)
 node mockups_unified/lib/serve.mjs          # wypisze adres
 node mockups_unified/lib/single.mjs plik.html   # wszystko w jednym pliku, do wysłania
+# prawdziwy program z plikami z tego katalogu i danymi z działającego serwera:
+node mockups_unified/lib/serve.mjs 4175 https://127.0.0.1:8090 --www
 ```
 
 Strony mają adresy `rust.html?co=<nazwa>`. Dodatkowo: `&jezyk=en`, `&wiersze=500000` (grid),
@@ -246,11 +249,33 @@ impl Control for Counter {
 
 Mały, pełny przykład z danymi: `tentaflow-view-web/src/agenda.rs`.
 
+## Ekran w programie
+
+Ekran to kontrolka, która wie też, co dzieje się dookoła (`tentaflow-console/src/screen.rs`):
+zaczyna, zmienia język, traci i odzyskuje serwer, schodzi z oczu i wraca. Wszystko, czego
+potrzebuje, dostaje w `Of`: serwer, osobę, słowa i adres.
+
+1. **Napisz ekran** w `tentaflow-console`: typ z `Control` i `Screen`.
+2. **Pytaj serwer** przez `Server::ask(Pytanie)` albo `follow` dla odpowiedzi w kawałkach. Pytanie
+   to jedna struktura w `asks.rs`: jak się nazywa w protokole i co przychodzi w odpowiedzi.
+   Zerwane połączenie, ponowne łączenie i koniec sesji załatwia `Server`.
+3. **Wstaw go do programu**, dwie linie: ekran w `match id` w `tentaflow-console-web/src/guest.rs`
+   i `Router.register('nazwa', rustScreen('nazwa'))` w `www/js/app.js`. Stary moduł, jego style
+   i słowa usuń w tej samej zmianie.
+
+Ekran żyje do końca strony: odpowiedź modelu przychodzi dalej, gdy ktoś patrzy na inny ekran.
+O innym ekranie mówi programowi `go`, a o tym, że ktoś na coś czeka, `holds`.
+
+- To, czego ekran chce od przeglądarki (zegar, pamięć, pliki, dźwięk), jest w `Place`. W testach
+  zastępuje ją `play::Stage`: zegar idzie, gdy test każe, a pytania czekają na odpowiedź testu.
+- `Room` i `Door` (`guest.rs`) to ekran i logowanie w dzisiejszym programie. `Program` to cały
+  program w Ruście, z menu; zastąpi dzisiejszy, gdy będą w nim wszystkie ekrany.
+- Pliki dla przeglądarki buduje `tentaflow-core/build.rs` do `www/js/console/`.
+
 ## Czego jeszcze nie ma
 
 - `Remote` podłączonego do połączenia konsoli z serwerem. Dziś pyta tylko serwer próbny.
-- Żadnego ekranu programu na nowych kontrolkach. Pierwszy powstanie po „tak” właściciela.
-- Prawdziwego mikrofonu, wysyłania plików i powłoki pod nowymi kontrolkami.
+- Powłoki serwera pod nowym `terminal`.
 - Jasnego motywu.
 - Prób na prawdziwym telefonie i z czytnikiem ekranu. Firefox i silnik Safari są sprawdzone na
   serwerze bez karty graficznej: wygląd i działanie tak, płynność ruchu nie. Wklejania zdjęć

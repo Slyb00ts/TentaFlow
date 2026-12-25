@@ -1,16 +1,15 @@
 // =============================================================================
 // File: tests/e2e/helpers/auth.js
-// Description: Browser login helper for UI e2e tests. Drives the actual login
-//              page via Playwright (so the JWT lands in localStorage/cookies
-//              the same way a real user would have it).
+// Description: Browser login helper for UI e2e tests. Drives the actual way in
+//              (tentaflow-console/src/entry.rs) via Playwright, so the JWT lands
+//              in localStorage the same way a real user would have it.
 // =============================================================================
 
 const { baseUrl } = require('./spawn');
 
 // A node that has never been logged into refuses every call but the password
 // change (`user_accounts.must_change_password`, the migration default), so the
-// login card is replaced in place by the rotation card and the shell never
-// appears. The rotated value is remembered per node+user because one worker
+// sign-in asks for a new password first and the shell never appears. The rotated value is remembered per node+user because one worker
 // runs several spec files, each against its own freshly created node: reusing
 // one file's rotation on another file's node would fail its first login.
 const rotatedPasswords = new Map();
@@ -64,64 +63,50 @@ async function awaitLoginBudget(key) {
   }
 }
 
-async function loginAsAdmin(page, { username = 'admin', password = 'admin', port, rotateTo } = {}) {
-  const url = port ? `https://127.0.0.1:${port}/` : `${baseUrl()}/`;
-  const key = rotationKey(port, username);
-  const current = rotatedPasswords.get(key) ?? password;
-  await page.goto(url);
+// The way in lies over the page and is taken away once the program behind it can be used.
+const DOOR = '#door';
+const field = (page, kind) => page.locator(`${DOOR} input[autocomplete="${kind}"]`);
+const passwordIsLent = (page) => field(page, 'new-password').first().waitFor({ timeout: 30000 }).then(() => true);
 
-  // The SPA shows the login screen when no JWT is present. Wait for the
-  // username field rendered by tf-input, then submit credentials.
-  const userInput = page.locator('#login-username input').first();
-  await userInput.waitFor({ state: 'visible', timeout: 15000 });
-  await userInput.fill(username);
-
-  const passInput = page.locator('#login-password input').first();
-  await passInput.fill(current);
-
-  // tf-button renders a real <button> in shadow DOM; click the host.
-  await awaitLoginBudget(key);
-  recordLoginAttempt(key);
-  await page.locator('#login-submit').click();
-
-  // After successful login the router replaces the login card with the main
-  // shell - but on a node that still owes the initial rotation it is the
-  // rotation card that appears. Race the two and walk the rotation, otherwise
-  // a spec that has just created its node waits out the full timeout here.
+/// Fills in what the sign-in asks for on the page that is open. `rotateTo` is the password to set
+/// when the one given is only lent; the answer says whether it was set.
+async function signIn(page, { username = 'admin', password, rotateTo, fill = (input, value) => input.fill(value) }) {
+  await field(page, 'username').waitFor({ timeout: 20000 });
+  await field(page, 'username').fill(username);
+  await fill(field(page, 'current-password'), password);
+  await page.keyboard.press('Enter');
+  const isIn = () => page.locator(DOOR).waitFor({ state: 'detached', timeout: 30000 }).then(() => false);
+  let rotated;
   try {
-    await Promise.race([
-      page.waitForSelector('aside, nav, [data-screen], #main, #app-shell', { timeout: 30000 }),
-      page.waitForSelector('#login-new-password input', { timeout: 30000 }),
-    ]);
-  } catch (err) {
-    // Neither the shell nor the rotation card means the login was refused. The
-    // card states why (`#login-error` carries the protocol message verbatim),
-    // and swallowing that turns a specific refusal into a bare timeout.
-    const refusal = await page
-      .locator('#login-error')
-      .textContent()
-      .catch(() => null);
-    throw new Error(
-      `login as ${username} reached neither the app shell nor the password rotation card; ` +
-        `login screen said: ${refusal?.trim() || '(no message)'}`,
-      { cause: err },
-    );
+    rotated = await Promise.any([isIn(), passwordIsLent(page)]);
+  } catch (cause) {
+    // Neither means it was refused, and the screen says why.
+    const refusal = await page.locator(`${DOOR} [role="alert"]`).textContent({ timeout: 1000 }).catch(() => null);
+    throw new Error(`${username} was not let in; the screen said: ${refusal?.trim() || '(nothing)'}`, { cause });
   }
-  if (await page.locator('#login-new-password input').count() === 0) return;
-
-  // The server refuses a new password equal to the current one
-  // (`auth_password_change`), so the rotation needs a different value; the
-  // screen then signs in with it and lands on the shell. The card is a fresh
-  // mount, so the current password must be typed again - the field filled
-  // before the rotation was a different, detached element.
-  const next = rotateTo ?? `${current}-rotated`;
-  await page.locator('#login-password input').first().fill(current);
-  await page.locator('#login-new-password input').first().fill(next);
-  await page.locator('#login-confirm-password input').first().fill(next);
-  await page.locator('#login-submit').click();
-  await page.waitForSelector('aside, nav, [data-screen], #main, #app-shell', { timeout: 30000 });
-  recordLoginAttempt(key);
-  rotatedPasswords.set(key, next);
+  if (rotated) {
+    await fill(field(page, 'current-password'), password);
+    for (const nth of [0, 1]) await fill(field(page, 'new-password').nth(nth), rotateTo);
+    await page.keyboard.press('Enter');
+    await isIn();
+  }
+  await page.waitForSelector('aside', { timeout: 30000 });
+  return rotated;
 }
 
-module.exports = { loginAsAdmin, resetFreshNodeLogins };
+async function loginAsAdmin(page, { username = 'admin', password = 'admin', port, rotateTo } = {}) {
+  const key = rotationKey(port, username);
+  const current = rotatedPasswords.get(key) ?? password;
+  await page.goto(port ? `https://127.0.0.1:${port}/` : `${baseUrl()}/`);
+  await awaitLoginBudget(key);
+  recordLoginAttempt(key);
+  // The server refuses a new password equal to the current one (`auth_password_change`).
+  const next = rotateTo ?? `${current}-rotated`;
+  if (await signIn(page, { username, password: current, rotateTo: next })) {
+    // It signs in once more with the new one.
+    recordLoginAttempt(key);
+    rotatedPasswords.set(key, next);
+  }
+}
+
+module.exports = { loginAsAdmin, resetFreshNodeLogins, signIn };

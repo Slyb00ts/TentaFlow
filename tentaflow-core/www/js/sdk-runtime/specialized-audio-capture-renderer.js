@@ -4,7 +4,7 @@
 // for addon panels. Records the user's voice (push-to-talk or VAD), uploads the
 // finished WAV utterance through the addon document-upload channel and emits the
 // component's `action_id` with a doc-ref (never the audio bytes). Reuses the
-// shared mic primitives from lib/mic-capture.js (same DSP as chat-audio.js).
+// shared mic primitives from lib/mic-capture.js (same DSP as dictation).
 //
 // Spec ref: tentaflow-sdk-spec/src/protocol/ui/specialized/media.rs (AudioCapture).
 // =============================================================================

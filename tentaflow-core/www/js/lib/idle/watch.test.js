@@ -8,7 +8,9 @@ const kept = new Map();
 globalThis.localStorage = { getItem: (key) => kept.get(key) ?? null, setItem: (key, value) => kept.set(key, value), removeItem: (key) => kept.delete(key) };
 
 const { ApiBinary } = await import('../../protocol/api-binary-shim.js');
-const { holdPresence, idleEndMinutes, markSeen } = await import('./presence.js');
+const { holdPresence, markSeen } = await import('./presence.js');
+// The way in reads it (tentaflow-console/src/entry.rs).
+const idleEndMinutes = () => Number(localStorage.getItem('tentaflow_idle_end'));
 const { startIdleWatch } = await import('./watch.js');
 let tell = null;
 ApiBinary.onLifecycle = (cb) => { tell = cb; return () => {}; };

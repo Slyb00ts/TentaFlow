@@ -50,7 +50,9 @@ export function serve(port = 0, behind = '', www = false) {
   const server = createServer(async (req, res) => {
     const { pathname: asked } = new URL(req.url, 'http://127.0.0.1');
     const pathname = www && asked === '/' ? '/index.html' : asked;
-    const isFile = () => existsSync(inside(WWW, pathname)) && extname(pathname) !== '';
+    // What the build says about itself comes from the server, or the page would
+    // take itself for an old one.
+    const isFile = () => !pathname.startsWith('/js/generated/') && existsSync(inside(WWW, pathname)) && extname(pathname) !== '';
     if (behind && !pathname.startsWith('/mockups_unified/') && !(www && isFile())) {
       const asks = forward(behind, req);
       asks.on('response', (answer) => { res.writeHead(answer.statusCode, answer.headers); answer.pipe(res); });

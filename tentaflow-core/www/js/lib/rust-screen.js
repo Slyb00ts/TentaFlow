@@ -25,13 +25,16 @@ const rust = () => (console_ ??= import('/js/console/console_glue.js').then(asyn
 export async function openDoor(onIn) {
   const host = Object.assign(document.createElement('div'), { id: 'door' });
   document.body.append(host);
+  const behind = document.getElementById('app-root');
   let door;
   const hears = {
     async in() {
+      behind.classList.add('is-coming');
       await ApiBinary.setJwt(localStorage.getItem(SESSION_STORAGE_KEY));
       onIn();
     },
     gone() {
+      behind.classList.remove('is-coming');
       door.end();
       host.remove();
     },

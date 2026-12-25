@@ -28,6 +28,8 @@ mod tests_chat;
 #[cfg(test)]
 mod tests_entry;
 #[cfg(test)]
+mod tests_guest;
+#[cfg(test)]
 mod tests_link;
 #[cfg(test)]
 mod tests_phone;

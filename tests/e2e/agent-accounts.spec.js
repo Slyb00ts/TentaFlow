@@ -20,6 +20,7 @@ const { test, expect } = require('@playwright/test');
 const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
+const { signIn } = require('./helpers/auth');
 const { startBinary, stopBinary, waitForServer, binaryExists } = require('./helpers/spawn');
 
 const PORT = 18311;
@@ -128,7 +129,7 @@ async function prepare(page, jwt = null) {
 // returning operator's browser carries it: the JWT the first login produced.
 const sessions = new Map();
 
-async function signIn(page, username, password, rotateTo) {
+async function signInOnce(page, username, password, rotateTo) {
   const jwt = sessions.get(username);
   if (jwt) {
     await prepare(page, jwt);
@@ -146,25 +147,11 @@ async function signIn(page, username, password, rotateTo) {
 async function login(page, username, password, rotateTo) {
   await prepare(page);
   await page.goto(`https://127.0.0.1:${PORT}/`);
-  await page.locator('#login-username input').first().waitFor({ state: 'visible', timeout: 20000 });
-  await page.locator('#login-username input').first().fill(username);
-  await page.locator('#login-password input').first().fill(password);
-  await page.locator('#login-submit').click();
-  await Promise.race([
-    page.waitForSelector('aside', { timeout: 30000 }),
-    page.waitForSelector('#login-new-password input', { timeout: 30000 }),
-  ]);
-  if (await page.locator('#login-new-password input').count() === 0) return false;
-  await page.locator('#login-password input').first().fill(password);
-  await page.locator('#login-new-password input').first().fill(rotateTo);
-  await page.locator('#login-confirm-password input').first().fill(rotateTo);
-  await page.locator('#login-submit').click();
-  await page.waitForSelector('aside', { timeout: 30000 });
-  return true;
+  return signIn(page, { username, password, rotateTo });
 }
 
 async function loginAsAdmin(page) {
-  if (await signIn(page, 'admin', adminPassword, ADMIN_PASSWORD)) adminPassword = ADMIN_PASSWORD;
+  if (await signInOnce(page, 'admin', adminPassword, ADMIN_PASSWORD)) adminPassword = ADMIN_PASSWORD;
 }
 
 // The same binary protocol the screens use - for seeding a directory entry and
@@ -369,7 +356,7 @@ test.describe('Konta agentów - administrator (A01, A03, A04)', () => {
 test.describe('Moje konta - użytkownik (U01)', () => {
   test('a non-admin sees their own and granted accounts and no administration tab', async ({ page }) => {
     test.setTimeout(120_000);
-    await signIn(page, MEMBER_USERNAME, MEMBER_INITIAL_PASSWORD, MEMBER_PASSWORD);
+    await signInOnce(page, MEMBER_USERNAME, MEMBER_INITIAL_PASSWORD, MEMBER_PASSWORD);
 
     // Serwisy is not in a plain user's sidebar at all, so the route is typed by
     // hand - which is exactly the case the tab removal in services.js covers.

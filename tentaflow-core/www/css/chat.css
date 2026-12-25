@@ -1,25 +1,15 @@
 /* =============================================================================
    File: css/chat.css
-   Purpose: Chat screen (text mode) - conversation list, the three-cell top bar,
-            messages, composer and the empty state. Audio mode
-            lives in chat-audio.css. Layout follows the width of the screen
-            itself (container queries on .chat-cq), not the viewport, so it holds
-            beside a persistent app sidebar, in a narrow window and on a phone.
+   Purpose: The chat of Project Studio - conversation list, the three-cell top
+            bar, messages and composer. The Chat screen of the program is Rust
+            (tentaflow-console) and brings its own styles. Layout follows the
+            width of the screen itself (container queries on .chat-cq), not the
+            viewport, so it holds beside a persistent app sidebar, in a narrow
+            window and on a phone.
    ============================================================================= */
 
-@keyframes chat-fade-up { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 @keyframes chat-caret { 0%, 49% { opacity: 1; } 50%, 100% { opacity: 0; } }
 @keyframes chat-typing-dot { 0%, 60%, 100% { opacity: .3; transform: translateY(0); } 30% { opacity: 1; transform: translateY(-3px); } }
-@keyframes chat-pulse-dot { 0%, 100% { transform: scale(1); opacity: 1; } 50% { transform: scale(1.4); opacity: .6; } }
-
-/* Full-bleed screen: replaces the standard .main padding. */
-.main:has(.chat-root) { padding: 0 !important; overflow: hidden; }
-/* The child is named directly, not as `.main:has(...) > *`: a :has() in the
-   ancestor part makes Chrome restyle every element under .main on any DOM
-   insertion or attribute change inside it (~2,900 elements per addon click). */
-.main > .chat-root { height: 100%; }
-
-.chat-root { position: relative; }
 /* The container is a separate element from the grid it sizes: a container cannot
    restyle itself, and its layout containment would also re-anchor the fixed
    conversation menu, which therefore lives outside it. */
@@ -58,10 +48,6 @@
   scrollbar-width: thin;
   scrollbar-color: var(--border) transparent;
 }
-.conv-grp {
-  font-size: 9.5px; text-transform: uppercase; letter-spacing: .12em;
-  color: var(--text-2); font-weight: 800; padding: 12px 8px 4px;
-}
 .conv-item {
   position: relative;
   display: block;
@@ -90,14 +76,6 @@
   color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   line-height: 1.5;
 }
-.conv-live {
-  width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0;
-  background: var(--listen); box-shadow: 0 0 8px var(--listen);
-  animation: chat-pulse-dot 1.4s ease-in-out infinite;
-}
-/* Always visible, centred on the row: the only way to rename or delete. */
-.conv-more { position: absolute; top: 50%; right: 6px; transform: translateY(-50%); }
-.conv-more .tf-btn.tf-btn-icon { width: 28px; height: 28px; min-width: 28px; min-height: 28px; padding: 0; }
 .conv-empty { color: var(--text-2); font-size: 12px; padding: 12px; text-align: center; }
 .conv-foot {
   border-top: 1px solid var(--border); padding: 10px 12px;
@@ -113,7 +91,6 @@
   background: var(--bg);
   position: relative;
   overflow: hidden;
-  --chat-pill: 36px;
 }
 
 /* Exactly three equal cells: Decode, TTFT, Chat | Audio. */
@@ -151,8 +128,6 @@
   color: var(--text-2); font-weight: 700; white-space: nowrap; line-height: 1.5;
 }
 .chat-msg__meta tf-chip .tf-chip.tf-chip--outline.accent { background: rgba(167, 139, 250, 0.12); }
-.chat-metric__info { display: inline-flex; }
-.chat-metric:not(.has-data) .chat-metric__info { display: none; }
 .chat-metric__v small[hidden] { display: none; }
 .chat-metric__k .icon { width: 11px; height: 11px; color: var(--accent-2); }
 .chat-metric__v {
@@ -183,15 +158,6 @@
 .chat-metric__spark polyline { fill: none; stroke: var(--accent-2); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
 .chat-metric__spark .avg { stroke: var(--text-3); stroke-width: 1; stroke-dasharray: 2 3; opacity: .7; }
 .chat-metric__spark circle { fill: var(--accent-1); }
-
-.chat-tip .tip-row {
-  display: flex; justify-content: space-between; gap: 12px; padding: 3px 0;
-  border-top: 1px solid var(--border); margin-top: 3px;
-  font: 500 11px var(--font-mono, ui-monospace, 'JetBrains Mono', monospace);
-}
-.chat-tip b + .tip-row { margin-top: 8px; }
-.chat-tip .tip-row span:first-child { color: var(--text-2); }
-.chat-tip .tip-row span:last-child { color: var(--text); font-weight: 700; }
 
 .top-actions {
   display: flex; align-items: center; justify-content: center;
@@ -230,7 +196,6 @@
 .chat-body .vlist-item { padding-bottom: 20px; box-sizing: border-box; }
 
 .chat-msg { display: flex; gap: 12px; }
-.chat-msg--enter { animation: chat-fade-up .4s var(--ease, cubic-bezier(.2, .8, .2, 1)) both; }
 .chat-msg__av {
   width: 28px; height: 28px; border-radius: 50%; margin-top: 2px;
   display: grid; place-items: center; flex-shrink: 0;
@@ -260,46 +225,6 @@
 /* Captions of the shared markdown blocks, too dim there for their size. */
 .chat-msg__txt .thinking-head :is(.meta, .chev),
 .chat-msg__txt .code-head :is(.filename, .copy-btn .tf-btn) { color: var(--text-2); }
-/* Tool calls the model wrote as text: a line above the answer, with the whole text inside. */
-.chat-tool-text {
-  margin-bottom: 10px; padding: 0 12px;
-  background: var(--bg-2); border: 1px solid var(--border); border-radius: var(--radius-sm);
-}
-.chat-tool-text .tf-disclosure__summary { width: auto; padding: 8px 0; line-height: 1.5; overflow-wrap: anywhere; }
-.chat-tool-text .tf-disclosure__body { margin: 0; padding-bottom: 12px; }
-.chat-tool-text .tf-disclosure__body > p { margin: 0 0 8px; }
-.chat-tool-text .tf-disclosure__body > pre { background: var(--bg); }
-@media (pointer: coarse) {
-  .chat-tool-text .tf-disclosure__summary { padding: 13px 0; }
-}
-/* A picture sent with a question, above it, and the line below that says the model has it no more. */
-.chat-msg__picture {
-  display: block; height: auto; max-width: 100%; margin: 0 0 6px auto;
-  border: 1px solid var(--border); border-radius: var(--radius);
-}
-.chat-msg__used {
-  display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 0 4px; min-height: 28px; margin-top: 4px;
-  font-size: 12px; line-height: 1.5; color: var(--text-2); text-align: left;
-}
-.chat-msg__files { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; margin-bottom: 6px; }
-.chat-msg__files > .chat-file { min-width: 0; max-width: 320px; }
-.chat-msg__files .tf-chip { min-height: 28px; }
-@media (pointer: coarse) {
-  .chat-msg__files .tf-chip { min-height: 36px; }
-}
-.chat-file .tf-tooltip-bubble { text-align: left; }
-/* A sent file in its window, which scrolls as a whole: on a low screen a name that takes several
-   lines gives its place to the text. */
-.chat-file-view { min-width: 0; border-radius: var(--radius-sm); }
-.chat-file-view:focus-visible { outline: 2px solid var(--accent-1); outline-offset: 4px; }
-.chat-file-view > h3 { margin: 0; font-size: 13px; font-weight: 600; line-height: 1.5; color: var(--text); overflow-wrap: anywhere; }
-.chat-file-view > p { margin: 2px 0 10px; font-size: 12px; line-height: 1.5; color: var(--text-2); }
-.chat-file-view > pre, .chat-tool-text pre {
-  margin: 0; padding: 12px;
-  background: var(--bg-2); border: 1px solid var(--border); border-radius: var(--radius-sm);
-  font: 400 12.5px/1.6 var(--font-mono, ui-monospace, 'JetBrains Mono', monospace); color: var(--text);
-  white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4;
-}
 /* Every item of the list is a layer of its own (`contain: layout`), and the bubble of a file hangs
    over the next one, which is painted later. */
 .chat-body .vlist-item:is(:hover, :focus-within) { position: relative; z-index: 1; }
@@ -307,98 +232,18 @@
   display: inline-block; width: 7px; height: 15px; margin-left: 2px; vertical-align: -2px;
   background: var(--accent-2); border-radius: 1px; animation: chat-caret .9s steps(1) infinite;
 }
-/* Generated files (core.document_create) under the answer. */
-.chat-docs { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
-.chat-doc {
-  display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; padding: 10px 12px;
-  border-radius: 10px; background: var(--bg-2); border: 1px solid var(--border);
-}
-.chat-doc__info { flex: 1 1 220px; min-width: 0; }
-.chat-doc__name { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 13px; }
-.chat-doc__name span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.chat-doc__sub { font-size: 11.5px; color: var(--text-2); margin-top: 2px; }
-.chat-doc__btns { display: flex; gap: 6px; flex-wrap: wrap; }
 .chat-msg__meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 10px; }
 .chat-msg__acts { display: flex; gap: 2px; margin-left: auto; opacity: .55; }
 .chat-msg:hover .chat-msg__acts, .chat-msg__acts:focus-within { opacity: 1; }
-.chat-msg__acts-gap { width: 28px; flex-shrink: 0; }
 .chat-msg__acts .tf-btn.tf-btn-icon { width: 28px; height: 28px; min-width: 28px; min-height: 28px; padding: 0; }
-.chat-msg__error, .chat-msg__note { margin-top: 10px; }
-.chat-msg__error .tf-alert { padding: 12px 14px; overflow-wrap: anywhere; }
+.chat-msg__note { margin-top: 10px; }
 .chat-status { display: flex; align-items: center; gap: 8px; min-height: 18px; margin-top: 4px; }
 .chat-status__text { font-size: 12px; color: var(--text-2); }
 .chat-typing { display: inline-flex; gap: 4px; align-items: center; }
 .chat-typing span { width: 6px; height: 6px; border-radius: 50%; background: var(--accent-2); animation: chat-typing-dot 1.2s infinite ease-in-out; }
 .chat-typing span:nth-child(2) { animation-delay: .18s; }
 .chat-typing span:nth-child(3) { animation-delay: .36s; }
-
-/* In the flow, with a margin that takes its own height back: it lies over the last lines in sight,
-   right above the composer however tall that is, and never over the composer. */
-.chat-new-pill {
-  display: none; align-self: center; flex-shrink: 0; z-index: 5;
-  height: var(--chat-pill); margin: calc(-8px - var(--chat-pill)) 0 8px;
-}
-.chat-col:not(.is-audio) > .chat-new-pill.visible { display: flex; }
-.chat-new-pill .tf-btn { height: 100%; min-height: 0; border-radius: 999px; box-shadow: var(--shadow); }
-/* While it is shown the history ends above it, and so does what Tab brings into view. */
-.chat-body:has(+ .chat-new-pill.visible) {
-  padding-bottom: calc(var(--chat-pill) + 16px);
-  scroll-padding-bottom: calc(var(--chat-pill) + 16px);
-}
-
-/* ----- Empty conversation ----- */
-.chat-empty { min-height: 100%; display: grid; place-items: center; text-align: center; padding: 20px 0; }
-.chat-empty__ico {
-  width: 52px; height: 52px; margin: 0 auto 14px; border-radius: 16px;
-  display: grid; place-items: center;
-  background: var(--accent-glow); color: var(--accent-2); box-shadow: var(--glow-indigo);
-}
-.chat-empty__ico .icon { width: 26px; height: 26px; }
-.chat-empty h2 {
-  font-size: 24px; font-weight: 800; margin-bottom: 6px;
-  background: var(--gradient-logo); -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent;
-}
-.chat-empty p { color: var(--text-2); font-size: 13px; max-width: 460px; margin: 0 auto; }
-.chat-suggest {
-  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px;
-  margin: 22px auto 0; max-width: 580px;
-}
-.chat-suggest tf-button { display: block; min-width: 0; height: 100%; }
-.chat-suggest .tf-btn {
-  display: grid; grid-template-columns: auto 1fr; grid-template-areas: 'ico cat' 'txt txt';
-  align-items: center; align-content: start; justify-content: stretch; column-gap: 6px; row-gap: 2px;
-  width: 100%; height: 100%; padding: 12px 14px;
-  text-align: left; white-space: normal; font-weight: 500; font-size: 12.5px; line-height: 1.5;
-  background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--radius);
-  color: var(--text);
-  transition: all .15s var(--ease, cubic-bezier(.2, .8, .2, 1));
-}
-.chat-suggest .tf-btn:hover { border-color: var(--accent-1); transform: translateY(-2px); background: var(--bg-card-hover); }
-.chat-suggest .tf-btn > svg { grid-area: ico; width: 12px; height: 12px; color: var(--accent-2); }
-.chat-suggest .tf-btn > span { display: contents; }
-.chat-suggest .tf-btn b { grid-area: cat; font-size: 11px; color: var(--accent-2); }
-.chat-suggest .tf-btn i { grid-area: txt; font-style: normal; }
-
-/* ----- Composer ----- */
-.chat-activity:empty { display: none; }
 .chat-composer-wrap { flex-shrink: 0; padding: 8px 22px 16px; }
-.chat-attachments {
-  max-width: 780px; margin: 0 auto 8px; display: flex; flex-wrap: wrap; gap: 6px;
-  max-height: 124px; overflow-y: auto;
-}
-.chat-attachments:empty { display: none; }
-/* Two in a row even when their names are long, so five files take three rows. */
-.chat-attachments > .chat-file { min-width: 0; max-width: calc(50% - 3px); }
-/* The picture of the message being written, and beside it who answers about it. */
-.chat-picture {
-  flex: 1 0 100%; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px;
-  font-size: 13px; line-height: 1.5; color: var(--text-2);
-}
-.chat-picture > tf-picture { flex: none; }
-.chat-picture > span { min-width: 0; }
-.chat-picture > tf-picture + span { flex: 0 1 auto; max-width: calc(100% - 90px); }
-.chat-picture > tf-select { flex: 0 1 210px; }
-.chat-picture__refused { color: var(--tf-danger); }
 .chat-composer {
   max-width: 780px; margin: 0 auto;
   display: flex; align-items: flex-end; gap: 4px; padding: 6px 8px;
@@ -408,13 +253,6 @@
 }
 .chat-composer:focus-within { border-color: var(--accent-1); box-shadow: var(--shadow), 0 0 0 3px var(--accent-glow); }
 .chat-composer.disabled { opacity: .6; }
-/* An agent waits on a question: the composer is its answer (as in Code Studio). */
-.chat-composer.asking {
-  border-color: color-mix(in srgb, var(--warning) 45%, transparent);
-  background: linear-gradient(180deg, color-mix(in srgb, var(--warning) 7%, transparent), var(--bg-card) 60%);
-}
-.chat-composer.asking > #chat-send .tf-btn { background: var(--warning); border-color: transparent; color: #1a1200; }
-.chat-composer.asking:focus-within { border-color: var(--warning); box-shadow: var(--shadow), 0 0 0 3px color-mix(in srgb, var(--warning) 22%, transparent); }
 .chat-composer > tf-file-input, .chat-composer > tf-button { align-self: flex-end; margin-bottom: 2px; }
 .chat-composer tf-textarea { flex: 1; min-width: 0; }
 .chat-composer .tf-input-group { margin: 0; }
@@ -432,12 +270,6 @@
 /* The composer shows ONE focus ring (its own :focus-within); the global input
    glow is !important, so it has to be beaten the same way. */
 .chat-composer .tf-input.tf-textarea:focus { border: 0; outline: 0; box-shadow: none !important; animation: none; }
-.chat-attach-hint {
-  max-width: 780px; margin: 6px auto 0; padding: 0 6px;
-  display: flex; gap: 6px;
-  font-size: 11px; line-height: 1.45; color: var(--text-2);
-}
-.chat-attach-hint .icon { width: 11px; height: 11px; flex-shrink: 0; margin-top: 2px; }
 .chat-hints {
   max-width: 780px; margin: 6px auto 0; padding: 0 6px;
   display: flex; gap: 14px;
@@ -488,7 +320,6 @@
   .chat-body { padding: 22px 14px 6px; }
   .chat-msg { gap: 10px; }
   .chat-composer-wrap { padding: 8px 12px 14px; }
-  .chat-suggest { grid-template-columns: 1fr; }
 }
 
 /* ===== A phone held sideways =====
@@ -496,7 +327,6 @@
    share one line that scrolls sideways and the conversation list opens from beside the field.
    What agents ask is the one row that shrinks: the field and Send never leave the screen. */
 @media (max-height: 500px) {
-  .chat-col { --chat-pill: 28px; }
   .chat-top { height: 44px; }
   .chat-metric { padding-block: 2px; gap: 0; }
   .chat-metric.is-decode .chat-metric__v { font-size: 17px; }
@@ -513,18 +343,8 @@
     --chat-side: max(22px, calc((100% - 780px) / 2));
     padding: 6px max(var(--chat-side), env(safe-area-inset-right, 0px)) calc(8px + env(safe-area-inset-bottom, 0px)) var(--chat-side);
   }
-  .chat-activity { grid-area: agents; overflow-y: auto; }
-  .chat-attachments {
-    grid-area: files; margin: 0 0 6px;
-    flex-wrap: nowrap; max-height: none; overflow: auto hidden; overscroll-behavior-x: contain;
-    scrollbar-width: thin; scrollbar-color: var(--border) transparent;
-  }
-  .chat-attachments > .chat-file { flex: none; max-width: 240px; }
-  /* Tabbing to a × brings the name before it into view too, not the × alone. */
-  .chat-attachments .tf-chip__remove { scroll-margin-inline: 212px 6px; }
   .chat-composer { grid-area: field; margin: 0; padding-block: 4px; min-width: 0; }
   .chat-composer .tf-input.tf-textarea { max-height: max(60px, 20dvh); }
-  .chat-attach-hint { grid-area: rules; margin: 4px 0 0; }
   .chat-hints { display: contents; }
   .chat-hints > span:not(.counter) { display: none; }
   .chat-hints .counter { grid-area: count; margin: 4px 6px 0 14px; white-space: nowrap; }
@@ -537,10 +357,5 @@
     .chat-composer-wrap { --chat-side: 12px; }
     .conv-opener .tf-btn { width: 36px; min-height: 36px; padding: 0; justify-content: center; }
     .conv-opener .tf-btn > span { display: none; }
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .chat-root *, .chat-root *::before, .chat-root *::after {
-    animation-duration: .001ms !important; animation-iteration-count: 1 !important; transition-duration: .001ms !important;
   }
 }

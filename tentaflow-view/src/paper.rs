@@ -225,8 +225,13 @@ impl<C: Control> Desk<C> {
     }
 
     pub fn send(&mut self, message: C::Msg) {
+        self.does(|control, cx| control.update(message, cx));
+    }
+
+    /// The owner says something to the control that is no message of its own.
+    pub fn does(&mut self, does: impl FnOnce(&mut C, &mut Cx<C::Msg>)) {
         let mut cx = Cx::default();
-        self.control.update(message, &mut cx);
+        does(&mut self.control, &mut cx);
         if !cx.draw {
             assert_eq!(self.paper.write(), clean(|| self.control.view()).write(), "it changed and did not ask to be drawn");
         }

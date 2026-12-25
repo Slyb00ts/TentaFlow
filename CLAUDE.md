@@ -320,7 +320,7 @@ one (`insert_conversation_messages`, `conclude_conversation_turn`) checks that t
 inside its IMMEDIATE transaction. Whoever reads after the stop through the same writer reads the final
 state, so nobody waits for a stream and no lock is held across one. The browser never guesses: after a
 stop, an error, a lost link or a reload it asks `ChatTurnsRequest` and `applyTurn`
-(`www/js/lib/chat-history.js`) shows what it is told. A save committed before the stop stands and is
+(`apply` in `tentaflow-console/src/chat/kept.rs`) shows what it is told. A save committed before the stop stands and is
 shown whole; a cut or failed answer stays outside the model's memory and says so. A stored answer whose
 documents its reader may no longer read comes back as `Withheld`, without its text.
 

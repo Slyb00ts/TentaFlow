@@ -217,15 +217,3 @@ export function renderMarkdown(text, opts = {}) {
   html = html.replace(/(THINK|OPENCODE|CODE)(\d+)/g, (_m, kind, idxStr) => slotsByKind[kind][Number(idxStr)] || '');
   return html;
 }
-
-/// Strip markup so the result is suitable for sidebar one-line previews.
-export function extractPlainText(text) {
-  if (!text) return '';
-  let out = String(text);
-  out = out.replace(/<think(?:ing)?>[\s\S]*?<\/think(?:ing)?>/gi, '');
-  out = out.replace(/```[a-zA-Z0-9_+\-]*(?::[^\n]+)?\n[\s\S]*?```/g, '[code]');
-  out = out.replace(/`([^`\n]+)`/g, '$1');
-  out = out.replace(/\*\*([^*\n]+?)\*\*/g, '$1');
-  out = out.replace(/\*([^*\n]+?)\*/g, '$1');
-  return out.replace(/\s+/g, ' ').trim();
-}

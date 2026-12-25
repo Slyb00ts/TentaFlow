@@ -1,26 +1,19 @@
 // =============================================================================
-// File: lib/agent-activity-bridge.js - wires a <tf-agent-activity> widget to the
-//   run-events stream + reply/cancel protocol (Harness plan §3.9 / §3.11 C).
-//   Used by BOTH chat.js and chat-audio.js: subscribe on chat mount with
-//   scope=session, route AgentRunEvent frames into the widget, and forward the
-//   widget's reply/permission/cancel CustomEvents to the binary protocol.
+// File: lib/agent-activity-bridge.js - the words a <tf-agent-activity> widget
+//   shows, and the one line that says what an AgentRunEvent is (Harness plan
+//   §3.9 / §3.11 C).
 // =============================================================================
 
-import { ApiBinary } from '/js/protocol/api-binary-shim.js';
 import { I18n } from '/js/i18n.js';
 import { describeTool } from '/js/lib/tool-names.js';
-import { toast } from '/js/utils.js';
 
 // Maps i18n keys → the flat label dict the (i18n-agnostic) component consumes.
 export function activityLabels() {
   const t = (k) => I18n.t(k);
   return {
-    background_one: t('agent_activity.background_one'),
-    background_many: t('agent_activity.background_many'),
     iteration: t('agent_activity.iteration'),
     idle: t('agent_activity.idle'),
     thinking: t('agent_activity.thinking'),
-    bar_aria: t('agent_activity.bar_aria'),
     runs_title: t('agent_activity.runs_title'),
     no_runs: t('agent_activity.no_runs'),
     timeline_title: t('agent_activity.timeline_title'),
@@ -126,115 +119,4 @@ export function activityStatusText(event, labels = activityLabels()) {
     default:
       return '';
   }
-}
-
-/// `opts.onStatus` receives the one-line "what is happening now" for every
-/// event that has one. The chat feeds it into the streaming bubble; the widget
-/// keeps its own timeline either way.
-/// `opts.onEvent` receives every run event as it arrives, for a host that
-/// follows the runs themselves (the chat counts delegated runs with it).
-export function attachAgentActivity(widget, sessionId, opts = {}) {
-  if (!widget || !sessionId) return () => {};
-
-  widget.labels = activityLabels();
-
-  // Forward the widget's interaction events to the binary protocol.
-  const onReply = async (e) => {
-    const { runId, interactionId, answer } = e.detail || {};
-    try {
-      await ApiBinary.action('agentRunReplyRequest', {
-        runId,
-        questionId: interactionId,
-        answer,
-      });
-    } catch (err) {
-      toast(`${I18n.t('common.error')}: ${err.message ?? err}`, 'error');
-    }
-  };
-  const onPermission = async (e) => {
-    const { runId, interactionId, decision } = e.detail || {};
-    try {
-      await ApiBinary.action('agentPermissionReplyRequest', {
-        runId,
-        requestId: interactionId,
-        decision,
-      });
-    } catch (err) {
-      toast(`${I18n.t('common.error')}: ${err.message ?? err}`, 'error');
-    }
-  };
-  const onCancel = async (e) => {
-    const { runId } = e.detail || {};
-    try {
-      const resp = await ApiBinary.action('agentRunCancelRequest', { runId });
-      if (resp && (resp.cancelled === true || resp.cancelled === 'true')) {
-        widget.setRunStatus(runId, 'cancelled');
-      }
-    } catch (err) {
-      toast(`${I18n.t('common.error')}: ${err.message ?? err}`, 'error');
-    }
-  };
-
-  widget.addEventListener('agent-reply', onReply);
-  widget.addEventListener('agent-permission', onPermission);
-  widget.addEventListener('agent-cancel', onCancel);
-
-  // Subscribe to the session's run-event stream. Each AgentRunEvent chunk is fed
-  // to the widget; the stream stays open until teardown / disconnect.
-  let unsubscribe = null;
-  // A ChildFinished is mirrored to both the child's and the parent's scope, so a
-  // widget subscribed to both would toast twice - track the run ids we toasted.
-  const toastedRuns = new Set();
-  // Only the event that starts a child names its agent; the one that ends it
-  // carries the run id alone.
-  const agentOfRun = new Map();
-  ApiBinary.subscribe(
-    'agentRunEventsSubscribeRequest',
-    { scopeKind: 'session', scopeId: sessionId },
-    {
-      onChunk: (body) => {
-        if (!body || body._variant !== 'AgentsBody.RunEvent') return;
-        if (body.kind === 'mailbox_ready') {
-          opts.onEvent?.(body);
-          return;
-        }
-        widget.applyEvent(body);
-        if (body.kind === 'child_spawned' && body.runId && body.agent) agentOfRun.set(body.runId, body.agent);
-        if (typeof opts.onEvent === 'function') opts.onEvent(body);
-        if (typeof opts.onStatus === 'function') {
-          const status = activityStatusText(body);
-          if (status) opts.onStatus(status, body);
-        }
-        // A successfully finished background child → a subtle toast (§3.9).
-        // Only `completed` claims completion; a failed/cancelled child must not.
-        if (body.kind === 'child_finished' && body.runId) {
-          const runId = body.runId;
-          if (body.status === 'completed' && !toastedRuns.has(runId)) {
-            toastedRuns.add(runId);
-            const name = body.agent || agentOfRun.get(runId) || I18n.t('agent_activity.unnamed_agent');
-            toast(I18n.t('agent_activity.finished_toast', { agent: name }), 'info');
-          }
-        }
-      },
-      onError: () => {
-        // Transient: the UI reconciles from RunDetail on the next mount. Do not
-        // spam the operator with a toast for a backgrounded subscription.
-      },
-      onEnd: () => {
-        unsubscribe = null;
-      },
-    },
-  ).then((unsub) => {
-    unsubscribe = unsub;
-  }).catch(() => {});
-
-  return () => {
-    widget.removeEventListener('agent-reply', onReply);
-    widget.removeEventListener('agent-permission', onPermission);
-    widget.removeEventListener('agent-cancel', onCancel);
-    if (unsubscribe) {
-      unsubscribe();
-      unsubscribe = null;
-    }
-  };
 }

@@ -1,7 +1,7 @@
 // =============================================================================
 // File: lib/mic-capture.js
-// Purpose: Shared microphone-capture primitives reused by the voice chat
-// pipeline (modules/chat-audio.js) and the SDK-runtime AudioCapture renderer
+// Purpose: Shared microphone-capture primitives reused by
+// dictation (lib/editor/dictation.js) and the SDK-runtime AudioCapture renderer
 // (sdk-runtime/specialized-audio-capture-renderer.js). Owns the AudioWorklet
 // pcm-collector source, 16 kHz WAV encoding and RMS/VAD helpers so the two
 // consumers never duplicate that DSP code.

@@ -2966,8 +2966,8 @@ input, textarea, select {
 
 /* =============================================================================
  * Chat bubbles and composer shared by tf-chat-bubble / tf-chat-composer (Project
- * Studio chat). The Chat screen itself is styled in chat.css / chat-audio.css;
- * its markdown output reuses the typography rules below through :is().
+ * Studio chat). The rest of that chat is styled in chat.css; its markdown output
+ * reuses the typography rules below through :is().
  * ============================================================================= */
 
 .msg-row {

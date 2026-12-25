@@ -589,7 +589,7 @@ function buildStage() {
         </div>
 
         <div class="cs-nowbar" data-nowbar hidden>
-          <tf-agent-activity variant="chat" data-activity="now"></tf-agent-activity>
+          <tf-agent-activity data-activity="now"></tf-agent-activity>
         </div>
 
         <div class="cs-composer" data-composer>
@@ -717,7 +717,7 @@ function buildDock() {
                whose runs have all finished still has to show what it ran and
                what each run cost. The collapsed bar auto-hides, which is right
                for a chat but leaves this column blank. -->
-          <tf-agent-activity variant="chat" level="tree" data-activity="dock"></tf-agent-activity>
+          <tf-agent-activity level="tree" data-activity="dock"></tf-agent-activity>
           <div class="cs-empty" data-agents-empty>
             <p>${escapeHtml(t('dock.agents_empty'))}</p>
           </div>
@@ -754,8 +754,6 @@ function buildDock() {
 // The component is i18n-agnostic: the host hands it a flat label dict.
 function activityLabels() {
   return {
-    background_one: t('activity.background'),
-    background_many: t('activity.background'),
     iteration: t('activity.iteration'),
     idle: t('activity.idle'),
     thinking: t('activity.thinking'),

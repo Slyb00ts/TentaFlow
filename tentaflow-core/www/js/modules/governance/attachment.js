@@ -1,10 +1,11 @@
 // ============ File: attachment.js - Tell in the browser whether a file the reader holds is the one attached to a chat message. ============
 
-import { MAX_FILE_BYTES } from '/js/lib/chat-drafts.js';
 import { bytesToHex, escapeHtml as e, formatBytes } from '/js/utils.js';
 import { btn, t, tr } from './widgets.js';
 import '/js/components/tf-file-input.js';
 
+// The most the chat takes (dispatch/chat_files.rs).
+const MAX_FILE_BYTES = 256 * 1024;
 const encoder = new TextEncoder();
 const sha256 = async (bytes) => new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
 

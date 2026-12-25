@@ -1,4 +1,7 @@
 import { chromium } from 'playwright';
+import auth from './helpers/auth.js';
+
+const { signIn } = auth;
 
 const A_URL = 'https://localhost:8095/';
 const CREDS = { username: 'power1', password: 'power123' };
@@ -15,23 +18,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
   try {
     await page.goto(A_URL, { waitUntil: 'domcontentloaded' });
-    // Login via the REAL form (tf-input web components).
-    await page.waitForSelector('#login-username', { timeout: 15000 });
-    await page.evaluate((creds) => {
-      const setV = (id, v) => {
-        const el = document.getElementById(id);
-        el.value = v;
-        const inner = el.shadowRoot?.querySelector('input') || el.querySelector('input');
-        if (inner) { inner.value = v; inner.dispatchEvent(new Event('input', { bubbles: true })); }
-        el.dispatchEvent(new Event('input', { bubbles: true }));
-      };
-      setV('login-username', creds.username);
-      setV('login-password', creds.password);
-    }, CREDS);
-    await sleep(300);
-    await page.evaluate(() => { document.getElementById('login-form').requestSubmit(); });
-    // Wait until logged in (login form gone / app shell present).
-    await page.waitForFunction(() => !document.getElementById('login-username'), { timeout: 20000 }).catch(() => {});
+    await signIn(page, CREDS);
     await sleep(2000);
     console.log('[1] logged in as', CREDS.username);
     await shot('1-after-login');

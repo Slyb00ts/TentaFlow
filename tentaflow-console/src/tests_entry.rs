@@ -5,57 +5,34 @@ use std::rc::Rc;
 use tentaflow_protocol::message_body::*;
 use tentaflow_view::node::{Event, On};
 use tentaflow_view::paper::Desk;
-use tentaflow_view::{Control, Cx, Locale, Node};
+use tentaflow_view::{Control, Locale};
 
-use crate::entry::{Entry, EntryMsg, IDLE_END};
+use crate::entry::{Entry, IDLE_END};
 use crate::link::Server;
 use crate::place::{Place, Sound, Stir};
 use crate::play::Stage;
 use crate::session::TOKEN;
 use crate::words::WORDS;
 
-/// The door alone, begun the way the program begins it.
-struct Door(Entry);
-
-enum DoorMsg {
-    Begin,
-    Entry(EntryMsg),
-}
-
-impl Control for Door {
-    type Msg = DoorMsg;
-
-    fn view(&self) -> Node<DoorMsg> {
-        self.0.view().map(DoorMsg::Entry)
-    }
-
-    fn update(&mut self, message: DoorMsg, cx: &mut Cx<DoorMsg>) {
-        cx.inside(DoorMsg::Entry, |cx| match message {
-            DoorMsg::Begin => self.0.begin(cx),
-            DoorMsg::Entry(message) => self.0.update(message, cx),
-        });
-    }
-}
-
 fn locale() -> Locale {
     Locale::new("pl").knows(&WORDS)
 }
 
-fn door(stage: &Rc<Stage>) -> Desk<Door> {
-    let mut desk = Desk::new(Door(Entry::new(Server::new(stage.clone()), "", locale())));
-    desk.send(DoorMsg::Begin);
+fn door(stage: &Rc<Stage>) -> Desk<Entry> {
+    let mut desk = Desk::new(Entry::new(Server::new(stage.clone()), "", locale()));
+    desk.does(Entry::begin);
     goes(stage, &mut desk);
     desk
 }
 
-fn goes(stage: &Rc<Stage>, desk: &mut Desk<Door>) {
+pub(crate) fn goes<C: Control>(stage: &Rc<Stage>, desk: &mut Desk<C>) {
     for _ in 0..4 {
         stage.run();
         desk.settle();
     }
 }
 
-fn fills(desk: &mut Desk<Door>, typed: &[&str]) {
+pub(crate) fn fills<C: Control>(desk: &mut Desk<C>, typed: &[&str]) {
     for (at, says) in typed.iter().enumerate() {
         let field = desk.paper.having("tv-login__input").into_iter().filter(|id| desk.paper.has_attr(*id, "autocomplete")).nth(at).expect("a field");
         desk.type_in(field, says);
@@ -64,17 +41,17 @@ fn fills(desk: &mut Desk<Door>, typed: &[&str]) {
     assert!(desk.event(form, On::Send, Event::default()));
 }
 
-const SIGNS: [&str; 1] = ["AuthLoginRequestBody"];
+pub(crate) const SIGNS: [&str; 1] = ["AuthLoginRequestBody"];
 
-fn granted() -> AuthLoginResponse {
+pub(crate) fn granted() -> AuthLoginResponse {
     AuthLoginResponse { jwt: "token".into(), user_id: [7; 16], role: "user".into(), must_change_password: false, recovery_codes: Vec::new() }
 }
 
-fn anna() -> AuthMeResponse {
+pub(crate) fn anna() -> AuthMeResponse {
     AuthMeResponse { user_id: [7; 16], username: "anna".into(), role: "user".into(), must_change_password: false, org_id: None, org_permissions: Vec::new(), ready_role: None }
 }
 
-fn says_who(stage: &Rc<Stage>, desk: &mut Desk<Door>, me: &AuthMeResponse) {
+pub(crate) fn says_who<C: Control>(stage: &Rc<Stage>, desk: &mut Desk<C>, me: &AuthMeResponse) {
     stage.asked(&["AuthMeRequest"]).back.answers(&["AuthMeResponseBody"], me);
     goes(stage, desk);
 }
@@ -100,12 +77,12 @@ fn a_name_and_a_password_let_a_person_in() {
     assert!(desk.told.is_empty(), "nobody is in before it is known who");
     says_who(&stage, &mut desk, &anna());
     assert_eq!(desk.told, ["in"]);
-    assert_eq!(desk.control.0.me().map(|me| me.username.as_str()), Some("anna"));
+    assert_eq!(desk.control.me().map(|me| me.username.as_str()), Some("anna"));
     assert!(desk.words("tv-login__trouble").is_empty());
     assert_eq!(stage.sounds.borrow().last(), Some(&Sound::In));
 }
 
-const SIGNS_IN: [&str; 1] = ["AuthLoginResponseBody"];
+pub(crate) const SIGNS_IN: [&str; 1] = ["AuthLoginResponseBody"];
 const CODE: [&str; 2] = ["IamBody", "ResSecondFactorNeeded"];
 
 #[derive(serde::Serialize)]
@@ -221,7 +198,7 @@ fn a_session_that_is_kept_is_taken_up_without_the_door() {
     goes(&stage, &mut desk);
     says_who(&stage, &mut desk, &AuthMeResponse { username: "jan".into(), user_id: [8; 16], ..anna() });
     assert_eq!(desk.told, ["in", "out", "in"]);
-    assert_eq!(desk.control.0.me().map(|me| me.username.as_str()), Some("jan"));
+    assert_eq!(desk.control.me().map(|me| me.username.as_str()), Some("jan"));
 }
 
 #[test]

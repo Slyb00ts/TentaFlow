@@ -258,6 +258,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
 
 ### Czat i Zdarzenia
 
+- Logowanie i „Chat”, także rozmowa głosowa, są napisane od nowa w Ruście
+  z nowych kontrolek (`mockups_unified`). Wyglądają i działają jak dotąd,
+  a zapisane rozmowy zostają. Nowe:
+  - odpowiedź przychodzi dalej, gdy przejdzie się na inny ekran;
+  - tabele w odpowiedzi są tabelami, a kod ma kolory;
+  - „Kopiuj” bierze samą odpowiedź, bez toku myślenia;
+  - po zerwaniu połączenia wraca podgląd pracy agentów.
 - Do pytania w „Chat” można dołączyć zdjęcie (PNG, JPG, WebP, do 20 MB). Model
   dostaje dokładnie wybrany plik. Gdy model rozmowy nie czyta zdjęć, czat mówi
   to przed wysłaniem i proponuje inny, do którego osoba ma prawo. Zdjęcie trafia

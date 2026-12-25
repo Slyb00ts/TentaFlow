@@ -6,6 +6,7 @@
 
 const { test, expect } = require('@playwright/test');
 const { readFileSync } = require('node:fs');
+const { signIn } = require('./helpers/auth');
 
 function required(name) {
   const value = process.env[name];
@@ -57,17 +58,9 @@ async function login(page) {
     throw new Error('Nowe hasło musi spełniać wymagania formularza');
   }
   await page.goto('/');
-  await page.locator('#login-username input').fill(process.env.TENTANAS_LIVE_USERNAME || 'admin');
-  await fillSecret(page.locator('#login-password input'), password);
-  await page.locator('#login-submit').click();
-  if (rotation === 'required') {
-    await expect(page.locator('#login-new-password input')).toBeVisible();
-    await fillSecret(page.locator('#login-password input'), password);
-    await fillSecret(page.locator('#login-new-password input'), nextPassword);
-    await fillSecret(page.locator('#login-confirm-password input'), nextPassword);
-    await page.locator('#login-submit').click();
-  }
-  await expect(page.locator('#login-form')).toHaveCount(0, { timeout: 30000 });
+  const username = process.env.TENTANAS_LIVE_USERNAME || 'admin';
+  const rotated = await signIn(page, { username, password, rotateTo: nextPassword, fill: fillSecret });
+  expect(rotated).toBe(rotation === 'required');
 }
 
 test('rzeczywisty login → katalog → gotowy NAS → capabilities i dyski', async ({ page }, testInfo) => {

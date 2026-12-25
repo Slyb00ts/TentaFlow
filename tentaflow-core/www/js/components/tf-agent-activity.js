@@ -2,9 +2,8 @@
 // File: tf-agent-activity.js - agent run activity widget (Harness plan §3.9)
 // Description: <tf-agent-activity> - a compact, drill-in activity surface fed by
 //   AgentRunEvent frames (§3.11 C). Three levels:
-//     0 collapsed bar  : pulsing dot + current step line + background-run badge.
-//                         Auto-hides when nothing runs. variant="chat-audio" is
-//                         narrower (dot + badge only).
+//     0 collapsed bar  : pulsing dot + current step line.
+//                         Auto-hides when nothing runs.
 //     1 run tree        : parent → spawned/map children, per run status/agent/
 //                         elapsed/tokens + cancel.
 //     2 run timeline    : iterations, tool calls, compactions, router decisions,
@@ -20,15 +19,13 @@
 //   and a run created by replay would otherwise date itself from the moment the
 //   client happened to look.
 //
-//   Attributes: variant (chat|chat-audio), level (bar|tree|detail - pins the
+//   Attributes: level (bar|tree|detail - pins the
 //     surface to a level instead of forcing the host to synthesise a click on
 //     the internal expand control; when present it also tracks internal
 //     navigation, when absent the widget behaves exactly as before),
 //     cards ("off" suppresses the question/permission cards for hosts that own
 //     a single answering surface elsewhere - the waiting state still shows,
-//     the amber dot and the waiting line stay),
-//     background-only (the bar shows only while a delegated run works or a
-//     card is pending - for a host that words the foreground run itself).
+//     the amber dot and the waiting line stay).
 // Example: const w = document.createElement('tf-agent-activity');
 //          w.labels = { ... }; w.applyEvent(runEvent);
 //          w.addEventListener('agent-cancel', e => cancel(e.detail.runId));
@@ -117,12 +114,9 @@ function runStatusText(status, labels) {
 // Default English-ish fallbacks so the component is usable without a host that
 // wires labels (tests, isolated usage). A host MUST override these via `labels`.
 const DEFAULT_LABELS = {
-  background_one: '{n} in background',
-  background_many: '{n} in background',
   iteration: 'iteration',
   idle: 'idle',
   thinking: 'thinking…',
-  bar_aria: 'agent activity',
   runs_title: 'Active runs',
   no_runs: 'No active runs',
   timeline_title: 'Timeline',
@@ -234,10 +228,8 @@ const LEVEL_NAMES = ['bar', 'tree', 'detail'];
 const LEVEL_INDEX = { bar: 0, tree: 1, detail: 2 };
 
 class TfAgentActivity extends HTMLElement {
-  // `variant` stays constructor-read (property-driven, as before); only the two
-  // new attributes are observed, so no existing host changes behaviour.
   static get observedAttributes() {
-    return ['level', 'cards', 'background-only'];
+    return ['level', 'cards'];
   }
 
   constructor() {
@@ -249,7 +241,6 @@ class TfAgentActivity extends HTMLElement {
     this._labels = { ...DEFAULT_LABELS };
     this._level = 0; // 0 collapsed | 1 tree | 2 detail
     this._detailRunId = null;
-    this._variant = this.getAttribute('variant') || 'chat';
     this._built = false;
     this._reflectingLevel = false;
     this._clock = null;
@@ -310,15 +301,6 @@ class TfAgentActivity extends HTMLElement {
 
   get labels() {
     return this._labels;
-  }
-
-  set variant(val) {
-    this._variant = val === 'chat-audio' ? 'chat-audio' : 'chat';
-    if (this._built) this._render();
-  }
-
-  get variant() {
-    return this._variant;
   }
 
   // Shared step renderer - reused by Agents → Runs (one renderer, two contexts).
@@ -548,14 +530,6 @@ class TfAgentActivity extends HTMLElement {
     return [...this._runs.values()];
   }
 
-  _backgroundCount() {
-    let n = 0;
-    for (const run of this._runs.values()) {
-      if ((run.parentRunId || run.delegated) && !TERMINAL_STATUSES.has(run.status)) n += 1;
-    }
-    return n;
-  }
-
   // The most recently active in-flight run drives the collapsed line.
   _driver() {
     let best = null;
@@ -617,18 +591,13 @@ class TfAgentActivity extends HTMLElement {
     const active = this.hasActivity();
     const waiting = this.hasWaiting();
     this._syncClock(active, waiting);
-    // A host that already shows the foreground run in its own surface (the
-    // chat does, beside the answer's waiting dots) asks for the bar only while
-    // a delegated run works in the background or an operator card is pending.
-    const foregroundOnly = this.hasAttribute('background-only') && this._backgroundCount() === 0;
     // Auto-hide: zero footprint when nothing runs and no card is pending.
-    if ((!active || foregroundOnly) && !waiting && this._level === 0) {
+    if (!active && !waiting && this._level === 0) {
       this._root.hidden = true;
       this._root.innerHTML = '';
       return;
     }
     this._root.hidden = false;
-    this._root.dataset.variant = this._variant;
     this._root.dataset.level = String(this._level);
 
     if (this._level === 2 && this._detailRunId) {
@@ -643,17 +612,6 @@ class TfAgentActivity extends HTMLElement {
   }
 
   _renderBar(waiting) {
-    const bg = this._backgroundCount();
-    const badge = bg
-      ? `<span class="tf-aa-badge">${esc((bg === 1 ? this._labels.background_one : this._labels.background_many).replace('{n}', String(bg)))}</span>`
-      : '';
-    if (this._variant === 'chat-audio') {
-      // Narrowest variant: dot + badge only.
-      return `<button class="tf-aa-bar tf-aa-bar-audio ${waiting ? 'is-waiting' : ''}" data-action="expand" aria-label="${esc(this._labels.bar_aria)}">
-        <span class="tf-aa-dot ${waiting ? 'is-waiting' : 'is-active'}"></span>
-        ${badge}
-      </button>`;
-    }
     const line = waiting ? this._waitingLine() : this._currentLine();
     const waitingCard = waiting ? this._renderWaitingCards() : '';
     // A question card says who asks and what; the bar line above it would say

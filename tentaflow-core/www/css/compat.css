@@ -76,68 +76,6 @@
 .empty-state-text { color: var(--text-2); font-size: 14px; font-weight: 600; }
 .empty-state-hint { color: var(--text-3); font-size: 12px; }
 
-/* --- Login page (istniejacy modul login.js) ------------------------------ */
-.login-shell {
-  min-height: 100vh; display: grid; place-items: center;
-  background: var(--bg);
-  background-image:
-    radial-gradient(ellipse at 30% 30%, rgba(99,102,241,0.18) 0%, transparent 55%),
-    radial-gradient(ellipse at 70% 70%, rgba(167,139,250,0.14) 0%, transparent 60%);
-  padding: 24px;
-}
-.login-card {
-  background: var(--bg-card); border: 1px solid var(--border);
-  border-radius: var(--radius-lg); box-shadow: var(--shadow-lg);
-  padding: 32px; width: 100%; max-width: 380px;
-}
-.login-card .login-brand {
-  display: flex; flex-direction: column; align-items: center; gap: 8px;
-  margin-bottom: 24px;
-}
-.login-card .login-brand img { width: 64px; }
-.login-card .login-brand .name {
-  font-size: 22px; font-weight: 800;
-  background: var(--gradient-logo);
-  -webkit-background-clip: text; background-clip: text;
-  -webkit-text-fill-color: transparent;
-}
-.login-card label { display: block; font-size: 11px; color: var(--text-3); text-transform: uppercase; letter-spacing: 0.06em; font-weight: 700; margin: 14px 0 4px; }
-.login-card input {
-  width: 100%; padding: 10px 12px;
-  background: var(--bg-input); border: 1px solid var(--border); border-radius: var(--radius-sm);
-  color: var(--text); font-size: 13px; font-family: inherit;
-}
-.login-card input:focus { outline: none; border-color: var(--accent-1); }
-.login-card .login-error {
-  margin-top: 12px; padding: 10px 12px;
-  background: rgba(239,68,68,0.1); border: 1px solid rgba(239,68,68,0.3);
-  border-radius: var(--radius-sm); color: var(--danger); font-size: 12px;
-}
-.login-card .login-submit {
-  width: 100%; margin-top: 18px; justify-content: center;
-}
-
-/* Login form po migracji na tf-* - wymusza spacing i full-width submit */
-#login-form {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
-#login-form tf-input {
-  display: block;
-  width: 100%;
-}
-#login-form tf-button {
-  display: block;
-  width: 100%;
-  margin-top: 4px;
-}
-#login-form tf-button > button,
-#login-form tf-button .tf-btn {
-  width: 100%;
-  justify-content: center;
-}
-
 /* --- Toast notifications ------------------------------------------------- */
 .toast-container {
   /* Below the offline bar while it is shown. */

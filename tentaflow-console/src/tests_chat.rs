@@ -13,7 +13,7 @@ use tentaflow_view::files::FilesMsg;
 use tentaflow_view::node::Key;
 use tentaflow_view::paper::Desk;
 use tentaflow_view::talk::TalkMsg;
-use tentaflow_view::{Control, Cx, Locale, Node};
+use tentaflow_view::Locale;
 
 use crate::chat::kept::{key_of, Check, Kind, Message};
 use crate::chat::{Chat, ChatMsg};
@@ -22,35 +22,6 @@ use crate::place::{Opened, Place, Stir};
 use crate::play::{Asked, Back, Stage};
 use crate::screen::Screen;
 use crate::words::WORDS;
-
-/// A screen, with the program around it.
-struct Seat<S>(S);
-
-enum SeatMsg<M> {
-    Begin,
-    Away,
-    Back,
-    Leaves,
-    Own(M),
-}
-
-impl<S: Screen> Control for Seat<S> {
-    type Msg = SeatMsg<S::Msg>;
-
-    fn view(&self) -> Node<Self::Msg> {
-        self.0.view().map(SeatMsg::Own)
-    }
-
-    fn update(&mut self, message: Self::Msg, cx: &mut Cx<Self::Msg>) {
-        cx.inside(SeatMsg::Own, |cx| match message {
-            SeatMsg::Begin => self.0.begin(cx),
-            SeatMsg::Away => self.0.away(cx),
-            SeatMsg::Back => self.0.back(cx),
-            SeatMsg::Leaves => self.0.leaves(cx),
-            SeatMsg::Own(message) => self.0.update(message, cx),
-        });
-    }
-}
 
 const TURNS: [&str; 1] = ["ChatTurnsRequestBody"];
 const ASKS: [&str; 1] = ["ChatStreamRequestBody"];
@@ -66,7 +37,7 @@ type Knows = Box<dyn Fn(&str) -> ChatTurnStatus>;
 
 struct Room {
     stage: Rc<Stage>,
-    desk: Desk<Seat<Chat>>,
+    desk: Desk<Chat>,
     me: AuthMeResponse,
     /// Questions that came to the server.
     sent: Vec<(ChatStreamRequest, Back)>,
@@ -151,11 +122,11 @@ impl Room {
 
     fn on(stage: Rc<Stage>, me: AuthMeResponse, knows: Option<Knows>) -> Room {
         let locale = Locale::new("pl").knows(&WORDS);
-        let desk = Desk::new(Seat(Chat::new(Server::new(stage.clone()), &me, locale)));
+        let desk = Desk::new(Chat::new(Server::new(stage.clone()), &me, locale));
         let readers = Readers { reads: true, models: Vec::new(), refusal: None };
         let mut room = Room { stage, desk, me, sent: Vec::new(), spoken: Vec::new(), assistant: None, checks: Vec::new(), knows, waits: Vec::new(), readers, parts: Vec::new(), dropped: Vec::new(), events: Vec::new(), holds: false, next: 0 };
         room.stage.run();
-        room.desk.send(SeatMsg::Begin);
+        room.desk.does(Chat::begin);
         room.goes();
         room
     }
@@ -264,14 +235,14 @@ impl Room {
         let back = self.spoken.last().map(|own| &own.1).or(self.sent.last().map(|own| &own.1));
         back.expect("a line").breaks(1006);
         self.goes();
-        self.desk.send(SeatMsg::Away);
+        self.desk.does(Chat::away);
         self.goes();
     }
 
     fn returns(&mut self) {
         self.stage.opens.set(true);
         self.stage.pass(3_000.0);
-        self.desk.send(SeatMsg::Back);
+        self.desk.does(Chat::back);
         self.goes();
     }
 
@@ -294,7 +265,7 @@ impl Room {
     }
 
     fn sends(&mut self) {
-        self.desk.send(SeatMsg::Own(ChatMsg::Talk(TalkMsg::Compose(ComposeMsg::Send))));
+        self.desk.send(ChatMsg::Talk(TalkMsg::Compose(ComposeMsg::Send)));
         self.goes();
     }
 
@@ -315,7 +286,7 @@ impl Room {
             Taken { ticket: self.next, name: (*name).into(), path: "".into(), size: bytes.len() as f64, kind: (*kind).into(), picture: None, is_folder: false }
         });
         let taken = taken.collect();
-        self.desk.send(SeatMsg::Own(ChatMsg::Talk(TalkMsg::Compose(ComposeMsg::Files(FilesMsg::Take(taken))))));
+        self.desk.send(ChatMsg::Talk(TalkMsg::Compose(ComposeMsg::Files(FilesMsg::Take(taken)))));
         self.goes();
         tickets
     }
@@ -954,7 +925,7 @@ fn the_end_of_a_session_keeps_what_came_and_forgets_what_was_not_sent() {
     room.chunk(chunk("half"));
     room.write("secret plan");
     let ticket = room.text("a.txt");
-    room.desk.send(SeatMsg::Leaves);
+    room.desk.does(Chat::leaves);
     assert!(room.last().streaming);
     assert!(room.desk.forgotten.contains(&ticket));
     // Somebody else at the same window sees nothing of it.
@@ -1080,9 +1051,9 @@ fn a_lost_line_ends_the_answer_without_a_word_and_the_microphone_waits_for_it() 
 fn the_microphone_is_free_as_soon_as_the_conversation_is_written_again() {
     let mut room = Room::new(who(1, &[]), &conv(good()));
     room.calls();
-    assert!(room.desk.control.0.holds() && room.stage.audio().is_some());
+    assert!(room.desk.control.holds() && room.stage.audio().is_some());
     room.press("Zakończ rozmowę głosową");
-    assert!(!room.desk.control.0.holds() && room.stage.audio().is_none());
+    assert!(!room.desk.control.holds() && room.stage.audio().is_none());
     assert!(room.screen().contains("good answer"));
 
     room.calls();
@@ -1139,9 +1110,9 @@ fn the_face_is_the_one_the_person_chose() {
     let mut room = Room::new(who(1, &[]), &conv(good()));
     room.stage.parts.borrow_mut().insert("portrait.mesh".into(), portrait.to_vec());
     room.press("Audio");
-    assert!(room.desk.control.0.portrait().is_none());
+    assert!(room.desk.control.portrait().is_none());
     room.press("Zakończ rozmowę głosową");
     room.assistant = Some("doris".into());
     room.press("Audio");
-    assert!(room.desk.control.0.portrait().is_some());
+    assert!(room.desk.control.portrait().is_some());
 }

@@ -35,7 +35,7 @@ const SHARED = `
 
 // Screens the owner wants to keep under their English names, and the words that come from them.
 const SCREENS = `
-  addon addons builder clusters dashboard flow mesh playground router scheduler skills
+  addon addons builder clusters dashboard flow mesh playground scheduler skills
 `.trim().split(/\s+/);
 
 function* flatten(node, path = '') {
@@ -69,8 +69,8 @@ const OWN_TEXT = [
   /setAttribute\('(?:title|label|placeholder|message|aria-label|heading|hint|description|alt|empty-text)',\s*(?:'([^']+)'|"([^"]+)")/g,
   /\btoast\(\s*(?:'([^']+)'|"([^"]+)")/g,
 ];
-// A name of an add-on, of a product, of a protocol, of a meeting service and the word the server asks for.
-const OWN_NAMES = new Set(['contacts', 'elastic array', 'nvme-of', 'zoom', 'prod']);
+// A name of an add-on, of a product, of a protocol, of a meeting service, the word the server asks for and a kind of FHIR resource.
+const OWN_NAMES = new Set(['contacts', 'elastic array', 'nvme-of', 'zoom', 'prod', 'patient']);
 const ENGLISH = /\b(?:the|and|are|is|not|no|your|you|with|for|this|that|to|of|from|when|failed|loading|cannot|unknown|invalid)\b/i;
 const FOREIGN = /(?:^|\/)(?:vendor|generated|node_modules|assets)\/|\.test\.js$|\/_|glue|jsqr/;
 

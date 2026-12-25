@@ -47,5 +47,3 @@ export const releaseAll = () => holds.clear();
 
 /** The login screen says why the person is there; every tab reads it, until somebody signs in. */
 export const rememberIdleEnd = (minutes) => storage()?.setItem(ENDED_KEY, String(minutes));
-export const idleEndMinutes = () => Number(storage()?.getItem(ENDED_KEY)) || 0;
-export const forgetIdleEnd = () => storage()?.removeItem(ENDED_KEY);

@@ -9,3 +9,18 @@
 .main > .rust-screen { height: 100%; }
 
 #door { position: fixed; inset: 0; z-index: 9000; }
+
+/* The program comes out of the eye the way a screen written in Rust does
+   (tentaflow-view/style/login.css); it only stands outside the way in. */
+#app-root.is-coming { animation: tf-coming-near 1.6s both, tf-coming-clear 1.6s both; will-change: transform, opacity; }
+@keyframes tf-coming-near {
+  from { transform: translate(14.7px, 24.4px) scale(0.0223); animation-timing-function: cubic-bezier(0.333, 0, 0.667, 0); }
+  50% { transform: translate(7.3px, 12.2px) scale(0.511); animation-timing-function: cubic-bezier(0.333, 1, 0.667, 1); }
+}
+@keyframes tf-coming-clear {
+  from { opacity: 0.11; animation-timing-function: cubic-bezier(0.333, 0, 0.667, 0); }
+  35.7%, to { opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  #app-root.is-coming { animation: none; }
+}

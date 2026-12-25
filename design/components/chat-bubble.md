@@ -8,13 +8,13 @@
 | Natywny (TentaEngine) | `tenta_ui_widgets::ChatBubble` - status: planowany |
 | Status dokumentu | draft |
 
-Dymek wiadomości czatu (użytkownik/asystent). Renderuje dokładnie ten sam
-DOM co dawna funkcja `renderBubble()` z `chat.js`, teraz opakowany w custom
-element - dlatego style żyją w `style.css` (ogólny arkusz aplikacji), nie w
+Dymek wiadomości czatu w Project Studio (użytkownik/asystent). Ekran „Chat”
+programu jest napisany w Ruście i ma własny dymek (`tentaflow-view/src/talk.rs`).
+Style tego elementu żyją w `style.css` (ogólny arkusz aplikacji), nie w
 `controls.css` (arkusz komponentów `tf-*`), inaczej niż większość reszty
 biblioteki. **Ten komponent nie jest dziś częścią protokołu UI addonów** -
 addon nie może wyrenderować czatu przez katalog `0x0…`; czat jest wyłącznie
-funkcją hosta (`chat.js`, `chat-audio.js`).
+funkcją programu.
 
 ## Anatomia
 

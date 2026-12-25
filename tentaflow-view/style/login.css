@@ -5,6 +5,8 @@
    ============================================================================= */
 
 .tv-entry { position: relative; height: 100%; min-height: 0; overflow: hidden; background: var(--tf-bg); }
+/* What comes out of the eye may be a page that is not in here at all. */
+.tv-entry:has(> .is-coming > .tv-house__beyond) { background: none; }
 .tv-behind { height: 100%; min-height: 0; }
 .tv-behind.is-shut { visibility: hidden; }
 /* The face comes nearer 13 times, slowly at first and at the end; what is behind

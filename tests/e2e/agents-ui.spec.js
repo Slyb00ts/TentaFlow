@@ -19,6 +19,7 @@ const { test, expect } = require('@playwright/test');
 const { execFileSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
+const { signIn } = require('./helpers/auth');
 const { startBinary, stopBinary, waitForServer, binaryExists } = require('./helpers/spawn');
 
 const PORT = 18301;
@@ -111,22 +112,7 @@ async function openAgentsScreen(page) {
 async function signInAsAdmin(page) {
   await prepare(page);
   await page.goto(`https://127.0.0.1:${PORT}/`);
-  await page.locator('#login-username input').first().waitFor({ state: 'visible', timeout: 20000 });
-  await page.locator('#login-username input').first().fill('admin');
-  await page.locator('#login-password input').first().fill(adminPassword);
-  await page.locator('#login-submit').click();
-  await Promise.race([
-    page.waitForSelector('aside', { timeout: 30000 }),
-    page.waitForSelector('#login-new-password input', { timeout: 30000 }),
-  ]);
-  if (await page.locator('#login-new-password input').count()) {
-    await page.locator('#login-password input').first().fill(adminPassword);
-    await page.locator('#login-new-password input').first().fill(ROTATED_PASSWORD);
-    await page.locator('#login-confirm-password input').first().fill(ROTATED_PASSWORD);
-    await page.locator('#login-submit').click();
-    adminPassword = ROTATED_PASSWORD;
-    await page.waitForSelector('aside', { timeout: 30000 });
-  }
+  if (await signIn(page, { password: adminPassword, rotateTo: ROTATED_PASSWORD })) adminPassword = ROTATED_PASSWORD;
 }
 
 // tf-table renders its rows in a shadow root, so cell text has to be read from

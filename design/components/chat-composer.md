@@ -140,14 +140,10 @@ Voice-mode (stany `listen`/`think`/`speak`, `color.themes.dark.voice` w
 - **Brak obsługi `isComposing` (IME).** `Enter` podczas kompozycji IME wysyła
   wiadomość zamiast zatwierdzić znak - do naprawienia w natywnym rendererze
   jako wymaganie projektowe, nie tylko w wersji webowej.
-- **Stany głosowe `listen`/`think`/`speak` żyją w osobnym module.**
-  `color.themes.dark.voice` (`tokens.json`) jest konsumowany przez
-  `chat-audio.css`/`chat-audio.js` przez selektor `.audio-stage[data-state="listen|think|speak|idle"]`
-  - pełnoekranowy widok trybu głosowego, całkowicie odrębny od
-  `tf-chat-composer`. Przycisk `.composer-voice` tylko **emituje event
-  `voice`**; to host (`chat.js`) decyduje, że oznacza to przejście do
-  `chat-audio.js`. Ten dokument nie powinien sugerować, że kompozytor sam
-  zna/renderuje stan `listen`/`think`/`speak`.
+- **Stany głosowe `listen`/`think`/`speak` nie należą do kompozytora.**
+  Rozmowa głosowa to osobna kontrolka w Ruście (`tentaflow-view/src/call.rs`).
+  Przycisk `.composer-voice` tylko **emituje event `voice`**, a co to znaczy,
+  decyduje host.
 - **`tf-mention-input` bez wpisu w arkuszach CSS repo** (`controls.css`,
   `style.css`) - klasy `.tf-mention-input`, `.tf-mention-input-area`,
   `.tf-mention-input-popover`, `.tf-mention-input-option` nie mają żadnej

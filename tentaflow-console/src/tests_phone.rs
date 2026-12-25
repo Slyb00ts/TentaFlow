@@ -8,7 +8,7 @@ use std::rc::Rc;
 
 use tentaflow_view::call::{CallMsg, Said};
 use tentaflow_view::paper::Desk;
-use tentaflow_view::{Control, Cx, Locale, Node};
+use tentaflow_view::{Cx, Locale};
 
 use crate::phone::{Phone, PhoneMsg, Voice};
 use crate::place::Deaf;
@@ -20,46 +20,17 @@ const ROOM: f32 = 0.002;
 const RATE: u32 = 24_000;
 const BEGIN: &str = "Włącz mikrofon, aby zacząć rozmowę";
 
-/// Whoever has the phone, and what he was told.
-struct Owner {
-    phone: Phone,
-    told: Vec<&'static str>,
-}
-
-type Does = Box<dyn FnOnce(&mut Phone, &mut Cx<PhoneMsg>)>;
-
-enum OwnerMsg {
-    Phone(PhoneMsg),
-    Does(Does),
-}
-
-impl Control for Owner {
-    type Msg = OwnerMsg;
-
-    fn view(&self) -> Node<OwnerMsg> {
-        self.phone.view().map(OwnerMsg::Phone)
-    }
-
-    fn update(&mut self, message: OwnerMsg, cx: &mut Cx<OwnerMsg>) {
-        cx.inside(OwnerMsg::Phone, |cx| match message {
-            OwnerMsg::Phone(message) => self.phone.update(message, cx),
-            OwnerMsg::Does(does) => does(&mut self.phone, cx),
-        });
-        self.told.extend(cx.told().into_iter().map(|(name, _)| name));
-    }
-}
-
 struct Room {
     stage: Rc<Stage>,
-    desk: Desk<Owner>,
+    desk: Desk<Phone>,
 }
 
 impl Room {
     fn new() -> Room {
         let stage = Stage::new();
         let phone = Phone::new(stage.clone(), Locale::new("pl").knows(&WORDS), "Asystent");
-        let mut desk = Desk::new(Owner { phone, told: Vec::new() });
-        desk.send(OwnerMsg::Phone(PhoneMsg::Call(CallMsg::Wide(900.0, 620.0))));
+        let mut desk = Desk::new(phone);
+        desk.send(PhoneMsg::Call(CallMsg::Wide(900.0, 620.0)));
         Room { stage, desk }
     }
 
@@ -84,8 +55,8 @@ impl Room {
         stage.hears(loud, ms, || desk.settle());
     }
 
-    fn does(&mut self, does: impl FnOnce(&mut Phone, &mut Cx<PhoneMsg>) + 'static) {
-        self.desk.send(OwnerMsg::Does(Box::new(does)));
+    fn does(&mut self, does: impl FnOnce(&mut Phone, &mut Cx<PhoneMsg>)) {
+        self.desk.does(does);
         self.desk.settle();
     }
 
@@ -96,14 +67,12 @@ impl Room {
     }
 
     fn told(&mut self) -> Vec<&'static str> {
-        let mut told = Vec::new();
-        self.desk.change(|own| std::mem::swap(&mut told, &mut own.told));
-        told
+        std::mem::take(&mut self.desk.told)
     }
 
     fn sent(&mut self) -> Vec<u8> {
         let mut sent = Vec::new();
-        self.desk.change(|own| std::mem::swap(&mut sent, &mut own.phone.sent));
+        self.desk.change(|own| std::mem::swap(&mut sent, &mut own.sent));
         sent
     }
 
@@ -154,7 +123,7 @@ fn nobody_speaks_for_longer_than_one_question_holds() {
 #[test]
 fn a_held_key_speaks_however_quiet_it_is() {
     let mut room = Room::open();
-    let hold = |on| OwnerMsg::Phone(PhoneMsg::Call(CallMsg::Hold(on)));
+    let hold = |on| PhoneMsg::Call(CallMsg::Hold(on));
     room.desk.send(hold(true));
     room.hears(ROOM, 2_000.0);
     assert!(room.told().is_empty());

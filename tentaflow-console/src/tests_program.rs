@@ -17,22 +17,22 @@ use crate::link::Server;
 use crate::menu::CLOSED;
 use crate::place::{Place, Stir};
 use crate::play::{Asked, Back, Stage};
-use crate::program::{Program, ProgramMsg, LANGUAGE};
+use crate::program::{Program, LANGUAGE};
 use crate::screen::{Of, Screen};
 use crate::session::TOKEN;
 
-type Diary = Rc<RefCell<Vec<String>>>;
+pub(crate) type Diary = Rc<RefCell<Vec<String>>>;
 
 /// A screen that writes down what it is told.
-struct Page {
-    locale: Locale,
-    address: String,
-    diary: Diary,
-    holds: Rc<RefCell<bool>>,
+pub(crate) struct Page {
+    pub(crate) locale: Locale,
+    pub(crate) address: String,
+    pub(crate) diary: Diary,
+    pub(crate) holds: Rc<RefCell<bool>>,
 }
 
 #[derive(Clone)]
-struct Goes(&'static str);
+pub(crate) struct Goes(&'static str);
 
 impl Page {
     fn notes(&self, what: &str) {
@@ -83,31 +83,9 @@ impl Screen for Page {
     }
 }
 
-struct Whole(Program);
-
-enum WholeMsg {
-    Begin,
-    Own(ProgramMsg),
-}
-
-impl Control for Whole {
-    type Msg = WholeMsg;
-
-    fn view(&self) -> Node<WholeMsg> {
-        self.0.view().map(WholeMsg::Own)
-    }
-
-    fn update(&mut self, message: WholeMsg, cx: &mut Cx<WholeMsg>) {
-        cx.inside(WholeMsg::Own, |cx| match message {
-            WholeMsg::Begin => self.0.begin(cx),
-            WholeMsg::Own(message) => self.0.update(message, cx),
-        });
-    }
-}
-
 struct House {
     stage: Rc<Stage>,
-    desk: Desk<Whole>,
+    desk: Desk<Program>,
     me: AuthMeResponse,
     diary: Diary,
     holds: Rc<RefCell<bool>>,
@@ -145,8 +123,8 @@ impl House {
             move |of: Of| Page { locale: of.locale, address: of.address.to_string(), diary: diary.clone(), holds: holds.clone() }
         };
         let program = Program::new(Server::new(stage.clone()), "logo.png", Locale::new("en")).screen("chat", page(&diary, &holds)).screen("other", page(&diary, &holds));
-        let mut house = House { stage, desk: Desk::new(Whole(program)), me, diary, holds, asked: Vec::new(), idle: None, reported: Vec::new(), back: None };
-        house.desk.send(WholeMsg::Begin);
+        let mut house = House { stage, desk: Desk::new(program), me, diary, holds, asked: Vec::new(), idle: None, reported: Vec::new(), back: None };
+        house.desk.does(Program::begin);
         house.goes();
         house
     }

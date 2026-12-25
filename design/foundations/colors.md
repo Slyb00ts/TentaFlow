@@ -111,7 +111,7 @@ odpowiedników w tokens.json.
 
 ## Paleta domenowa: stan głosu (`color.themes.dark.voice`)
 
-Maszyna stanów czatu głosowego (`chat-audio.js`) ma własną, osobną paletę - to
+Maszyna stanów rozmowy głosowej (`tentaflow-view/src/call.rs`) ma własną, osobną paletę - to
 jest przykład dozwolonego wyjątku od reguły 1 (paleta domenowa, zadeklarowana
 jako token, nie jako hex w pliku strony):
 
