@@ -284,6 +284,18 @@ impl<M: 'static> Cx<M> {
         self.effects.push(Effect::Emit { name, data });
     }
 
+    /// Takes out what the controls inside told; whoever holds them answers it.
+    pub fn told(&mut self) -> Vec<Told> {
+        let mut told = Vec::new();
+        for effect in std::mem::take(&mut self.effects) {
+            match effect {
+                Effect::Emit { name, data } => told.push((name, data)),
+                other => self.effects.push(other),
+            }
+        }
+        told
+    }
+
     pub fn say(&mut self, say: Say<M>) {
         self.effects.push(Effect::Say(say));
     }

@@ -377,6 +377,23 @@
 
 /* ---- notes, pairs, parts of a screen ---- */
 
+/* Takes room over the program instead of covering it. */
+.tv-banner { display: flex; flex: none; align-items: center; gap: 10px; min-height: 40px; padding: max(5px, env(safe-area-inset-top)) 10px 5px 14px; border-bottom: 1px solid color-mix(in srgb, var(--tone) 30%, var(--tf-border)); background: color-mix(in srgb, var(--tone) 9%, var(--tf-bg-raised)); color: var(--tf-text-2); font: 12px/1.45 Manrope, system-ui, sans-serif; animation: tv-banner var(--tf-calm) var(--tf-spring-smooth); }
+@keyframes tv-banner { from { margin-top: -40px; opacity: 0; } }
+.tv-banner.is-leaving { margin-top: -40px; opacity: 0; transition: margin-top 200ms ease-in, opacity 200ms; }
+.tv-banner > .tv-icon { flex: none; width: 16px; height: 16px; color: var(--tone); }
+.tv-banner__words { flex: 1 1 auto; min-width: 0; }
+.tv-banner__title { color: var(--tf-text); font-weight: 700; }
+.tv-banner__title + .tv-banner__says { margin-left: 5px; }
+.tv-banner__now { flex: none; color: var(--tf-text-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.tv-banner > .tv-line { flex: none; flex-wrap: nowrap; gap: 6px; }
+@media (max-width: 720px) {
+  .tv-banner { flex-wrap: wrap; row-gap: 4px; padding-right: 8px; }
+  .tv-banner__words { flex-basis: calc(100% - 26px); }
+  .tv-banner__says { display: none; }
+  .tv-banner__now { flex: 1 1 auto; padding-left: 26px; }
+}
+
 .tv-notice { display: flex; align-items: flex-start; gap: 10px; padding: 9px 12px; border: 1px solid color-mix(in srgb, var(--tone) 34%, transparent); border-radius: 10px; background: color-mix(in srgb, var(--tone) 10%, transparent); }
 .tv-notice > .tv-icon { flex: none; width: 17px; height: 17px; margin-top: 2px; color: color-mix(in srgb, var(--tone) 80%, #fff); }
 .tv-notice > .tv-words { flex: 1 1 0; white-space: normal; }

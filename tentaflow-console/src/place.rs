@@ -17,8 +17,8 @@ pub type Later<T> = Pin<Box<dyn Future<Output = T>>>;
 #[derive(Debug)]
 pub enum Heard {
     Frame(Vec<u8>),
-    /// The other end closed it, and gave this number for the reason.
-    Over(u16),
+    /// The other end closed it, and gave this number and these words for the reason.
+    Over(u16, String),
 }
 
 /// An open line to the server. Dropped, it is closed.
@@ -34,6 +34,8 @@ pub enum Stir {
     Kept,
     /// The window is looked at again, or the network is back.
     Awake,
+    /// The address changed: somebody went back, or wrote another one.
+    Moved,
     /// The window goes away, and nothing is done after this.
     Leaves,
 }
@@ -72,6 +74,32 @@ pub trait Place {
 
     /// Whether anything answers at the address of the server.
     fn reaches(&self) -> Later<bool>;
+
+    /// `false` when the computer knows that it has no network at all.
+    fn online(&self) -> bool;
+
+    /// What the server is called at its address: `tentaflow.szpital.pl:8443`.
+    fn host(&self) -> String;
+
+    /// The first language of the person, as the place knows it: `pl`.
+    fn language(&self) -> String;
+
+    /// When somebody last touched a key, the pointer or the screen here.
+    fn touched(&self) -> f64;
+
+    /// Where in the program the person is: `chat`, `tentaquant?instance=lab`.
+    /// Empty when the address says nothing.
+    fn address(&self) -> String;
+
+    /// Another address, from which one can come back to this one.
+    fn go(&self, address: &str);
+
+    /// A screen this program does not have; the one before it may. `false` when
+    /// there is no other program here.
+    fn go_out(&self, address: &str) -> bool;
+
+    /// Loads the program again, with everything of it from the server.
+    fn reload(&self);
 
     fn stirs(&self) -> UnboundedReceiver<Stir>;
 

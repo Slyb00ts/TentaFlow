@@ -12,9 +12,10 @@ use serde::de::DeserializeOwned;
 use serde::ser::SerializeMap;
 use serde::{Deserialize, Serialize, Serializer};
 use tentaflow_protocol::documents::GeneratedDocument;
+use tentaflow_protocol::environment::{EnvironmentGetKindRequest, EnvironmentGetKindResponse};
 use tentaflow_protocol::image_apps::{NoReader, PictureModel};
 use tentaflow_protocol::message_body::{
-    AgentPermissionReplyRequest, AgentPermissionReplyResponse, AgentRunCancelRequest, AgentRunCancelResponse, AgentRunEvent, AgentRunEventsSubscribeRequest, AgentRunReplyRequest, AgentRunReplyResponse, AuthLoginRequest, AuthLoginResponse,
+    AgentPermissionReplyRequest, AgentPermissionReplyResponse, AppEntryWire, AgentRunCancelRequest, AgentRunCancelResponse, AgentRunEvent, AgentRunEventsSubscribeRequest, AgentRunReplyRequest, AgentRunReplyResponse, AuthLoginRequest, AuthLoginResponse,
     AuthMeResponse, ChatStreamChunk, ChatStreamEnd, ChatStreamRequest, ChatTurnsRequest, ChatTurnsResponse, FlowInvokeChunk, FlowInvokeEnd, FlowInvokeRequest, FlowSummary, MePreferencesGetRequest, MePreferencesGetResponse, SecondFactorSetup,
 };
 
@@ -160,7 +161,7 @@ pub struct ChangePassword {
 }
 
 /// What a name and a password bring.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub enum SignedIn {
     In(AuthLoginResponse),
     /// A code from the phone is needed too; with a setup the phone is added first.
@@ -183,6 +184,104 @@ impl Reads for SignedIn {
 /// Who is signed in here.
 #[derive(Serialize)]
 pub struct Me;
+
+/// The person signs out. The server writes it down.
+#[derive(Serialize)]
+pub struct Leaves;
+
+/// For how long nobody has touched any window of the session.
+#[derive(Serialize)]
+pub struct Touched {
+    pub idle_ms: u64,
+}
+
+/// After how long the session ends (0 for never), and for how long nobody was
+/// there as far as the server knows: it sees other browsers and meetings too.
+#[derive(Clone, Copy, Debug, Deserialize)]
+pub struct Presence {
+    pub limit_ms: u64,
+    pub idle_ms: u64,
+}
+
+// ---- the program around the screens -----------------------------------------
+
+/// The applications this person can open.
+#[derive(Serialize)]
+pub struct Apps;
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct AppList {
+    pub apps: Vec<AppEntryWire>,
+}
+
+/// What the server calls itself.
+#[derive(Serialize)]
+pub struct Name;
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct Named {
+    pub hostname: String,
+}
+
+/// Tasks of processes that wait for this person. Only their number is wanted.
+#[derive(Serialize)]
+pub struct Tasks {
+    scope: &'static str,
+    offset: u32,
+    limit: u32,
+}
+
+impl Tasks {
+    pub fn mine() -> Tasks {
+        Tasks { scope: "Mine", offset: 0, limit: 1 }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Deserialize)]
+pub struct TaskCount {
+    pub total: u32,
+}
+
+#[derive(Serialize)]
+pub struct Services {
+    engine_id_filter: Option<String>,
+    category_filter: Option<String>,
+}
+
+impl Services {
+    pub fn all() -> Services {
+        Services { engine_id_filter: None, category_filter: None }
+    }
+}
+
+#[derive(Serialize)]
+pub struct Nodes;
+
+#[derive(Serialize)]
+pub struct Clusters;
+
+#[derive(Serialize)]
+pub struct Addons;
+
+#[derive(Serialize)]
+pub struct Users;
+
+/// How many there are in the list that came. What they are is not read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Many(pub u32);
+
+impl Reads for Many {
+    fn reads(said: Said) -> Option<Self> {
+        fn first_list(value: &Value) -> Option<usize> {
+            match value {
+                Value::Array(all) => Some(all.len()),
+                Value::Map(own) => own.iter().find_map(|(_, inside)| first_list(inside)),
+                _ => None,
+            }
+        }
+        first_list(&said.0).map(|many| Many(many as u32))
+    }
+}
 
 // ---- the chat ---------------------------------------------------------------
 
@@ -280,6 +379,18 @@ asks! {
     ChangePassword: "AuthPasswordChangeRequest" => Done;
     Me: "AuthMeRequest" (bare) => AuthMeResponse;
     MePreferencesGetRequest: "MePreferencesGetRequestBody" => MePreferencesGetResponse;
+    Leaves: "IamBody"/"ReqLogout" (bare) => Done;
+    Touched: "IamBody"/"ReqSessionActivity" => Presence;
+
+    Apps: "AddonUiBody"/"ReqAppsList" (bare) => AppList;
+    EnvironmentGetKindRequest: "EnvironmentPromotionBody"/"GetKindRequest" => EnvironmentGetKindResponse;
+    Name: "MeshIdentityRequest" (bare) => Named;
+    Tasks: "ProcessBody"/"TaskListRequest" => TaskCount;
+    Services: "ServiceBody"/"ReqList" => Many;
+    Nodes: "MeshNodeListRequest" (bare) => Many;
+    Clusters: "ClusterListRequest" (bare) => Many;
+    Addons: "AddonsListRequest" (bare) => Many;
+    Users: "IamBody"/"ReqListUsers" (bare) => Many;
 
     ChatStreamRequest: "ChatStreamRequestBody" => Piece;
     ChatTurnsRequest: "ChatTurnsRequestBody" => ChatTurnsResponse;
@@ -300,6 +411,11 @@ reads! {
     Greeted: "MetaSchemaVersionAck";
     AuthMeResponse: "AuthMeResponseBody";
     MePreferencesGetResponse: "MePreferencesGetResponseBody";
+    Presence: "IamBody"/"ResSessionActivity";
+    AppList: "AddonUiBody"/"ResAppsList";
+    EnvironmentGetKindResponse: "EnvironmentPromotionBody"/"GetKindResponse";
+    Named: "MeshIdentityResponseBody";
+    TaskCount: "ProcessBody"/"TaskListResponse";
     ChatTurnsResponse: "ChatTurnsResponseBody";
     FlowList: "FlowListResponse";
     Readers: "ImageAppsBody"/"ModelsResponse";

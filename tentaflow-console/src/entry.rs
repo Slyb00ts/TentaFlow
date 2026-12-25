@@ -4,7 +4,8 @@
 //          for the name and the password, for a new password when the old one was
 //          only lent, and for the code from a phone. The owner puts its screens
 //          behind it and gets `in` when somebody is let in (`me` says who),
-//          `out` when the session is over, and `language`.
+//          `back` when it is known again that they still are, and with what
+//          rights, `out` when the session is over, and `language`.
 // =============================================================================
 
 use std::rc::Rc;
@@ -13,8 +14,8 @@ use tentaflow_protocol::message_body::{AuthLoginRequest, AuthLoginResponse, Auth
 use tentaflow_view::login::{Asks, Login, LoginMsg};
 use tentaflow_view::{Control, Cx, Given, Locale, Nested, Node, Str, Task};
 
-use crate::asks::{ChangePassword, Me, SignedIn};
-use crate::link::{News, Refusal, Server};
+use crate::asks::{ChangePassword, Me, Reads, Said, SignedIn};
+use crate::link::{Ended, News, Refusal, Server};
 use crate::place::Sound;
 use crate::words::refused;
 
@@ -23,6 +24,7 @@ use crate::words::refused;
 pub const IDLE_END: &str = "tentaflow_idle_end";
 const RESUME_AGAIN_MS: u32 = 2_000;
 
+#[derive(Clone, Debug)]
 pub enum EntryMsg {
     Login(LoginMsg),
     /// A name with a password, or with a code too, was answered.
@@ -32,6 +34,8 @@ pub enum EntryMsg {
     Who(Result<AuthMeResponse, Refusal>),
     Resume,
     News(News),
+    /// The server says something by itself.
+    Unasked(Said),
 }
 
 pub struct Entry {
@@ -46,8 +50,12 @@ pub struct Entry {
     granted: Option<AuthLoginResponse>,
     /// A session that was here when the program began: nobody is at the door.
     resumes: bool,
+    /// The line was gone, and what changed meanwhile was told to nobody.
+    missed: bool,
+    /// After how many minutes without anybody the server ends a session.
+    idle: usize,
     work: Option<Task>,
-    listens: Option<Task>,
+    listens: Option<[Task; 2]>,
 }
 
 impl Entry {
@@ -55,7 +63,7 @@ impl Entry {
         let resumes = server.has_session();
         let login = Login::new(logo, server.place().random() as u64, locale.clone());
         let login = Nested::new("login", if resumes { login.away() } else { login });
-        Entry { server, locale, login, me: None, name: String::new(), password: String::new(), granted: None, resumes, work: None, listens: None }
+        Entry { server, locale, login, me: None, name: String::new(), password: String::new(), granted: None, resumes, missed: false, idle: 0, work: None, listens: None }
     }
 
     /// Who was let in.
@@ -67,11 +75,19 @@ impl Entry {
     /// the screen is there.
     pub fn begin(&mut self, cx: &mut Cx<EntryMsg>) {
         let mut news = self.server.news();
-        self.listens = Some(cx.run(|tell| async move {
-            while let Ok(news) = news.recv().await {
-                tell.say(EntryMsg::News(news));
-            }
-        }));
+        let mut unasked = self.server.unasked();
+        self.listens = Some([
+            cx.run(|tell| async move {
+                while let Ok(news) = news.recv().await {
+                    tell.say(EntryMsg::News(news));
+                }
+            }),
+            cx.run(|tell| async move {
+                while let Ok(said) = unasked.recv().await {
+                    tell.say(EntryMsg::Unasked(said));
+                }
+            }),
+        ]);
         match self.resumes {
             true => self.who(cx),
             false => self.stands(cx),
@@ -89,8 +105,26 @@ impl Entry {
         self.out(cx);
     }
 
+    /// The session ends, because nobody is here.
+    pub fn leaves_idle(&mut self, cx: &mut Cx<EntryMsg>) {
+        self.remembers_idle();
+        self.leave(cx);
+    }
+
+    /// So many minutes the server waits for somebody.
+    pub fn idle(&mut self, minutes: usize) {
+        self.idle = minutes;
+    }
+
+    /// The door says why the person is at it, in every window.
+    fn remembers_idle(&self) {
+        if self.idle > 0 {
+            self.server.place().keep(IDLE_END, &self.idle.to_string());
+        }
+    }
+
     fn out(&mut self, cx: &mut Cx<EntryMsg>) {
-        (self.me, self.granted, self.resumes, self.work) = (None, None, false, None);
+        (self.me, self.granted, self.resumes, self.missed, self.work) = (None, None, false, false, None);
         self.stands(cx);
         cx.emit("out", Vec::new());
     }
@@ -114,6 +148,16 @@ impl Entry {
     fn who(&mut self, cx: &mut Cx<EntryMsg>) {
         let answer = self.server.ask(Me);
         self.work = Some(cx.ask(async move { EntryMsg::Who(answer.await) }));
+    }
+
+    /// Who it is was known before, and may be something else now.
+    fn knows(&mut self, me: AuthMeResponse, cx: &mut Cx<EntryMsg>) {
+        self.missed = false;
+        let Some(was) = self.me.replace(Rc::new(me)) else { return };
+        let same = self.me.as_ref().is_some_and(|me| (me.user_id, &me.role, &me.ready_role, &me.org_id) == (was.user_id, &was.role, &was.ready_role, &was.org_id));
+        cx.draw = false;
+        // Another role or another organization is another program.
+        cx.emit(if same { "back" } else { "in" }, Vec::new());
     }
 
     fn signs_in(&mut self, code: Option<String>, cx: &mut Cx<EntryMsg>) {
@@ -242,6 +286,9 @@ impl Control for Entry {
                 self.refuse(&why, cx);
             }
             EntryMsg::Who(Ok(me)) if me.must_change_password => {
+                if self.me.is_some() {
+                    self.out(cx);
+                }
                 self.name = me.username;
                 self.resumes = false;
                 self.change(cx, |login, cx| {
@@ -251,6 +298,7 @@ impl Control for Entry {
                     login.asks(Asks::Change, cx);
                 });
             }
+            EntryMsg::Who(Ok(me)) if self.me.is_some() => self.knows(me, cx),
             EntryMsg::Who(Ok(me)) => {
                 self.me = Some(Rc::new(me));
                 if self.login.control.is_here() {
@@ -265,19 +313,29 @@ impl Control for Entry {
                 // about the session, only that nobody answered.
                 let ends = [ProtocolErrorCode::AuthRequired, ProtocolErrorCode::PolicyDenied, ProtocolErrorCode::NotFound].iter().any(|code| why.is(*code));
                 if ends {
-                    self.server.end_session();
-                    self.resumes = false;
-                    self.stands(cx);
+                    match self.me.is_some() {
+                        true => self.leave(cx),
+                        false => {
+                            self.server.end_session();
+                            self.resumes = false;
+                            self.stands(cx);
+                        }
+                    }
                 } else if self.server.has_session() {
                     cx.after(RESUME_AGAIN_MS, EntryMsg::Resume);
                 }
             }
             EntryMsg::Resume => {
-                if self.me.is_none() && self.server.has_session() {
+                if (self.me.is_none() || self.missed) && self.server.has_session() {
                     self.who(cx);
                 }
             }
-            EntryMsg::News(News::Ended(_)) => {
+            EntryMsg::News(News::Ended(how)) => {
+                // The server ended it before this window did, as when the
+                // computer slept.
+                if how == Ended::Idle {
+                    self.remembers_idle();
+                }
                 let here = self.server.has_session();
                 self.out(cx);
                 // Somebody else signed in in another window, and this one follows.
@@ -286,7 +344,23 @@ impl Control for Entry {
                     self.who(cx);
                 }
             }
+            EntryMsg::News(News::Away { .. }) => {
+                self.missed = self.me.is_some();
+                cx.draw = false;
+            }
+            EntryMsg::News(News::Here) if self.missed => {
+                self.who(cx);
+                cx.draw = false;
+            }
             EntryMsg::News(_) => cx.draw = false,
+            EntryMsg::Unasked(said) => {
+                cx.draw = false;
+                if self.me.is_some() && said.is("AuthMeResponseBody") {
+                    if let Some(me) = AuthMeResponse::reads(said) {
+                        self.knows(me, cx);
+                    }
+                }
+            }
         }
     }
 }

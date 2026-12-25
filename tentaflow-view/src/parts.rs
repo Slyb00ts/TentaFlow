@@ -228,6 +228,19 @@ pub fn noted<M: 'static>(glyph: Option<&'static str>, tone: Tone, title: Str, sa
         .maybe(does)
 }
 
+/// Something about the whole program, over everything else, while the work goes
+/// on: the server cannot be reached. What can be done about it, and a number that
+/// changes, are put in after it.
+pub fn banner<M: 'static>(glyph: &'static str, tone: Tone, title: impl Into<Str>, says: impl Into<Str>) -> Node<M> {
+    boxed("tv-banner")
+        .key("banner")
+        .leaves(220)
+        .attr("data-tone", tone.name())
+        .attr("role", "status")
+        .child(icon(glyph))
+        .child(boxed("tv-banner__words").child(text("tv-banner__title", title)).child(text("tv-banner__says", says)))
+}
+
 /// What a thing is: names on the left, values on the right.
 pub fn facts<M: 'static>(rows: impl IntoIterator<Item = (Str, Node<M>)>) -> Node<M> {
     boxed("tv-about").all(rows.into_iter().map(|(name, value)| boxed("tv-about__one").child(text("tv-about__name", name)).child(boxed("tv-about__value").child(value))))

@@ -2,8 +2,8 @@
 // File: tentaflow-console/src/chat/mod.rs
 // Purpose: The chat: the conversations of the person signed in, what is written
 //          in them, and how fast the answers come. The conversations are kept in
-//          the place the program runs in. Told are `run` with the `id` of an
-//          execution somebody wants to look at, and news for the person.
+//          the place the program runs in. Told is `go`, with the address of an
+//          execution somebody wants to look at.
 // =============================================================================
 
 pub mod behind;
@@ -19,6 +19,7 @@ mod turn;
 mod unsent;
 
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 use tentaflow_protocol::message_body::{AgentPermissionReplyRequest, AgentRunCancelRequest, AgentRunEvent, AgentRunEventScope, AgentRunEventsSubscribeRequest, AgentRunReplyRequest, AuthMeResponse, ChatTurnStatus};
 use tentaflow_view::compose::ComposeMsg;
@@ -40,6 +41,7 @@ use self::turn::{Came, Turn};
 use self::unsent::{Pictured, Unsent};
 use crate::asks::{FlowList, Flows, ReadMade, Readers};
 use crate::link::{Refusal, Server, Why};
+use crate::menu::{holds, percent};
 use crate::place::{Opened, Stir};
 use crate::screen::Screen;
 use crate::words::refused;
@@ -144,7 +146,7 @@ impl Chat {
         let kept = Kept::load(&*place, key_of(me));
         let letters = me.username.chars().take(2).collect::<String>().to_uppercase();
         let mut chat = Chat {
-            runs: ["events.read", "events.read_all"].iter().any(|right| me.org_permissions.iter().any(|own| own == right)),
+            runs: sees_runs(me),
             flow: Flow::Unknown,
             away: false,
             older: Kept::has_older(&*place),
@@ -594,7 +596,7 @@ impl Chat {
         } else if act.starts_with(shows::RUN) {
             let run = if act == shows::RUN { own.answer.run_id.clone() } else { own.repeat.as_ref().and_then(|own| own.run_id.clone()) };
             if let Some(run) = run {
-                cx.emit("run", vec![("id".into(), Value::Text(run.into()))]);
+                cx.emit("go", vec![("address".into(), Value::Text(format!("events?run={}", percent(&run)).into()))]);
             }
         } else if let Some(made) = nth(shows::SAVE) {
             self.takes(made, false, cx);
@@ -761,6 +763,11 @@ impl Control for Chat {
     }
 }
 
+/// Whether the person may look at what was recorded of an execution.
+fn sees_runs(me: &AuthMeResponse) -> bool {
+    holds(me, "events.read") || holds(me, "events.read_all")
+}
+
 impl Screen for Chat {
     fn begin(&mut self, cx: &mut Cx<ChatMsg>) {
         self.away = !self.server.is_here();
@@ -805,6 +812,19 @@ impl Screen for Chat {
         self.listens(cx);
         self.reviews(cx);
         self.presents(cx);
+    }
+
+    fn is(&mut self, me: &Rc<AuthMeResponse>, cx: &mut Cx<ChatMsg>) {
+        cx.draw = false;
+        if self.runs != sees_runs(me) {
+            self.runs = !self.runs;
+            self.shows();
+            cx.draw = true;
+        }
+    }
+
+    fn holds(&self) -> bool {
+        self.turn.is_some()
     }
 
     fn leaves(&mut self, cx: &mut Cx<ChatMsg>) {

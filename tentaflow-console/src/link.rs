@@ -36,8 +36,10 @@ const BEAT_MS: u32 = 15_000;
 const SILENCE_MS: f64 = BEAT_MS as f64 * 2.0 + 5_000.0;
 /// The time to the next try grows from the first of these to the second.
 const AGAIN_MS: (f64, f64) = (1_000.0, 30_000.0);
-/// The server closed the line because the session is over.
+/// The server closed the line because the session is over; these words come with
+/// it when the reason is that nobody was there.
 const SESSION_OVER: u16 = 4011;
+const NOBODY_THERE: &str = "session_idle";
 /// A place does not say why a line did not open. After so many times, with a
 /// server that answers otherwise, it is the token.
 const TRIES_WITH_TOKEN: u32 = 3;
@@ -104,6 +106,8 @@ pub enum News {
 pub enum Ended {
     /// Its time is over, or the server ended it.
     Over,
+    /// The server ended it, because for too long nobody did anything.
+    Idle,
     /// Another window signed out, or signed somebody else in; this one is in
     /// that session now.
     Elsewhere,
@@ -147,6 +151,8 @@ struct State {
     /// Asked while the line was opening.
     held: VecDeque<(u64, Vec<u8>)>,
     news: Vec<mpsc::UnboundedSender<News>>,
+    /// Who wants to hear what nobody asked for.
+    unasked: Vec<mpsc::UnboundedSender<Said>>,
     last: Option<News>,
 }
 
@@ -179,7 +185,7 @@ impl Server {
         let (orders, comes) = mpsc::unbounded();
         // Numbers of two windows, or of two visits, are not mixed up in a log.
         let next = (place.random() as u64 & 0xffff) << 32;
-        let state = State { line: None, away: false, next, sequence: 0, waiting: HashMap::new(), streams: HashMap::new(), held: VecDeque::new(), news: Vec::new(), last: None };
+        let state = State { line: None, away: false, next, sequence: 0, waiting: HashMap::new(), streams: HashMap::new(), held: VecDeque::new(), news: Vec::new(), unasked: Vec::new(), last: None };
         let link = Rc::new(Link { session: RefCell::new(Session::new(place.clone())), place: place.clone(), state: RefCell::new(state), orders });
         place.begin(Box::pin(lives(Rc::downgrade(&link), comes)));
         place.begin(Box::pin(stirs(Rc::downgrade(&link), place.stirs())));
@@ -207,6 +213,14 @@ impl Server {
             let _ = to.unbounded_send(last);
         }
         state.news.push(to);
+        from
+    }
+
+    /// What the server says by itself: that a right was given or taken away,
+    /// that a task came.
+    pub fn unasked(&self) -> mpsc::UnboundedReceiver<Said> {
+        let (to, from) = mpsc::unbounded();
+        self.0.state.borrow_mut().unasked.push(to);
         from
     }
 
@@ -376,7 +390,7 @@ impl Link {
     /// The session ended without anybody here ending it.
     fn over(&self, how: Ended) {
         match how {
-            Ended::Over => self.session.borrow_mut().end(),
+            Ended::Over | Ended::Idle => self.session.borrow_mut().end(),
             Ended::Elsewhere => self.session.borrow_mut().moves(),
         }
         self.renew();
@@ -404,6 +418,10 @@ impl Link {
             let _ = to.unbounded_send(Reply::Piece(said));
         } else if let Some(to) = state.waiting.remove(&number) {
             let _ = to.send(Ok(said));
+        } else if !is(EnvelopeFlags::IS_STREAM_CHUNK) {
+            // An answer that came too late is told too; nobody takes it for news,
+            // because news has names of its own, or says how things are now.
+            state.unasked.retain(|to| to.unbounded_send(said.clone()).is_ok());
         }
     }
 }
@@ -446,7 +464,7 @@ async fn first<T>(mut what: Later<T>, orders: &mut Orders) -> First<T> {
 
 /// How a line that was open ended.
 enum Broke {
-    Closed(u16),
+    Closed(u16, String),
     /// Somebody wants a new one.
     Again,
     Outdated,
@@ -477,7 +495,7 @@ async fn lives(link: Weak<Link>, mut orders: Orders) {
         let opened = line.is_some();
         let broke = match line {
             Some(line) => talks(&link, &place, line, &mut orders, &mut tries).await,
-            None => Broke::Closed(0),
+            None => Broke::Closed(0, String::new()),
         };
         let Some(own) = link.upgrade() else { return };
         match broke {
@@ -489,12 +507,12 @@ async fn lives(link: Weak<Link>, mut orders: Orders) {
             Broke::Outdated => {
                 own.state.borrow_mut().tell(News::Outdated);
             }
-            Broke::Closed(SESSION_OVER) => {
-                own.over(Ended::Over);
+            Broke::Closed(SESSION_OVER, says) => {
+                own.over(if says == NOBODY_THERE { Ended::Idle } else { Ended::Over });
                 tries = 0;
                 continue;
             }
-            Broke::Closed(_) => {}
+            Broke::Closed(..) => {}
         }
         if !opened && token.is_some() && tries >= TRIES_WITH_TOKEN && place.reaches().await {
             own.over(Ended::Over);
@@ -550,8 +568,8 @@ async fn talks(link: &Weak<Link>, place: &Rc<dyn Place>, mut line: Line, orders:
             First::Gone => return Broke::Gone,
             First::Again => return Broke::Again,
             First::Came(Some(Heard::Frame(frame))) => frame,
-            First::Came(Some(Heard::Over(why))) => return Broke::Closed(why),
-            First::Came(None) => return Broke::Closed(0),
+            First::Came(Some(Heard::Over(why, says))) => return Broke::Closed(why, says),
+            First::Came(None) => return Broke::Closed(0, String::new()),
         };
         let Some(envelope) = cbor::decode::<Envelope>(&frame).ok().filter(|envelope| envelope.correlation_id == greeting) else { continue };
         let greeted = cbor::decode::<ciborium::Value>(&envelope.body).ok().and_then(|body| Greeted::reads(Said(body)));
@@ -603,15 +621,15 @@ async fn talks(link: &Weak<Link>, place: &Rc<dyn Place>, mut line: Line, orders:
             Next::Order(None) => return Broke::Gone,
             Next::Order(Some(Order::Again)) => return ends(Broke::Again),
             // A line that died while the computer slept never says so.
-            Next::Order(Some(Order::Look)) | Next::Beat if is_silent => return ends(Broke::Closed(0)),
+            Next::Order(Some(Order::Look)) | Next::Beat if is_silent => return ends(Broke::Closed(0, String::new())),
             Next::Order(Some(Order::Look)) => {}
             Next::Heard(Some(Heard::Frame(frame))) => {
                 heard_at = place.now();
                 let Some(own) = link.upgrade() else { return Broke::Gone };
                 own.heard(&frame);
             }
-            Next::Heard(Some(Heard::Over(why))) => return ends(Broke::Closed(why)),
-            Next::Heard(None) => return ends(Broke::Closed(0)),
+            Next::Heard(Some(Heard::Over(why, says))) => return ends(Broke::Closed(why, says)),
+            Next::Heard(None) => return ends(Broke::Closed(0, String::new())),
             Next::Beat => {
                 beat = place.wait(BEAT_MS);
                 let Some(own) = link.upgrade() else { return Broke::Gone };

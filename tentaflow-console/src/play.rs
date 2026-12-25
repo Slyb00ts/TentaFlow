@@ -67,7 +67,16 @@ impl Back {
 
     /// The whole line is closed.
     pub fn breaks(&self, why: u16) {
-        let _ = self.to.unbounded_send(Heard::Over(why));
+        self.closes(why, "");
+    }
+
+    pub fn closes(&self, why: u16, says: &str) {
+        let _ = self.to.unbounded_send(Heard::Over(why, says.to_owned()));
+    }
+
+    /// Something nobody asked for.
+    pub fn tells(&self, path: &[&str], says: &impl Serialize) {
+        Back { to: self.to.clone(), number: 0 }.answers(path, says);
     }
 }
 
@@ -152,6 +161,12 @@ mod stage {
         /// Whether a line can be opened, and whether the server answers otherwise.
         pub opens: Cell<bool>,
         pub reaches: Cell<bool>,
+        pub online: Cell<bool>,
+        pub touched: Cell<f64>,
+        /// The addresses gone to, and the last of them is where the person is.
+        pub addresses: RefCell<Vec<String>>,
+        pub out: RefCell<Vec<String>>,
+        pub reloads: Cell<usize>,
         pub lines: Cell<usize>,
         pub asked: Rc<RefCell<Vec<Asked>>>,
         stirs: RefCell<Vec<mpsc::UnboundedSender<Stir>>>,
@@ -176,6 +191,11 @@ mod stage {
                 begun: RefCell::default(),
                 opens: Cell::new(true),
                 reaches: Cell::new(true),
+                online: Cell::new(true),
+                touched: Cell::new(1_798_189_200_000.0),
+                addresses: RefCell::default(),
+                out: RefCell::default(),
+                reloads: Cell::new(0),
                 lines: Cell::new(0),
                 asked: Rc::default(),
                 stirs: RefCell::default(),
@@ -272,6 +292,39 @@ mod stage {
         fn reaches(&self) -> Later<bool> {
             let reaches = self.reaches.get();
             Box::pin(async move { reaches })
+        }
+
+        fn online(&self) -> bool {
+            self.online.get()
+        }
+
+        fn host(&self) -> String {
+            "tentaflow.szpital.pl:8443".into()
+        }
+
+        fn language(&self) -> String {
+            "pl".into()
+        }
+
+        fn touched(&self) -> f64 {
+            self.touched.get()
+        }
+
+        fn address(&self) -> String {
+            self.addresses.borrow().last().cloned().unwrap_or_default()
+        }
+
+        fn go(&self, address: &str) {
+            self.addresses.borrow_mut().push(address.to_owned());
+        }
+
+        fn go_out(&self, address: &str) -> bool {
+            self.out.borrow_mut().push(address.to_owned());
+            true
+        }
+
+        fn reload(&self) {
+            self.reloads.set(self.reloads.get() + 1);
         }
 
         fn stirs(&self) -> mpsc::UnboundedReceiver<Stir> {

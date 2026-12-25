@@ -139,6 +139,8 @@ pub struct Frame {
     mark: Option<(Str, Tone)>,
     languages: Vec<(Str, Str)>,
     language: Str,
+    /// What the menu of the account has over the language and the way out.
+    acts: Vec<Entry>,
     width: f64,
     drawer: bool,
     small: bool,
@@ -147,7 +149,9 @@ pub struct Frame {
 
 impl Frame {
     pub fn new(logo: &str, parts: Vec<Part>, who: &str, role: &str, locale: Locale) -> Frame {
+        let acts = vec![Entry::new("profile", locale.t("account.profile"), "user"), Entry::new("settings", locale.t("account.settings"), "settings")];
         Frame {
+            acts,
             locale,
             logo: logo.into(),
             parts,
@@ -179,6 +183,32 @@ impl Frame {
     pub fn small(mut self, small: bool) -> Frame {
         self.small = small;
         self
+    }
+
+    /// Places of the account, instead of the profile and the settings. A press on
+    /// one is told as `act`.
+    pub fn acts(mut self, acts: Vec<Entry>) -> Frame {
+        self.acts = acts;
+        self
+    }
+
+    /// Other places: somebody got a right, or an application was added.
+    pub fn fills(&mut self, parts: Vec<Part>) {
+        self.parts = parts;
+        let here = self.here.clone();
+        self.go(&here);
+    }
+
+    /// Another language. What the owner named is named again: the role, the places
+    /// of the account, and then all others with `fills`.
+    pub fn speaks(&mut self, locale: Locale, role: &str, acts: Vec<Entry>) {
+        self.language = locale.language.into();
+        (self.locale, self.role, self.acts) = (locale, role.into(), acts);
+    }
+
+    /// Which installation it is, found out later.
+    pub fn marks(&mut self, mark: Option<(Str, Tone)>) {
+        self.mark = mark;
     }
 
     pub fn is_phone(&self) -> bool {
@@ -311,15 +341,13 @@ impl Frame {
         let open = self.open?;
         let t = |key| self.locale.t(key);
         let pop = Node::new(Kind::Overlay, "tv-pop tv-pop--menu").key("account-menu").leaves(120).attr("anchor", "account").attr("role", "menu").attr("aria-label", t("account")).sends(On::Dismiss, FrameMsg::Account(false));
-        let act = |glyph, key: &'static str, id: &str| parts::item(Some(glyph), t(key), "").sends(On::Press, FrameMsg::Act(id.into()));
         Some(match open {
             Open::Account => {
                 let now = self.languages.iter().find(|(code, _)| *code == self.language).map(|(_, name)| name.clone());
-                pop.child(act("user", "account.profile", "profile"))
-                    .child(act("settings", "account.settings", "settings"))
+                pop.all(self.acts.iter().map(|own| parts::item(Some(own.icon), own.label.clone(), "").sends(On::Press, FrameMsg::Act(own.id.clone()))))
                     .maybe(now.map(|name| parts::item(Some("globe"), t("account.language"), "").child(text("tv-item__says", name)).child(icon("chevron-right")).sends(On::Press, FrameMsg::Languages(true))))
                     .child(boxed("tv-pop__line"))
-                    .child(act("logout", "account.leave", "leave"))
+                    .child(parts::item(Some("logout"), t("account.leave"), "").sends(On::Press, FrameMsg::Act("leave".into())))
             }
             Open::Languages => pop.child(
                 boxed("tv-pop__head")
@@ -367,7 +395,7 @@ impl Control for Frame {
             FrameMsg::Fold(at) => {
                 if let Some(part) = self.parts.get_mut(at) {
                     part.closed = !part.closed;
-                    cx.emit("fold", vec![("part".into(), Value::Text(part.label.clone())), ("closed".into(), Value::Bool(part.closed))]);
+                    cx.emit("fold", vec![("part".into(), Value::Text(part.label.clone())), ("at".into(), Value::Number(at as f64)), ("closed".into(), Value::Bool(part.closed))]);
                 }
             }
             FrameMsg::Drawer(open) => (self.drawer, self.open) = (open, None),

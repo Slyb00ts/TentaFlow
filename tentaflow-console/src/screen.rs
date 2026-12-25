@@ -6,8 +6,24 @@
 //          at another one.
 // =============================================================================
 
-use tentaflow_view::{Control, Cx, Locale};
+use std::rc::Rc;
 
+use tentaflow_protocol::message_body::AuthMeResponse;
+use tentaflow_view::{Control, Cx, Locale, Str};
+
+use crate::link::Server;
+
+/// What a new screen is made of.
+pub struct Of {
+    pub server: Server,
+    pub me: Rc<AuthMeResponse>,
+    pub locale: Locale,
+    /// The address it is opened at, with what stands after its name:
+    /// `tentaquant?instance=lab`.
+    pub address: Str,
+}
+
+/// It can tell the program `go`, with the `address` of another screen.
 pub trait Screen: Control {
     /// It is there; now it can ask the server. Said once.
     fn begin(&mut self, _cx: &mut Cx<Self::Msg>) {}
@@ -23,6 +39,17 @@ pub trait Screen: Control {
 
     /// Somebody looks at another screen, or comes to this one again.
     fn seen(&mut self, _is_seen: bool, _cx: &mut Cx<Self::Msg>) {}
+
+    /// The person got a right, or lost one.
+    fn is(&mut self, _me: &Rc<AuthMeResponse>, cx: &mut Cx<Self::Msg>) {
+        cx.draw = false;
+    }
+
+    /// Somebody waits here for something, such as an answer: they are at the
+    /// computer, though they touch nothing.
+    fn holds(&self) -> bool {
+        false
+    }
 
     /// The session is over: what has to be kept is kept now.
     fn leaves(&mut self, _cx: &mut Cx<Self::Msg>) {}

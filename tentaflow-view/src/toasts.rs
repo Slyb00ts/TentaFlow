@@ -93,6 +93,16 @@ impl<M: Clone + 'static> Toasts<M> {
         Toasts { locale, all: Vec::new(), next: 0, held: false }
     }
 
+    pub fn speaks(&mut self, locale: Locale) {
+        self.locale = locale;
+    }
+
+    /// The next person has nothing to do with what the last one was told.
+    pub fn clear(&mut self) {
+        self.all.clear();
+        self.held = false;
+    }
+
     /// Takes what was said in this update; called after everything else in it.
     pub fn gather(&mut self, cx: &mut Cx<M>, wrap: impl Fn(ToastsMsg) -> M + Copy) {
         for effect in std::mem::take(&mut cx.effects) {

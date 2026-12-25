@@ -169,6 +169,7 @@ pub const ICONS: &[(&str, &str)] = &[
     ("move", r#"<path d="M2 9V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-1"/><path d="M2 13h10"/><path d="m9 16 3-3-3-3"/>"#),
     ("network", r#"<circle cx="12" cy="12" r="3"/><circle cx="5" cy="5" r="2"/><circle cx="19" cy="5" r="2"/><circle cx="5" cy="19" r="2"/><circle cx="19" cy="19" r="2"/><path d="m7 7 3 3"/><path d="m17 7-3 3"/><path d="m7 17 3-3"/><path d="m17 17-3-3"/>"#),
     ("network-svg", r#"<circle cx="12" cy="6" r="2"/><circle cx="6" cy="18" r="2"/><circle cx="18" cy="18" r="2"/><path d="M12 8v8"/><path d="M10 17 7 7"/><path d="m14 17 3-10"/>"#),
+    ("offline", r#"<path d="M1 1l22 22"/><path d="M16.72 11.06A10.94 10.94 0 0 1 19 12.55"/><path d="M5 12.55a10.94 10.94 0 0 1 5.17-2.39"/><path d="M10.71 5.05A16 16 0 0 1 22.58 9"/><path d="M1.42 9a15.91 15.91 0 0 1 4.7-2.88"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/>"#),
     ("os", r#"<circle cx="12" cy="12" r="10"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>"#),
     ("outdent", r#"<polyline points="7 8 3 12 7 16"/><line x1="21" y1="12" x2="11" y2="12"/><line x1="21" y1="6" x2="11" y2="6"/><line x1="21" y1="18" x2="11" y2="18"/>"#),
     ("package", r#"<path d="M16.5 9.4 7.5 4.21"/><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/>"#),
@@ -256,6 +257,11 @@ pub const ICONS: &[(&str, &str)] = &[
 
 pub fn drawing(name: &str) -> Option<&'static str> {
     ICONS.binary_search_by(|(own, _)| (*own).cmp(name)).ok().map(|at| ICONS[at].1)
+}
+
+/// The same name, when there is such a picture: for names that come from outside.
+pub fn named(name: &str) -> Option<&'static str> {
+    ICONS.binary_search_by(|(own, _)| (*own).cmp(name)).ok().map(|at| ICONS[at].0)
 }
 
 #[cfg(test)]
