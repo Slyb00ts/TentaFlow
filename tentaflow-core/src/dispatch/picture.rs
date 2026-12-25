@@ -95,7 +95,8 @@ impl Picture {
         let picture = ContentPart::ImageUrl {
             image_url: ImageUrl {
                 url: format!("data:{};base64,{data}", self.mime),
-                detail: None,
+                // As a flow sends it, so a published application asks what its author tried out.
+                detail: Some("auto".into()),
             },
         };
         MessageContent::Parts(text.into_iter().chain([picture]).collect())

@@ -9,7 +9,7 @@ use crate::compliance::{
         catalog::{self, Source},
         discovery,
         jobs::Trace,
-        Error, Result,
+        policy, Error, Result,
     },
     privacy::installed_detector,
 };
@@ -243,10 +243,14 @@ impl Batch {
         Ok(input)
     }
 
-    /// Without a decision about what was read, every job of the flow would stay "unknown" however
-    /// clean its messages are.
+    /// Without a decision about what was read, every job of the flow stays "unknown" however clean
+    /// its messages are. The policy that has every model call checked has these read as well.
     fn assess(&self, db: &DbPool, trace: &Trace, input: &TaskInput) -> Result<()> {
-        if installed_detector().is_none() {
+        let mode = {
+            let conn = db.read().map_err(|_| Error::Unavailable)?;
+            policy::current(&conn, &trace.org)?.0
+        };
+        if !policy::examines(&mode, true) || installed_detector().is_none() {
             return Ok(());
         }
         let mut text = String::new();

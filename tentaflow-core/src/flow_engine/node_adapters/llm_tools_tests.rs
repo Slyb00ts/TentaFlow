@@ -109,11 +109,6 @@ fn node_with_engine(engine: &MockServer) -> (crate::db::DbPool, i64) {
 
 /// A run context whose model calls take the production path to `engine`.
 async fn ctx_with_engine(engine: &MockServer) -> (ExecutionContext, Arc<CapturingProgress>) {
-    // Loading the classifier must not count against the time a call has.
-    tokio::task::spawn_blocking(crate::compliance::privacy::installed_detector)
-        .await
-        .unwrap()
-        .expect("the pinned classifier and ONNX Runtime are installed");
     let (db, service_id) = node_with_engine(engine);
     let snapshot = crate::services::snapshot_builder::build_local_snapshot(&db, "node").unwrap();
     let handles = Arc::new(LiveHandlesCache::new());
@@ -231,7 +226,6 @@ async fn the_refusal_of_tools_is_told_from_any_other_error_and_is_not_quoted() {
 // Regression: Chat always offers tools, so a model whose engine takes none
 // answered every message with "Odpowiedź przerwana".
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "requires the pinned local classifier and ONNX Runtime"]
 async fn a_chat_goes_on_without_the_tools_the_engine_refuses() {
     let engine = engine_without_tools().await;
     let (ctx, progress) = ctx_with_engine(&engine).await;
@@ -258,7 +252,6 @@ async fn a_chat_goes_on_without_the_tools_the_engine_refuses() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "requires the pinned local classifier and ONNX Runtime"]
 async fn a_demanded_tool_call_is_refused_not_answered_with_text() {
     let engine = engine_without_tools().await;
     let (ctx, progress) = ctx_with_engine(&engine).await;

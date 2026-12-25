@@ -1,5 +1,6 @@
 // ============ File: privacy/mod.rs - Keep the trusted PII classifier inside the node and outside the model router. ============
 
+pub(crate) mod aside;
 pub(crate) mod inspection;
 pub(crate) mod records;
 mod unfolded;

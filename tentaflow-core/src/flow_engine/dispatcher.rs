@@ -3142,7 +3142,7 @@ fn build_registry(
     // Streaming-aware adaptery (dual-trait NodeAdapter + StreamingNodeAdapter)
     // trafiają do obu slotów. `tts` jest dual: blocking (całość) + streaming
     // (buforowanie zdań + synteza per zdanie) - jeden node na oba tryby.
-    r.register_streaming(Arc::new(PiiFilterNodeAdapter::new()));
+    r.register_streaming(Arc::new(PiiFilterNodeAdapter));
     r.register_streaming(Arc::new(TtsNodeAdapter::new()));
     r.register_streaming(Arc::new(TtsCleanNodeAdapter::new()));
     r.register_streaming(Arc::new(SentenceBufferNodeAdapter::new()));

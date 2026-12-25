@@ -610,17 +610,31 @@ fn places(text: &str) -> Vec<Place> {
 /// show the structure it belongs to.
 pub fn restore_visible(
     text: &str,
+    lookup: impl FnMut(&str) -> Result<Option<Zeroizing<String>>>,
+) -> Result<String> {
+    restore_visible_from(text, 0, lookup)
+}
+
+/// The same for an answer that is still being written: `text` is all of it so far, and only what
+/// stands behind `from`, the begin of a paragraph, is given back. `text` must end with a whole
+/// paragraph, because nothing in a paragraph is known to be prose before its end.
+pub fn restore_visible_from(
+    text: &str,
+    from: usize,
     mut lookup: impl FnMut(&str) -> Result<Option<Zeroizing<String>>>,
 ) -> Result<String> {
     const LIMIT: usize = 16 * 1024 * 1024;
-    let mut out = String::with_capacity(text.len());
-    let mut cursor = 0;
+    let mut out = String::with_capacity(text.len() - from);
+    let mut cursor = from;
     for Place {
         marker: at,
         readable,
         ..
     } in places(text)
     {
+        if at.start < from {
+            continue;
+        }
         out.push_str(&text[cursor..at.start]);
         cursor = at.end;
         let marker = &text[at];

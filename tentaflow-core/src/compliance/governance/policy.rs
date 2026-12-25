@@ -28,6 +28,26 @@ pub(crate) fn current(conn: &Connection, org: &str) -> Result<(String, i64)> {
     Ok(policy.unwrap_or_else(|| ("local".into(), 0)))
 }
 
+/// Whether Core itself looks for personal data in what a model is given and in what it answers. It
+/// does so where an administrator chose a policy that promises it. Everywhere else that is up to a
+/// flow, which has blocks for it.
+pub(crate) fn examines(mode: &str, local: bool) -> bool {
+    mode == "strict" || (mode == "protected" && !local)
+}
+
+/// Chooses `mode` for the default organization, as an administrator does.
+#[cfg(test)]
+pub(crate) fn choose(db: &crate::db::DbPool, mode: &str) {
+    db.write()
+        .unwrap()
+        .execute(
+            "INSERT OR REPLACE INTO compliance_data_policy(org_id,enforcement,revision,actor_id,changed_at)
+             VALUES(?1,?2,1,'admin','2026-01-01T00:00:00Z')",
+            [crate::services::org::DEFAULT_ORG_ID, mode],
+        )
+        .unwrap();
+}
+
 fn read_model(r: &rusqlite::Row<'_>) -> rusqlite::Result<ModelPin> {
     Ok(ModelPin {
         service_id: r.get(0)?,

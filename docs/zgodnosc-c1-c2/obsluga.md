@@ -19,7 +19,7 @@ Widzisz tylko te pozycje i zakładki, do których masz prawo. Komunikat „Brak 
 3. Przycisk „Pokaż w Katalogu danych” otwiera kartę dokładnie tej wersji. Pojawia się, gdy masz prawo do Katalogu.
 4. Jeśli czat lub trening się zatrzyma, przeczytaj komunikat zaczynający się od „Ochrona danych zatrzymała operację”. [Tabela na końcu](#gdy-coś-się-zatrzyma) podpowiada następny krok.
 
-Tekst wysyłany w czacie jest sprawdzany przed każdym wywołaniem modelu, także wtedy, gdy model działa na tym samym węźle. Nie trzeba niczego włączać ani dodawać bloku do przepływu.
+Program sam nie szuka danych osobowych w rozmowach i nie wstrzymuje odpowiedzi. Kto chce je ukrywać, wstawia do przepływu blok „Filtr PII” albo „Ochrona danych”. Tekst jest sprawdzany przed każdym wywołaniem modelu tylko wtedy, gdy osoba zarządzająca ochroną wybrała to w ustawieniach: zawsze w trybie „Tylko lokalny tekst”, a w trybie „Lokalnie i chroniony tekst poza węzłem” wtedy, gdy tekst opuszcza węzeł. Ten rozdział do końca opisuje tekst, który jest sprawdzany.
 
 ### Co dostaje model
 
@@ -30,7 +30,7 @@ Tekst wysyłany w czacie jest sprawdzany przed każdym wywołaniem modelu, takż
 | **Model obrazu lub mowy** | Cały obraz, nagranie albo stronę dokumentu bez ukrywania. Detektor ich nie odczytuje, dlatego trafiają wyłącznie do modeli na tym węźle. |
 | **Głos czytający tekst** | Tekst, w którym wykryte dane są ukryte na stałe. W ich miejscu słychać „ukryto”. |
 
-W zwykłej odpowiedzi czatu znaczniki wracają do prawdziwych danych, także znacznik ujęty w odwrotne apostrofy, jeśli jest jedyny w swoim wierszu. W kodzie, linkach, wywołaniach narzędzi i odpowiedziach o wymuszonym formacie, na przykład JSON, zostaje `[ukryto]`. Danych z poleceń agenta, stron internetowych i dodatków nie da się przywrócić, bo są ukrywane na stałe. TentaFlow sprawdza całą odpowiedź przed pokazaniem, więc pierwsze słowa pojawiają się dopiero wtedy, gdy model skończy pisać.
+W zwykłej odpowiedzi czatu znaczniki wracają do prawdziwych danych, także znacznik ujęty w odwrotne apostrofy, jeśli jest jedyny w swoim wierszu. W kodzie, linkach, wywołaniach narzędzi i odpowiedziach o wymuszonym formacie, na przykład JSON, zostaje `[ukryto]`. Danych z poleceń agenta, stron internetowych i dodatków nie da się przywrócić, bo są ukrywane na stałe. Sprawdzana odpowiedź pojawia się akapitami: każdy widać, gdy model go skończy. Odpowiedź, której nic nie sprawdza, pojawia się słowo po słowie.
 
 ### Dane z wiedzy, którą możesz czytać
 
@@ -38,7 +38,7 @@ Nazwiska, adresy i numery z treści projektów i innych źródeł wiedzy, do kt�
 
 - O osobę możesz zapytać po nazwisku. Szuka go w treści źródeł sam TentaFlow na tym węźle, a model układający zapytanie widzi znacznik. Źródło dodatku na innym węźle jest przeszukiwane bez nazwiska.
 - Nazwisko w nazwie pliku lub źródła model dostaje ukryte na stałe, więc w tekście odpowiedzi stoi tam `[ukryto]`.
-- Prawo do źródeł jest sprawdzane jeszcze raz przed pokazaniem odpowiedzi. Gdy je w tym czasie stracisz, cała odpowiedź zostanie zatrzymana. Wcześniejsze odpowiedzi z tych źródeł znikną z rozmowy po jej ponownym otwarciu.
+- Prawo do źródeł jest sprawdzane jeszcze raz przed pokazaniem odpowiedzi. Gdy je w tym czasie stracisz, odpowiedź zostanie zatrzymana, a to, co już było widać, zniknie z rozmowy. Wcześniejsze odpowiedzi z tych źródeł znikną z rozmowy po jej ponownym otwarciu.
 - Zlecenie dla sub-agenta i jego wynik podlegają tym samym źródłom, z których korzystał agent. Prawo do nich jest sprawdzane za każdym razem, gdy wynik trafia do odpowiedzi, oraz na liście i w szczegółach w „Agenci”, zakładka „Przebiegi”. Bez niego widzisz status i powód zamiast treści, a wyszukiwarka takiej treści nie znajdzie. Gdy dostęp wróci, otwórz „Przebiegi” ponownie. Inne osoby, także administrator, nie zobaczą zlecenia ani wyniku. Własne polecenia widzisz zawsze.
 
 Transkrypcja nagrania przechodzi kontrolę dopiero wtedy, gdy jej tekst trafia dalej do modelu tekstowego.
@@ -291,7 +291,7 @@ Zmianę dostępu do bucketu lub folderu, także przez grupę, otwarty Magazyn da
 
 Obie metody zależą od tego, co znajdzie detektor. [Badanie detektorów](research-pii.md) opisuje przeoczenia i zmiany w zwykłym tekście.
 
-Blok „Filtr PII (własne wzorce)” działa inaczej. Zamienia na stałe tylko to, co pasuje do wzorców z ekranu „Reguły”, zakładka „Filtr PII”, i tylko w miejscu, w którym stoi we flow. Nie korzysta z detektora, więc nazwisko spoza wzorców zostaje w tekście. Do danych osób i nazwisk użyj bloku „Ochrona danych”, opisanego niżej.
+Blok „Filtr PII” jest najprostszy. Działa tylko w miejscu, w którym stoi we flow, i zamienia dane na stałe: to, co pasuje do wzorców z ekranu „Reguły”, zakładka „Filtr PII”, oraz to, co znajdzie lokalny detektor. Gdy detektor nie jest zainstalowany, działają same wzorce. Postawiony za modelem nie wstrzymuje odpowiedzi: trzyma tylko ostatnie kilka słów, żeby żadna dana nie wyszła w dwóch kawałkach, a resztę puszcza od razu. Nie odmawia i nie pyta człowieka. Gdy dane mają wrócić w odpowiedzi albo ktoś ma ocenić wątpliwe miejsca, użyj bloku „Ochrona danych”, opisanego niżej.
 
 ## Flow Builder
 

@@ -16,8 +16,8 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 use tentaflow_privacy::{
-    exact_markers, markers, restore_visible, MarkerScope, Mode, ProtectedText, Replacement, Scan,
-    MASK, REPOSITORY,
+    exact_markers, markers, restore_visible_from, MarkerScope, Mode, ProtectedText, Replacement,
+    Scan, MASK, REPOSITORY,
 };
 use tentaflow_protocol::compliance::{TaskInput, TaskPerformer};
 use zeroize::Zeroizing;
@@ -334,9 +334,10 @@ impl Vault {
         Ok(plain.bound.then_some(Zeroizing::new(plain.value)))
     }
 
-    pub(crate) fn restore(&self, text: &str) -> Result<String> {
+    /// What stands in `text` behind `from`, with its data, see [`restore_visible_from`].
+    fn restore_from(&self, text: &str, from: usize) -> Result<String> {
         let mut returned = Vec::new();
-        let mut shown = restore_visible(text, |marker| {
+        let mut shown = restore_visible_from(text, from, |marker| {
             let Some(value) = self.lookup(marker)? else {
                 return Ok(None);
             };
@@ -388,7 +389,7 @@ fn as_it_is(text: &str) -> ProtectedText {
 }
 
 /// `text` with every one of `items`, which are in order and apart, in its place.
-pub(super) fn replaced(text: &str, items: Vec<Replacement>) -> ProtectedText {
+pub(crate) fn replaced(text: &str, items: Vec<Replacement>) -> ProtectedText {
     let mut output = String::with_capacity(text.len());
     let mut read = 0;
     for item in &items {
@@ -477,11 +478,12 @@ fn unlinked(text: &str, fragments: usize) -> String {
     output
 }
 
-/// Gives back the data behind the markers of a checked answer, where `vault` lets it be seen.
-fn shown(clean: &str, vault: Option<&Vault>) -> Result<String> {
+/// Gives back the data behind the markers of a checked answer, where `vault` lets it be seen, in
+/// what stands behind `from`.
+fn shown(clean: &str, from: usize, vault: Option<&Vault>) -> Result<String> {
     Ok(match vault {
-        Some(store) => store.restore(clean)?,
-        None => restore_visible(clean, |_| Ok(None))?,
+        Some(store) => store.restore_from(clean, from)?,
+        None => restore_visible_from(clean, from, |_| Ok(None))?,
     })
 }
 
@@ -897,25 +899,25 @@ impl Inspection<'_> {
 
     /// Checks what a model said. Data it did not get through a marker is hidden.
     pub(crate) fn answer(&mut self, text: &mut String, vault: Option<&Vault>) -> Result<()> {
+        self.goes_on(&mut String::new(), text, vault)
+    }
+
+    /// The same for the next whole paragraphs of an answer. `so_far` is all that came before
+    /// them, as checked and not yet given its data: only that shows what they are a part of.
+    pub(crate) fn goes_on(
+        &mut self,
+        so_far: &mut String,
+        text: &mut String,
+        vault: Option<&Vault>,
+    ) -> Result<()> {
         let clean = self.between(text, vault.is_some(), |batch, said| {
             let words = Words::of(said, batch.fragments);
             let hidden = batch.segmented(&words.text, Mode::Anonymize, None, None)?;
             Ok(words.noted(hidden))
         })?;
-        *text = shown(&unlinked(&clean, self.fragments), vault)?;
-        Ok(())
-    }
-
-    /// Checks what a model of this node read out of a picture. The words are the document's own
-    /// and go back to whoever holds the document, so what is found in them is recorded and stays
-    /// readable. A doubt is recorded too: it decides whether a text may be sent to a model, and
-    /// every later call asks that about the text it sends.
-    pub(crate) fn page(&mut self, text: &mut String, vault: Option<&Vault>) -> Result<()> {
-        let clean = self.between(text, false, |batch, words| {
-            batch.scan(words)?;
-            Ok(words.to_owned())
-        })?;
-        *text = shown(&clean, vault)?;
+        let from = so_far.len();
+        so_far.push_str(&unlinked(&clean, self.fragments));
+        *text = shown(so_far, from, vault)?;
         Ok(())
     }
 
@@ -1027,6 +1029,12 @@ pub(crate) fn inspect<T>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    impl Vault {
+        pub(crate) fn restore(&self, text: &str) -> Result<String> {
+            self.restore_from(text, 0)
+        }
+    }
 
     fn asked() -> Trace {
         Trace {

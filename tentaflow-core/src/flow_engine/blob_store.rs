@@ -57,6 +57,11 @@ pub trait BlobStore: Send + Sync {
     async fn delete(&self, _blob_ref: &BlobRef) -> Result<()> {
         Ok(())
     }
+    /// How many blobs of a run are still in memory.
+    #[cfg(test)]
+    fn held(&self) -> usize {
+        0
+    }
 }
 
 /// Filesystem-backed blob store with sharded layout to keep directories small:
@@ -428,6 +433,11 @@ impl BlobStore for EphemeralBlobStore {
             .map_err(|_| anyhow!("EphemeralBlobStore poisoned"))?
             .remove(&blob_ref.id);
         Ok(())
+    }
+
+    #[cfg(test)]
+    fn held(&self) -> usize {
+        self.inner.read().unwrap().len()
     }
 
     async fn gc(&self, _retention: Duration) -> Result<u64> {

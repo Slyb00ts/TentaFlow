@@ -262,6 +262,16 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
 
 ### Czat i Zdarzenia
 
+- Odpowiedź w czacie i w `/v1/chat/completions` z `stream: true` pojawia się znowu
+  słowo po słowie. Wcześniej program zbierał ją w całości, sprawdzał dane osobowe
+  i dopiero wtedy pokazywał.
+- Szukanie danych osobowych jest wyborem. Domyślnie program sam nie sprawdza treści
+  rozmów. Robi to blok „Filtr PII” wstawiony do przepływu albo jeden z ostrzejszych
+  trybów w „Ochrona danych”, który wtedy wydaje odpowiedź akapitami.
+- Blok „Filtr PII” ukrywa też nazwiska, adresy i inne dane, które znajdzie lokalny
+  detektor, a nie tylko to, co pasuje do własnych wzorców. Za modelem nie wstrzymuje
+  odpowiedzi: trzyma ostatnie kilka słów, żeby dana nie wyszła w dwóch kawałkach.
+  Ustawienie `max_buffer_chars` tego bloku nie jest już używane.
 - Do pytania w „Chat” można dołączyć zdjęcie (PNG, JPG, WebP, do 20 MB). Model
   dostaje dokładnie wybrany plik. Gdy model rozmowy nie czyta zdjęć, czat mówi
   to przed wysłaniem i proponuje inny, do którego osoba ma prawo. Zdjęcie trafia

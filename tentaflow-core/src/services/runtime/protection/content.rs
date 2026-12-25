@@ -655,7 +655,9 @@ mod tests {
         db.write()
             .unwrap()
             .execute_batch(&format!(
-                "INSERT INTO user_accounts(id,username,password_hash) VALUES('{user}','r','x');
+                "INSERT INTO compliance_data_policy(org_id,enforcement,revision,actor_id,changed_at)
+                 VALUES('{ORG}','strict',1,'admin','2026-01-01T00:00:00Z');
+                 INSERT INTO user_accounts(id,username,password_hash) VALUES('{user}','r','x');
                  INSERT INTO org_memberships(org_id,user_id,role_id,granted_at,granted_by)
                  SELECT '{ORG}','{user}',role_id,datetime('now'),'test' FROM roles
                  WHERE name='org_admin';"
