@@ -119,7 +119,7 @@ fn read_bundle(
     let flow_ids: HashSet<&str> = flows.iter().map(|f| f.id.as_str()).collect();
     let flow_model_bindings: Vec<DbFlowModelBinding> = repository::list_flow_model_bindings(pool)?
         .into_iter()
-        .filter(|b| flow_ids.contains(b.flow_id.as_str()))
+        .filter(|b| side == Side::Target || flow_ids.contains(b.flow_id.as_str()))
         .collect();
     let mut items = items::collect(pool, org_id, may_read, side)?;
     let graphs = flows
@@ -349,6 +349,8 @@ pub fn import_flow(
     }
 }
 
+/// A model name leads to one flow, and every server numbers that row by itself:
+/// the row this server has for the name is changed, whatever its id is.
 pub fn import_binding(pool: &DbPool, b: &DbFlowModelBinding) -> Result<()> {
     let flow = repository::get_flow(pool, &b.flow_id)?;
     anyhow::ensure!(flow.is_some(), "import.flow_first");
@@ -356,19 +358,29 @@ pub fn import_binding(pool: &DbPool, b: &DbFlowModelBinding) -> Result<()> {
         .write()
         .map_err(|e| anyhow::anyhow!("db write lock: {e}"))?;
     let tx = conn.transaction()?;
+    let (here, taken): (Option<String>, bool) = tx.query_row(
+        "SELECT (SELECT id FROM flow_model_bindings WHERE model_pattern = ?1), \
+                EXISTS(SELECT 1 FROM flow_model_bindings WHERE id = ?2)",
+        [&b.model_pattern, &b.id],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    let id = match here {
+        Some(here) => here,
+        None if taken => uuid::Uuid::new_v4().to_string(),
+        None => b.id.clone(),
+    };
     tx.execute(
         "INSERT INTO flow_model_bindings (id, flow_id, model_pattern, priority) \
          VALUES (?1, ?2, ?3, ?4) \
-         ON CONFLICT(id) DO UPDATE SET flow_id = excluded.flow_id, \
-             model_pattern = excluded.model_pattern, priority = excluded.priority",
-        rusqlite::params![b.id, b.flow_id, b.model_pattern, b.priority],
+         ON CONFLICT(id) DO UPDATE SET flow_id = excluded.flow_id, priority = excluded.priority",
+        rusqlite::params![id, b.flow_id, b.model_pattern, b.priority],
     )?;
     // The whole row travels either way, and an insert is applied as an upsert.
     repository::record_core_capture_for_org_tx(
         &tx,
         crate::sync::core_registry::CoreSyncResourceKind::FlowModelBinding,
         crate::services::org::DEFAULT_ORG_ID,
-        b.id.clone(),
+        id,
         crate::sync::runtime::SqlWriteAction::Insert,
         repository::flow_binding_changed_fields(&b.flow_id, &b.model_pattern, b.priority),
         None,
@@ -397,6 +409,7 @@ pub fn import_setting(pool: &DbPool, key: &str, value: &str) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use super::preview::{Here, BINDINGS};
     use super::*;
     use std::sync::Arc;
 
@@ -503,5 +516,52 @@ mod tests {
             )
             .unwrap();
         assert_eq!(versioned, 1);
+    }
+
+    /// Regression: two servers set up by themselves have the same model
+    /// name under different ids, and the import was refused by the database.
+    #[test]
+    fn a_model_name_is_imported_over_the_one_this_server_has_under_another_id() {
+        let (donor, local) = (test_pool(), test_pool());
+        for (pool, flow) in [(&donor, "f1"), (&local, "f1"), (&local, "f2")] {
+            seed_flow(pool, flow, &format!("flow {flow}"), VALID_FLOW_JSON);
+        }
+        repository::create_flow_model_binding(&donor, "f1", "gemma*", 5).unwrap();
+        repository::create_flow_model_binding(&local, "f2", "gemma*", 5).unwrap();
+        let bundle = exported(&donor);
+        let org = crate::services::org::DEFAULT_ORG_ID;
+        let preview = || {
+            let here = Here::read(&local, "local-node", org, &|_, _| true, HashSet::new()).unwrap();
+            here.preview(&here.place(&bundle)).unwrap()
+        };
+        let seen = preview();
+        assert!(seen.added.iter().all(|entry| entry.table != BINDINGS));
+        let mut changed = seen.changed.iter();
+        let entry = changed.find(|entry| entry.table == BINDINGS).unwrap();
+        assert_eq!(entry.resource_id, "gemma*");
+        let [change] = &entry.changes[..] else {
+            panic!("{:?}", entry.changes)
+        };
+        assert_eq!(change.field, "flow_id");
+        assert_eq!(change.before.as_deref(), Some("flow f2"));
+        assert_eq!(change.after.as_deref(), Some("flow f1"));
+
+        let rows = || repository::list_flow_model_bindings(&local).unwrap();
+        let own = rows()[0].id.clone();
+        import_binding(&local, &bundle.flow_model_bindings[0]).unwrap();
+        let left = rows();
+        assert_eq!(left.len(), 1);
+        assert_eq!((&*left[0].id, &*left[0].flow_id), (&*own, "f1"));
+        let left = preview().changed;
+        assert!(left.iter().all(|entry| entry.table != BINDINGS), "{left:?}");
+
+        // Another name under an id this server already uses is a row of its own.
+        let other = DbFlowModelBinding {
+            id: own.clone(),
+            model_pattern: "qwen*".into(),
+            ..bundle.flow_model_bindings[0].clone()
+        };
+        import_binding(&local, &other).unwrap();
+        assert_eq!(rows().len(), 2);
     }
 }

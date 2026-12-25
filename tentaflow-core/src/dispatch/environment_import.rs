@@ -101,7 +101,7 @@ pub(super) async fn apply(
         });
     }
     for binding in &bundle.flow_model_bindings {
-        writes.one(selection_key(BINDINGS, &binding.id), || {
+        writes.one(selection_key(BINDINGS, &binding.model_pattern), || {
             config_bundle::import_binding(db, binding)
         });
     }

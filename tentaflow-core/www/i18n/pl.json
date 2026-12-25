@@ -9153,6 +9153,7 @@
       },
       "flow_model_bindings": {
         "model_pattern": "nazwa modelu",
+        "flow_id": "przepływ",
         "priority": "kolejność"
       },
       "settings": {

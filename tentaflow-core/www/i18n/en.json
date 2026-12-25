@@ -9091,6 +9091,7 @@
       },
       "flow_model_bindings": {
         "model_pattern": "name of the model",
+        "flow_id": "flow",
         "priority": "order"
       },
       "settings": {

@@ -355,10 +355,16 @@ impl<'a> Here<'a> {
             let here = &self.bundle.flow_model_bindings;
             let here = here
                 .iter()
-                .find(|here| here.id == binding.id)
+                .find(|here| here.model_pattern == binding.model_pattern)
                 .map(binding_settings);
-            let entry = entry(BINDINGS, &binding.id, &binding.model_pattern);
-            out.compare(entry, here, binding_settings(binding));
+            let there = binding_settings(binding);
+            let changes = here.as_ref().map(|here| {
+                let mut changes = compare::values(here, &there);
+                self.name_references(&mut changes, &known, donor);
+                changes
+            });
+            let entry = entry(BINDINGS, &binding.model_pattern, &binding.model_pattern);
+            out.add(entry, changes, here);
         }
         for alias in &donor.model_aliases {
             let here = &self.bundle.model_aliases;
@@ -529,7 +535,11 @@ fn flow_changes(here: &DbFlow, donor: &DbFlow) -> Vec<Change> {
 }
 
 fn binding_settings(binding: &DbFlowModelBinding) -> Value {
-    json!({ "model_pattern": binding.model_pattern, "priority": binding.priority })
+    json!({
+        "model_pattern": binding.model_pattern,
+        "flow_id": binding.flow_id,
+        "priority": binding.priority,
+    })
 }
 
 fn alias_targets(alias: &DbModelAlias) -> Vec<String> {

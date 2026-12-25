@@ -9058,6 +9058,7 @@
       },
       "flow_model_bindings": {
         "model_pattern": "Name des Modells",
+        "flow_id": "Ablauf",
         "priority": "Reihenfolge"
       },
       "settings": {

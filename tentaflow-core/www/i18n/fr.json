@@ -9058,6 +9058,7 @@
       },
       "flow_model_bindings": {
         "model_pattern": "nom du modèle",
+        "flow_id": "flux",
         "priority": "ordre"
       },
       "settings": {

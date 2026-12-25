@@ -16,7 +16,7 @@ To jednorazowe przeniesienie, a nie synchronizacja: późniejsze zmiany nie węd
 | Rodzaj | Po czym import poznaje, że to ta sama rzecz | Poprzednia wersja |
 |---|---|---|
 | przepływ | identyfikator | zostaje w historii przepływu |
-| alias modelu, przypisanie przepływu do modelu | nazwa aliasu, identyfikator przypisania | przepada |
+| alias modelu, przypisanie przepływu do modelu | nazwa aliasu, nazwa modelu w przypisaniu | przepada |
 | wzór wiadomości | nazwa w tej samej szynie | zostaje jako wcześniejsza wersja wzoru |
 | topik | nazwa w tej samej szynie | przepada |
 | mostek | nazwa w tej samej szynie | przepada |
