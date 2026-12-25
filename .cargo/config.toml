@@ -31,6 +31,10 @@ target-dir = "target_shared"
 # zachowuje konfigurację startową. Procedura zmiany: docs/build-performance.md.
 [env]
 SCCACHE_CACHE_SIZE = { value = "20G", force = true }
+# SQLite counts every byte it takes under one lock shared by all connections of the
+# process. Nobody reads the count, and the lock makes parallel work wait: 12 threads
+# with a database each needed 1.21 s with it and 0.13 s without.
+LIBSQLITE3_FLAGS = "-DSQLITE_DEFAULT_MEMSTATUS=0"
 
 # Linker jest wybierany przez toolchain platformy. Rust od 1.90 używa LLD
 # domyślnie dla x86_64-unknown-linux-gnu; pozostałe targety mają własne domyślne

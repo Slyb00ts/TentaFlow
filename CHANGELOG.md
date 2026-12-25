@@ -8,8 +8,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
 
 ### Uwagi do aktualizacji
 
-- Migracja v276 (`soap_logins`, numer roboczy): loginy usług SOAP i jednorazowe
+- Migracja v273 (`soap_logins`): loginy usług SOAP i jednorazowe
   wartości ich skrótów. Bez zmian w istniejących danych.
+- Kto buduje program poza `cargo` w tym repozytorium, powinien przenieść
+  `LIBSQLITE3_FLAGS` z `.cargo/config.toml`. Bez tego SQLite liczy pamięć pod jedną
+  blokadą i zapytania z wielu wątków czekają na siebie (12 wątków: 1,21 s zamiast
+  0,13 s).
 - Trzeba zaktualizować wszystkie węzły. Węzeł z inną wersją protokołu
   jest teraz odrzucany przy każdym połączeniu między węzłami, także przy
   parowaniu (`SCHEMA_VERSION` 38). Zmiany dla niego czekają w kolejce do jego
