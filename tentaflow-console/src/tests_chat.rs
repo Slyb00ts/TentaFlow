@@ -988,17 +988,22 @@ fn what_is_said_becomes_the_question_and_its_answer_is_heard_and_kept() {
 fn speech_nobody_understood_leaves_nothing_behind() {
     let mut room = Room::new(who(1, &[]), &conv(good()));
     room.calls();
-    for (end, says) in [(finish(None, None), "Nie rozpoznano wypowiedzi"), (finish(None, Some("no speech model")), "Nie udało się rozpoznać wypowiedzi. Spróbuj ponownie.")] {
+    for (error, says) in [
+        (None, "Nie rozpoznano wypowiedzi"),
+        (Some("the engine is gone"), "Nie udało się rozpoznać wypowiedzi. Spróbuj ponownie."),
+        (Some("node `s1`: stt adapter: no model - node config 'model' nor envelope.meta['stt_model']"), "Rozmowa głosowa nie ma jeszcze modelu mowy. Administrator wybiera go w Flow Builderze: przepływ „Default Chat”, blok „Mowa na tekst”."),
+        (Some("data protection blocked the operation (model_version_required)"), "Ochrona danych zatrzymała operację, bo model nie ma przypisanej wersji. Przypisuje ją osoba zarządzająca ochroną danych, w ustawieniach „Wersje modeli”."),
+    ] {
         room.speaks();
         assert_eq!(room.call().len(), 4);
-        room.done(end);
+        room.done(finish(None, error));
         assert_eq!((room.call().len(), room.stored().len()), (2, 2));
         assert_eq!(room.desk.news.last().map(|own| &**own), Some(says));
         assert_eq!(room.stops(), 0, "there is nothing to ask about");
         room.hears(0.0, 300.0);
     }
     room.speaks();
-    assert_eq!(room.spoken.len(), 3, "it listens again");
+    assert_eq!(room.spoken.len(), 5, "it listens again");
 }
 
 #[test]

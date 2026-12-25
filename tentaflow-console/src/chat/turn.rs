@@ -422,12 +422,12 @@ impl Chat {
         // An answer without an end says nothing about how fast answers come.
         let (id, conv, pushed) = (turn.msg, turn.conv.clone(), std::mem::take(&mut turn.pushed));
         self.pace(&conv).forget(pushed);
-        let kind = failed.kind;
+        let (kind, reason) = (failed.kind, failed.reason.clone());
         if let Some(own) = self.message(id) {
             own.answer.failed = Some(failed);
         }
         if self.settles(false, cx) && kind != Kind::Interrupted {
-            self.says_unheard(kind == Kind::Empty, cx);
+            self.says_unheard(kind, reason.as_deref(), cx);
         }
         self.phones(cx, Phone::hushes);
     }

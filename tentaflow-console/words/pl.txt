@@ -291,6 +291,7 @@ phone.sound = Błąd audio
 phone.quiet = Głośnik wyciszony
 phone.unheard = Nie udało się rozpoznać wypowiedzi. Spróbuj ponownie.
 phone.silent = Nie rozpoznano wypowiedzi
+phone.off = Rozmowa głosowa nie ma jeszcze modelu mowy. Administrator wybiera go w Flow Builderze: przepływ „Default Chat”, blok „Mowa na tekst”.
 stop.text = Ochrona danych zatrzymała operację, bo nie udało się odczytać i sprawdzić treści.
 stop.format = Ochrona danych zatrzymała operację, bo tego formatu nie da się sprawdzić pod kątem danych osobowych.
 stop.size = Ochrona danych zatrzymała operację, bo treść jest za duża, żeby sprawdzić ją w całości.

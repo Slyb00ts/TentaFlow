@@ -291,6 +291,7 @@ phone.sound = Error de audio
 phone.quiet = Altavoz silenciado
 phone.unheard = No se pudo reconocer tu voz. Inténtalo de nuevo.
 phone.silent = No se reconoció ninguna frase
+phone.off = La conversación de voz todavía no tiene un modelo de voz. Un administrador lo elige en Flow Builder: flujo «Default Chat», bloque «Voz a texto».
 stop.text = La protección de datos detuvo la operación porque no se pudo leer ni comprobar el contenido.
 stop.format = La protección de datos detuvo la operación porque este formato no se puede comprobar en busca de datos personales.
 stop.size = La protección de datos detuvo la operación porque el contenido es demasiado grande para comprobarlo entero.

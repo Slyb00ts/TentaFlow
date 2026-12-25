@@ -291,6 +291,7 @@ phone.sound = Erreur audio
 phone.quiet = Haut-parleur coupé
 phone.unheard = Votre voix n’a pas pu être reconnue. Veuillez réessayer.
 phone.silent = Aucune parole reconnue
+phone.off = La conversation vocale n'a pas encore de modèle vocal. Un administrateur le choisit dans Flow Builder : flux « Default Chat », bloc « Parole vers texte ».
 stop.text = La protection des données a arrêté l'opération, car le contenu n'a pas pu être lu et vérifié.
 stop.format = La protection des données a arrêté l'opération, car ce format ne permet pas de rechercher des données personnelles.
 stop.size = La protection des données a arrêté l'opération, car le contenu est trop volumineux pour être vérifié en entier.

@@ -12,7 +12,7 @@ use tentaflow_view::data::Tone;
 use tentaflow_view::face::Portrait;
 use tentaflow_view::{Cx, Nested, Say, Task};
 
-use super::kept::{Mode, Question, WithoutTools, SPOKEN};
+use super::kept::{Kind, Mode, Question, WithoutTools, SPOKEN};
 use super::tools::split;
 use super::turn::{over, Came};
 use super::{Chat, ChatMsg, Flow};
@@ -171,8 +171,14 @@ impl Chat {
         true
     }
 
-    pub(super) fn says_unheard(&self, empty: bool, cx: &mut Cx<ChatMsg>) {
-        cx.say(if empty { Say::new(Tone::Info, self.t("phone.silent")) } else { Say::bad(self.t("phone.unheard")) });
+    /// Trying again helps only when nobody says why it did not work.
+    pub(super) fn says_unheard(&self, kind: Kind, reason: Option<&str>, cx: &mut Cx<ChatMsg>) {
+        cx.say(match (reason, kind) {
+            (Some(reason), _) => Say::bad(reason),
+            (_, Kind::Empty) => Say::new(Tone::Info, self.t("phone.silent")),
+            (_, Kind::Unavailable) => Say::bad(self.t("chat.off")),
+            _ => Say::bad(self.t("phone.unheard")),
+        });
     }
 }
 

@@ -69,6 +69,7 @@ pub fn stop(locale: &Locale, says: &str, names: &[String]) -> Stop {
             "running" => Some(locale.t("chat.repeat.running").into()),
             _ => None,
         })
+        .or_else(|| says.contains("stt adapter: no model").then(|| locale.t("phone.off").into()))
         .or_else(|| says.contains("no right to use").then(|| locale.t("chat.right").into()));
     Stop {
         kind: if says.to_ascii_lowercase().contains("no model") { Kind::Unavailable } else { Kind::Fault },

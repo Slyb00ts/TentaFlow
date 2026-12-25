@@ -291,6 +291,7 @@ phone.sound = Audiofehler
 phone.quiet = Lautsprecher stummgeschaltet
 phone.unheard = Ihre Sprache konnte nicht erkannt werden. Bitte versuchen Sie es erneut.
 phone.silent = Keine Sprache erkannt
+phone.off = Das Sprachgespräch hat noch kein Sprachmodell. Ein Administrator wählt es im Flow Builder: Flow „Default Chat“, Block „Sprache zu Text“.
 stop.text = Der Datenschutz hat den Vorgang gestoppt, weil der Inhalt nicht gelesen und geprüft werden konnte.
 stop.format = Der Datenschutz hat den Vorgang gestoppt, weil dieses Format nicht auf Personendaten geprüft werden kann.
 stop.size = Der Datenschutz hat den Vorgang gestoppt, weil der Inhalt für eine vollständige Prüfung zu groß ist.

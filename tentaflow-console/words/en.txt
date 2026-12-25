@@ -291,6 +291,7 @@ phone.sound = Audio error
 phone.quiet = Speaker muted
 phone.unheard = Your speech could not be recognized. Please try again.
 phone.silent = No speech recognized
+phone.off = The voice conversation has no speech model yet. An administrator picks it in Flow Builder: the “Default Chat” flow, the “Speech to Text” block.
 stop.text = Data protection stopped the operation because the content could not be read and checked.
 stop.format = Data protection stopped the operation because this format cannot be checked for personal data.
 stop.size = Data protection stopped the operation because the content is too large to be checked as a whole.
