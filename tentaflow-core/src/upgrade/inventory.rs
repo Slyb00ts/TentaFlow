@@ -407,6 +407,25 @@ pub fn compare(before: &Inventory, after: &Inventory) -> Vec<String> {
     out
 }
 
+/// The addons that run another version of their package than before, one
+/// sentence each. No loss: the new version moves an addon that cannot run in
+/// it to the version it brings, and the administrator is told.
+pub fn moved_addons(before: &Inventory, after: &Inventory) -> Vec<String> {
+    before
+        .addons
+        .iter()
+        .filter_map(|(id, was)| {
+            let now = after.addons.get(id)?;
+            (now.package != was.package).then(|| {
+                format!(
+                    "addon \"{}\" ({id}): moved from {} to {}",
+                    was.name, was.package, now.package
+                )
+            })
+        })
+        .collect()
+}
+
 /// The reason an update is undone for `count` differences.
 pub fn differences_reason(count: usize) -> String {
     if count == 1 {
@@ -657,6 +676,27 @@ mod tests {
             vec![
                 "addon \"Kontakty\" (contacts): enabled, and it fails after the update (the \
                   version before did not report whether it ran)"
+                    .to_string()
+            ]
+        );
+    }
+
+    #[test]
+    fn an_addon_moved_to_a_newer_version_is_told_and_is_no_loss() {
+        let conn = customer_db();
+        let before = collect(&conn, "n", "0.6.0-beta", &Probe::default());
+        assert_eq!(moved_addons(&before, &before), Vec::<String>::new());
+        conn.execute(
+            "UPDATE addons SET version = '1.3.0', package_version = '1.3.0'",
+            [],
+        )
+        .unwrap();
+        let after = collect(&conn, "n", "0.7.0", &Probe::default());
+        assert_eq!(compare(&before, &after), Vec::<String>::new());
+        assert_eq!(
+            moved_addons(&before, &after),
+            vec![
+                "addon \"Kontakty\" (contacts): moved from contacts@1.2.0 to contacts@1.3.0"
                     .to_string()
             ]
         );

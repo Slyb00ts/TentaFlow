@@ -215,6 +215,9 @@ pub fn run(
         before.api_keys.len(),
         before.buckets.len()
     ));
+    for moved in inventory::moved_addons(&before, &after) {
+        host.say(&format!("  - {moved}"));
+    }
     if !was_running {
         // Started only to be checked; it is left as it was found.
         host.stop_service().ok();
