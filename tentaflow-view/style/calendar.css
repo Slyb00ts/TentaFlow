@@ -3,7 +3,7 @@
    Purpose: Days with their hours, a month and a list of what happens.
    ============================================================================= */
 
-.tv-cal { display: flex; flex-direction: column; height: 100%; min-height: 0; overflow: hidden; border: 1px solid var(--tf-border); border-radius: 12px; background: var(--tv-row); }
+.tv-cal { position: relative; display: flex; flex-direction: column; height: 100%; min-height: 0; overflow: hidden; border: 1px solid var(--tf-border); border-radius: 12px; background: var(--tv-row); }
 .tv-cal__head { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 8px; padding: 9px 10px 9px 14px; border-bottom: 1px solid var(--tf-border); }
 .tv-cal__title { display: flex; flex: 1 1 180px; align-items: baseline; gap: 9px; min-width: 0; }
 .tv-cal__name { overflow: hidden; font: 650 15px/22px Manrope, system-ui, sans-serif; text-overflow: ellipsis; white-space: nowrap; animation: tv-fade var(--tf-calm); }

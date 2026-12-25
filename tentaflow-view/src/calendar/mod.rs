@@ -12,6 +12,7 @@ mod month;
 use std::collections::HashMap;
 use std::rc::Rc;
 
+use crate::busy;
 use crate::data::{Answer, Change, Field, FieldKind, Filter, Id, Query, Record, Reply, Sort, Source, Test, Ticket, Tone, Value};
 use crate::locale::Locale;
 use crate::node::{boxed, icon, text, Event, Kind, Node, On, Phase, Place, Str};
@@ -115,6 +116,8 @@ enum Asked {
 #[derive(Clone, Debug)]
 pub enum CalendarMsg {
     Data(Ticket, Answer),
+    /// Asks once more for what could not be read.
+    Retry,
     Sized { width: f64, height: f64 },
     Look(View),
     /// To the next days, or the ones before.
@@ -162,6 +165,8 @@ pub struct Calendar {
     height: f64,
     rows: Vec<Rc<Record>>,
     ready: bool,
+    /// Why the days on the screen could not be read.
+    wrong: Option<Str>,
     asked: HashMap<Ticket, Asked>,
     next: u64,
     /// Which way the days went last.
@@ -198,6 +203,7 @@ impl Calendar {
             height: 0.0,
             rows: Vec::new(),
             ready: false,
+            wrong: None,
             asked: HashMap::new(),
             next: 0,
             way: 0,
@@ -306,6 +312,7 @@ impl Calendar {
             sums: Rc::new([]),
         };
         self.asked.retain(|_, asked| !matches!(asked, Asked::Rows));
+        self.wrong = None;
         let ticket = self.ticket();
         match self.source.clone().load(&query, ticket) {
             Reply::Now(page) => {
@@ -899,12 +906,13 @@ impl Control for Calendar {
             .key("calendar")
             .attr("role", "group")
             .attr("aria-label", self.label.clone())
-            .attr_if(!self.ready, "aria-busy", "true")
+            .attr_if(!self.ready && self.wrong.is_none(), "aria-busy", "true")
             .on(On::Resize, |event| event.own.then_some(CalendarMsg::Sized { width: event.width, height: event.height }))
             .on(On::Over, |event| (event.phase == Phase::Cancel).then_some(CalendarMsg::Nowhere))
             .child(self.head())
             .child(body)
             .maybe(carried)
+            .maybe(self.wrong.as_ref().map(|why| busy::lost(&self.locale, why.clone(), CalendarMsg::Retry)))
             .maybe(self.window())
             .child(boxed("tv-aloud").key("aloud").attr("aria-live", "assertive").says(self.aloud.clone()))
     }
@@ -912,12 +920,13 @@ impl Control for Calendar {
     fn update(&mut self, message: CalendarMsg, cx: &mut Cx<CalendarMsg>) {
         let shut = std::mem::replace(&mut self.shut, matches!(message, CalendarMsg::Close));
         match message {
-            CalendarMsg::Data(_, Answer::Changed) => self.read(),
+            CalendarMsg::Data(_, Answer::Changed) | CalendarMsg::Retry => self.read(),
             CalendarMsg::Data(ticket, answer) => match (self.asked.remove(&ticket), answer) {
                 (Some(Asked::Rows), Answer::Page(page)) => {
                     self.rows = page.rows;
                     self.ready = true;
                 }
+                (Some(Asked::Rows), Answer::Refused(why)) => self.wrong = Some(why),
                 (Some(asked), Answer::Saved(records)) => self.done(asked, Ok(records), cx),
                 (Some(asked), Answer::Refused(why)) => self.done(asked, Err(why), cx),
                 _ => cx.draw = false,

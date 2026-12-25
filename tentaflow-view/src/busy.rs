@@ -9,6 +9,7 @@ use crate::data::Tone;
 use crate::locale::Locale;
 use crate::node::{boxed, icon, text, Kind, Node, On, Place, Str};
 use crate::parts;
+use crate::toasts::Say;
 
 /// What will stand in the place, so that nothing jumps when it comes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -62,6 +63,23 @@ impl<T> Load<T> {
 /// Nothing can be shown here, why, and one button to try again.
 pub fn failed<M: Clone + 'static>(locale: &Locale, title: Str, why: Str, again: M) -> Node<M> {
     parts::nothing("warning", title, why, Some(parts::Button::new(locale.t("again")).icon("refresh").sends(again))).attr("data-tone", "bad").attr("role", "alert")
+}
+
+/// The same over the lower edge of what was read before and stays.
+pub fn lost<M: Clone + 'static>(locale: &Locale, why: Str, again: M) -> Node<M> {
+    boxed("tv-float is-wrong")
+        .key("float")
+        .leaves(140)
+        .attr("role", "alert")
+        .attr("title", why)
+        .child(icon("warning"))
+        .child(text("tv-float__says", locale.t("busy.failed")))
+        .child(parts::Button::new(locale.t("again")).icon("refresh").small().sends(again))
+}
+
+/// The same as news, where what is on the screen is only a moment old.
+pub fn lost_says<M>(locale: &Locale, why: Str, again: M) -> Say<M> {
+    Say::bad(locale.t("busy.failed")).says(why).does(locale.t("again"), again)
 }
 
 /// Turns while something works; for a place, not for a button.

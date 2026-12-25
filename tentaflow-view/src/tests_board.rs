@@ -4,7 +4,7 @@
 //          source that agrees, one that answers later and one that refuses.
 // =============================================================================
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use crate::board::{Board, BoardMsg};
@@ -33,6 +33,8 @@ const CARDS: [(&str, &str, f64); 5] = [("a", "todo", 10.0), ("b", "todo", 20.0),
 /// Keeps every question about a change; the test answers it.
 struct Slow {
     inner: Memory,
+    /// No card can be read.
+    down: Cell<bool>,
     asked: RefCell<Vec<(Ticket, Change)>>,
 }
 
@@ -44,7 +46,7 @@ impl Source for Slow {
         self.inner.can()
     }
     fn load(&self, query: &Query, ticket: Ticket) -> Reply<Page> {
-        self.inner.load(query, ticket)
+        if self.down.get() { Reply::Later } else { self.inner.load(query, ticket) }
     }
     fn facets(&self, field: &str, query: &Query, ticket: Ticket) -> Reply<Option<Facets>> {
         self.inner.facets(field, query, ticket)
@@ -147,7 +149,7 @@ fn beside_the_board_and_on_escape_it_goes_home() {
 
 #[test]
 fn a_refused_card_goes_back_and_a_late_answer_changes_nothing_else() {
-    let slow = Rc::new(Slow { inner: memory(&CARDS), asked: RefCell::default() });
+    let slow = Rc::new(Slow { inner: memory(&CARDS), down: Cell::default(), asked: RefCell::default() });
     let mut desk = board(slow.clone());
     let card = take(&mut desk, "b");
     over(&mut desk, 1, 0);
@@ -165,6 +167,27 @@ fn a_refused_card_goes_back_and_a_late_answer_changes_nothing_else() {
     assert_eq!(desk.news.last().map(|says| &**says), Some("Karta wróciła na miejsce"));
     desk.send(BoardMsg::Data(asked[1].0, Answer::Saved(Vec::new())));
     assert_eq!(stand(&desk), "ab|ce|d");
+}
+
+#[test]
+fn columns_that_cannot_be_read_say_so_and_ask_again() {
+    let slow = Rc::new(Slow { inner: memory(&CARDS), down: Cell::new(true), asked: RefCell::default() });
+    let mut desk = board(slow.clone());
+    for ticket in 1..=3 {
+        desk.send(BoardMsg::Data(Ticket(ticket), Answer::Refused("Serwer nie odpowiada.".into())));
+    }
+    assert_eq!(desk.words("tv-nothing__says"), ["Serwer nie odpowiada."; 3]);
+    slow.down.set(false);
+    desk.press(desk.says("tv-btn", "Spróbuj ponownie"));
+    assert_eq!(stand(&desk), "abd|ce|");
+    // The cards stay when they cannot be read again, and it is said once.
+    slow.down.set(true);
+    desk.send(BoardMsg::Data(Ticket(0), Answer::Changed));
+    for ticket in 7..=9 {
+        desk.send(BoardMsg::Data(Ticket(ticket), Answer::Refused("Serwer nie odpowiada.".into())));
+    }
+    assert_eq!(stand(&desk), "abd|ce|");
+    assert_eq!(desk.news, ["Nie udało się wczytać".into()] as [Str; 1]);
 }
 
 #[test]

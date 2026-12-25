@@ -4,7 +4,7 @@
 //          carried, pulled and drawn, and what happens when a source refuses.
 // =============================================================================
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use crate::calendar::{pack, stack, Beside, Calendar, CalendarMsg, View};
@@ -52,6 +52,8 @@ fn memory(rows: &[Row]) -> Memory {
 /// Keeps every question about a change; the test answers it.
 struct Slow {
     inner: Memory,
+    /// While nothing can be read, the question that waits.
+    down: Cell<Option<Ticket>>,
     asked: RefCell<Vec<(Ticket, Change)>>,
 }
 
@@ -63,7 +65,11 @@ impl Source for Slow {
         self.inner.can()
     }
     fn load(&self, query: &Query, ticket: Ticket) -> Reply<Page> {
-        self.inner.load(query, ticket)
+        if self.down.get().is_none() {
+            return self.inner.load(query, ticket);
+        }
+        self.down.set(Some(ticket));
+        Reply::Later
     }
     fn facets(&self, field: &str, query: &Query, ticket: Ticket) -> Reply<Option<Facets>> {
         self.inner.facets(field, query, ticket)
@@ -275,7 +281,7 @@ fn a_press_that_shuts_a_window_does_not_begin_another() {
 
 #[test]
 fn what_the_source_refuses_goes_back_with_a_reason() {
-    let source = Rc::new(Slow { inner: memory(&[(3, 840, 900, "Raport")]), asked: RefCell::default() });
+    let source = Rc::new(Slow { inner: memory(&[(3, 840, 900, "Raport")]), down: Cell::default(), asked: RefCell::default() });
     let mut desk = calendar(source.clone(), 1300.0);
     let own = take(&mut desk, "tv-block", "Raport", 0.0);
     over(&mut desk, 3, 3.0);
@@ -287,6 +293,19 @@ fn what_the_source_refuses_goes_back_with_a_reason() {
     desk.send(CalendarMsg::Data(ticket, Answer::Refused("Pracownia jest zajęta.".into())));
     assert_eq!(stand(&desk), "|||Raport 14:00–15:00|||");
     assert_eq!(desk.news, ["Wydarzenie wróciło na miejsce".into()] as [Str; 1]);
+}
+
+#[test]
+fn days_that_cannot_be_read_do_not_look_free() {
+    let source = Rc::new(Slow { inner: memory(&[(3, 840, 900, "Raport")]), down: Cell::new(Some(Ticket(0))), asked: RefCell::default() });
+    let mut desk = calendar(source.clone(), 1300.0);
+    let asked = source.down.get().expect("a question");
+    desk.send(CalendarMsg::Data(asked, Answer::Refused("Serwer nie odpowiada.".into())));
+    assert_eq!(desk.words("tv-float__says"), ["Nie udało się wczytać"]);
+    source.down.set(None);
+    desk.press(desk.says("tv-btn", "Spróbuj ponownie"));
+    assert_eq!(stand(&desk), "|||Raport 14:00–15:00|||");
+    assert!(desk.words("tv-float__says").is_empty());
 }
 
 #[test]

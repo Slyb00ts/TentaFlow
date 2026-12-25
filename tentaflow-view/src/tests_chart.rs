@@ -336,6 +336,22 @@ fn a_late_answer_is_waited_for_and_an_old_one_is_dropped() {
 }
 
 #[test]
+fn a_chart_whose_rows_do_not_come_can_ask_again() {
+    let mut desk = Desk::new(Chart::of(Rc::new(Far), Shape::Bars, "day", &["n"], Locale::new("pl")));
+    desk.send(ChartMsg::Size(400.0));
+    desk.send(ChartMsg::Data(Ticket(1), Answer::Refused("Serwer nie odpowiada.".into())));
+    assert_eq!((desk.words("tv-nothing__title"), desk.words("tv-nothing__says")), (vec!["Nie udało się wczytać".to_owned()], vec!["Serwer nie odpowiada.".to_owned()]));
+    desk.press(desk.says("tv-btn", "Spróbuj ponownie"));
+    assert_eq!(desk.paper.having("tv-spin").len(), 1);
+    desk.send(ChartMsg::Data(Ticket(2), page(7.0)));
+    // What is drawn stays when it cannot be read again.
+    desk.send(ChartMsg::Data(Ticket(0), Answer::Changed));
+    desk.send(ChartMsg::Data(Ticket(3), Answer::Refused("Serwer nie odpowiada.".into())));
+    assert_eq!(desk.paper.having("tv-rod").len(), 1);
+    assert_eq!(desk.news.last().map(|says| &**says), Some("Nie udało się wczytać"));
+}
+
+#[test]
 fn an_empty_chart_says_so() {
     let desk = desk(Plot::new(Shape::Line, Field::new("day", "", FieldKind::Text), number("", 0)));
     assert_eq!(desk.words("tv-chart__none"), ["brak danych"]);

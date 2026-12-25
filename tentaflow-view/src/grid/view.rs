@@ -588,16 +588,7 @@ impl Grid {
     /// The rows that were read stay, and it is said that the others did not come.
     fn wrong_bar(&self) -> Option<Node<Msg>> {
         let why = self.feed.wrong().filter(|_| !self.feed.is_empty())?;
-        Some(
-            boxed("tv-float is-wrong")
-                .key("float")
-                .leaves(140)
-                .attr("role", "alert")
-                .attr("title", why.clone())
-                .child(icon("warning"))
-                .child(text("tv-float__says", self.locale.t("busy.failed")))
-                .child(Button::new(self.locale.t("again")).icon("refresh").small().sends(Msg::Retry)),
-        )
+        Some(busy::lost(&self.locale, why.clone(), Msg::Retry))
     }
 
     fn undo_bar(&self) -> Option<Node<Msg>> {

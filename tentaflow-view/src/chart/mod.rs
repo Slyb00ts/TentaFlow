@@ -15,6 +15,7 @@ pub mod spans;
 
 use std::rc::Rc;
 
+use crate::busy;
 use crate::data::{Answer, Field, FieldKind, Page, Query, Reply, Source, Ticket, Tone, Value};
 use crate::locale::Locale;
 use crate::node::{boxed, text, Kind, Node, On, Phase, Place, Str};
@@ -145,6 +146,8 @@ struct Reads {
     measures: Vec<Str>,
     asked: u64,
     waits: bool,
+    /// Why they could not be read.
+    wrong: Option<Str>,
 }
 
 pub struct Chart {
@@ -189,6 +192,8 @@ pub enum ChartMsg {
     /// The next moment of a live chart.
     Add { at: f64, values: Vec<Option<f64>> },
     Data(Ticket, Answer),
+    /// Asks once more for what could not be read.
+    Retry,
 }
 
 impl Chart {
@@ -208,7 +213,7 @@ impl Chart {
         let first = field(measures.first().copied().unwrap_or(""));
         let measures = measures.iter().map(|id| field(id)).filter(|own| own.kind == first.kind).map(|own| own.id).collect();
         let mut chart = Chart::new(Plot::new(shape, field(axis), first), locale);
-        chart.reads = Some(Reads { source, axis: axis.into(), measures, asked: 0, waits: false });
+        chart.reads = Some(Reads { source, axis: axis.into(), measures, asked: 0, waits: false, wrong: None });
         chart.read();
         chart
     }
@@ -216,6 +221,7 @@ impl Chart {
     fn read(&mut self) {
         let Some(reads) = &mut self.reads else { return };
         reads.asked += 1;
+        reads.wrong = None;
         let query = Query { parent: None, start: 0, count: ROWS, sort: Rc::new([]), filters: Rc::new([]), search: "".into(), sums: Rc::new([]) };
         match reads.source.load(&query, Ticket(reads.asked)) {
             Reply::Now(page) => self.rows(page),
@@ -582,7 +588,10 @@ impl Chart {
             .child(boxed("tv-chart__limits").all(limits.filter(|_| ready)))
             .maybe(here.map(|at| moves("tv-chart__moves is-over").key("over").all(self.numbers(at, &y).into_iter().skip(usize::from(self.plot.shape == Shape::Bars)))))
             .maybe(waits.then(|| boxed("tv-chart__none").key("waits").child(parts::spinner())))
-            .maybe((empty && !waits).then(|| text("tv-chart__none", self.locale.t("chart.none")).key("none")))
+            .maybe((empty && !waits).then(|| match self.reads.as_ref().and_then(|reads| reads.wrong.clone()) {
+                Some(why) => boxed("tv-chart__none").key("wrong").child(busy::failed(&self.locale, self.locale.t("busy.failed").into(), why, ChartMsg::Retry)),
+                None => text("tv-chart__none", self.locale.t("chart.none")).key("none"),
+            }))
             .on(On::Resize, |event| Some(ChartMsg::Size(event.width)))
             .on(On::Move, |event| Some(if event.phase == Phase::Cancel { ChartMsg::Leave { touch: event.touch } } else { ChartMsg::At { x: event.in_x, touch: event.touch } }))
             .sends(On::Blur, ChartMsg::Close)
@@ -740,7 +749,16 @@ impl Control for Chart {
             }
             ChartMsg::Add { at, values } => self.add(at, values),
             ChartMsg::Data(ticket, Answer::Page(page)) if self.reads.as_ref().is_some_and(|reads| reads.asked == ticket.0) => self.rows(page),
-            ChartMsg::Data(_, Answer::Changed) => self.read(),
+            ChartMsg::Data(ticket, Answer::Refused(why)) if self.reads.as_ref().is_some_and(|reads| reads.asked == ticket.0) => {
+                if !self.plot.at.is_empty() {
+                    cx.say(busy::lost_says(&self.locale, why.clone(), ChartMsg::Retry));
+                }
+                if let Some(reads) = &mut self.reads {
+                    reads.waits = false;
+                    reads.wrong = Some(why);
+                }
+            }
+            ChartMsg::Data(_, Answer::Changed) | ChartMsg::Retry => self.read(),
             ChartMsg::Data(..) => cx.draw = false,
         }
     }

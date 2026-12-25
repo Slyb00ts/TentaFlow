@@ -9,7 +9,7 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use crate::busy::{bones, Bones};
+use crate::busy::{self, bones, Bones};
 use crate::cards::rolling;
 use crate::data::{Answer, Change, Field, FieldKind, Filter, Id, Page, Query, Record, Reply, Source, Test, Ticket, Tone, Value};
 use crate::grid::Action;
@@ -35,6 +35,8 @@ struct Lane {
     sum: f64,
     shown: usize,
     ready: bool,
+    /// Why its cards could not be read.
+    wrong: Option<Str>,
 }
 
 impl Lane {
@@ -75,6 +77,8 @@ struct Menu {
 #[derive(Clone, Debug)]
 pub enum BoardMsg {
     Data(Ticket, Answer),
+    /// Asks once more for the cards that could not be read.
+    Retry,
     /// Of the card, with what the pointer does.
     Drag { id: Id, event: Rc<Event> },
     Over { lane: usize, nth: usize },
@@ -130,7 +134,7 @@ impl Board {
         let lanes = match fields.iter().find(|field| &*field.id == by).map(|field| &field.kind) {
             Some(FieldKind::Choice(choices)) => choices
                 .iter()
-                .map(|one| Lane { value: one.value.clone(), name: one.label.clone(), tone: one.tone, most: None, rows: Vec::new(), total: 0, sum: 0.0, shown: READ, ready: false })
+                .map(|one| Lane { value: one.value.clone(), name: one.label.clone(), tone: one.tone, most: None, rows: Vec::new(), total: 0, sum: 0.0, shown: READ, ready: false, wrong: None })
                 .collect(),
             _ => Vec::new(),
         };
@@ -223,7 +227,8 @@ impl Board {
     }
 
     fn read(&mut self, lane: usize, start: usize) {
-        let own = &self.lanes[lane];
+        let own = &mut self.lanes[lane];
+        own.wrong = None;
         let mut filters = self.filters.clone();
         filters.push(Filter { field: self.by.clone(), test: Test::Same(Value::Text(own.value.clone())) });
         let query = Query {
@@ -260,6 +265,13 @@ impl Board {
         }
         match (self.asked.remove(&ticket), answer) {
             (Some(Asked::Page { lane, start }), Answer::Page(page)) => self.keep(lane, start, page),
+            (Some(Asked::Page { lane, .. }), Answer::Refused(why)) => {
+                // Said once, however many columns were asked for.
+                if self.lanes[lane].ready && self.lanes.iter().all(|own| own.wrong.is_none()) {
+                    cx.say(busy::lost_says(&self.locale, why.clone(), BoardMsg::Retry));
+                }
+                self.lanes[lane].wrong = Some(why);
+            }
             (Some(Asked::Moved { id, .. }), Answer::Saved(records)) => self.moved(&id, records, cx),
             (Some(Asked::Moved { id, from }), Answer::Refused(why)) => self.back(&id, from, &why, cx),
             (Some(Asked::Added { lane }), Answer::Saved(records)) => self.added(lane, records, cx),
@@ -631,7 +643,10 @@ impl Board {
             .attr("aria-label", own.name.clone())
             .on(On::Over, move |event| Some(if event.phase == Phase::Move { BoardMsg::Over { lane: nth, nth: event.nth } } else { BoardMsg::Nowhere }))
             .all(cards)
-            .maybe((!own.ready).then(|| bones(&self.locale, Bones::Words(4)).key("waits")))
+            .maybe((!own.ready).then(|| match &own.wrong {
+                Some(why) => busy::failed(&self.locale, self.locale.t("busy.failed").into(), why.clone(), BoardMsg::Retry).key("wrong"),
+                None => bones(&self.locale, Bones::Words(4)).key("waits"),
+            }))
             .maybe(empty.then(|| text("tv-lane__none", self.locale.t("board.none")).key("none").attr("aria-hidden", "true")))
             .maybe((own.total > own.shown).then(|| {
                 boxed("tv-lane__more").key("more").child(Button::new(self.locale.with("board.more", &[&left.min(READ).to_string()])).small().weight(Weight::Quiet).sends(BoardMsg::More(nth)))
@@ -640,7 +655,7 @@ impl Board {
         boxed(if comes && hand.is_some_and(|hand| !hand.keys) { "tv-lane is-over" } else { "tv-lane" })
             .key(format!("lane/{}", own.value))
             .attr("data-tone", own.tone.name())
-            .attr_if(!own.ready, "aria-busy", "true")
+            .attr_if(!own.ready && own.wrong.is_none(), "aria-busy", "true")
             .on(On::Over, move |event| Some(if event.phase == Phase::Move { BoardMsg::OverEnd { lane: nth, first: event.in_y < event.height / 2.0 } } else { BoardMsg::Nowhere }))
             .child(head)
             .child(list)
@@ -733,6 +748,11 @@ impl Control for Board {
     fn update(&mut self, message: BoardMsg, cx: &mut Cx<BoardMsg>) {
         match message {
             BoardMsg::Data(ticket, answer) => self.answered(ticket, answer, cx),
+            BoardMsg::Retry => {
+                for lane in (0..self.lanes.len()).filter(|lane| self.lanes[*lane].wrong.is_some()).collect::<Vec<_>>() {
+                    self.read(lane, 0);
+                }
+            }
             BoardMsg::Drag { id, event } => self.dragged(&id, &event, cx),
             BoardMsg::Over { lane, nth } => self.over(lane, nth, cx),
             BoardMsg::OverEnd { lane, first } => self.over(lane, if first { 0 } else { usize::MAX }, cx),

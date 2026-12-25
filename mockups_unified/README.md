@@ -186,8 +186,8 @@ cargo run --release -p tentaflow-rows --features sqlite --example million
 # w drugim oknie: node mockups_unified/lib/serve.mjs, potem mockups_unified/rust.html?co=remote
 ```
 
-Gdy serwer nie odpowiada, grid zostawia to, co już wczytał, mówi o tym i daje przycisk
-„Spróbuj ponownie”. Sam nie pyta w kółko.
+Gdy serwer nie odpowiada, grid, tablica, kalendarz i wykres zostawiają to, co już wczytały, mówią
+o tym i dają przycisk „Spróbuj ponownie”. Same nie pytają w kółko.
 
 ## Kontrolka w Ruście
 
@@ -244,7 +244,6 @@ Mały, pełny przykład z danymi: `tentaflow-view-web/src/agenda.rs`.
 ## Czego jeszcze nie ma
 
 - `Remote` podłączonego do połączenia konsoli z serwerem. Dziś pyta tylko serwer próbny.
-- Napisu o nieudanym wczytaniu w tablicy, kalendarzu i na wykresie. Ma go tylko grid.
 - Żadnego ekranu programu na nowych kontrolkach. Pierwszy powstanie po „tak” właściciela.
 - Prawdziwego mikrofonu, wysyłania plików i powłoki pod nowymi kontrolkami.
 - Jasnego motywu.
