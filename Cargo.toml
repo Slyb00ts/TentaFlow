@@ -11,6 +11,7 @@ members = [
     "tentaflow-cli",
     "tentaflow-client/native",
     "tentaflow-codec-core",
+    "tentaflow-console",
     "tentaflow-containers/agents/native/coding-agent-bridge",
     "tentaflow-containers/agents/native/teams-bot",
     "tentaflow-containers/sidecar",

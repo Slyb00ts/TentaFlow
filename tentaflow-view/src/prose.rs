@@ -114,6 +114,11 @@ pub fn spoken(source: &str) -> String {
     parts.join("\n\n")
 }
 
+/// Only the words of it, on one line, to be looked through.
+pub fn words(source: &str) -> String {
+    spoken(source).replace(['*', '`'], "").split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 fn indent(line: &str) -> usize {
     line.len() - line.trim_start_matches(' ').len()
 }

@@ -1,0 +1,27 @@
+[package]
+name = "tentaflow-console"
+version = "0.1.0"
+edition = "2021"
+authors = ["TentaFlow"]
+description = "The screens of the program, made of the controls of tentaflow-view: signing in, the chat, and the talk with the server behind them. Knows nothing about a browser"
+publish = false
+
+[lib]
+path = "src/lib.rs"
+
+[features]
+# A server that is only played, for pages that show the screens without a real one.
+play = []
+
+[dependencies]
+tentaflow-protocol = { path = "../tentaflow-protocol" }
+tentaflow-view = { path = "../tentaflow-view" }
+ciborium = { workspace = true }
+futures-channel = "0.3"
+futures-core = "0.3"
+serde = { workspace = true, features = ["derive"] }
+serde_bytes = { workspace = true }
+serde_json = { workspace = true, features = ["std"] }
+
+[dev-dependencies]
+tentaflow-view = { path = "../tentaflow-view", features = ["paper"] }

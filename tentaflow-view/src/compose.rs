@@ -4,17 +4,20 @@
 //          button that sends or, while somebody answers, stops. The owner gets
 //          `say` with the text and the numbers of the files, `stop`, `speak`,
 //          `hush`, and for the files `file`, `file-stop`, `file-remove`. A
-//          button of the owner under the field tells `lead`.
+//          button of the owner under the field tells `lead`. Where one picture
+//          goes apart from the files the owner gets `picture`, shows it as
+//          `Beside` and hears `picture-out` and `picture-model`.
 // =============================================================================
 
 use std::rc::Rc;
 
-use crate::data::{Taken, Value, Wants};
+use crate::data::{Taken, Tone, Value, Wants};
 use crate::files::{taking, Files, FilesMsg};
 use crate::locale::Locale;
 use crate::node::{boxed, icon, text, Kind, Node, On, Str};
-use crate::parts::{Button, Weight};
-use crate::run::{Control, Cx, Nested};
+use crate::parts::{self, Button, Weight};
+use crate::run::{Control, Cx, Effect, Nested};
+use crate::toasts::Say;
 use crate::voice::{Dictation, VoiceMsg};
 
 /// Longest message when the owner says nothing else.
@@ -34,6 +37,31 @@ pub enum ComposeMsg {
     /// A sentence that was spoken.
     Said(String),
     Lead,
+    PictureOut,
+    PictureModel(Str),
+    /// The list of who can answer about the picture.
+    PickModel(bool),
+}
+
+/// The picture a message is about, while the message is written.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Beside {
+    pub name: Str,
+    /// Its small copy, once there is one.
+    pub picture: Option<Str>,
+    pub says: Says,
+}
+
+/// What there is to know about the picture before it goes.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Says {
+    Nothing,
+    /// Something is found out about it.
+    Waits(Str),
+    /// It cannot go, and this is why.
+    No(Str),
+    /// Somebody else will answer, and it can be chosen who.
+    Choose { says: Str, label: Str, of: Vec<Str>, now: Str },
 }
 
 /// A message that was begun and not sent: its words and its files.
@@ -69,6 +97,8 @@ pub struct Compose {
     pub answers: bool,
     /// Somebody waits for these words; it is not a new message.
     pub asked: bool,
+    /// What stands in the empty field then.
+    pub asked_hint: Str,
     /// One line and one button, for short tries.
     line: bool,
     /// Files of the message sent last, for the one who shows it.
@@ -77,12 +107,18 @@ pub struct Compose {
     about: Option<(&'static str, Str)>,
     /// A button of the owner, at the beginning of the line under the field.
     lead: Option<(&'static str, Str)>,
+    /// A picture is given to the owner and is not one of the files.
+    apart: bool,
+    pub beside: Option<Beside>,
+    picks: bool,
+    /// It is nothing without words, whatever is added to it.
+    needs_words: bool,
 }
 
 impl Compose {
     pub fn new(locale: Locale) -> Compose {
         let hint = locale.t("compose.hint").into();
-        Compose { locale, text: String::new(), hint, longest: LONGEST, files: None, speaks: false, voice: None, said: Vec::new(), answers: false, asked: false, line: false, sent: Vec::new(), about: None, lead: None }
+        Compose { locale, text: String::new(), hint, longest: LONGEST, files: None, speaks: false, voice: None, said: Vec::new(), answers: false, asked: false, asked_hint: "".into(), line: false, sent: Vec::new(), about: None, lead: None, apart: false, beside: None, picks: false, needs_words: false }
     }
 
     pub fn hint(mut self, hint: &str) -> Compose {
@@ -95,9 +131,9 @@ impl Compose {
         self
     }
 
-    /// Files can be added to a message.
+    /// Files can be added to a message. The owner gets all of them at once.
     pub fn files(mut self, wants: Wants) -> Compose {
-        self.files = Some(Nested::new("files", Files::new(wants.many(), self.locale.clone())));
+        self.files = Some(Nested::new("files", Files::new(wants.many(), self.locale.clone()).at_once(usize::MAX)));
         self
     }
 
@@ -119,6 +155,17 @@ impl Compose {
 
     pub fn lead(mut self, glyph: &'static str, label: &str) -> Compose {
         self.lead = Some((glyph, label.into()));
+        self
+    }
+
+    /// One picture can go with a message, apart from the files.
+    pub fn picture_apart(mut self) -> Compose {
+        self.apart = true;
+        self
+    }
+
+    pub fn needs_words(mut self) -> Compose {
+        self.needs_words = true;
         self
     }
 
@@ -151,8 +198,14 @@ impl Compose {
         self.files.as_ref().map(|files| (files.control.wanted(), files.control.is_held()))
     }
 
+    /// There are no words in it.
     pub fn is_empty(&self) -> bool {
         self.text.trim().is_empty()
+    }
+
+    /// Some of its files are still on their way.
+    pub fn waits_for_files(&self) -> bool {
+        self.files.as_ref().is_some_and(|files| !files.control.is_quiet())
     }
 
     fn letters(&self) -> usize {
@@ -165,11 +218,11 @@ impl Compose {
 
     /// Why it cannot go yet; `None` when it can.
     fn keeps(&self) -> Option<&'static str> {
-        if self.files.as_ref().is_some_and(|files| !files.control.is_quiet()) {
+        if self.waits_for_files() {
             Some("compose.files")
         } else if self.letters() > self.longest {
             Some("compose.long")
-        } else if self.is_empty() && !self.arrived() {
+        } else if self.is_empty() && (self.needs_words || !self.arrived()) {
             Some("compose.empty")
         } else {
             None
@@ -177,8 +230,14 @@ impl Compose {
     }
 
     fn send(&mut self, cx: &mut Cx<ComposeMsg>) {
-        if self.answers || self.keeps().is_some() {
+        if self.answers {
             return;
+        }
+        // Whoever presses it hears why it does not go.
+        match self.keeps() {
+            Some("compose.empty") => return cx.focus("text"),
+            Some(why) => return cx.say(Say::new(Tone::Info, self.locale.t(why))),
+            None => {}
         }
         let text = std::mem::take(&mut self.text).trim().to_owned();
         let files = self.files.as_mut().map(|files| files.control.give()).unwrap_or_default();
@@ -193,6 +252,19 @@ impl Compose {
     }
 
     fn files_told(&mut self, message: FilesMsg, cx: &mut Cx<ComposeMsg>) {
+        let message = match message {
+            FilesMsg::Take(files) if self.apart => {
+                let (pictures, files): (Vec<Taken>, Vec<Taken>) = files.into_iter().partition(Taken::looks_like_picture);
+                if !pictures.is_empty() {
+                    let one = |name: &'static str, of: &Taken| (Str::from(name), Value::Number(if name == "ticket" { f64::from(of.ticket) } else { of.size }));
+                    let first = &pictures[0];
+                    cx.emit("picture", vec![one("ticket", first), one("size", first), ("name".into(), Value::Text(first.name.clone())), ("many".into(), Value::Bool(pictures.len() > 1))]);
+                    cx.effects.extend(pictures[1..].iter().map(|more| Effect::Forget(more.ticket)));
+                }
+                FilesMsg::Take(files)
+            }
+            message => message,
+        };
         let Some(files) = &mut self.files else { return };
         for (name, data) in files.update(message, cx, ComposeMsg::Files) {
             match name {
@@ -238,12 +310,13 @@ impl Compose {
     // ---- view -----------------------------------------------------------------
 
     fn area(&self) -> Node<ComposeMsg> {
+        let hint = if self.asked && !self.asked_hint.is_empty() { &self.asked_hint } else { &self.hint };
         let area = Node::new(Kind::Area, "tv-write__area")
             .key("text")
             .attr("rows", "1")
             .attr("value", self.text.as_str())
-            .attr("placeholder", self.hint.clone())
-            .attr("aria-label", self.hint.clone())
+            .attr("placeholder", hint.clone())
+            .attr("aria-label", hint.clone())
             // Enter comes here instead of beginning a new line.
             .attr("enter", "sends")
             .on(On::Input, |event| Some(ComposeMsg::Type(event.text.clone())))
@@ -260,7 +333,7 @@ impl Compose {
         }
         let keeps = self.keeps();
         let label = t(if self.asked { "compose.answer" } else { "compose.send" });
-        let button = Button::new(label).weight(Weight::Main).off(keeps.is_some());
+        let button = Button::new(label).weight(Weight::Main);
         let button = if self.line || self.asked { button } else { button.bare() };
         let button = if self.asked { button } else { button.icon("send") };
         let node = button.sends(ComposeMsg::Send).key("send");
@@ -275,6 +348,47 @@ impl Compose {
     fn last(button: Node<ComposeMsg>) -> Node<ComposeMsg> {
         let class = format!("{} tv-write__go", button.class);
         button.with_class(class)
+    }
+
+    /// The picture, and what there is to know about it.
+    fn beside(&self, beside: &Beside) -> Node<ComposeMsg> {
+        let small = beside.picture.as_ref().map(|address| {
+            let out = Button::new(self.locale.with("files.out", &[&beside.name])).icon("x").bare().small().weight(Weight::Quiet).sends(ComposeMsg::PictureOut);
+            boxed("tv-pictured").attr("title", beside.name.clone()).child(Node::new(Kind::Picture, "").attr("src", address.clone()).attr("alt", beside.name.clone())).child(out)
+        });
+        let row = boxed("tv-beside-row").maybe(small);
+        match &beside.says {
+            Says::Nothing => row,
+            Says::Waits(says) => row.child(boxed("tv-spin").attr("aria-hidden", "true")).child(text("tv-beside-row__says", says.clone()).attr("role", "status")),
+            Says::No(says) => row.child(text("tv-beside-row__says is-wrong", says.clone()).attr("role", "alert")),
+            Says::Choose { says, label, of, now } => row.child(text("tv-beside-row__says", says.clone())).child(self.models(label, of, now)),
+        }
+    }
+
+    fn models(&self, label: &Str, of: &[Str], now: &Str) -> Node<ComposeMsg> {
+        let button = Node::new(Kind::Button, if self.picks { "tv-field tv-select is-open" } else { "tv-field tv-select" })
+            .key("model")
+            .attr("aria-label", format!("{label}: {now}"))
+            .attr("aria-haspopup", "menu")
+            .attr("aria-expanded", if self.picks { "true" } else { "false" })
+            .child(text("", now.clone()))
+            .child(icon("chevron-down"))
+            .sends(On::Press, ComposeMsg::PickModel(!self.picks));
+        let menu = self.picks.then(|| {
+            Node::new(Kind::Overlay, "tv-pop tv-pop--menu")
+                .key("models")
+                .leaves(120)
+                .attr("anchor", "model")
+                .attr("fit", "anchor")
+                .attr("role", "menu")
+                .attr("aria-label", label.clone())
+                .sends(On::Dismiss, ComposeMsg::PickModel(false))
+                .all(of.iter().map(|one| {
+                    let on = one == now;
+                    parts::item(None, one.to_string(), if on { "is-on" } else { "" }).key(one.clone()).maybe(on.then(|| icon("check"))).sends(On::Press, ComposeMsg::PictureModel(one.clone()))
+                }))
+        });
+        boxed("tv-beside-row__pick").child(button).maybe(menu)
     }
 
     fn below(&self) -> Node<ComposeMsg> {
@@ -310,7 +424,7 @@ impl Control for Compose {
             Some((wants, _)) => taking(boxed("tv-write-all"), wants, |held| ComposeMsg::Files(FilesMsg::Held(held)), |files| ComposeMsg::Files(FilesMsg::Take(files))),
             None => boxed("tv-write-all"),
         };
-        all.maybe(self.files.as_ref().and_then(|files| files.control.pieces()).map(|pieces| pieces.named("files").map(ComposeMsg::Files)))
+        all.maybe(self.beside.as_ref().map(|beside| self.beside(beside))).maybe(self.files.as_ref().and_then(|files| files.control.pieces()).map(|pieces| pieces.named("files").map(ComposeMsg::Files)))
             .child(
                 boxed(class)
                     .maybe(self.voice.as_ref().map(|voice| voice.view(ComposeMsg::Voice)))
@@ -333,6 +447,19 @@ impl Control for Compose {
             ComposeMsg::Send => self.send(cx),
             ComposeMsg::Stop => cx.emit("stop", Vec::new()),
             ComposeMsg::Lead => cx.emit("lead", Vec::new()),
+            ComposeMsg::PictureOut => {
+                self.beside = None;
+                cx.emit("picture-out", Vec::new());
+                cx.focus("text");
+            }
+            ComposeMsg::PickModel(open) => self.picks = open,
+            ComposeMsg::PictureModel(model) => {
+                self.picks = false;
+                if let Some(Beside { says: Says::Choose { now, .. }, .. }) = &mut self.beside {
+                    *now = model.clone();
+                }
+                cx.emit("picture-model", vec![("model".into(), Value::Text(model))]);
+            }
             ComposeMsg::Files(message) => self.files_told(message, cx),
             ComposeMsg::Speak => {
                 if self.voice.take().is_some() {

@@ -85,6 +85,11 @@ impl Gauge {
     }
 }
 
+/// A screen with the bar over it.
+pub fn over<M: 'static>(bar: Node<M>, screen: Node<M>) -> Node<M> {
+    boxed("tv-paced").child(bar).child(screen)
+}
+
 /// The bar itself; `does` stands in the last cell.
 pub fn bar<M: 'static>(gauges: impl IntoIterator<Item = Gauge>, does: Node<M>) -> Node<M> {
     boxed("tv-paces").all(gauges.into_iter().map(Gauge::node)).child(boxed("tv-paces__does").child(does))

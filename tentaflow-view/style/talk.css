@@ -100,8 +100,8 @@ span.is-code { padding: 1px 5px; border-radius: 5px; background: var(--tf-fill-h
 
 .tv-said__bubble { max-width: 100%; padding: 10px 14px; border: 1px solid var(--tf-border); border-radius: 10px 4px 10px 10px; background: var(--tf-bg-card); font: 400 13.5px/23px Manrope, system-ui, sans-serif; overflow-wrap: anywhere; white-space: pre-wrap; }
 .tv-said__files { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; max-width: 100%; margin-bottom: 6px; }
-.tv-said__picture { overflow: hidden; max-width: min(100%, 360px); margin-bottom: 6px; border: 1px solid var(--tf-border); border-radius: 10px; }
-.tv-said__picture > img { display: block; max-width: 100%; max-height: 260px; object-fit: contain; }
+.tv-said__picture { overflow: hidden; max-width: min(100%, 280px); margin-bottom: 6px; border: 1px solid var(--tf-border); border-radius: 10px; }
+.tv-said__picture > img { display: block; max-width: 100%; max-height: 320px; object-fit: contain; }
 .tv-said__under { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 0 4px; min-height: var(--tf-control-sm); margin-top: 4px; color: var(--tf-text-2); font: 400 12px/18px Manrope, system-ui, sans-serif; }
 /* Beside one's own words, only when the pointer is on them; a finger marks the text itself. */
 .tv-said__own { position: relative; min-width: 0; max-width: 100%; }
@@ -113,6 +113,12 @@ span.is-code { padding: 1px 5px; border-radius: 5px; background: var(--tf-fill-h
 .tv-filed { display: inline-flex; align-items: center; gap: 5px; min-width: 0; max-width: 320px; height: var(--tf-control-sm); padding: 0 9px; border: 1px solid transparent; border-radius: 99px; background: var(--tf-accent-tint-strong); color: color-mix(in srgb, var(--tf-accent-2) 82%, #fff); font: 700 10.5px/16px 'JetBrains Mono', ui-monospace, monospace; transition: background var(--tf-quick); }
 button.tv-filed:hover { background: color-mix(in srgb, var(--tf-accent-1) 34%, transparent); }
 .tv-filed > .tv-icon { width: 12px; height: 12px; }
+/* What stands in a file, in a window. */
+.tv-reading { min-width: 0; border-radius: 6px; }
+.tv-reading:focus-visible { outline: 2px solid var(--tf-accent-1); outline-offset: 4px; }
+.tv-reading__name { display: block; font: 600 13px/19.5px Manrope, system-ui, sans-serif; overflow-wrap: anywhere; }
+.tv-reading__about { display: block; margin-top: 2px; color: var(--tf-text-2); font: 400 12px/18px Manrope, system-ui, sans-serif; }
+.tv-reading__text { display: block; margin-top: 10px; padding: 12px; border: 1px solid var(--tf-border); border-radius: 6px; background: var(--tf-bg-panel); font: 400 12.5px/20px 'JetBrains Mono', ui-monospace, monospace; overflow-wrap: anywhere; white-space: pre-wrap; tab-size: 4; }
 .tv-clipped { display: flex; min-width: 0; }
 .tv-clipped > * { white-space: pre; }
 .tv-clipped__head { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
@@ -271,6 +277,17 @@ button.tv-filed:hover { background: color-mix(in srgb, var(--tf-accent-1) 34%, t
 .tv-pictured > img { display: block; width: 100%; height: 100%; object-fit: cover; }
 .tv-pictured > .tv-btn { position: absolute; top: 3px; right: 3px; background: rgba(5, 8, 24, 0.72); color: #fff; }
 
+/* The one picture a message is about: its small copy, and who will read it. */
+.tv-beside-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; min-width: 0; margin-bottom: 8px; color: var(--tf-text-2); font: 400 13px/20px Manrope, system-ui, sans-serif; animation: tv-open var(--tf-calm) var(--tf-ease-out); }
+.tv-beside-row > .tv-pictured { flex: none; }
+.tv-beside-row > .tv-spin { margin-right: -6px; }
+.tv-beside-row__says { min-width: 0; }
+.tv-pictured + .tv-beside-row__says { flex: 0 1 auto; max-width: calc(100% - 90px); }
+.tv-beside-row__says.is-wrong { color: var(--tf-danger-text); }
+.tv-beside-row__pick { flex: 0 1 210px; min-width: 0; }
+.tv-beside-row__pick > .tv-select { width: 100%; }
+.tv-said__tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+
 /* ---- a conversation beside the work ---- */
 
 .tv-dock { display: flex; flex-direction: column; min-width: 0; height: 100%; min-height: 0; overflow: hidden; border: 1px solid var(--tf-border-control); border-radius: var(--tf-radius-lg); background: var(--tf-bg-panel); }
@@ -336,6 +353,13 @@ button.tv-filed:hover { background: color-mix(in srgb, var(--tf-accent-1) 34%, t
 .tv-run__who { min-width: 0; overflow: hidden; border-radius: 4px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
 .tv-run__who:hover { text-decoration: underline; text-underline-offset: 3px; }
 .tv-run__doing { overflow: hidden; color: var(--tf-text-2); font: var(--tf-font-small); text-overflow: ellipsis; white-space: nowrap; }
+/* What it did, one thing under another. */
+.tv-run__steps { display: flex; flex-direction: column; gap: 1px; margin: 0 12px 8px calc(16px + var(--deep) * 18px); padding: 5px 0; border-top: 1px solid var(--tv-line); }
+.tv-run__step { display: grid; grid-template-columns: 6px auto minmax(0, 1fr) auto; align-items: baseline; gap: 8px; min-height: 22px; font: var(--tf-font-small); }
+.tv-run__step > .tv-dot { width: 5px; height: 5px; align-self: center; }
+.tv-run__kind { color: var(--tf-text-3); }
+.tv-run__says { min-width: 0; color: var(--tf-text-2); overflow-wrap: anywhere; }
+.tv-run__at { color: var(--tf-text-3); font-variant-numeric: tabular-nums; }
 .tv-run__facts { color: var(--tf-text-3); font: var(--tf-font-small); font-variant-numeric: tabular-nums; white-space: nowrap; }
 
 .tv-asks { display: flex; flex-direction: column; gap: 9px; min-width: 0; padding: 0 12px 12px; overflow: hidden; border: 1px solid color-mix(in srgb, var(--tf-warning) 42%, transparent); border-radius: 13px; background: linear-gradient(color-mix(in srgb, var(--tf-warning) 5%, transparent), transparent 90px), var(--tf-bg-window); animation: tv-rise var(--tf-calm) var(--tf-ease-out); }

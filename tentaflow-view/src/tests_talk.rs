@@ -305,11 +305,13 @@ fn what_a_model_thought_is_folded_and_is_not_copied() {
 fn a_led_conversation_shows_what_its_owner_gives_and_tells_what_was_pressed() {
     let mut desk = Desk::new(Talk::new("AK", "TentaFlow", Locale::new("pl")).led().offers(vec![Offer::new("mail", "List", "Napisz list"), Offer::new("agents", "Agenci", "Pokaż agentów").does("agents")]));
     let offers = desk.paper.having("tv-start");
+    // An offer of words is only written down; whether it goes is up to the person.
     desk.press(offers[0]);
+    assert_eq!(desk.control.compose.control.text(), "Napisz list");
     desk.press(offers[1]);
     write(&mut desk, "Ile?");
     key(&mut desk, "Enter", false);
-    assert_eq!(desk.told, ["say", "begin", "say"]);
+    assert_eq!(desk.told, ["begin", "say"]);
     assert!(desk.paper.having("tv-said").is_empty(), "the owner puts it there");
     let mut cx = Cx::default();
     let answer = || Speech::theirs(2, "TentaFlow", 0, "Było 12").chip(Some("zap"), Tone::Accent, "46,2 tok/s");
@@ -398,7 +400,7 @@ impl Control for Speeds {
 
     fn view(&self) -> Node<f64> {
         let speed = Gauge { values: self.0.clone(), main: true, about: "Teraz **46**".into(), rows: vec![("Teraz".into(), "46".into())], ..Gauge::new("Szybkość", "46", "tok/s") };
-        bar([speed, Gauge::new("Pierwsze słowo", "—", "")], boxed("tv-x"))
+        bar([speed, Gauge::new("Pierwsze słowo", "-", "")], boxed("tv-x"))
     }
 
     fn update(&mut self, value: f64, _: &mut Cx<f64>) {
@@ -498,7 +500,7 @@ fn work_says_what_came_until_nobody_holds_it() {
 fn runs_stand_under_the_one_that_asked_for_them_and_the_clock_stops_with_them() {
     let clock = Rc::new(Cell::new(100_000));
     let now = clock.clone();
-    let run = |id: &str, above: Option<&str>, goes, until| Run { id: id.into(), above: above.map(Into::into), who: format!("Agent {id}").into(), goes, doing: "".into(), since: 40_000, until, tokens: 0 };
+    let run = |id: &str, above: Option<&str>, goes, until| Run { id: id.into(), above: above.map(Into::into), who: format!("Agent {id}").into(), goes, doing: "".into(), since: 40_000, until, tokens: 0, fixed: false, steps: Vec::new() };
     let mut desk = Desk::new(Runs::new(Locale::new("pl").now(move || now.get())).open().with(run("c", Some("b"), Goes::Works, None)).with(run("a", None, Goes::Works, None)).with(run("b", Some("a"), Goes::Done, Some(45_000))));
     assert_eq!(desk.words("tv-run__who"), ["Agent a", "Agent b", "Agent c"]);
     assert_eq!(desk.words("tv-run__facts"), ["1 min 00 s", "5 s", "1 min 00 s"]);

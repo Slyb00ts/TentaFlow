@@ -116,6 +116,11 @@ impl Login {
         self.goes == Goes::Here
     }
 
+    /// A code from the phone is what it waits for.
+    pub fn wants_code(&self) -> bool {
+        self.is_here() && self.fields() == [LoginField::Code]
+    }
+
     /// The same screen in another language.
     pub fn speaks(&mut self, locale: Locale) {
         self.locale = locale;

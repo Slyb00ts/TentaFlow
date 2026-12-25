@@ -13,6 +13,8 @@ path = "src/lib.rs"
 # Questions and answers of `data` can be written down and read back, for a source
 # whose rows are on a server (tentaflow-rows).
 wire = ["dep:serde"]
+# A screen made of text, for the tests of whoever builds with the controls.
+paper = []
 
 [dependencies]
 serde = { workspace = true, features = ["derive", "rc"], optional = true }

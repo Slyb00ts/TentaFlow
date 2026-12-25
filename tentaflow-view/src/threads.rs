@@ -7,6 +7,8 @@
 //          and `remove` with the `id`.
 // =============================================================================
 
+use std::collections::HashSet;
+
 use crate::data::Value;
 use crate::locale::Locale;
 use crate::node::{boxed, icon, text, Kind, Node, On, Str};
@@ -75,6 +77,8 @@ pub struct Threads {
     all: Vec<Thread>,
     here: Option<Str>,
     find: String,
+    /// Conversations in which nothing says what is looked for.
+    hidden: HashSet<Str>,
     foot: Str,
     more: Option<Str>,
     asks: Option<Asks>,
@@ -84,7 +88,11 @@ pub struct Threads {
 
 impl Threads {
     pub fn new(locale: Locale) -> Threads {
-        Threads { locale, all: Vec::new(), here: None, find: String::new(), foot: "".into(), more: None, asks: None, width: 1280.0, shown: false }
+        Threads { locale, all: Vec::new(), here: None, find: String::new(), hidden: HashSet::new(), foot: "".into(), more: None, asks: None, width: 1280.0, shown: false }
+    }
+
+    pub fn speaks(&mut self, locale: Locale) {
+        self.locale = locale;
     }
 
     /// The conversations, in any order, and the one that is on the screen.
@@ -92,6 +100,13 @@ impl Threads {
         self.all = all;
         self.all.sort_by_key(|thread| std::cmp::Reverse(thread.at));
         self.here = here.map(Str::from);
+        self.look();
+    }
+
+    fn look(&mut self) {
+        let find = crate::locale::plain(self.find.trim());
+        let says = |thread: &Thread| [&thread.title, &thread.words].iter().any(|own| crate::locale::plain(own).contains(&find));
+        self.hidden = if find.is_empty() { HashSet::new() } else { self.all.iter().filter(|thread| !says(thread)).map(|thread| thread.id.clone()).collect() };
     }
 
     /// One line under the list: how many there are, where they are kept.
@@ -174,14 +189,13 @@ impl Threads {
     }
 
     fn list(&self) -> Node<ThreadsMsg> {
-        let find = crate::locale::plain(self.find.trim());
         let list = boxed("tv-threads__list").attr("role", "list");
         let mut group = "";
         let mut nodes = Vec::new();
         // What is empty stands first, whenever it was begun.
         let (none, some): (Vec<&Thread>, Vec<&Thread>) = self.all.iter().partition(|thread| thread.empty);
         for thread in none.into_iter().chain(some) {
-            if !find.is_empty() && !crate::locale::plain(&thread.title).contains(&find) && !crate::locale::plain(&thread.words).contains(&find) {
+            if self.hidden.contains(&thread.id) {
                 continue;
             }
             let (day, when) = self.day(thread);
@@ -297,7 +311,10 @@ impl Control for Threads {
                 self.shown = false;
                 cx.emit("new", Vec::new());
             }
-            ThreadsMsg::Find(text) => self.find = text,
+            ThreadsMsg::Find(text) => {
+                self.find = text;
+                self.look();
+            }
             ThreadsMsg::Open(id) => {
                 self.shown = false;
                 if self.here.as_ref() != Some(&id) {

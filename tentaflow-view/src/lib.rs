@@ -38,8 +38,8 @@ pub mod node;
 pub mod org;
 pub mod outcome;
 pub mod output;
-#[cfg(test)]
-mod paper;
+#[cfg(any(test, feature = "paper"))]
+pub mod paper;
 pub mod parts;
 pub mod people;
 pub mod plane;

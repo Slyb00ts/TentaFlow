@@ -81,12 +81,27 @@ pub struct Run {
     pub since: i64,
     pub until: Option<i64>,
     pub tokens: u64,
+    /// Somebody else began it, and it cannot be stopped from here.
+    pub fixed: bool,
+    /// What it did so far, one after another; seen when the run is opened.
+    pub steps: Vec<Step>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Step {
+    pub tone: Tone,
+    /// What kind of a thing it was: `narzędzie`.
+    pub kind: Str,
+    pub says: Str,
+    pub at: i64,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum RunsMsg {
     Put(Run),
     Gone(Str),
+    /// All of them, in the place of those that were shown.
+    Set(Vec<Run>),
     Fold,
     Cancel(Str),
     Open(Str),
@@ -98,11 +113,13 @@ pub struct Runs {
     runs: Vec<Run>,
     open: bool,
     ticking: bool,
+    /// The run whose steps are seen.
+    shown: Option<Str>,
 }
 
 impl Runs {
     pub fn new(locale: Locale) -> Runs {
-        Runs { locale, runs: Vec::new(), open: false, ticking: false }
+        Runs { locale, runs: Vec::new(), open: false, ticking: false, shown: None }
     }
 
     pub fn open(mut self) -> Runs {
@@ -184,10 +201,28 @@ impl Runs {
             .attr("data-tone", run.goes.tone().name())
             .place(Place::Var("--deep", deep.min(6).to_string()))
             .child(boxed("tv-dot"))
-            .child(Node::new(Kind::Button, "tv-run__who").attr("title", l.t("agent.open")).child(text("", run.who.clone())).sends(On::Press, RunsMsg::Open(run.id.clone())))
+            .child(
+                Node::new(Kind::Button, "tv-run__who")
+                    .attr("title", l.t("agent.open"))
+                    .attr_if(!run.steps.is_empty(), "aria-expanded", if self.shown.as_ref() == Some(&run.id) { "true" } else { "false" })
+                    .child(text("", run.who.clone()))
+                    .sends(On::Press, RunsMsg::Open(run.id.clone())),
+            )
             .child(text("tv-run__doing", goes))
             .child(text("tv-run__facts", if run.tokens > 0 { format!("{} · {}", self.took(run), l.count("agent.tokens", run.tokens as usize)) } else { self.took(run) }))
-            .child(boxed("tv-run__does").maybe((!run.goes.is_over()).then(|| Button::new(l.t("files.stop")).icon("stop").bare().small().weight(Weight::Quiet).sends(RunsMsg::Cancel(run.id.clone())))))
+            .child(boxed("tv-run__does").maybe((!run.goes.is_over() && !run.fixed).then(|| Button::new(l.t("files.stop")).icon("stop").bare().small().weight(Weight::Quiet).sends(RunsMsg::Cancel(run.id.clone())))))
+    }
+
+    fn steps(&self, deep: usize, run: &Run) -> Node<RunsMsg> {
+        let one = |step: &Step| {
+            boxed("tv-run__step")
+                .attr("data-tone", step.tone.name())
+                .child(boxed("tv-dot"))
+                .child(text("tv-run__kind", step.kind.clone()))
+                .child(text("tv-run__says", step.says.clone()))
+                .child(text("tv-run__at", self.locale.day_and_clock(step.at).1))
+        };
+        boxed("tv-run__steps").key(format!("steps {}", run.id)).place(Place::Var("--deep", deep.min(6).to_string())).all(run.steps.iter().map(one))
     }
 
     /// The clock goes only while there is something to count.
@@ -208,7 +243,10 @@ impl Control for Runs {
         }
         boxed(if self.open { "tv-runs is-open" } else { "tv-runs" })
             .child(self.head())
-            .child(boxed("tv-runs__fold").child(boxed("tv-runs__in").attr("role", "tree").attr("aria-label", self.locale.t("agent.runs")).all(self.tree().into_iter().map(|(deep, run)| self.row(deep, run)))))
+            .child(boxed("tv-runs__fold").child(boxed("tv-runs__in").attr("role", "tree").attr("aria-label", self.locale.t("agent.runs")).all(self.tree().into_iter().flat_map(|(deep, run)| {
+                let steps = (self.shown.as_ref() == Some(&run.id) && !run.steps.is_empty()).then(|| self.steps(deep, run));
+                std::iter::once(self.row(deep, run)).chain(steps)
+            }))))
     }
 
     fn update(&mut self, message: RunsMsg, cx: &mut Cx<RunsMsg>) {
@@ -218,9 +256,16 @@ impl Control for Runs {
                 None => self.runs.push(run),
             },
             RunsMsg::Gone(id) => self.runs.retain(|run| run.id != id),
+            RunsMsg::Set(runs) => {
+                self.runs = runs;
+                self.open &= !self.runs.is_empty();
+            }
             RunsMsg::Fold => self.open = !self.open,
             RunsMsg::Cancel(id) => cx.emit("cancel", vec![("id".into(), Value::Text(id))]),
-            RunsMsg::Open(id) => cx.emit("open", vec![("id".into(), Value::Text(id))]),
+            RunsMsg::Open(id) => {
+                self.shown = (self.shown.as_ref() != Some(&id)).then(|| id.clone());
+                cx.emit("open", vec![("id".into(), Value::Text(id))]);
+            }
             RunsMsg::Tick => self.ticking = false,
         }
         self.tick_on(cx);
@@ -240,7 +285,7 @@ pub struct Ask {
 }
 
 /// Answers to a question about leave, in the order they stand.
-pub const LEAVES: [(&str, &str); 3] = [("once", "agent.allow.once"), ("always", "agent.allow.always"), ("no", "agent.allow.no")];
+pub const LEAVES: [(&str, &str); 4] = [("no", "agent.allow.no"), ("once", "agent.allow.once"), ("run", "agent.allow.run"), ("always", "agent.allow.always")];
 
 /// The question with its answers. `own` is the place for an answer in one's own
 /// words, when there is one here.
@@ -259,7 +304,7 @@ pub fn asked<M: 'static>(locale: &Locale, ask: &Ask, choose: impl Fn(usize) -> M
     if let Some(what) = &ask.leave {
         let buttons = LEAVES.iter().enumerate().map(|(at, (_, says))| {
             let choose = choose.clone();
-            Button::new(locale.t(says)).weight([Weight::Main, Weight::Plain, Weight::Quiet][at]).node(move || choose(at))
+            Button::new(locale.t(says)).weight([Weight::Quiet, Weight::Plain, Weight::Plain, Weight::Main][at]).node(move || choose(at))
         });
         return card.child(text("tv-asks__code", what.clone())).child(parts::line(buttons));
     }

@@ -99,7 +99,7 @@ impl Talks {
             offer("calendar", "Plan dnia", "Kto dziś dyżuruje w pracowni TK?"),
             offer("workflow", "Automatyzacja", "Wysyłaj mi raport co rano o 7:00"),
         ]);
-        let run = |id: &str, above: Option<&str>, who: &str, goes, doing: &str, since: i64, until: Option<i64>, tokens| Run { id: id.into(), above: above.map(Str::from), who: who.into(), goes, doing: doing.into(), since: now - since * 1000, until: until.map(|until| now - until * 1000), tokens };
+        let run = |id: &str, above: Option<&str>, who: &str, goes, doing: &str, since: i64, until: Option<i64>, tokens| Run { id: id.into(), above: above.map(Str::from), who: who.into(), goes, doing: doing.into(), since: now - since * 1000, until: until.map(|until| now - until * 1000), tokens, fixed: false, steps: Vec::new() };
         let runs = Runs::new(locale.clone())
             .open()
             .with(run("r1", None, "Asystent danych", Goes::Works, "układa odpowiedź", 74, None, 2052))

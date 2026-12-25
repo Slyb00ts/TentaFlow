@@ -102,6 +102,13 @@ pub struct Taken {
     pub is_folder: bool,
 }
 
+impl Taken {
+    /// A drawing in SVG is text. What a file really is shows when it is opened.
+    pub fn looks_like_picture(&self) -> bool {
+        self.kind.starts_with("image/") && *self.kind != *"image/svg+xml"
+    }
+}
+
 /// Which files are taken.
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Wants {
@@ -113,6 +120,9 @@ pub struct Wants {
     pub folder: bool,
     /// They are pictures, and are shown.
     pub pictures: bool,
+    /// What the window for choosing files offers first, `text/*,.md`, when that
+    /// is not all that is taken.
+    pub offers: Str,
 }
 
 impl Wants {
@@ -130,6 +140,11 @@ impl Wants {
 
     pub fn most(mut self, bytes: f64) -> Wants {
         self.most = Some(bytes);
+        self
+    }
+
+    pub fn offers(mut self, kinds: &str) -> Wants {
+        self.offers = kinds.into();
         self
     }
 

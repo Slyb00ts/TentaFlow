@@ -63,7 +63,8 @@ impl Drop<'_> {
 
 /// Makes the node take files; a button also opens the window to choose them.
 pub fn taking<M: 'static>(node: Node<M>, wants: &Wants, held: impl Fn(bool) -> M + 'static, take: impl Fn(Vec<Taken>) -> M + 'static) -> Node<M> {
-    node.attr("accept", wants.ends.iter().map(|end| format!(".{end}")).collect::<Vec<_>>().join(","))
+    let accept = if wants.offers.is_empty() { wants.ends.iter().map(|end| format!(".{end}")).collect::<Vec<_>>().join(",") } else { wants.offers.to_string() };
+    node.attr("accept", accept)
         .attr_if(wants.many, "many", "")
         .attr_if(wants.folder, "folder", "")
         .on(On::Files, move |event| {
@@ -81,6 +82,17 @@ const TAIL: usize = 9;
 pub fn clipped<M: 'static>(name: &str) -> Node<M> {
     let cut = name.char_indices().rev().nth(TAIL - 1).map_or(0, |(at, _)| at);
     boxed("tv-clipped").child(text("tv-clipped__head", &name[..cut])).child(text("tv-clipped__tail", &name[cut..]))
+}
+
+/// What stands in a file that is a text, to be read in a window.
+pub fn reading<M: 'static>(name: &str, about: String, says: &str) -> Node<M> {
+    boxed("tv-reading")
+        .attr("tabindex", "0")
+        .attr("role", "region")
+        .attr("aria-label", name)
+        .child(text("tv-reading__name", name))
+        .maybe((!about.is_empty()).then(|| text("tv-reading__about", about)))
+        .child(text("tv-reading__text", says))
 }
 
 /// A small picture of the file itself, or of its kind.
@@ -130,6 +142,8 @@ pub enum FilesMsg {
     Held(bool),
     Take(Vec<Taken>),
     Went(u64, Went),
+    /// The owner does not take it after all, and says why in his own place.
+    Refuse(u64),
     /// Out of the list; what is on its way is stopped.
     Drop(u64),
     DropAll,
@@ -497,6 +511,11 @@ impl Control for Files {
             FilesMsg::Take(files) => self.take(files, cx),
             FilesMsg::Went(id, went) => self.went(id, went, cx),
             FilesMsg::Drop(id) => self.drop(|line| line.id == id, cx),
+            FilesMsg::Refuse(id) => {
+                let out = self.lines.iter().position(|line| line.id == id).map(|at| self.lines.remove(at));
+                cx.effects.extend(out.map(|line| Effect::Forget(line.file.ticket)));
+                self.go_on(cx);
+            }
             FilesMsg::DropAll => self.drop(|_| true, cx),
             FilesMsg::Again(id) => {
                 if let Some(line) = self.lines.iter_mut().find(|line| line.id == id) {

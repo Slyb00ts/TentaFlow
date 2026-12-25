@@ -16024,6 +16024,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "tentaflow-console"
+version = "0.1.0"
+dependencies = [
+ "ciborium",
+ "futures-channel",
+ "futures-core",
+ "serde",
+ "serde_bytes",
+ "serde_json",
+ "tentaflow-protocol",
+ "tentaflow-view",
+]
+
+[[package]]
 name = "tentaflow-core"
 version = "0.1.0"
 dependencies = [

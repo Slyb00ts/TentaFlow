@@ -79,6 +79,11 @@ impl Locale {
         self.words.get(key).copied().unwrap_or(key)
     }
 
+    /// Words under a name that comes from outside; `None` when nobody wrote any.
+    pub fn find(&self, key: &str) -> Option<&'static str> {
+        self.words.get(key).copied()
+    }
+
     /// Puts the values in the place of `{}`, one after another.
     pub fn with(&self, key: &'static str, values: &[&str]) -> String {
         let mut says = String::new();
