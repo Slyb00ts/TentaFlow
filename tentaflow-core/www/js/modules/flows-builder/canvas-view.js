@@ -670,9 +670,10 @@ export class CanvasView {
     return { x, y, w: Math.max(...all.map((box) => box.x + box.w)) - x, h: Math.max(...all.map((box) => box.y + box.h)) - y };
   }
 
+  /** The room the drawing has. By the layout: while somebody signs in, the whole program is drawn smaller for a moment. */
   _frame() {
-    const rect = this.root.getBoundingClientRect();
-    return rect.width > 0 && rect.height > 0 ? rect : null;
+    const { clientWidth: width, clientHeight: height } = this.root;
+    return width > 0 && height > 0 ? { width, height } : null;
   }
 
   // What floats over the canvas (the zoom bar, the map), in its own coordinates.
@@ -687,7 +688,7 @@ export class CanvasView {
   /** Draws the view and keeps it as the author's own: what every later size of the canvas starts from. */
   _applyView() {
     this._settleView();
-    const { width, height } = this.root.getBoundingClientRect();
+    const { clientWidth: width, clientHeight: height } = this.root;
     this._own = { ...this.view, width, height };
     this._drawView();
   }
@@ -814,9 +815,8 @@ export class CanvasView {
 
   setZoom(zoom, cx, cy) {
     if (!Number.isFinite(zoom)) return;
-    const frame = this.root.getBoundingClientRect();
-    const x = Number.isFinite(cx) ? cx : frame.width / 2;
-    const y = Number.isFinite(cy) ? cy : frame.height / 2;
+    const x = Number.isFinite(cx) ? cx : this.root.clientWidth / 2;
+    const y = Number.isFinite(cy) ? cy : this.root.clientHeight / 2;
     const next = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, zoom));
     const { view } = this;
     this.view = { zoom: next, x: x - (x - view.x) * next / view.zoom, y: y - (y - view.y) * next / view.zoom };
@@ -829,9 +829,8 @@ export class CanvasView {
   /** Puts a point of the drawing at the middle of the canvas. */
   centerOn(x, y) {
     if (!Number.isFinite(x) || !Number.isFinite(y)) return;
-    const frame = this.root.getBoundingClientRect();
-    this.view.x = frame.width / 2 - x * this.view.zoom;
-    this.view.y = frame.height / 2 - y * this.view.zoom;
+    this.view.x = this.root.clientWidth / 2 - x * this.view.zoom;
+    this.view.y = this.root.clientHeight / 2 - y * this.view.zoom;
     this._applyView();
   }
 

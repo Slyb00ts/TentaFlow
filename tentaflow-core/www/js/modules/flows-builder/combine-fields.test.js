@@ -34,7 +34,7 @@ let root;
 beforeEach(() => {
   document.body.replaceChildren();
   const stage = document.body.appendChild(document.createElement('div'));
-  stage.getBoundingClientRect = () => ({ left: 0, top: 0, width: 1200, height: 800 });
+  Object.defineProperties(stage, { clientWidth: { value: 1200 }, clientHeight: { value: 800 } });
   root = document.body.appendChild(document.createElement('div'));
   canvas = new FlowCanvas(stage, { onChange: () => form?.refreshContext() });
   canvas.setTemplates(TEMPLATES);

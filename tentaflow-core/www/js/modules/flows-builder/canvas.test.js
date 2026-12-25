@@ -29,15 +29,27 @@ const PROTECTION = {
   } },
 };
 
-function place(opts = {}) {
+/** `shrunk` is how small the whole program is drawn at the moment. */
+function place(opts = {}, shrunk = 1) {
   const root = document.body.appendChild(document.createElement('div'));
   let size = { width: 924, height: 780 };
-  root.getBoundingClientRect = () => ({ left: 0, top: 0, ...size });
+  root.getBoundingClientRect = () => ({ left: 0, top: 0, width: size.width * shrunk, height: size.height * shrunk });
+  Object.defineProperties(root, { clientWidth: { get: () => size.width }, clientHeight: { get: () => size.height } });
   const canvas = new FlowCanvas(root, opts);
   const resized = observers.at(-1);
   canvas.setTemplates([PROTECTION, { nodeType: 'output', inputPorts: ['text'], outputPorts: [] }]);
   return { canvas, resize: (width, height) => { size = { width, height }; resized(); } };
 }
+
+test('a drawing opened while the program is still coming in, drawn small, stands where it will stay', () => {
+  const views = [1, 0.1].map((shrunk) => {
+    const { canvas } = place({}, shrunk);
+    canvas.setData([0, 1, 2].map((i) => ({ id: `n${i}`, type: 'output', x: i * 370, y: 0, config: {} })), []);
+    canvas.openView();
+    return { ...canvas.view };
+  });
+  assert.deepEqual(views[1], views[0]);
+});
 
 test('a window made small and large again, or a panel opened and closed, gives back the view the author left', () => {
   const { canvas, resize } = place();
