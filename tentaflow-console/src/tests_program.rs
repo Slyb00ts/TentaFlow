@@ -326,6 +326,16 @@ fn a_person_goes_from_screen_to_screen_and_finds_them_as_they_were() {
 }
 
 #[test]
+fn an_address_nobody_has_a_screen_for_leaves_the_person_where_they_begin() {
+    let stage = Stage::new();
+    stage.alone.set(true);
+    stage.go("gone?x=1");
+    let house = House::at(stage, who("anna", "admin", None, &[]));
+    assert_eq!((house.title(), house.desk.words("is-on")), (vec!["chat pl".to_owned()], vec!["Chat".to_owned()]));
+    assert_eq!(house.desk.words("tv-toast__title"), ["Tego ekranu jeszcze tu nie ma"]);
+}
+
+#[test]
 fn the_menu_is_kept_as_the_person_left_it() {
     let mut house = House::new(who("anna", "admin", None, &[]));
     house.presses("tv-side__part", "Rdzeń");

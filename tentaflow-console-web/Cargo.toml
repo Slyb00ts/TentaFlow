@@ -1,0 +1,28 @@
+[package]
+name = "tentaflow-console-web"
+version = "0.1.0"
+edition = "2021"
+authors = ["TentaFlow"]
+description = "The program in a browser: gives the screens of tentaflow-console a clock, a line to the server, files and sounds, and puts them on the page"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[features]
+# The catalogue of controls (mockups_unified), and the program with a played server.
+gallery = ["tentaflow-view-web/gallery", "tentaflow-console/play"]
+
+[dependencies]
+tentaflow-console = { path = "../tentaflow-console" }
+tentaflow-view = { path = "../tentaflow-view" }
+tentaflow-view-web = { path = "../tentaflow-view-web", default-features = false }
+futures-channel = "0.3"
+wasm-bindgen = { workspace = true }
+js-sys = { workspace = true }
+wasm-bindgen-futures = { workspace = true }
+web-sys = { workspace = true, features = [
+    "AbortSignal", "AddEventListenerOptions", "AudioBuffer", "AudioBufferSourceNode", "AudioContext", "AudioContextState", "AudioDestinationNode", "AudioNode", "AudioParam", "AudioScheduledSourceNode", "BinaryType", "BiquadFilterNode", "BiquadFilterType", "Blob", "BlobPropertyBag",
+    "CanvasRenderingContext2d", "CloseEvent", "Crypto", "Document", "Element", "Event", "EventTarget", "File", "GainNode", "History", "HtmlCanvasElement", "HtmlElement", "HtmlImageElement", "Location", "MessageEvent", "Navigator", "OscillatorNode", "OscillatorType",
+    "RequestCache", "RequestInit", "Response", "Storage", "Url", "WebSocket", "Window",
+] }

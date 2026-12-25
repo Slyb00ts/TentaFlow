@@ -7,7 +7,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use js_sys::{Date, Function};
+use js_sys::Function;
 use tentaflow_view::data::{Answer, Can, Change, Choice, Facets, Field, FieldKind, Id, Memory, Page, Query, Record, Reply, Source, Ticket, Tone, Value};
 use tentaflow_view::grid::{Action, Column, Grid, Look, Msg, Options, Role, Select, View};
 use tentaflow_view::{Locale, Str};
@@ -20,11 +20,7 @@ use crate::host::{mount, Mounted};
 use crate::program::Program;
 use crate::remote::Remote;
 use crate::shelf::{self, Shelf};
-use crate::stage::stage;
-
-fn minutes(ms: i64) -> i32 {
-    -(Date::new(&JsValue::from_f64(ms as f64)).get_timezone_offset() as i32)
-}
+use crate::stage::{minutes, stage};
 
 /// The same numbers every time, so two pictures of the page can be compared.
 struct Dice(u32);

@@ -214,6 +214,9 @@ impl Chat {
     /// The conversation from its end.
     fn opens(&mut self, cx: &mut Cx<ChatMsg>) {
         self.file = None;
+        if let Some(id) = self.here.clone() {
+            self.pace(&id);
+        }
         let all = self.speeches();
         self.talk.change(cx, ChatMsg::Talk, |talk, cx| talk.set(all, cx));
         self.shows_agents(cx);

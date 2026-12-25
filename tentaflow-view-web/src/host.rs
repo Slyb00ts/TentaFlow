@@ -5,7 +5,7 @@
 // =============================================================================
 
 use std::cell::{Cell, RefCell};
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
 use js_sys::{Array, Function, Object, Reflect};
 use tentaflow_view::data::Value;
@@ -78,6 +78,8 @@ struct Running<C: Control> {
     clip: RefCell<Option<DataTransfer>>,
     listeners: RefCell<Vec<Listener>>,
     ended: Cell<bool>,
+    /// It stays on the page until it is ended, whoever still holds it.
+    itself: RefCell<Option<Rc<Self>>>,
 }
 
 struct Listener {
@@ -101,40 +103,42 @@ impl<C: Control> Clone for Mounted<C> {
 /// Puts the control into `root`, which has to be empty.
 pub fn mount<C: Control + 'static>(control: C, root: Element) -> Mounted<C> {
     let document = root.owner_document().expect("an element of a page");
-    let holder: Rc<RefCell<Option<std::rc::Weak<Running<C>>>>> = Rc::new(RefCell::new(None));
-    let for_sizes = holder.clone();
-    let sized = Closure::<dyn FnMut(Array)>::new(move |entries: Array| {
-        let Some(running) = for_sizes.borrow().as_ref().and_then(std::rc::Weak::upgrade) else { return };
-        for entry in entries.iter() {
-            running.sized(&entry.unchecked_into::<ResizeObserverEntry>().target());
+    let tip = Tip::new(&root);
+    let running = Rc::new_cyclic(|own: &Weak<Running<C>>| {
+        let own = own.clone();
+        let sized = Closure::<dyn FnMut(Array)>::new(move |entries: Array| {
+            let Some(running) = own.upgrade() else { return };
+            for entry in entries.iter() {
+                running.sized(&entry.unchecked_into::<ResizeObserverEntry>().target());
+            }
+        });
+        let sizes = ResizeObserver::new(sized.as_ref().unchecked_ref()).expect("a browser with ResizeObserver");
+        // Lives as long as the page keeps the observer.
+        sized.forget();
+        Running {
+            inside: RefCell::new(Inside { control, live: Live::default(), screen: Screen::new(document.clone(), root.clone(), sizes) }),
+            root,
+            tell: RefCell::default(),
+            pointer: RefCell::default(),
+            spent: Cell::default(),
+            began: Cell::default(),
+            swallow: Cell::default(),
+            over: Cell::default(),
+            held: Cell::default(),
+            walks: Cell::default(),
+            under: Cell::default(),
+            fingers: RefCell::default(),
+            picker: RefCell::default(),
+            tip,
+            composes: Cell::default(),
+            marks: Cell::default(),
+            clip: RefCell::default(),
+            listeners: RefCell::default(),
+            ended: Cell::default(),
+            itself: RefCell::default(),
         }
     });
-    let sizes = ResizeObserver::new(sized.as_ref().unchecked_ref()).expect("a browser with ResizeObserver");
-    // Lives as long as the page keeps the observer.
-    sized.forget();
-    let tip = Tip::new(&root);
-    let running = Rc::new(Running {
-        inside: RefCell::new(Inside { control, live: Live::default(), screen: Screen::new(document.clone(), root.clone(), sizes) }),
-        root,
-        tell: RefCell::new(None),
-        pointer: RefCell::new(None),
-        spent: Cell::new(false),
-        began: Cell::new(None),
-        swallow: Cell::new(false),
-        over: Cell::new(None),
-        held: Cell::new(None),
-        walks: Cell::new(None),
-        under: Cell::new(None),
-        fingers: RefCell::new(Vec::new()),
-        picker: RefCell::new(None),
-        tip,
-        composes: Cell::new(false),
-        marks: Cell::new(false),
-        clip: RefCell::new(None),
-        listeners: RefCell::new(Vec::new()),
-        ended: Cell::new(false),
-    });
-    *holder.borrow_mut() = Some(Rc::downgrade(&running));
+    *running.itself.borrow_mut() = Some(running.clone());
     running.listen(document);
     running.draw();
     Mounted { running }
@@ -156,6 +160,12 @@ impl<C: Control + 'static> Mounted<C> {
         self.running.send(message);
     }
 
+    /// Lets the owner do something to the control as if it did so itself: it is
+    /// drawn again when it has to be, and what it asks for is done.
+    pub fn change(&self, does: impl FnOnce(&mut C, &mut Cx<C::Msg>)) {
+        self.running.change(does);
+    }
+
     pub fn with<T>(&self, look: impl FnOnce(&mut C) -> T) -> T {
         look(&mut self.running.inside.borrow_mut().control)
     }
@@ -168,6 +178,7 @@ impl<C: Control + 'static> Mounted<C> {
         let mut inside = self.running.inside.borrow_mut();
         let Inside { live, screen, .. } = &mut *inside;
         live.clear(screen);
+        self.running.itself.take();
     }
 }
 
@@ -1076,8 +1087,12 @@ impl<C: Control + 'static> Running<C> {
     }
 
     fn send(self: &Rc<Self>, message: C::Msg) {
+        self.change(|control, cx| control.update(message, cx));
+    }
+
+    fn change(self: &Rc<Self>, does: impl FnOnce(&mut C, &mut Cx<C::Msg>)) {
         let mut cx = Cx::default();
-        self.inside.borrow_mut().control.update(message, &mut cx);
+        does(&mut self.inside.borrow_mut().control, &mut cx);
         if cx.draw {
             self.draw();
         }

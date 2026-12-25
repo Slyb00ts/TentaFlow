@@ -136,7 +136,7 @@ impl Threads {
         let when = match ago {
             i64::MIN..=1 => l.day_and_clock(thread.at).1,
             2..=7 => l.weekday_name(l.day_of(thread.at)).to_owned(),
-            _ => l.short_day(l.day_of(thread.at)),
+            _ => l.date_in_digits(l.day_of(thread.at)),
         };
         let day = match ago {
             _ if thread.empty => "threads.now",

@@ -858,6 +858,8 @@ fn the_speed_is_that_of_this_conversation_and_an_answer_cut_off_says_nothing_of_
     room.refuses("backend is gone");
     assert_eq!(room.desk.words("tv-pace__under"), ["śr.  5,0  · n= 1"]);
     assert_eq!(room.last().answer.failed.map(|own| own.kind), Some(Kind::Fault));
+    let room = room.again(None);
+    assert_eq!(numbers(&room), ["42,2", "120"], "the answers that are kept tell it as soon as the conversation is there");
 }
 
 #[test]

@@ -332,12 +332,16 @@ impl Program {
         let id = address.split('?').next().unwrap_or_default();
         let Some(maker) = self.makers.iter().find(|own| own.id == id) else {
             // The menu went ahead; the person is still where they were.
-            let here = lights(&inside.menu, &inside.here, &self.locale);
+            let (nowhere, here) = (inside.here.is_empty(), lights(&inside.menu, &inside.here, &self.locale));
             inside.frame.control.go(&here);
+            cx.draw = true;
             if !self.server.place().go_out(address) {
                 cx.say(Say::new(Tone::Info, self.locale.t("program.none")));
+                let begins = self.first();
+                if nowhere && begins != address {
+                    self.goes(&begins, cx);
+                }
             }
-            cx.draw = true;
             return;
         };
         let was = std::mem::replace(&mut inside.here, address.into());

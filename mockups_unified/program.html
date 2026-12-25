@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<title>TentaFlow</title>
+<link rel="stylesheet" href="/fonts/fonts.css">
+<style>
+  :root { color-scheme: dark; }
+  body { height: 100dvh; margin: 0; background: #0b0e1a; }
+  #program { height: 100%; }
+</style>
+</head>
+<body>
+<div id="program"></div>
+<script type="module">
+import init, { openProgram } from './view/view.js';
+
+await init();
+openProgram(document.getElementById('program'), './logo.png', '/');
+</script>
+</body>
+</html>

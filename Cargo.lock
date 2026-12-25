@@ -16038,6 +16038,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "tentaflow-console-web"
+version = "0.1.0"
+dependencies = [
+ "futures-channel",
+ "js-sys",
+ "tentaflow-console",
+ "tentaflow-view",
+ "tentaflow-view-web",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+]
+
+[[package]]
 name = "tentaflow-core"
 version = "0.1.0"
 dependencies = [

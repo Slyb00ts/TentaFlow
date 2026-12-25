@@ -166,6 +166,8 @@ mod stage {
         /// The addresses gone to, and the last of them is where the person is.
         pub addresses: RefCell<Vec<String>>,
         pub out: RefCell<Vec<String>>,
+        /// There is no other program that has the screens this one does not.
+        pub alone: Cell<bool>,
         pub reloads: Cell<usize>,
         pub lines: Cell<usize>,
         pub asked: Rc<RefCell<Vec<Asked>>>,
@@ -195,6 +197,7 @@ mod stage {
                 touched: Cell::new(1_798_189_200_000.0),
                 addresses: RefCell::default(),
                 out: RefCell::default(),
+                alone: Cell::default(),
                 reloads: Cell::new(0),
                 lines: Cell::new(0),
                 asked: Rc::default(),
@@ -320,7 +323,7 @@ mod stage {
 
         fn go_out(&self, address: &str) -> bool {
             self.out.borrow_mut().push(address.to_owned());
-            true
+            !self.alone.get()
         }
 
         fn reload(&self) {

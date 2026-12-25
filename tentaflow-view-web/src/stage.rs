@@ -26,6 +26,16 @@ fn sheet() -> Result<JsValue, JsValue> {
     Ok(sheet)
 }
 
+/// How far the clock of the person is from that of the world at this moment.
+pub(crate) fn minutes(ms: i64) -> i32 {
+    -(js_sys::Date::new(&JsValue::from_f64(ms as f64)).get_timezone_offset() as i32)
+}
+
+/// The language with the clock of this browser.
+pub fn locale(language: &str) -> tentaflow_view::Locale {
+    tentaflow_view::Locale::new(language).clock(minutes).now(|| js_sys::Date::now() as i64)
+}
+
 /// Makes `host` a stage and returns the element a control is mounted in.
 pub fn stage(host: &Element) -> Result<Element, JsValue> {
     let shadow: JsValue = match host.shadow_root() {

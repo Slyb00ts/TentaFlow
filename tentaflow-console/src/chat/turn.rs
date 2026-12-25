@@ -318,7 +318,7 @@ impl Chat {
     }
 
     /// How fast answers come in this conversation, with those from before.
-    fn pace(&mut self, conv: &str) -> &mut Pace {
+    pub(super) fn pace(&mut self, conv: &str) -> &mut Pace {
         let kept = &self.kept;
         self.paces.entry(conv.to_owned()).or_insert_with(|| Pace::of(kept.get(conv).iter().flat_map(|own| &own.messages).filter_map(|own| own.answer.perf.as_ref())))
     }

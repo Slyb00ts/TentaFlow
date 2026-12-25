@@ -366,6 +366,7 @@ fn conversations_stand_by_days_and_can_be_found_named_and_removed() {
     desk.send(ThreadsMsg::Show(false));
     assert_eq!(desk.words("tv-threads__day"), ["Dzisiaj", "Ostatnie 7 dni", "Wcześniej"]);
     assert_eq!(desk.words("tv-thread__name"), ["Grafik", "Umowa", "Dawki"]);
+    assert_eq!(desk.words("tv-thread__says"), ["15:00", "niedz.", "14.11"]);
     let find = desk.paper.having("tv-field__input")[0];
     desk.type_in(find, "TOMOGR");
     assert_eq!(desk.words("tv-thread__name"), ["Dawki"], "found by what was said in it");

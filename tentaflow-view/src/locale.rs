@@ -585,6 +585,12 @@ impl Locale {
         self.t("short.day").replace("{d}", &date.to_string()).replace("{m}", self.months_short(month))
     }
 
+    /// `24.12`, for a narrow column.
+    pub fn date_in_digits(&self, day: i64) -> String {
+        let (_, month, date) = civil(day);
+        format!("{date:02}.{month:02}")
+    }
+
     /// `gru`, and in January the year: a row of months says once which one it is.
     pub fn short_month(&self, month: i64) -> String {
         match month.rem_euclid(12) {

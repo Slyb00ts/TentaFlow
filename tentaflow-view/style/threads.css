@@ -23,7 +23,7 @@
 .tv-threads__top > .tv-field > .tv-icon { color: var(--tf-text-2); }
 .tv-threads__top .tv-field__input::placeholder { color: var(--tf-text-2); }
 .tv-threads__list { flex: 1 1 0; min-height: 0; padding: 0 8px 10px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--tf-border) transparent; }
-.tv-threads__day { display: block; padding: 12px 8px 4px; color: var(--tf-text-2); font: 800 9.5px/14px Manrope, system-ui, sans-serif; letter-spacing: 0.12em; text-transform: uppercase; }
+.tv-threads__day { display: block; padding: 12px 8px 4px; color: var(--tf-text-2); font: 800 9.5px/14.25px Manrope, system-ui, sans-serif; letter-spacing: 0.12em; text-transform: uppercase; }
 .tv-threads__none { display: block; padding: 12px; color: var(--tf-text-2); font: 400 12px/18px Manrope, system-ui, sans-serif; text-align: center; }
 .tv-threads__foot { padding: 10px 12px; border-top: 1px solid var(--tf-border); color: var(--tf-text-2); font: 400 11px/16.5px 'JetBrains Mono', ui-monospace, monospace; white-space: pre-line; }
 
@@ -32,12 +32,12 @@
 .tv-thread.is-on { border-left-color: var(--tf-accent-1); background: color-mix(in srgb, var(--tf-accent-1) 18%, transparent); }
 .tv-thread__open { display: flex; flex: 1 1 0; flex-direction: column; gap: 2px; min-width: 0; padding: 8px 40px 8px 10px; }
 .tv-thread__open:focus-visible { border-radius: 4px; box-shadow: inset 0 0 0 2px var(--tf-accent-1); }
-.tv-thread__title { display: flex; align-items: center; gap: 6px; min-width: 0; font: 600 12.5px/19px Manrope, system-ui, sans-serif; }
+.tv-thread__title { display: flex; align-items: center; gap: 6px; min-width: 0; font: 600 12.5px/18.75px Manrope, system-ui, sans-serif; }
 .tv-thread__title > .tv-icon { width: 11px; height: 11px; color: var(--tf-accent-2); }
 .tv-thread__name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tv-thread__live { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--tf-success); box-shadow: 0 0 8px var(--tf-success); animation: tv-lives 1.4s ease-in-out infinite; }
 @keyframes tv-lives { 50% { opacity: 0.6; transform: scale(1.4); } }
-.tv-thread__says { overflow: hidden; color: var(--tf-text-2); font: 400 10.5px/16px 'JetBrains Mono', ui-monospace, monospace; text-overflow: ellipsis; white-space: nowrap; }
+.tv-thread__says { overflow: hidden; color: var(--tf-text-2); font: 400 10.5px/15.75px 'JetBrains Mono', ui-monospace, monospace; text-overflow: ellipsis; white-space: nowrap; }
 /* Always in sight: it is the only way to rename or to take away. */
 .tv-thread > .tv-btn { position: absolute; top: 50%; right: 6px; translate: 0 -50%; }
 
@@ -50,7 +50,7 @@
 .tv-pace { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; min-width: 0; height: 100%; padding: 4px 14px; text-align: center; }
 .tv-pace:hover, .tv-pace:focus-visible { background: var(--tf-bg-raised); }
 .tv-pace:focus-visible { box-shadow: inset 0 0 0 2px var(--tf-accent-1); }
-.tv-pace__label { display: flex; align-items: center; justify-content: center; gap: 5px; color: var(--tf-text-2); font: 700 9.5px/14px Manrope, system-ui, sans-serif; letter-spacing: 0.09em; text-transform: uppercase; white-space: nowrap; }
+.tv-pace__label { display: flex; align-items: center; justify-content: center; gap: 5px; color: var(--tf-text-2); font: 700 9.5px/14.25px Manrope, system-ui, sans-serif; letter-spacing: 0.09em; text-transform: uppercase; white-space: nowrap; }
 .tv-pace__label > .tv-icon { width: 11px; height: 11px; color: var(--tf-accent-2); }
 .tv-pace__scope { margin-left: -5px; }
 .tv-pace__value { display: flex; align-items: baseline; justify-content: center; gap: 4px; white-space: nowrap; }

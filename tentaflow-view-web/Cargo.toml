@@ -6,8 +6,10 @@ authors = ["TentaFlow"]
 description = "Draws the controls of tentaflow-view in a browser: HTML, CSS and events"
 publish = false
 
-[lib]
-crate-type = ["cdylib", "rlib"]
+[features]
+default = ["gallery"]
+# The pages of the catalogue (mockups_unified); a program has no use for them.
+gallery = []
 
 [dependencies]
 tentaflow-view = { path = "../tentaflow-view" }
