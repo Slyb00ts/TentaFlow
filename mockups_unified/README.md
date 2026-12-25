@@ -247,7 +247,9 @@ Mały, pełny przykład z danymi: `tentaflow-view-web/src/agenda.rs`.
 - Żadnego ekranu programu na nowych kontrolkach. Pierwszy powstanie po „tak” właściciela.
 - Prawdziwego mikrofonu, wysyłania plików i powłoki pod nowymi kontrolkami.
 - Jasnego motywu.
-- Prób w Firefoxie, na prawdziwym telefonie i z czytnikiem ekranu.
+- Prób na prawdziwym telefonie i z czytnikiem ekranu. Firefox i silnik Safari są sprawdzone na
+  serwerze bez karty graficznej: wygląd i działanie tak, płynność ruchu nie. Wklejania zdjęć
+  ze schowka w tych dwóch nie da się tam sprawdzić.
 
 ## Zanim pokażesz
 
@@ -258,5 +260,5 @@ Mały, pełny przykład z danymi: `tentaflow-view-web/src/agenda.rs`.
 - [ ] Długie nazwy, zero, jeden i tysiąc rzeczy wyglądają dobrze.
 - [ ] Nic nie miga przy wczytywaniu, zwijaniu i przewijaniu.
 - [ ] Słowa są w pięciu językach, a polskie przeczytane na głos brzmią naturalnie.
-- [ ] Obejrzane w Chrome i Safari.
+- [ ] Obejrzane w Chrome, Firefoxie i Safari.
 - [ ] Testy: `cargo test -p tentaflow-view` i `cargo test -p tentaflow-rows --features sqlite`.

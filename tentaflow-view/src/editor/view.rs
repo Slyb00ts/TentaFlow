@@ -126,6 +126,7 @@ impl Editor {
             .attr("autocapitalize", "off")
             .attr("marks", format!("{},{}", place(self.from), place(self.to)))
             .on(On::Write, |event| event.write.clone().map(|own| EditorMsg::Write { own, phase: event.phase, touch: event.touch }))
+            .on(On::Double, |_| Some(EditorMsg::Word))
             .on(On::Key, move |event| {
                 let name = event.text.to_lowercase();
                 let own = EditorMsg::Key { name: name.clone(), shift: event.shift, command: event.command, alt: event.alt };

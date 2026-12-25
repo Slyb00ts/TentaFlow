@@ -272,6 +272,28 @@ fn whole_lines_go_up_and_down() {
     assert_eq!((page.says(), page.cursor()), ("".into(), at(0, 0)));
 }
 
+// Safari marks a name with its table and dot as one word.
+#[test]
+fn pressed_twice_marks_the_word_under_the_pointer() {
+    let mut page = Page::new("sql", "from onkologia.badania_tk b");
+    let twice = |page: &mut Page, on: usize, saw: (usize, usize)| {
+        page.go(at(0, on), at(0, on));
+        page.go(at(0, saw.0), at(0, saw.1));
+        page.tells(EditorMsg::Word);
+        let (from, to) = page.marked();
+        (from.at, to.at)
+    };
+    assert_eq!(twice(&mut page, 8, (5, 25)), (5, 14));
+    assert_eq!(twice(&mut page, 17, (5, 25)), (15, 25), "the other half");
+    assert_eq!(twice(&mut page, 5, (5, 14)), (5, 14), "at its first letter, and marked well already");
+    assert_eq!(twice(&mut page, 4, (4, 5)), (0, 4), "between a word and a space");
+    // What was marked otherwise since stays as it is.
+    page.go(at(0, 26), at(0, 26));
+    page.go(at(0, 0), at(0, 4));
+    page.tells(EditorMsg::Word);
+    assert_eq!(page.marked(), (at(0, 0), at(0, 4)));
+}
+
 #[test]
 fn going_back_takes_words_not_letters() {
     let mut page = Page::new("text", "");

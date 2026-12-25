@@ -489,14 +489,20 @@ impl Writer {
             }
             Does::Back | Does::Ahead => {
                 (self.from, self.to) = (to, to);
-                self.keep(None);
-                if own.does == Does::Back {
-                    let at = self.doc.back(to.line);
-                    self.put_at(at);
+                let mut next = self.doc.clone();
+                let at = if own.does == Does::Back {
+                    next.back(to.line)
                 } else {
-                    self.doc.ahead(to.line);
+                    next.ahead(to.line);
+                    to
+                };
+                // At the very beginning there is nothing to take back later.
+                if next.blocks() != self.doc.blocks() {
+                    self.keep(None);
+                    self.doc = next;
+                    self.changed(cx);
                 }
-                self.changed(cx);
+                self.put_at(at);
             }
             Does::Look => {
                 (self.from, self.to) = (from, to);
@@ -556,6 +562,10 @@ impl Writer {
     }
 
     fn paste(&mut self, own: Written, cx: &mut Cx<WriterMsg>) {
+        // An empty clipboard leaves what is marked where it is.
+        if own.text.is_empty() && own.blocks.is_empty() {
+            return;
+        }
         let address = own.text.trim();
         self.keep(None);
         if self.is_marked() && prose::is_safe(address) && !address.contains(char::is_whitespace) {
@@ -565,6 +575,8 @@ impl Writer {
             let at = self.erase_marked();
             let code = self.in_code();
             let blocks = if code { vec![Block::new(Shape::Plain, Text::plain(&own.text))] } else if own.blocks.is_empty() { marks::read(&own.text) } else { own.blocks };
+            // Markdown makes no block of spaces alone.
+            let blocks = if blocks.is_empty() { vec![Block::new(Shape::Plain, Text::plain(&own.text.replace('\n', " ")))] } else { blocks };
             let end = self.doc.insert(at, blocks);
             self.put_at(end);
         }

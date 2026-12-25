@@ -354,7 +354,7 @@ impl Doc {
 
     /// Blocks put into the text; the cursor stands behind the last one.
     pub fn insert(&mut self, at: Caret, blocks: Vec<Block>) -> Caret {
-        let Some((nth, _)) = self.at(at.line) else { return at };
+        let Some((nth, _)) = self.at(at.line).filter(|_| !blocks.is_empty()) else { return at };
         let own = self.blocks[nth].clone();
         let one_line = blocks.len() == 1 && blocks[0].shape == Shape::Plain;
         if !own.shape.flows() || matches!(own.shape, Shape::Code(_)) || one_line {

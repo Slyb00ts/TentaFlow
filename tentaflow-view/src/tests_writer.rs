@@ -426,6 +426,36 @@ fn pasting() {
     assert_eq!(page.short(), had);
 }
 
+// A clipboard with nothing on it once took the first line away, and the note with it.
+#[test]
+fn pasting_nothing() {
+    let mut page = Page::new("");
+    page.does(Does::Paste, at(0, 0), at(0, 0), "");
+    page.is(&[""]);
+    page.types("raz dwa");
+    page.does(Does::Paste, at(0, 0), at(0, 3), "");
+    page.is(&["raz dwa"]);
+    page.does(Does::Paste, at(0, 3), at(0, 3), "  \n");
+    page.is(&["raz    dwa"]);
+    assert_eq!(page.cursor(), at(0, 6));
+}
+
+#[test]
+fn erasing_nothing_is_no_step_back() {
+    let mut page = Page::new("");
+    page.types("raz");
+    page.does(Does::Erase, at(0, 0), at(0, 3), "");
+    page.does(Does::Back, at(0, 0), at(0, 0), "");
+    page.does(Does::Ahead, at(0, 0), at(0, 0), "");
+    page.is(&[""]);
+    page.command("z");
+    page.is(&["raz"]);
+    // What can be brought forward is still there.
+    page.does(Does::Back, at(0, 0), at(0, 0), "");
+    page.tells(WriterMsg::Redo);
+    page.is(&[""]);
+}
+
 #[test]
 fn going_back_takes_words_not_letters() {
     let mut page = Page::new("");
@@ -702,7 +732,7 @@ fn whatever_the_hand_does_the_note_holds() {
                 14 => page.tells(WriterMsg::Cells([Cells::AddRow, Cells::AddColumn, Cells::DropRow, Cells::DropColumn, Cells::Head][dice.roll(5)])),
                 _ => {
                     let (from, to) = page.marked();
-                    page.does(Does::Paste, from.min(to), from.max(to), ["słowo", "a\n\nb", "- x\n- y", "| a | b |\n| --- | --- |\n| 1 | 2 |", "```\nx\n```"][dice.roll(5)]);
+                    page.does(Does::Paste, from.min(to), from.max(to), ["", " \n", "słowo", "a\n\nb", "- x\n- y", "| a | b |\n| --- | --- |\n| 1 | 2 |", "```\nx\n```"][dice.roll(7)]);
                 }
             }
             let blocks = page.blocks();

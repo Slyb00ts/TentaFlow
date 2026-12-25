@@ -499,6 +499,16 @@ impl<C: Control + 'static> Running<C> {
             event.stop_propagation();
             return;
         }
+        // Safari does not ask before it erases at the very beginning, and takes the
+        // last line away with it.
+        if let Some((writing, element)) = self.writing_of(node).filter(|_| pressed.text == "Backspace") {
+            let marks = self.cursor(writing);
+            if writing::at_start(&element, marks) {
+                event.prevent_default();
+                self.tells(writing, Written { does: Does::Back, from: marks.1, to: marks.1, ..Written::default() }, Phase::End);
+                return;
+            }
+        }
         let Some(overlay) = self.inside.borrow().live.overlay(node) else { return };
         match pressed.text.as_str() {
             "Escape" => {
@@ -810,6 +820,8 @@ impl<C: Control + 'static> Running<C> {
         }
         let mut held = self.pointer.borrow_mut();
         let Some(own) = held.as_mut().filter(|own| own.id == pointer.pointer_id()) else { return };
+        // Let go where nobody told us, over another window: it goes back.
+        let name = if name == "pointermove" && !own.touch && pointer.buttons() == 0 { "pointercancel" } else { name };
         let (dx, dy) = (x - own.x, y - own.y);
         let Some(element) = self.inside.borrow().screen.element(own.node).cloned() else {
             *held = None;

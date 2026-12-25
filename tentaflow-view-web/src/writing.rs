@@ -50,6 +50,11 @@ pub fn line(writing: &Element, nth: usize) -> Option<(Element, String)> {
     Some((line, says))
 }
 
+/// Nothing is marked, and no line that is drawn has a letter before the cursor.
+pub fn at_start(writing: &Element, (from, to): (Caret, Caret)) -> bool {
+    from == to && to.at == 0 && lines(writing).first().is_some_and(|(nth, _)| *nth == to.line)
+}
+
 fn says(line: &Element) -> String {
     line.text_content().unwrap_or_default()
 }

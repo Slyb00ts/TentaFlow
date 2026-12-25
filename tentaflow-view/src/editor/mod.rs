@@ -44,6 +44,8 @@ pub struct Problem {
 #[derive(Clone, Debug)]
 pub enum EditorMsg {
     Write { own: Written, phase: Phase, touch: bool },
+    /// Pressed twice: the word under the pointer is wanted.
+    Word,
     Key { name: String, shift: bool, command: bool, alt: bool },
     Scrolled(f64),
     Sized(f64, f64),
@@ -110,6 +112,8 @@ pub struct Editor {
     sheet: Sheet,
     from: Caret,
     to: Caret,
+    /// Where the cursor stood last with nothing marked.
+    stood: Caret,
     /// The column the cursor wants to be in while it goes up and down.
     wish: Option<usize>,
     reads: bool,
@@ -159,6 +163,7 @@ impl Editor {
             sheet: Sheet::new(says),
             from: Caret::default(),
             to: Caret::default(),
+            stood: Caret::default(),
             wish: None,
             reads: false,
             wraps: false,
@@ -743,6 +748,21 @@ impl Editor {
         self.changed(cx);
     }
 
+    /// Safari marks `patients.name` as one word; in a code these are two.
+    fn word(&mut self, cx: &mut Cx<EditorMsg>) {
+        let (spot, (from, to)) = (self.stood, self.ends());
+        let letters: Vec<char> = self.sheet.line(spot.line).chars().collect();
+        let own = |at: usize| letters.get(at).is_some_and(|letter| letter.is_alphanumeric() || *letter == '_');
+        let back = (0..spot.at.min(letters.len())).rev().take_while(|at| own(*at)).count();
+        let ahead = (spot.at..).take_while(|at| own(*at)).count();
+        let word = (Caret { at: spot.at - back, ..spot }, Caret { at: spot.at + ahead, ..spot });
+        if self.reads || back + ahead == 0 || spot < from || spot > to || word == (from, to) {
+            cx.draw = false;
+            return;
+        }
+        (self.from, self.to) = word;
+    }
+
     // ---- what the browser saw ------------------------------------------------------------------
 
     fn write(&mut self, own: Written, phase: Phase, cx: &mut Cx<EditorMsg>) {
@@ -764,6 +784,9 @@ impl Editor {
                 } else {
                     (from, to)
                 };
+                if from == to {
+                    self.stood = to;
+                }
                 self.wish = None;
                 self.run = self.run.filter(|(_, at)| *at == self.to && from == to);
             }
@@ -782,6 +805,8 @@ impl Editor {
                 }
             }
             Does::Look => cx.draw = false,
+            // An empty clipboard leaves what is marked where it is.
+            Does::Paste if own.text.is_empty() => {}
             Does::Paste => {
                 (self.from, self.to) = (from, to);
                 self.begin(None);
@@ -991,6 +1016,7 @@ impl Control for Editor {
     fn update(&mut self, message: EditorMsg, cx: &mut Cx<EditorMsg>) {
         match message {
             EditorMsg::Write { own, phase, .. } => self.write(own, phase, cx),
+            EditorMsg::Word => self.word(cx),
             EditorMsg::Key { name, shift, command, alt } => self.key(&name, shift, command, alt, cx),
             EditorMsg::Scrolled(top) => {
                 let had = self.drawn();
